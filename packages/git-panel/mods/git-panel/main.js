@@ -886,7 +886,12 @@ export default class GitPanel extends View {
     const work = c.sha === WORK;
     const selected = work ? this.sel?.kind === "work" : this.sel?.kind === "commit" && this.sel.sha === c.sha;
     const runState = this.hub?.runs?.[c.sha]?.state;
-    const el = h_flex().w_full().h(ROW).flex_none().pr(10).gap(6).items_center().when(selected, (e) => e.bg(t.selected))
+    // A virtual list sizes its items from their content: a long subject would widen the row
+    // and push the run dot, the author and the date past the panel's edge. Pin the row to
+    // the viewport so the subject truncates and those marks stay visible.
+    const zoom = Number(settings()?.zoom) || 1;
+    const wide = this.scroll?.viewport_size?.().width || (this.size?.width ?? 0) / zoom;
+    const el = h_flex().w(wide > 0 ? wide : "auto").max_w_full().min_w(0).overflow_hidden().h(ROW).flex_none().pr(10).gap(6).items_center().when(selected, (e) => e.bg(t.selected))
       .child(this.cell(row, c, t, c.sha === this.status.oid));
     // At most half the row is names: the subject keeps the rest.
     if (pills.length) el.child(h_flex().flex_none().max_w("52%").gap(4).items_center().overflow_hidden()
@@ -1024,7 +1029,7 @@ export default class GitPanel extends View {
 
   // One line of the Refs view: an icon, a name, and what is said after it.
   line(t, id, o) {
-    return h_flex().id(id).h(26).px(8).pl(o.indent ? 24 : 8).gap(7).items_center().rounded(6).cursor_pointer()
+    return h_flex().id(id).w_full().min_w(0).overflow_hidden().h(26).px(8).pl(o.indent ? 24 : 8).gap(7).items_center().rounded(6).cursor_pointer()
       .when(Boolean(o.selected), (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
       .on_click((e, cx) => { (e.click_count > 1 && o.twice ? o.twice : o.click)?.(cx); cx.notify(); })
       .on_mouse_down("right", () => o.menu?.())
