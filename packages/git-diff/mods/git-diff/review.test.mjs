@@ -54,6 +54,38 @@ test("review a committed branch, then its follow-up, and detect a rewritten bran
   await assert.rejects(review.range(git, { ...source, base: "refs/heads/gone" }, null), /unavailable/);
 });
 
+test("two commits are compared as one change, with marks of their own and commit IDs only", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "compare-commits-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const run = (...args) => {
+    const r = spawnSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture", "-c", "commit.gpgsign=false", ...args], { cwd, env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  const commit = (value) => { writeFileSync(join(cwd, "story"), value); run("add", "--", "story"); run("commit", "-qm", "Change file"); return run("rev-parse", "HEAD").trim(); };
+  run("init", "-q", "-b", "main");
+  const first = commit("one\n"), second = commit("one\ntwo\n"), third = commit("one\ntwo\nthree\n");
+
+  const compare = { kind: "compare", from: first, to: third };
+  assert.deepEqual(review.sourceEnds(compare), [first, third]);
+  const patch = run(...review.patchArgs(...review.sourceEnds(compare), "story"));
+  assert.match(patch, /\n\+two\n\+three\n/);
+  // The other sources still read against the parent, a stash against what it was made on.
+  assert.deepEqual(review.sourceEnds({ kind: "commit", sha: third, parent: second }), [second, third]);
+  assert.deepEqual(review.sourceEnds({ kind: "commit", sha: first, parent: null }), [null, first]);
+  assert.deepEqual(review.sourceEnds({ kind: "stash", sha: third }), [`${third}^1`, third]);
+
+  // A viewed mark of the comparison is not the newer commit's own, nor another comparison's.
+  const keys = [compare, { kind: "commit", sha: third, parent: second }, { kind: "compare", from: second, to: third }, { kind: "work" }].map(review.sourceKey);
+  assert.equal(new Set(keys).size, keys.length);
+  assert.equal(review.sourceKey({ kind: "stash", sha: third }), third);
+
+  // What a request names becomes an argument of git: nothing but two different commit IDs.
+  for (const bad of [{ from: "--output=owned", to: third }, { from: first, to: "main" }, { from: first, to: first }, { from: first }, {}]) {
+    assert.throws(() => review.sourceEnds({ kind: "compare", ...bad }), /two commits/);
+  }
+});
+
 test("line notes track changed lines on their own side, with exact original text and unambiguous context", () => {
   const lines = (patch) => review.anchors(parse(patch, true));
   const original = lines("@@ -1,3 +1,3 @@\n before\n-old\n+\tnew\n after\n");

@@ -1,6 +1,6 @@
 # Git Diff
 
-Review a branch, commit, stash or working tree beside the terminal. Mark a file viewed and move straight to the next unread change.
+Review a branch, commit, stash, working tree or the change between two commits beside the terminal. Mark a file viewed and move straight to the next unread change.
 
 ![A side-by-side diff with word highlights and a viewed file](preview.png)
 
@@ -20,7 +20,7 @@ Install `mods/git-diff/` alongside the **Git Panel** package, which opens this v
 
 ## Watch out
 
-Keep commit, branch and stash comparisons read-only. Check the checkout and exact patch before piping a single hunk to Git on the checkout's machine with `git apply --cached`. Keep mode changes separate from content edits. Limit the diff to 6,000 lines and bound word and syntax processing. Save the source, mode, wrap choice and non-branch viewed marks in local storage. Share branch checkpoints, viewed blob pairs and notes by machine, checkout, branch and base. Key working-tree marks to changed content so switching context display does not clear them.
+Keep commit, two-commit, branch and stash comparisons read-only. Accept only two full commit IDs for a two-commit comparison and key its viewed marks by both. Check the checkout and exact patch before piping a single hunk to Git on the checkout's machine with `git apply --cached`. Keep mode changes separate from content edits. Limit the diff to 6,000 lines and bound word and syntax processing. Save the source, mode, wrap choice and non-branch viewed marks in local storage. Share branch checkpoints, viewed blob pairs and notes by machine, checkout, branch and base. Key working-tree marks to changed content so switching context display does not clear them.
 
 ## Done when
 

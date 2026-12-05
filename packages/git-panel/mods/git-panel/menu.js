@@ -2,7 +2,8 @@
 // remotes, hub, kind, … } }. `branch` is the one HEAD is on (null: detached) and `head` its
 // commit, as the panel showed them; `remotes` the remotes' names; `hub` the repository's
 // address on GitHub, or null. `kind` says what was clicked, and what else is there:
-//   "commit": { sha, subject, branches?, run? }  run: its workflow run on GitHub
+//   "commit": { sha, subject, branches?, selected?, run? }  run: its workflow run on GitHub;
+//                                               selected: the other commit selected in the graph
 //   "branch": { name, sha, upstream, remote, remoteBranch, ahead, behind, gone, pr? }
 //   "remote": { name ("origin/x"), sha, remote, short, local }   local: a local branch has that name
 //   "tag":    { name, sha, release? }
@@ -76,6 +77,8 @@ function rows(m) {
     const branches = [...new Set(m.branches)];
     if (branches.length === 1) out.push(copy("Copy Branch Name", branches[0]));
     else for (const name of branches) out.push({ ...copy(`Copy ${name}`, name), tip: name });
+    // What changed between the commit selected in the graph and this one.
+    if (m.selected && m.selected !== m.sha) out.push({ label: "Compare with Selected Commit", icon: "graph", rule: true, act: ask({ op: "compare", sha: m.sha, with: m.selected }) });
     // At the commit HEAD is on, a new branch can be switched to without touching a file.
     out.push({ label: "New Branch Here…", icon: "branch", rule: true, act: naming({ what: "branch", at: m.sha, go: m.sha === m.head }) });
     out.push({ label: "New Tag Here…", icon: "tag", act: naming({ what: "tag", at: m.sha }) });

@@ -7,7 +7,8 @@
 //   graph()     the list of commits; cell() draws one row's lines; near its end (nearEnd())
 //               the next page of the log is read by itself (loadMore())
 //   refs()      the lists of branches, remotes, tags and stashes
-//   detail()    what is selected: the uncommitted files, a commit's, a stash's
+//   detail()    what is selected: the uncommitted files, a commit's, a stash's, or what
+//               two commits differ by (compare(), pair())
 //   act()       runs a request (ops.js) and says what went wrong
 //   show()      asks the tab's diff pane for a file; edit() asks its editor
 //
@@ -399,10 +400,13 @@ export default class GitPanel extends View {
     // What was selected may be gone: a commit rewritten, the last change committed.
     if (this.offer && this.offer.branch !== st.branch) this.offer = null;
     if (this.sel?.kind === "work" && !dirty && !this.offer) this.sel = null;
-    if (this.sel?.kind === "commit" && !this.index.has(this.sel.sha)) this.sel = null;
+    // Of two commits compared, the one still there stays selected by itself.
+    if (this.sel?.kind === "commit" && this.sel.other && !this.index.has(this.sel.other)) this.sel = { kind: "commit", sha: this.sel.sha };
+    if (this.sel?.kind === "commit" && !this.index.has(this.sel.sha)) this.sel = this.sel.other ? { kind: "commit", sha: this.sel.other } : null;
     if (this.sel?.kind === "stash" && !this.stashes.some((s) => s.sha === this.sel.sha)) this.sel = null;
     if (!this.sel) this.sel = dirty ? { kind: "work" } : st.oid && this.index.has(st.oid) ? { kind: "commit", sha: st.oid } : null;
     if (this.sel?.kind === "commit") this.load(this.sel.sha);
+    this.between();
   }
 
   // The repositories there are to choose from, for the folder the pane is in: the one it is
@@ -494,16 +498,18 @@ export default class GitPanel extends View {
     this.pills = pills;
   }
 
-  // A commit's message and files (a stash is a commit too), read once.
-  load(sha, stash) {
-    if (this.details.has(sha)) return;
+  // A commit's message and files (a stash is a commit too), read once. `base`: the files
+  // that differ between that commit and this one instead, kept under both their names.
+  load(sha, stash, base) {
+    const key = base ? `${base}..${sha}` : sha;
+    if (this.details.has(key)) return;
     const root = this.root, on = this.on, entry = { loading: true };
-    this.details.set(sha, entry);
+    this.details.set(key, entry);
     if (this.details.size > 60) this.details.delete(this.details.keys().next().value);
     const ask = (args) => exec("git", [...git.READ, ...args], { cwd: root, on });
     this.spawn(async (cx) => {
       try {
-        const parents = stash ? [`${sha}^1`] : this.commits[this.index.get(sha)]?.parents ?? [];
+        const parents = base ? [base] : stash ? [`${sha}^1`] : this.commits[this.index.get(sha)]?.parents ?? [];
         let from = parents[0];
         if (!from) {
           // A first commit is compared with nothing: git's empty tree.
@@ -511,13 +517,14 @@ export default class GitPanel extends View {
           from = this.empty;
         }
         const [body, names, stats] = await Promise.all([
-          ask(["show", "-s", "--format=%B", sha]),
+          base ? null : ask(["show", "-s", "--format=%B", sha]),
           ask(["diff", "--name-status", "-z", "--no-renames", from, sha]),
           ask(["diff", "--numstat", "-z", "--no-renames", from, sha]),
         ]);
+        if (base && names.code !== 0) throw new Error(names.stderr.trim() || "git diff failed");
         const counts = git.parseNumstat(stats.stdout);
         entry.files = git.parseNameStatus(names.stdout).map((f) => ({ ...f, ...(counts[f.path] ?? {}) }));
-        entry.body = body.stdout.trim();
+        entry.body = body?.stdout.trim() ?? "";
         if (stash) {
           // The files git didn't have yet are in a commit of their own, when there were any.
           const extra = await ask(["rev-parse", "-q", "--verify", `${sha}^3`]);
@@ -587,6 +594,11 @@ export default class GitPanel extends View {
       return;
     }
     if (r.op === "show") { this.go(r.sha, true); return; }
+    if (r.op === "compare") {
+      // With the commit that was selected when the menu opened, if both are still shown.
+      if (this.index.has(r.sha) && this.index.has(r.with) && r.sha !== r.with) this.pick({ kind: "commit", sha: r.with, other: r.sha });
+      return;
+    }
     if (r.op === "pick-branch") { await this.pickBranch(r, cx); return; }
     if (r.op === "repo") { this.choose(r.to); this.refresh(cx); return; }
     if (r.op === "open-checkout") { await this.openCheckout(r, cx); return; }
@@ -755,9 +767,38 @@ export default class GitPanel extends View {
     if (sel.kind !== "work") this.offer = null;
     if (sel.kind === "commit") {
       this.load(sel.sha);
+      this.between();
       const at = this.index.get(sel.sha);
       if (reveal && at !== undefined) this.scroll.scroll_to_item(at, "center");
     } else if (sel.kind === "stash") this.load(sel.sha, true);
+  }
+
+  // A second commit, to compare with the one selected (a Shift-click on its row, or the
+  // menu's "Compare with Selected Commit"): `sel.other`. The first one stays, so another
+  // Shift-click changes the second. With no commit selected, or on the selected one itself,
+  // it is a plain click.
+  compare(sha) {
+    const s = this.sel;
+    if (s?.kind !== "commit" || s.sha === sha || !this.index.has(sha)) this.pick({ kind: "commit", sha });
+    else this.pick({ kind: "commit", sha: s.sha, other: sha });
+  }
+
+  // The two commits compared, the older one first: { from, to }, or null with one selected.
+  // The older one is the lower row. The log is read with `--date-order`, which shows no
+  // commit before its children, so the lower row is never a child of the upper one: whichever
+  // was clicked first, the diff reads forward in time.
+  pair() {
+    const s = this.sel;
+    if (s?.kind !== "commit" || !s.other) return null;
+    const a = this.index.get(s.sha), b = this.index.get(s.other);
+    if (a === undefined || b === undefined || a === b) return null;
+    return { from: this.commits[Math.max(a, b)], to: this.commits[Math.min(a, b)] };
+  }
+
+  // Reads what the two commits compared differ by, once.
+  between() {
+    const p = this.pair();
+    if (p) this.load(p.to.sha, false, p.from.sha);
   }
 
   // Selects the commit a branch or a tag leads to. `graph`: and goes to it in the graph. A
@@ -822,12 +863,15 @@ export default class GitPanel extends View {
   }
 
   // Shows a file's diff: of what is not committed (`group`: "staged" or "unstaged"), of a
-  // commit or of a stash.
+  // commit, of a stash or between two commits.
   show(path, group) {
-    const s = this.sel;
+    const s = this.sel, pair = this.pair();
     if (!s) return;
     let source;
-    if (s.kind === "work") source = { kind: "work" };
+    if (pair) {
+      const { from, to } = pair;
+      source = { kind: "compare", from: from.sha, to: to.sha, title: `${short(from.sha)} → ${short(to.sha)}`, sub: `${from.subject} → ${to.subject}` };
+    } else if (s.kind === "work") source = { kind: "work" };
     else if (s.kind === "stash") {
       const stash = this.stashes.find((x) => x.sha === s.sha);
       source = { kind: "stash", sha: s.sha, title: stash?.subject ?? "Stash", sub: stash?.ref ?? "" };
@@ -909,7 +953,7 @@ export default class GitPanel extends View {
 
   graphRow(c, row, pills, t) {
     const work = c.sha === WORK;
-    const selected = work ? this.sel?.kind === "work" : this.sel?.kind === "commit" && this.sel.sha === c.sha;
+    const selected = work ? this.sel?.kind === "work" : this.sel?.kind === "commit" && (this.sel.sha === c.sha || this.sel.other === c.sha);
     const runState = this.hub?.runs?.[c.sha]?.state;
     // The virtual list can size rows from their content. Pin them to its viewport so the
     // subject and ref labels can shrink around the lanes and trailing marks.
@@ -944,6 +988,9 @@ export default class GitPanel extends View {
       // The wheel near the end reads the next page; the "Load more" row is there as well.
       .child(div().flex_1().min_h(0).relative()
         .on_scroll_wheel((_e, cx) => { if (this.nearEnd()) this.loadMore(cx); })
+        // A row's click says which row, not which keys were held: the press does, and it
+        // comes here first (a row stops nothing). Kept for the click that follows it.
+        .on_mouse_down("left", (e) => { this.shift = Boolean(e.modifiers?.shift); })
         .child(v_virtual_list("git-panel", n, ROW, (i) => commits[i].sha, (range) => {
           const out = [];
           for (let i = range.start; i < Math.min(n, range.end); i++) {
@@ -953,8 +1000,13 @@ export default class GitPanel extends View {
           return out;
         }).track_scroll(this.scroll).size_full()
           .on_item_click((sha, cx) => {
+            const shift = this.shift;
+            this.shift = false;
             if (root !== this.root || on !== this.on || !this.index.has(sha) && sha !== WORK) return;
-            this.pick(sha === WORK ? { kind: "work" } : { kind: "commit", sha }); cx.notify();
+            if (sha === WORK) this.pick({ kind: "work" });
+            else if (shift) this.compare(sha);
+            else this.pick({ kind: "commit", sha });
+            cx.notify();
           })
           .on_item_secondary_click((sha) => {
             if (root !== this.root || on !== this.on) return;
@@ -962,7 +1014,9 @@ export default class GitPanel extends View {
             const c = this.commits[this.index.get(sha)];
             if (c) {
               const branches = (pills.get(sha) ?? []).filter(branchPill).map((p) => p.name);
-              this.menu({ kind: "commit", sha, subject: c.subject, branches, run: this.hub?.runs?.[sha] ?? null });
+              // The commit selected, when it is another one: the menu offers to compare the two.
+              const selected = this.sel?.kind === "commit" && this.sel.sha !== sha && this.index.has(this.sel.sha) ? this.sel.sha : null;
+              this.menu({ kind: "commit", sha, subject: c.subject, branches, selected, run: this.hub?.runs?.[sha] ?? null });
             }
           }))
         .child(Scrollbar.vertical("git-panel").viewport_from_layout().absolute().inset_0()))
@@ -1077,7 +1131,7 @@ export default class GitPanel extends View {
   refs(t) {
     const small = (text, color) => div().flex_none().text_size(10.5).text_color(color ?? t.dim).child(text);
     const out = [];
-    const selected = (sha) => this.sel?.kind === "commit" && this.sel.sha === sha;
+    const selected = (sha) => this.sel?.kind === "commit" && (this.sel.sha === sha || this.sel.other === sha);
     out.push(this.section(t, "heads", "Branches", this.heads.length));
     if (!this.folded.heads) for (const h of this.heads) {
       const current = h.name === this.status.branch, pr = this.pullOf(h);
@@ -1255,6 +1309,8 @@ export default class GitPanel extends View {
           .child(this.button(t, "git-stash-apply", ICON("down"), "Apply, and keep the stash", (cx) => this.ask({ op: "stash-apply", ref: stash.ref, expect: same }, cx), { label: "Apply" }))
           .child(this.button(t, "git-stash-pop", ICON("down"), "Apply, and drop the stash", (cx) => this.ask({ op: "stash-pop", ref: stash.ref, expect: same }, cx), { label: "Pop" }))));
     }
+    const pair = this.pair();
+    if (pair) return this.changed(t, `${pair.from.sha}..${pair.to.sha}`, () => this.compared(t, pair));
     const c = this.commits[this.index.get(s.sha)];
     if (!c) return div();
     const runInfo = this.hub?.runs?.[c.sha];
@@ -1274,6 +1330,19 @@ export default class GitPanel extends View {
             .child(div().font_family(settings().font_family ?? "JetBrains Mono").child(short(c.sha)))
             .child(svg(ICON("copy")).size(10))));
     });
+  }
+
+  // Above the files two commits differ by: the two of them, the older one first.
+  compared(t, pair) {
+    const mono = settings().font_family ?? "JetBrains Mono";
+    const end = (label, c) => h_flex().gap(6).items_center().text_size(11.5)
+      .child(div().flex_none().w(28).text_size(11).text_color(t.dim).child(label))
+      .child(div().flex_none().text_size(11).text_color(t.dim).font_family(mono).child(short(c.sha)))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(c.subject))
+      .child(div().flex_none().text_size(10.5).text_color(t.dim).child(git.ago(c.time)));
+    return v_flex().px(8).pt(4).pb(6).gap(5)
+      .child(div().text_color(t.foreground).font_medium().child("Changes between two commits"))
+      .child(v_flex().gap(3).child(end("From", pair.from)).child(end("To", pair.to)));
   }
 
   // The lower half's height, from `split`: before it was ever dragged, 42% of the panel

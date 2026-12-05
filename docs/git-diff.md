@@ -1,6 +1,6 @@
 # Git Diff
 
-A pane beside the terminals for reading a change, opened by clicking a file in the [Git panel](git-panel.md): of what is not committed, of a commit, of a stash, or of a branch comparison. One a tab; the next file clicked shows in the same pane.
+A pane beside the terminals for reading a change, opened by clicking a file in the [Git panel](git-panel.md): of what is not committed, of a commit, of a stash, of a branch comparison, or of what changed between two commits. One a tab; the next file clicked shows in the same pane.
 
 ![The diff pane with its file list and a changed function](images/git-diff.webp)
 
@@ -13,9 +13,10 @@ A pane beside the terminals for reading a change, opened by clicking a file in t
 - **Files.** The list shows additions and deletions per file and groups uncommitted changes into staged and unstaged. Click the filename in a narrow pane or press `F` to search the changed files. `J` and `K`, the arrows, and the mouse's forward and back buttons move between files.
 - **Stage or unstage a hunk.** In the uncommitted changes view, click **Stage hunk** or **Unstage hunk** in its header. Git updates the index and keeps your working file as it is. Return to the changes view to stage individual hunks after looking at the whole file. Use the Git panel to stage an untracked or binary file.
 - **Viewed:** `V`, or the Viewed button, ticks the file and goes to the next one not viewed. The header counts them. A tick on an uncommitted file goes away when the file changes again.
+- **Two commits:** select two commits in the Git panel's graph (click, then Shift-click) and click a file. The header names both by their short IDs, the older one first, and the file list, the views and the ticks work as for one commit. The ticks belong to that pair of commits.
 - **To the editor:** `O`, or the pencil, opens the file as it is now in the [editor](file-editor.md), at the first changed line for an uncommitted file.
 
-Uncommitted changes refresh as files change while Herdr is active, less often after a slow read. Commit, stash and branch comparisons are read-only. The shortcuts work while the pane has the keyboard. The diff displays up to 6,000 patch lines.
+Uncommitted changes refresh as files change while Herdr is active, less often after a slow read. Commit, stash, branch and two-commit comparisons are read-only. The shortcuts work while the pane has the keyboard. The diff displays up to 6,000 patch lines.
 
 ## Review a branch
 

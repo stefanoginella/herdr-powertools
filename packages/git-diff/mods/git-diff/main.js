@@ -2,7 +2,8 @@
 // One a tab (props { tab }). What it shows is asked for through shared `git-diff.open`:
 //   { tab, root, on, source, path, group, at }
 // `source` is { kind: "work" } (what is not committed), { kind: "commit", sha, parent, title,
-// sub }, { kind: "branch", branch, base } (two full refs) or { kind: "stash", sha, title, sub }. `path` is the file to show first, and `group`
+// sub }, { kind: "compare", from, to, title, sub } (two commit IDs, the older one first),
+// { kind: "branch", branch, base } (two full refs) or { kind: "stash", sha, title, sub }. `path` is the file to show first, and `group`
 // which list it is in when there are two: "staged" or "unstaged", "untracked" in a stash.
 //
 //   take()      a request: reads the lists of files (lists(), read()) and shows one (open())
@@ -87,7 +88,7 @@ const toneColor = { keyword: "ansi5", string: "ansi2", number: "ansi6", comment:
 const lineKey = (line) => line.pair == null ? line.text : `${line.text}\0${line.pair}`;
 // A space the text element can't drop at the start or the end of a piece of a line.
 const hard = (text) => text.replace(/ /g, " ");
-const sourceKey = (s) => (s.kind === "work" ? "work" : s.sha);
+const sourceKey = review.sourceKey;
 
 export default class GitDiff extends View {
   init(_props, cx) {
@@ -246,10 +247,11 @@ export default class GitDiff extends View {
       const counts = diff.parseNumstat(stats.stdout);
       groups = [{ id: "files", label: "Files", files: [...review.rawFiles(raw.stdout)].map(([path, info]) => ({ path, ...info, full: fullFiles?.get(path), ...counts[path] })) }];
     } else {
-      from = s.kind === "stash" ? `${s.sha}^1` : s.parent;
+      let tip;
+      [from, tip] = review.sourceEnds(s);
       // A first commit is compared with nothing: git's empty tree.
       if (!from) from = (await this.gitOf(req, ["hash-object", "-t", "tree", "/dev/null"])).stdout.trim();
-      groups = [await files("Files", "files", [from, s.sha])];
+      groups = [await files("Files", "files", [from, tip])];
       if (s.kind === "stash") {
         // The files git didn't have yet are in a commit of their own, when there were any.
         const extra = await this.gitOf(req, ["rev-parse", "-q", "--verify", `${s.sha}^3`]);
@@ -303,7 +305,7 @@ export default class GitDiff extends View {
         raw = r.stdout;
         parsed = r.code !== 0 ? { note: "This file can't be read" } : raw.includes("\0") ? { binary: true, hunks: [] } : diff.added(raw);
       } else {
-        const range = s.kind === "work" ? (cur.group === "staged" ? ["--cached"] : []) : [from, this.range?.tip ?? s.sha];
+        const range = s.kind === "work" ? (cur.group === "staged" ? ["--cached"] : []) : [from, this.range?.tip ?? review.sourceEnds(s)[1]];
         const r = await this.gitOf(req, patchArgs(range, whole ? WHOLE : CONTEXT, f.path));
         if (r.code !== 0) throw new Error(r.stderr.trim() || "git diff failed");
         raw = r.stdout;
@@ -679,7 +681,7 @@ export default class GitDiff extends View {
 
   head(t) {
     const s = this.req?.source, all = this.all(), seen = all.filter((f) => this.isViewed(f)).length;
-    const title = !s ? "Diff" : s.kind === "work" ? "Uncommitted changes" : s.kind === "branch" ? review.branchName(s.branch) : s.title || s.sha.slice(0, 7);
+    const title = !s ? "Diff" : s.kind === "work" ? "Uncommitted changes" : s.kind === "branch" ? review.branchName(s.branch) : s.title || (s.kind === "compare" ? `${String(s.from).slice(0, 7)} → ${String(s.to).slice(0, 7)}` : s.sha.slice(0, 7));
     const sub = !s ? "" : s.kind === "work" ? base(this.req.root) : s.kind === "branch" ? "against " + review.branchName(s.base) : s.sub ?? "";
     const side = this.layout() === "split", compact = this.width() < 490;
     return h_flex().flex_none().h(40).px(12).gap(8).items_center().border_b(1).border_color(t.border)
