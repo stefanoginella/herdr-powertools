@@ -10,8 +10,10 @@ import { pathToFileURL } from 'node:url';
 import * as mine from './pace.js';
 
 const SL = path.join(os.homedir(), '.claude', 'statusline', 'statusline.mjs');
-const has = fs.existsSync(SL) && process.env.CLAUDE_DAY_START_HOUR === undefined;
-const theirs = has ? await import(pathToFileURL(SL).href) : null;
+const found = fs.existsSync(SL) && process.env.CLAUDE_DAY_START_HOUR === undefined;
+const theirs = found ? await import(pathToFileURL(SL).href).catch(() => null) : null;
+// Another statusline can be at that path: only one with the functions compared here counts.
+const has = Boolean(theirs) && ['getPace', 'paceVerdict', 'formatBudget', 'usableMsBetween', 'addUsableMs', 'getBurn'].every((f) => typeof theirs[f] === 'function');
 
 // A small deterministic random walk over a few weeks, clock changes included.
 function* readings() {
