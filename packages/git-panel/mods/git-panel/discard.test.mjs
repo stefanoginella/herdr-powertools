@@ -9,7 +9,7 @@ import { READ, parseStatus } from "./git.js";
 
 const source = name => new URL(`./${name}.js`, import.meta.url);
 const fixture = (t) => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "git-panel-discard-")));
+  let root = realpathSync(mkdtempSync(join(tmpdir(), "git-panel-discard-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   // Without Git's own variables. A hook in a linked worktree gets GIT_DIR, and with it these
   // commands would run against the checkout the tests are in, not the folder made for them.
@@ -27,6 +27,9 @@ const fixture = (t) => {
   };
   const put = (path, contents) => writeFileSync(join(root, path), contents + "\n");
   git("init", "-b", "main");
+  // The checkout as Git names it. On Windows that is not the path the folder was made under
+  // (forward slashes, no short names), and the guard compares with Git's.
+  root = git("rev-parse", "--show-toplevel");
   git("config", "user.name", "Fixture");
   git("config", "user.email", "fixture@example.invalid");
   put(".gitignore", "ignored.txt\ntracked.txt/ignored-replacement");

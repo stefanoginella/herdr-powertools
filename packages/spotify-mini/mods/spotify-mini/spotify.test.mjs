@@ -131,7 +131,7 @@ test("My Playlists opens Spotify and leaves it focused", () => {
 });
 
 const viewScript = readFileSync(new URL("./main.js", import.meta.url), "utf8")
-  .replace(/^import .*;\n/gm, "").replace("export default class SpotifyMini", "class SpotifyMini");
+  .replace(/^import .*;\r?\n/gm, "").replace("export default class SpotifyMini", "class SpotifyMini");
 
 function controlHarness() {
   const calls = [], warnings = [], tasks = [], overlays = [], closed = [];

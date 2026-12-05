@@ -99,7 +99,8 @@ test("stage and unstage just one hunk, keeping CRLF, the final newline state, an
   git(["apply", "--cached", "-"], picked);
   const staged = old.slice(); staged[35] = edited[35];
   assert.equal(git(["show", `:${file}`]), staged.join("\r\n"));
-  assert.match(git(["diff", "--summary"]), /mode change 100644 => 100755/);
+  // Windows keeps no executable bit: Git sees no mode change there.
+  if (process.platform !== "win32") assert.match(git(["diff", "--summary"]), /mode change 100644 => 100755/);
   assert.equal(readFileSync(path, "utf8"), edited.join("\r\n"));
   git(["apply", "--cached", "--reverse", "-"], hunkPatch(patch("--cached"), 0));
   assert.equal(git(["show", `:${file}`]), old.join("\r\n"));

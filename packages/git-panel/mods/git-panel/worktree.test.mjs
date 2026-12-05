@@ -13,7 +13,7 @@ const source = name => new URL(`./${name}.js`, import.meta.url);
 function fixture(t) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "git-panel-probe-")));
   t.after(() => rmSync(base, { recursive: true, force: true }));
-  const root = join(base, "main"), chosen = join(root, ".worktrees", "topic's checkout");
+  let root = join(base, "main"), chosen = join(root, ".worktrees", "topic's checkout");
   // Without Git's own variables. A hook in a linked worktree gets GIT_DIR, and with it these
   // commands would run against the checkout the tests are in, not the folder made for them.
   const own = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
@@ -33,7 +33,17 @@ function fixture(t) {
   run("init", "-qb", "main");
   run("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Initial", "--allow-empty");
   run("worktree", "add", "-qb", "topic", chosen);
-  return { root, chosen, run, exec };
+  // The folders as Git and the shell name them. On Windows those are not the paths they were
+  // made under (forward slashes, no short names), and the panel shows Git's.
+  const said = (command, args, cwd) => {
+    const r = exec(command, args, { cwd, on: "test-machine" });
+    assert.equal(r.code, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const common = said("sh", ["-c", "unset CDPATH; cd -P ./.git && pwd -P"], root);
+  chosen = said("git", ["rev-parse", "--show-toplevel"], chosen);
+  root = said("git", ["rev-parse", "--show-toplevel"], root);
+  return { root, chosen, common, run, exec };
 }
 
 function selected(root, chosen, exec) {
@@ -51,11 +61,11 @@ function selected(root, chosen, exec) {
 }
 
 test("removing the selected worktree clears its saved choice and reloads the pane's checkout", async t => {
-  const { root, chosen, exec, run } = fixture(t);
+  const { root, chosen, common, exec, run } = fixture(t);
   const { panel, folder, refresh, guard } = selected(root, chosen, exec);
   await refresh();
   assert.equal(panel.root, chosen);
-  assert.equal(panel.common, join(root, ".git"));
+  assert.equal(panel.common, common);
   run("worktree", "remove", chosen);
   await refresh();
   assert.equal(panel.error, null);
@@ -64,7 +74,7 @@ test("removing the selected worktree clears its saved choice and reloads the pan
   assert.match(await guard(chosen, "test-machine", assert.fail, { branch: "topic" }), /no longer the same Git checkout/);
   await refresh();
   assert.equal(panel.root, root);
-  assert.equal(panel.common, join(root, ".git"));
+  assert.equal(panel.common, common);
   assert.equal(panel.error, null);
 });
 
@@ -87,7 +97,7 @@ test("a connection failure keeps the selected worktree until a refresh succeeds"
 });
 
 test("denied access reports an error and keeps the selected worktree for retry",
-  { skip: process.getuid?.() === 0 && "root bypasses directory permissions" }, async t => {
+  { skip: (process.getuid?.() === 0 && "root bypasses directory permissions") || (process.platform === "win32" && "chmod denies nothing on Windows") }, async t => {
     const { root, chosen, exec } = fixture(t);
     const { panel, folder, refresh } = selected(root, chosen, exec);
     chmodSync(chosen, 0);
