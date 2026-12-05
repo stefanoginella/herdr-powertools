@@ -11,7 +11,10 @@ const source = name => new URL(`./${name}.js`, import.meta.url);
 const fixture = (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "git-panel-discard-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  // Without Git's own variables. A hook in a linked worktree gets GIT_DIR, and with it these
+  // commands would run against the checkout the tests are in, not the folder made for them.
+  const own = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const env = { ...own, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
   const exec = (command, args, { cwd }) => {
     const r = spawnSync(command, args, { cwd, env, encoding: "utf8" });
     if (r.error) throw r.error;

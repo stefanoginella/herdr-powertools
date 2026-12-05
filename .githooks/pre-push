@@ -38,8 +38,10 @@ for pkg in $changed; do
   [ -n "$tests" ] || continue
   command -v node >/dev/null || fail "node is needed for the tests of $pkg"
   echo "pre-push: testing $pkg" >&2
-  # Package paths have no spaces: the list splits on them.
-  out=$(node --test $tests 2>&1) || { printf '%s\n' "$out" | tail -n 40 >&2; fail "the tests of $pkg fail"; }
+  # Package paths have no spaces: the list splits on them. The tests run without Git's own
+  # variables: in a linked worktree Git gives a hook GIT_DIR, and a test's fixture commands
+  # (git init, commit, config) would then run against this repository.
+  out=$(unset $(git rev-parse --local-env-vars); node --test $tests 2>&1) || { printf '%s\n' "$out" | tail -n 40 >&2; fail "the tests of $pkg fail"; }
 done
 
 gallery_python=python3
