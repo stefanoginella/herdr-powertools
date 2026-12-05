@@ -15,6 +15,12 @@
 //   --limits        only Claude's limits (the statusline's file and limits.json): the sidebar
 //                   widget's poll, which must cost no more than that
 //
+// Environment:
+//   HERDR_USAGE_DOCKER  the command run in place of `docker`, as a JSON array whose first item is the
+//                       program and the rest its first arguments: ["node","/tmp/fake-docker.js"].
+//                       For the tests, whose stand-in for docker is a script: Windows starts no
+//                       script by its name. Unset or empty: `docker`, from PATH.
+//
 // Node >= 18, no dependencies. Prints one JSON document on stdout; errors go to
 // stderr with exit code 1. Missing sources are empty parts, never errors.
 //
@@ -42,6 +48,7 @@ import { spawn, spawnSync } from 'node:child_process';
 
 const V = 3; // the document
 const STATE_V = 1; // history.json and limits.json
+const PATHS_V = 1; // history.json's `paths`: its Windows paths are mapped as a scan maps them now (remapHistory)
 const TOP_DAYS = 31; // `top`: sessions whose last reply is this recent
 const TOP_MOST = 60;
 // Codex's weekly window: readings whose reset is this close to another's are of the same window.
@@ -347,10 +354,20 @@ function findSources(home) {
 const CACHE_FMT = 1; // bump when what is kept per file changes
 const AIC = '/home/vscode/.aic-sessions/tool-homes';
 
+// The program that is docker and its first arguments: HERDR_USAGE_DOCKER (see the header), else `docker`.
+function dockerCommand() {
+  const v = process.env.HERDR_USAGE_DOCKER;
+  if (!v) return ['docker'];
+  let a;
+  try { a = JSON.parse(v); } catch {}
+  if (!Array.isArray(a) || !a.length || !a.every((x) => typeof x === 'string' && x)) throw new Error('HERDR_USAGE_DOCKER is not a JSON array of strings');
+  return a;
+}
+
 function dockerRun(args, timeout, onData) {
   return new Promise((resolve) => {
     let child;
-    try { child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) {
+    try { const [cmd, ...first] = dockerCommand(); child = spawn(cmd, [...first, ...args], { stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) {
       resolve({ code: null, out: Buffer.alloc(0), err: '', fail: e.code === 'ENOENT' ? 'absent' : String(e.message || e) });
       return;
     }
@@ -767,8 +784,25 @@ function herdrWorktrees(home) {
   return d ? expandHome(d, home) : path.join(home, '.herdr', 'worktrees');
 }
 
+// A Windows path: a drive letter, then a slash either way (C:\Users\me\app). Only such a path has
+// `\` between its parts and is the same in any case: on macOS and Linux a backslash is a legal
+// character in a folder's name. Paths are printed as they were read; reduce.js rewrites them.
+const WIN_PATH = /^[a-z]:[\\/]/i;
+const baseName = (p) => (WIN_PATH.test(p) ? path.win32 : path.posix).basename(p);
+const sepOf = (p) => (WIN_PATH.test(p) && p.includes('\\') ? '\\' : '/');
+// The parts of p under the folder dir: [] for dir itself, null when p is not inside it.
+function partsUnder(p, dir) {
+  if (WIN_PATH.test(p) && WIN_PATH.test(dir)) {
+    const rel = path.win32.relative(dir, p);
+    if (rel === '') return [];
+    return rel === '..' || rel.startsWith('..\\') || path.win32.isAbsolute(rel) ? null : rel.split('\\');
+  }
+  if (p === dir) return [];
+  return p.startsWith(dir + '/') ? p.slice(dir.length + 1).split('/') : null;
+}
+
 function claudeWorktree(p) {
-  const m = p.match(/^(.+?)\/\.claude\/worktrees\/[^/]+(\/.*)?$/);
+  const m = p.match(WIN_PATH.test(p) ? /^(.+?)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+([\\/].*)?$/ : /^(.+?)\/\.claude\/worktrees\/[^/]+(\/.*)?$/);
   return m ? m[1] + (m[2] || '') : p;
 }
 
@@ -783,21 +817,21 @@ function projectMapper(raws, wt) {
   for (const r of raws) {
     if (r.where !== 'host') continue;
     const p = claudeWorktree(r.path);
-    if (p === wt || p.startsWith(wt + '/')) continue;
-    const b = path.posix.basename(p);
-    if (!byBase.has(b)) byBase.set(b, new Set());
-    byBase.get(b).add(p);
+    if (partsUnder(p, wt)) continue;
+    const win = WIN_PATH.test(p);
+    const b = win ? baseName(p).toLowerCase() : baseName(p);
+    if (!byBase.has(b)) byBase.set(b, new Map());
+    const k = win ? p.replace(/\\/g, '/').toLowerCase() : p; // one folder, however it is written
+    if (!byBase.get(b).has(k)) byBase.get(b).set(k, p);
   }
-  const unique = (b) => { const s = byBase.get(b); return s && s.size === 1 ? [...s][0] : null; };
+  const unique = (b) => { const s = byBase.get(b); return s && s.size === 1 ? [...s.values()][0] : null; };
   return (p) => {
     p = claudeWorktree(p);
-    if (p.startsWith(wt + '/')) {
-      const rest = p.slice(wt.length + 1).split('/');
-      if (rest.length >= 2 && rest[0]) {
-        const tail = rest.slice(2).join('/');
-        const repo = unique(rest[0]) || `${wt}/${rest[0]}`;
-        p = repo + (tail ? '/' + tail : '');
-      }
+    const rest = partsUnder(p, wt);
+    if (rest && rest.length >= 2 && rest[0]) {
+      const repo = unique(WIN_PATH.test(p) ? rest[0].toLowerCase() : rest[0]) || wt + sepOf(wt) + rest[0];
+      const tail = rest.slice(2).join(sepOf(repo));
+      p = repo + (tail ? sepOf(repo) + tail : '');
     }
     return p;
   };
@@ -1190,7 +1224,7 @@ function finish(col, sources, home, now) {
   const recentOut = [...recent.values()].filter((x) => x.n60 > 0)
     .map((x) => ({ ...x, cost15: round6(x.cost15), cost60: round6(x.cost60) }))
     .sort((a, b) => b.tok60 - a.tok60 || b.n60 - a.n60 || (a.project < b.project ? -1 : 1));
-  return { rows: outRows, sessions: outSess, codexLimits, codexWindows, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut };
+  return { rows: outRows, sessions: outSess, codexLimits, codexWindows, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut, mapProject };
 }
 
 // ---------------------------------------------------------------- limits and history
@@ -1397,6 +1431,33 @@ function readState(file, empty) {
   return empty();
 }
 
+// A history.json without `paths` was written when a worktree on Windows stayed a project of its
+// own (its path has `\` between its parts, which nothing looked for). Its rows and sessions move
+// to the project a scan gives them now, added to what that project has on the day: the scan counts
+// them there, and the day would be counted under both. Only Windows paths are looked at.
+// → whether anything moved.
+function remapHistory(h, mapProject) {
+  const now = (r) => (r.where === 'host' && typeof r.project === 'string' && WIN_PATH.test(r.project) ? mapProject(r.project) : r.project);
+  const lists = [h.rows, h.sessions].map((l) => (Array.isArray(l) ? l : []));
+  if (!lists.some((l) => l.some((r) => now(r) !== r.project))) return false; // as every other machine's
+  const move = (list, key, add) => {
+    const out = new Map();
+    for (const r of list) {
+      const x = { ...r, project: now(r) };
+      const k = key(x);
+      const o = out.get(k);
+      if (o) add(o, x); else out.set(k, x);
+    }
+    return [...out.values()];
+  };
+  h.rows = move(lists[0], (r) => rowKey(r, false), (o, r) => {
+    for (const f of ['n', 'in', 'out', 'cr', 'cw']) o[f] += r[f];
+    if (r.cost !== null) o.cost = round6((o.cost ?? 0) + r.cost);
+  });
+  h.sessions = move(lists[1], sessKey, (o, r) => { o.n += r.n; });
+  return true;
+}
+
 const bigger = (a, b) => a.n > b.n || (a.n === b.n && a.in + a.out + a.cr + a.cw > b.in + b.out + b.cr + b.cw);
 
 // Merges settled days into history and returns rows and sessions to show.
@@ -1418,15 +1479,16 @@ function history(stateDir, res, limits, codex, now) {
   fs.mkdirSync(stateDir, { recursive: true });
   withLock(stateDir, () => {
     const hfile = path.join(stateDir, 'history.json');
-    const h = readState(hfile, () => ({ v: STATE_V, rows: [], sessions: [] }));
+    const h = readState(hfile, () => ({ v: STATE_V, paths: PATHS_V, rows: [], sessions: [] }));
+    let changed = !exists(hfile);
+    if (h.paths !== PATHS_V && remapHistory(h, res.mapProject)) changed = true;
     const hr = new Map();
     for (const r of h.rows || []) hr.set(rowKey(r, false), r);
-    let changed = !exists(hfile);
     for (const [k, r] of daily) { const s = hr.get(k); if (!s || bigger(r, s)) { hr.set(k, r); changed = true; } }
     const hs = new Map();
     for (const s of h.sessions || []) hs.set(sessKey(s), s);
     for (const s of sess) { const k = sessKey(s); const o = hs.get(k); if (!o || s.n > o.n) { hs.set(k, s); changed = true; } }
-    if (changed) writeAtomic(hfile, { v: STATE_V, rows: [...hr.values()], sessions: [...hs.values()] });
+    if (changed) writeAtomic(hfile, { v: STATE_V, paths: PATHS_V, rows: [...hr.values()], sessions: [...hs.values()] });
 
     // Older days come from history (the larger of stored and scanned), recent ones from the scan.
     rowsOut = res.rows.filter((r) => r.d >= res.hourlyFrom);
