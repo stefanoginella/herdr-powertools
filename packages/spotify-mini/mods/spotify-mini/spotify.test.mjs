@@ -3,7 +3,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { readFileSync } from "node:fs";
 import { pinPlaylist, playlistId, readPins } from "./pins.js";
-import { coverAsset, scrollDistance, statusWidth } from "./display.js";
+import { coverAsset, hasStatus, scrollDistance, statusWidth } from "./display.js";
 
 test("pausing keeps the transport visible while a closed or empty player folds to its launcher", () => {
   const state = { running: true, track: { id: "spotify:track:demo" } };
@@ -26,6 +26,71 @@ test("artwork cache paths are keyed by Spotify's CDN image ID", () => {
   for (const url of ["https://example.com/image/" + key, "file:///tmp/a.jpg", "https://i.scdn.co/image/../secret"]) {
     assert.equal(coverAsset(url), null);
   }
+});
+
+const statusBlock = { id: "spotify-status", type: "block", content: { mod: "spotify-mini", props: { statusBlock: "spotify-status" } } };
+const withStatus = (block = statusBlock, options) => ({
+  id: "root", type: "column", options,
+  children: [{ id: "main", type: "block", content: { tab: "active" } }, { id: "status-row", type: "row", children: [block] }],
+});
+
+test("a status block counts only where the layout shows it", () => {
+  const shows = (tree, values) => hasStatus(tree, values, "spotify-mini");
+  assert.equal(shows(withStatus(), {}), true);
+  assert.equal(shows(withStatus({ ...statusBlock, hidden: true }), {}), false);
+  assert.equal(shows({ id: "root", type: "column", children: [] }, {}), false);
+  assert.equal(shows(null, {}), false);
+  // The player dialog and another mod's block are not status blocks.
+  assert.equal(shows(withStatus({ id: "player", type: "block", content: { mod: "spotify-mini" } }), {}), false);
+  assert.equal(shows(withStatus({ ...statusBlock, content: { ...statusBlock.content, mod: "other" } }), {}), false);
+  const stack = active => ({ id: "root", type: "stack", active, children: [statusBlock, { id: "other", type: "block", content: { mod: "other" } }] });
+  assert.equal(shows(stack("spotify-status"), {}), true);
+  assert.equal(shows(stack("other"), {}), false);
+});
+
+test("a layout option's selected value hides or shows the status block over the saved click", () => {
+  const shows = (tree, values) => hasStatus(tree, values, "spotify-mini");
+  const off = { kind: "switch", label: "Spotify Mini", default: true, set: { off: { "spotify-status": { hidden: true } } } };
+  assert.equal(shows(withStatus(statusBlock, { spotify_mini: off }), { spotify_mini: true }), true);
+  assert.equal(shows(withStatus(statusBlock, { spotify_mini: off }), { spotify_mini: false }), false);
+  // A value Herdr did not report leaves the layout as written.
+  assert.equal(shows(withStatus(statusBlock, { spotify_mini: off }), {}), true);
+  assert.equal(shows(withStatus(statusBlock, { spotify_mini: off }), undefined), true);
+  // An option can hide the row the block is in, and a choice names its value.
+  const row = { kind: "choice", label: "Status row", default: "show", set: { hide: { "status-row": { hidden: true } } } };
+  assert.equal(shows(withStatus(statusBlock, { row }), { row: "hide" }), false);
+  assert.equal(shows(withStatus(statusBlock, { row }), { row: "show" }), true);
+  // A selected value that shows the block wins over a saved Hide click.
+  const on = { kind: "switch", label: "Spotify Mini", default: false, set: { on: { "spotify-status": { hidden: false } } } };
+  assert.equal(shows(withStatus({ ...statusBlock, hidden: true }, { spotify_mini: on }), { spotify_mini: true }), true);
+  assert.equal(shows(withStatus({ ...statusBlock, hidden: true }, { spotify_mini: on }), { spotify_mini: false }), false);
+  // Several options on the same field: the last one in file order wins.
+  assert.equal(shows(withStatus(statusBlock, { spotify_mini: off, later: on }), { spotify_mini: false, later: true }), true);
+  // A patch of other fields leaves the visibility alone.
+  const size = { kind: "switch", label: "Wide", default: false, set: { on: { "spotify-status": { size: { px: 64 } } } } };
+  assert.equal(shows(withStatus(statusBlock, { size }), { size: true }), true);
+});
+
+test("the Power Tools layout loads without this package: an option can hide every block of it", () => {
+  // Herdr asks for the mod of every block unless the block is hidden in the file or the `set`
+  // of some option hides it or a node above it (issue #19).
+  const layout = JSON.parse(readFileSync(new URL("../../../../layouts/herdr-powertools.json", import.meta.url), "utf8"));
+  const hideable = new Set(Object.values(layout.options ?? {}).flatMap(option => Object.values(option.set ?? {}))
+    .flatMap(patches => Object.entries(patches)).filter(([, patch]) => patch.hidden === true).map(([id]) => id));
+  const required = [], blocks = [];
+  const visit = (node, optional) => {
+    optional ||= node.hidden === true || hideable.has(node.id);
+    if (node.content?.mod === "spotify-mini") { blocks.push(node.id); if (!optional) required.push(node.id); }
+    for (const child of node.children ?? []) visit(child, optional);
+  };
+  visit(layout, false);
+  assert.deepEqual(blocks, ["spotify-status"]);
+  assert.deepEqual(required, []);
+  // With its default, the switch shows the block, as before it existed.
+  assert.equal(layout.options.spotify_mini.default, true);
+  const defaults = Object.fromEntries(Object.entries(layout.options).map(([key, option]) => [key, option.default]));
+  assert.equal(hasStatus(layout, defaults, "spotify-mini"), true);
+  assert.equal(hasStatus(layout, { ...defaults, spotify_mini: false }, "spotify-mini"), false);
 });
 
 const id = "a234567890123456789012";

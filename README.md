@@ -236,7 +236,7 @@ The feature recipes explain where to place the mods and which companion tools th
 
 Open **Packages** and choose **Update all** to update installed mods and layouts. Newly added tools and future shortcut changes are handled separately. To see daily update status, add a layout block with `{"mod":"pkg","props":{"bar":true}}`.
 
-**On Windows.** These notes come from a report on Windows 11 with Herdr 0.1.20 ([#14](https://github.com/stefanoginella/herdr-powertools/issues/14)); I have no Windows machine to try them on. Run the scripts above in Git Bash, with `py -3` in place of `python3`, which on Windows is often only the Microsoft Store's alias. `jq` and ripgrep install with winget (`jqlang.jq`, `BurntSushi.ripgrep.MSVC`). The `file-explorer` package takes about ten minutes, because its roughly 1,280 files are fetched one by one. Spotify Mini works on macOS only.
+**On Windows.** These notes come from a report on Windows 11 with Herdr 0.1.20 ([#14](https://github.com/stefanoginella/herdr-powertools/issues/14)); I have no Windows machine to try them on. Run the scripts above in Git Bash, with `py -3` in place of `python3`, which on Windows is often only the Microsoft Store's alias. `jq` and ripgrep install with winget (`jqlang.jq`, `BurntSushi.ripgrep.MSVC`). The `file-explorer` package takes about ten minutes, because its roughly 1,280 files are fetched one by one. Spotify Mini works on macOS only, and the layout does without its package (see the dependencies below).
 
 ### Dependencies and layout placement
 
@@ -245,6 +245,7 @@ Open **Packages** and choose **Update all** to update installed mods and layouts
 - `project-search` and `go-to-file` need [ripgrep](https://github.com/BurntSushi/ripgrep) (`brew install ripgrep`), also on another machine whose project is searched. `agent-usage` needs `node`. The Git panel's GitHub marks need [`gh`](https://cli.github.com), and its message writer `claude` or `codex`.
 - `editor-links` is turned on by the layout's `"link_handlers": ["editor-links"]` (Herdr adds it to a layout of your own the first time it sees the mod).
 - `go-to-file` and the `agent-usage` dialog are in no layout: their keys open them.
+- `spotify-mini` works on macOS only. The layout does without it: leave the package out and the status row has nothing in its place, with the layout's **Spotify Mini** switch in Settings → Look off. I tried that on a Mac without the package, not on Windows or Linux. On a Mac the same switch takes Spotify Mini out of the status row.
 - The four hide names mods, `spaces-sidebar`, `mark-agents-unread` and `agent-usage` share the mode: with only some of them, only those hide their names. `hide-names` holds the command that switches it.
 
 To place an individual mod in your layout, set the `spaces` block to `{ "mod": "spaces-sidebar" }`, the `agents` block to `{ "mod": "mark-agents-unread" }`, the `files` block to `{ "mod": "file-explorer" }`, or the `changes` block to `{ "mod": "git-panel" }`. The usage widget takes a 62 px block with `{ "mod": "agent-usage", "props": { "role": "side" } }`. As shown in `herdr-powertools.json`, `project-search` needs the panel and an always-visible block with props `{ "keys": true, "show": { ... } }`. That block can be 0 px tall and handles Cmd+Shift+F. Clone a shipped layout before editing it.

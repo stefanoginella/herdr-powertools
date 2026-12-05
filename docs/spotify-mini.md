@@ -10,13 +10,15 @@ The preview shows the 5:34 version from *Stray Feathers*. [Listen to Stargazer o
 
 The status bar keeps the track, artist, Previous, Play/Pause, Next and Like visible while playing **and while paused**. The equalizer at the left animates during playback and stays still on pause. Long text scrolls slowly beside the controls. It eases into motion, slows to a stop and rests for two seconds at each end. Click the equalizer or track to open the player. When Spotify closes or has no track, the resting equalizer opens the player. Hide Names changes the status text and tooltip to “Spotify.”
 
+To take Spotify Mini out of the status bar, turn off **Spotify Mini** in **Settings → Look**, among the Power Tools layout's options. The player still opens from the command palette and with Ctrl+Cmd+M. Without the Spotify Mini package, on Windows or Linux for instance, the switch stays off and the status bar has nothing in its place.
+
 Click the heart and choose **Open song in Spotify to save** to open the track and save it to **Liked Songs** in Spotify. Opening the song leaves its saved state alone, so repeated clicks cannot remove it. Right-click the heart to also get **Toggle Like / Unlike**. Selecting that item sends Spotify's shortcut while Herdr keeps focus. It adds an unsaved track or removes a saved one. The outline stays neutral because Spotify's desktop scripting interface supplies no reliable saved-state indicator. [Spotify's keyboard shortcuts](https://support.spotify.com/us/article/keyboard-shortcuts/)
 
 Spotify Mini uses the local desktop app so it works with Spotify Free. Spotify's Web API provides a separate save action that leaves an already-saved track in Liked Songs. Owning a personal Development Mode app for that API requires Spotify Premium. [Spotify’s save API](https://developer.spotify.com/documentation/web-api/reference/save-library-items) · [Spotify’s development-mode guide](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)
 
 ### Keyboard controls
 
-The middle column works anywhere in the active Herdr window with the Spotify status block installed, including when you are typing in a terminal. The right column works inside the open player. The pin form keeps ordinary text-editing keys.
+The middle column works anywhere in the active Herdr window while Spotify Mini is in the status bar, including when you are typing in a terminal. With it switched off, or in a layout without it, those keys work while the player is open. The right column works inside the open player. The pin form keeps ordinary text-editing keys.
 
 | Action | Anywhere in Herdr | In the player |
 |---|---|---|

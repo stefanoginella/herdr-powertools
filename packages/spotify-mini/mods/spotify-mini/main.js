@@ -1,10 +1,10 @@
 import { View } from "gpui-kit";
 import { InputState, SliderState } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, layout, nextCommand, notify, openOverlay, props, readTextFile, run, shared, theme, window, writeTextFile } from "herdr";
+import { appHome, checking, closeOverlay, exec, layout, layoutOptions, nextCommand, notify, openOverlay, props, readTextFile, run, shared, theme, window, writeTextFile } from "herdr";
 import * as fs from "fs/promises";
 import { platform } from "os";
 import { pinPlaylist, readPins } from "./pins.js";
-import { coverAsset, statusWidth } from "./display.js";
+import { coverAsset, hasStatus, statusWidth } from "./display.js";
 import { likedSongMenu, panel, statusBar } from "./views.js";
 
 const MOD = "spotify-mini";
@@ -12,12 +12,6 @@ const directory = () => appHome() + "/data/" + MOD;
 const pinFile = () => directory() + "/playlists.json";
 const message = e => String(e?.message ?? e);
 const transportKeys = ["toggle", "play", "pause", "previous", "next", "louder", "quieter", "like"];
-function hasStatus(node) {
-  if (!node || node.hidden) return false;
-  if (node.type === "stack") return hasStatus(node.children?.find(child => child.id === node.active));
-  return node?.content?.mod === MOD && Boolean(node.content.props?.statusBlock) ||
-    Boolean(node?.children?.some(hasStatus));
-}
 
 async function spotify(command, ...args) {
   // Leave time for macOS's first Automation / Accessibility prompts on a deliberate press.
@@ -66,8 +60,9 @@ export default class SpotifyMini extends View {
       for (;;) {
         const command = await nextCommand();
         // Herdr broadcasts to shown copies. The mounted status block owns the
-        // global binding; an independently installed dialog can handle it too.
-        if (transportKeys.includes(command) && (this.block || !hasStatus(layout())))
+        // global binding; a dialog handles it too where no status block shows:
+        // a layout without one, or one whose option hides it.
+        if (transportKeys.includes(command) && (this.block || !hasStatus(layout(), layoutOptions(), MOD)))
           this.control(command, cx);
       }
     });

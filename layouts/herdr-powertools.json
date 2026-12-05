@@ -207,6 +207,19 @@
           "label": "Folded"
         }
       ]
+    },
+    "spotify_mini": {
+      "kind": "switch",
+      "label": "Spotify Mini",
+      "description": "The player's controls in the status row. Works on macOS only.",
+      "default": true,
+      "set": {
+        "off": {
+          "spotify-status": {
+            "hidden": true
+          }
+        }
+      }
     }
   },
   "titlebar": "none",
