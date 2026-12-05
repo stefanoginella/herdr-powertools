@@ -40,6 +40,7 @@ import { HOUR_MS, localMidnight, nextLocalMidnight, usableStart, WEEK_MS, evenAt
 import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, shortWhen as whenShort } from "./limits.js";
 import Glance, { agentIcon, publishLimits } from "./glance.js";
 import * as alias from "./alias.js";
+import { runRemote } from "./remote-run.js";
 
 const HERE = () => `${appHome()}/mods/agent-usage`;
 const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
@@ -341,6 +342,11 @@ export default class Usage extends View {
         try {
           script ??= readTextFile(`${dir}/collect.mjs`);
           const text = await script;
+          // On Windows the script as an argument is longer than a command line may be (32k
+          // characters, os error 206): there it runs from a copy on the machine (remote-run.js).
+          if (app()?.platform === "windows") {
+            return { machine: m.name, r: await runRemote(exec, m.name, text, flags, { tz, timeout: COLLECT_TIMEOUT }) };
+          }
           const args = ["--input-type=module", "-e", text, "--", ...flags];
           const r = tz ? await exec("env", [`TZ=${tz}`, "node", ...args], { on: m.name, timeout: COLLECT_TIMEOUT })
             : await exec("node", args, { on: m.name, timeout: COLLECT_TIMEOUT });
