@@ -113,6 +113,12 @@ test('a folder named "Other folders" beside the scratch row: no mark for the row
   assert.equal(d.projects[SCRATCH_KEY].dim, '');
   assert.deepEqual(Object.values(d.projects).filter((p) => p.key !== SCRATCH_KEY).map((p) => [p.machine, p.dim, p.far]),
     [[null, '', true], ['server', '', true]]);
+  // One such folder shares its name with the row alone: it gets its parent, as before.
+  const lone = prepare([{ machine: null, doc: { tz: here.tz, limits: here.limits, sessions: [], rows: ['/private/tmp/x', '/srv/a/x/Other folders'].map((project) => row({ d: day(0), h: 10, project })) } }], now);
+  assert.equal(lone.projects[SCRATCH_KEY].dim, '');
+  assert.equal(lone.projects['\n/srv/a/x/Other folders'].dim, 'x');
+  // Without the row a lone folder of that name has nothing to be told apart from.
+  assert.deepEqual(marks([null, '/srv/a/x/Other folders', '/srv/a/x/site']).map((m) => m[2]), ['', '']);
 });
 
 test('the week: the used band ends at the limit, the even pace runs 0 to 100', () => {

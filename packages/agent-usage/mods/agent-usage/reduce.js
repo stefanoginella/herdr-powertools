@@ -223,12 +223,14 @@ export function prepare(docs, now) {
   // the dialog, which knows what this computer is called, so no name of it is written here.
   const byName = new Map();
   for (const pr of projects.values()) {
-    // "Other folders" has no path: a folder of that name is not told apart from it.
+    // "Other folders" has no path, so it gets no mark and is compared with nothing.
     if (pr.key === SCRATCH_KEY) continue;
     const l = byName.get(pr.name) ?? []; l.push(pr); byName.set(pr.name, l);
   }
+  const others = projects.get(SCRATCH_KEY)?.name;
   for (const l of byName.values()) {
-    if (l.length < 2) continue;
+    // A folder that is itself named "Other folders" shares its name with that row, also alone.
+    if (l.length + (l[0].name === others ? 1 : 0) < 2) continue;
     if (new Set(l.map((x) => same(x, x.parent))).size === l.length) { for (const x of l) x.dim = x.parent; continue; }
     const far = new Set(l.map((x) => x.machine)).size > 1;
     const byMachine = new Map();

@@ -1370,9 +1370,9 @@ export default class Usage extends View {
         .child(div().id(`usage-pt-${i}`).when(keep, (d) => d.flex_none()).when(!keep, (d) => d.min_w(0).truncate()).text_color(dim ? t.muted : t.foreground)
           .when(linked, (d) => d.cursor_pointer().hover((st) => st.underline()).on_click((_e, cx) => { cx.stop_propagation(); this.goTo(p.key); }))
           .child(nm));
-      // The machine where the projects are not all on one, then the folders that differ: what
-      // differs comes first, so a mark cut short still tells the rows apart.
-      const mark = [pr.far ? this.machineName(pr.machine) : "", pr.dim].filter(Boolean).join(", ");
+      // The folders that differ, then the machine where the projects are not all on one. The
+      // folders come first: rows on one machine differ there, and a mark too long is cut at its end.
+      const mark = [pr.dim, pr.far ? this.machineName(pr.machine) : ""].filter(Boolean).join(", ");
       if (mark && (count.get(pr.name) ?? 0) >= 2) name.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(mark));
       const row = h_flex().id(`usage-p-${i}`).flex_none().h(ROW_H).gap(8).px(6).items_center().rounded(4).cursor_pointer().text_size(BODY)
         .child(name).child(this.spark(rv, p.key, t));
