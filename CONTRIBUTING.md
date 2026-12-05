@@ -30,7 +30,7 @@ The README's [How the repository works](README.md#how-the-repository-works) expl
 
 ## Test it
 
-1. Run the mod's tests, when it has any. They sit beside the mod's code:
+1. Run the mod's tests, when it has any. They sit beside the mod's code. Some run real programs: `go-to-file`'s need [ripgrep](https://github.com/BurntSushi/ripgrep).
 
    ```sh
    node --test packages/<feature>/mods/*/*.test.mjs

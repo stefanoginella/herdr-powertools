@@ -18,7 +18,7 @@ Install `mods/go-to-file/`, merge the package shortcuts and install **File Edito
 
 ## Watch out
 
-Include dotfiles and honor Git ignore rules. Refresh the inventory when the popup opens. Above 20,000 paths, send the typed query back to the project's machine after a short pause. A slower answer for an older query must never replace the latest result list.
+Include dotfiles and honor Git ignore rules. Refresh the inventory when the popup opens. List up to 20,000 paths. On a remote machine start with a small sample (about 40 KiB of paths) to keep the first response small, and fetch the whole inventory after it only when the sample's timing shows the connection is fast enough. When the inventory is incomplete, search on the project's machine after a short pause and send back a bounded set of candidates, keeping the previous results on screen until the new ones arrive. A slower answer for an older query must never replace the latest result list.
 
 ## Done when
 
