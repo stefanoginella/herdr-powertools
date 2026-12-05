@@ -18,7 +18,7 @@ Tokens are the unit everywhere: input, output, cache write and cache read togeth
 ## Where it went
 
 - **Range:** 24 hours, 7 days, 30 days or everything on record (`1` to `4`), with the range's tokens, their split, the dollars, and the change against the period before.
-- **Projects:** tokens, cost and share, with a sparkline. Click a row to filter the page to that project; click the name of a project that is open to go to its space. A project keeps one color on the whole page.
+- **Projects:** tokens, cost and share, with a sparkline. Click a row to filter the page to that project; click the name of a project that is open to go to its space. A project keeps one color on the whole page. Two projects of one name each get what tells them apart beside the name: the folders above them as far as they differ, and the machine when they are on different ones.
 - **Bars and biggest sessions:** the range by day (or hour, or week), stacked by project, and the sessions at or over the range's average.
 - **Models and machines:** tokens and cost by model, in a group for each agent that folds, and by machine. A machine's dev containers are listed under it.
 

@@ -59,7 +59,49 @@ test('scratch folders are one project; a name two machines share gets the machin
   assert.ok(data.projects[SCRATCH_KEY]);
   const as = Object.values(data.projects).filter((p) => p.name === 'a');
   assert.equal(as.length, 2);
-  assert.deepEqual(as.map((p) => p.dim).sort(), ['server', 'this Mac']);
+  // The dialog names the machine (`far`): it knows what this computer is called, and no name of
+  // it is written here.
+  assert.deepEqual(as.map((p) => [p.machine, p.dim, p.far]), [[null, '', true], ['server', '', true]]);
+});
+
+// The mark beside each project of a name, as [path, folders, machine shown], for rows on machines.
+const marks = (...docs) => {
+  const d = prepare(docs.map(([machine, ...paths]) => ({ machine, doc: { tz: here.tz, limits: here.limits, sessions: [], rows: paths.map((project) => row({ d: day(0), h: 10, project })) } })), now);
+  return Object.values(d.projects).filter((p) => p.key !== SCRATCH_KEY).map((p) => [p.machine, p.path, p.dim, p.far ?? false]);
+};
+
+test('two projects of one name: the parent folder where every parent differs', () => {
+  assert.deepEqual(marks([null, '/srv/work/app', '/srv/play/app', '/srv/play/site']),
+    [[null, '/srv/work/app', 'work', false], [null, '/srv/play/app', 'play', false], [null, '/srv/play/site', '', false]]);
+  // Also on two machines: the folders tell them apart, so no machine is named.
+  assert.deepEqual(marks([null, '/srv/work/app'], ['server', '/srv/play/app']),
+    [[null, '/srv/work/app', 'work', false], ['server', '/srv/play/app', 'play', false]]);
+});
+
+test('two projects of one name and one parent on this computer: the folders above, as far as they differ', () => {
+  // Issue #27: both were marked "this Mac", on Windows too.
+  assert.deepEqual(marks([null, 'C:\\one\\code\\app', 'C:\\two\\code\\app']),
+    [[null, 'C:/one/code/app', 'one/code', false], [null, 'C:/two/code/app', 'two/code', false]]);
+  assert.deepEqual(marks([null, '/srv/one/code/app', '/srv/two/code/app']),
+    [[null, '/srv/one/code/app', 'one/code', false], [null, '/srv/two/code/app', 'two/code', false]]);
+  // As few folders as make all of them differ, the same number for each, up to the root or the drive.
+  assert.deepEqual(marks([null, '/a/x/y/code/app', '/b/x/y/code/app', '/b/x/z/code/app']).map((m) => m[2]),
+    ['a/x/y/code', 'b/x/y/code', 'b/x/z/code']);
+  assert.deepEqual(marks([null, '/srv/code/app', '/srv/old/code/app']).map((m) => m[2]), ['srv/code', 'old/code']);
+  assert.deepEqual(marks([null, 'C:\\code\\app', 'D:\\code\\app']).map((m) => m[2]), ['C:/code', 'D:/code']);
+  // A Windows folder is the same in any case, so "Code" and "code" tell nothing apart.
+  assert.deepEqual(marks([null, 'C:\\One\\Code\\app', 'C:\\two\\code\\app']).map((m) => m[2]), ['One/Code', 'two/code']);
+  // On macOS and Linux they are two folders.
+  assert.deepEqual(marks([null, '/srv/Code/app', '/srv/code/app']).map((m) => m[2]), ['Code', 'code']);
+});
+
+test('projects of one name on several machines: the machine, and the folders only where one machine has two', () => {
+  assert.deepEqual(marks([null, '/srv/one/code/app', '/srv/two/code/app'], ['server', '/home/u/code/app']), [
+    [null, '/srv/one/code/app', 'one/code', true], [null, '/srv/two/code/app', 'two/code', true], ['server', '/home/u/code/app', '', true]]);
+  // The same two folders on two machines: neither part alone tells the four apart.
+  const four = marks([null, '/srv/one/code/app', '/srv/two/code/app'], ['server', '/srv/one/code/app', '/srv/two/code/app']);
+  assert.deepEqual(four.map((m) => [m[0], m[2], m[3]]), [[null, 'one/code', true], [null, 'two/code', true], ['server', 'one/code', true], ['server', 'two/code', true]]);
+  assert.equal(new Set(four.map((m) => m[0] + '|' + m[2])).size, 4);
 });
 
 test('the week: the used band ends at the limit, the even pace runs 0 to 100', () => {
