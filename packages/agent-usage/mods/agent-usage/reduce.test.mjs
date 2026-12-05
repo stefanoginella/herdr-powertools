@@ -104,6 +104,17 @@ test('projects of one name on several machines: the machine, and the folders onl
   assert.equal(new Set(four.map((m) => m[0] + '|' + m[2])).size, 4);
 });
 
+test('a folder named "Other folders" beside the scratch row: no mark for the row, and nothing thrown', () => {
+  // The scratch row has no path. It was grouped by its name with the folders of that name.
+  const d = prepare([
+    { machine: null, doc: { tz: here.tz, limits: here.limits, sessions: [], rows: ['/private/tmp/x', '/srv/a/x/Other folders'].map((project) => row({ d: day(0), h: 10, project })) } },
+    { machine: 'server', doc: { tz: here.tz, limits: here.limits, sessions: [], rows: [row({ d: day(0), h: 10, project: '/srv/b/x/Other folders' })] } },
+  ], now);
+  assert.equal(d.projects[SCRATCH_KEY].dim, '');
+  assert.deepEqual(Object.values(d.projects).filter((p) => p.key !== SCRATCH_KEY).map((p) => [p.machine, p.dim, p.far]),
+    [[null, '', true], ['server', '', true]]);
+});
+
 test('the week: the used band ends at the limit, the even pace runs 0 to 100', () => {
   const w = weekView(data, now);
   assert.equal(w.agent, 'claude');
