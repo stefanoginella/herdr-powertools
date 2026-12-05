@@ -1034,13 +1034,13 @@ function finish(col, sources, home, now) {
   const punch = new Map(); // dow*24+h -> {n, cost}
   const recent = new Map(); // agent, where, box, project -> what the last 60 and 15 minutes cost
   let firstDay = null;
-  // The folders the mapper moved (a worktree), and the days each has a row on: remapHistory.
+  // The folders the mapper moved (a worktree), and the day rows and session rows read there, by the
+  // keys they would have under the folder itself: remapHistory.
   const readAt = new Map(); // base -> the folder it was read at
-  const rawDays = new Set(); // day SEP folder
+  const unmapped = { rows: new Set(), sessions: new Set() };
   const from = (base, raw) => { if (base.where === 'host' && raw !== base.project) readAt.set(base, raw); return base; };
   const add = (base, m, cost, sessionId) => {
     const { d, h, dow } = localParts(m.ts);
-    if (readAt.has(base)) rawDays.add(d + SEP + readAt.get(base));
     if (m.ts > now - RECENT_MS && m.ts <= now + RECENT_SHORT_MS) {
       const k = JSON.stringify([base.agent, base.where, base.box, base.project]);
       let x = recent.get(k);
@@ -1061,6 +1061,11 @@ function finish(col, sources, home, now) {
       if (cost !== null) p.cost += cost;
     }
     const r = { d, h: d >= hourlyFrom ? h : null, ...base, model: m.model, sub: !!m.sub };
+    if (readAt.has(base)) {
+      const there = { ...r, project: readAt.get(base) };
+      unmapped.rows.add(rowKey(there, false));
+      if (sessionId !== null) unmapped.sessions.add(sessKey(there));
+    }
     const k = rowKey(r, true);
     let row = rows.get(k);
     if (!row) { row = { ...r, n: 0, in: 0, out: 0, cr: 0, cw: 0, cost: null }; rows.set(k, row); }
@@ -1230,7 +1235,7 @@ function finish(col, sources, home, now) {
   const recentOut = [...recent.values()].filter((x) => x.n60 > 0)
     .map((x) => ({ ...x, cost15: round6(x.cost15), cost60: round6(x.cost60) }))
     .sort((a, b) => b.tok60 - a.tok60 || b.n60 - a.n60 || (a.project < b.project ? -1 : 1));
-  return { rows: outRows, sessions: outSess, codexLimits, codexWindows, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut, mapProject, rawDays };
+  return { rows: outRows, sessions: outSess, codexLimits, codexWindows, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut, mapProject, unmapped };
 }
 
 // ---------------------------------------------------------------- limits and history
@@ -1440,26 +1445,27 @@ function readState(file, empty) {
 // A history.json without `paths` was written when a worktree on Windows stayed a project of its
 // own, and a dev container there was named by its whole folder (their paths have `\` between
 // their parts, which nothing looked for). Only Windows paths are looked at, and a project the scan
-// prints now is mapped already.
-//   - A worktree's row of a day the scan still reads that worktree on is dropped: the scan's row
-//     for the repository has it. Of any other day it moves to the project the mapper gives it now,
-//     added to what is there: nothing else knows that usage any more.
+// prints now for this machine itself is mapped already.
+//   - A worktree's row that the scan still reads (the same day, agent, model and the rest, in
+//     that folder) is dropped: the scan's row for the repository has it. Any other moves to the
+//     project the mapper gives it now, added to what is there: nothing else knows that usage any
+//     more, be it of the same day and folder (another agent's or model's transcript, deleted).
 //   - A container's row is renamed. Where the new name has a row already, they are the same row
 //     under two names, and the bigger stays.
 // So a file an older collector wrote in between (it drops `paths`, and puts the old rows back
 // for the days it can still read) is put right again and nothing is counted twice.
 // → whether anything changed.
 function remapHistory(h, res) {
-  const made = new Set(res.rows.map((r) => r.project));
+  const made = new Set(res.rows.filter((r) => r.where === 'host').map((r) => r.project)); // a container's project is its label, not mapped
   const to = (r) => (r.where === 'host' && typeof r.project === 'string' && WIN_PATH.test(r.project) && !made.has(r.project) ? res.mapProject(r.project) : r.project);
   const box = (r) => (r.where === 'container' && typeof r.box === 'string' && WIN_PATH.test(r.box) ? baseName(r.box) : r.box);
   const lists = [h.rows, h.sessions].map((l) => (Array.isArray(l) ? l : []));
   if (!lists.some((l) => l.some((r) => to(r) !== r.project || box(r) !== r.box))) return false; // as every other machine's
-  const move = (list, key, more, add) => {
+  const move = (list, key, read, more, add) => {
     const out = new Map();
     for (const r of list) {
       const x = { ...r, project: to(r), box: box(r) };
-      if (x.project !== r.project && res.rawDays.has(r.d + SEP + r.project)) continue;
+      if (x.project !== r.project && read.has(key(r))) continue;
       const k = key(x);
       const o = out.get(k);
       if (!o) out.set(k, x);
@@ -1468,11 +1474,11 @@ function remapHistory(h, res) {
     }
     return [...out.values()];
   };
-  h.rows = move(lists[0], (r) => rowKey(r, false), bigger, (o, r) => {
+  h.rows = move(lists[0], (r) => rowKey(r, false), res.unmapped.rows, bigger, (o, r) => {
     for (const f of ['n', 'in', 'out', 'cr', 'cw']) o[f] += r[f];
     if (r.cost !== null) o.cost = round6((o.cost ?? 0) + r.cost);
   });
-  h.sessions = move(lists[1], sessKey, (a, b) => a.n > b.n, (o, r) => { o.n += r.n; });
+  h.sessions = move(lists[1], sessKey, res.unmapped.sessions, (a, b) => a.n > b.n, (o, r) => { o.n += r.n; });
   return true;
 }
 

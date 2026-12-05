@@ -447,21 +447,28 @@ test('history kept before Windows worktrees were mapped: their days move to the 
   const old = { v: 1,
     rows: [
       row('2026-11-10', 'C:\\code\\app', 1), row('2026-11-10', wt, 2), // still in the transcripts
+      // The same day and worktree, but another model's and another agent's sessions, whose transcripts are gone.
+      row('2026-11-10', wt, 7, { model: 'claude-sonnet-5-5' }), row('2026-11-10', wt, 4, { agent: 'codex', model: 'gpt-x' }),
       row('2026-09-01', 'C:\\code\\app', 10, { cost: 0.5 }), row('2026-09-01', wt, 20, { cost: 0.25 }), // long gone from them
       row('2026-09-02', wt, 30),
       row('2026-09-02', '/srv/www/odd\\.claude\\worktrees\\x', 7), // no Windows path: left alone
       row('2026-09-02', wt, 40, { where: 'container', box: 'app' }), // a container's project is its label: left alone
     ],
-    sessions: [sess('2026-11-10', 'C:\\code\\app'), sess('2026-11-10', wt), sess('2026-09-01', 'C:\\code\\app', 2), sess('2026-09-01', wt, 3)] };
+    sessions: [sess('2026-11-10', 'C:\\code\\app'), sess('2026-11-10', wt), sess('2026-09-01', 'C:\\code\\app', 2), sess('2026-09-01', wt, 3),
+      { ...sess('2026-11-10', wt, 6), agent: 'codex' }] };
   const hfile = path.join(state, 'history.json');
   fs.writeFileSync(hfile, JSON.stringify(old));
   const flags = ['--state', state, '--no-devcontainers'];
   const one = run(home, flags);
-  const of = (doc, key, d) => pick(doc[key], { d, where: 'host' }).map((r) => [r.project, r.n, r.in ?? null, r.cost ?? null]).sort();
-  assert.deepEqual(of(one, 'rows', '2026-11-10'), [['C:\\code\\app', 2, 3, null]]); // the scan reads both sessions: its row, the worktree's kept one dropped
+  const of = (doc, key, d, f = {}) => pick(doc[key], { d, where: 'host', ...f }).map((r) => [r.project, r.n, r.in ?? null, r.cost ?? null]).sort();
+  const opus = { agent: 'claude', model: 'claude-opus-5-5' };
+  assert.deepEqual(of(one, 'rows', '2026-11-10', opus), [['C:\\code\\app', 2, 3, null]]); // the scan reads both sessions: its row, the worktree's kept one dropped
+  assert.deepEqual(of(one, 'rows', '2026-11-10', { model: 'claude-sonnet-5-5' }), [['C:\\code\\app', 1, 7, null]]); // not read any more: moved
+  assert.deepEqual(of(one, 'rows', '2026-11-10', { agent: 'codex' }), [['C:\\code\\app', 1, 4, null]]);
+  assert.deepEqual(of(one, 'sessions', '2026-11-10', { agent: 'codex' }), [['C:\\code\\app', 6, null, null]]);
   assert.deepEqual(of(one, 'rows', '2026-09-01'), [['C:\\code\\app', 2, 30, 0.75]]);
   assert.deepEqual(of(one, 'rows', '2026-09-02'), [['/srv/www/odd\\.claude\\worktrees\\x', 1, 7, null], ['C:\\code\\app', 1, 30, null]]);
-  assert.deepEqual(of(one, 'sessions', '2026-11-10'), [['C:\\code\\app', 2, null, null]]);
+  assert.deepEqual(of(one, 'sessions', '2026-11-10', { agent: 'claude' }), [['C:\\code\\app', 2, null, null]]);
   assert.deepEqual(of(one, 'sessions', '2026-09-01'), [['C:\\code\\app', 5, null, null]]);
   const kept = JSON.parse(fs.readFileSync(path.join(state, 'history.json'), 'utf8'));
   assert.equal(kept.paths, 1);
@@ -498,18 +505,21 @@ test('a dev container of a Windows folder is named by the folder, in kept histor
     ));
     return { id, name, running: false, finished: '2026-11-24T09:30:00Z', user: 'root', labels: { 'devcontainer.local_folder': folder } };
   };
-  put(path.join(D, 'containers.json'), JSON.stringify([box('c', 'win-1', win, '10'), box('d', 'odd-1', odd, '11')]));
+  const tree = 'C:\\code\\app\\.claude\\worktrees\\feat'; // a container opened on a worktree
+  put(path.join(D, 'containers.json'), JSON.stringify([box('c', 'win-1', win, '10'), box('d', 'odd-1', odd, '11'), box('e', 'tree-1', tree, '12')]));
   const rows = (doc) => doc.rows.map((r) => [r.d, r.where, r.box, r.project, r.n, r.in]);
-  const now = [['2026-11-10', 'container', 'winbox', win, 1, 2], ['2026-11-11', 'container', 'odd\\box', odd, 1, 2]];
+  const now = [['2026-11-10', 'container', 'winbox', win, 1, 2], ['2026-11-11', 'container', 'odd\\box', odd, 1, 2], ['2026-11-12', 'container', 'feat', tree, 1, 2]];
   assert.deepEqual(rows(run(home, ['--no-state'])), now);
   // History from before: the box was the whole folder. One day is still in the transcripts, one is not.
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-state-'));
   const row = (d, n) => ({ d, h: null, agent: 'claude', where: 'container', box: win, project: win, model: 'claude-opus-5-5', sub: false, n: 1, in: n, out: n, cr: 0, cw: 0, cost: null });
-  fs.writeFileSync(path.join(state, 'history.json'), JSON.stringify({ v: 1, rows: [row('2026-11-10', 2), row('2026-09-01', 5)],
+  // And a session on the host in that worktree: the container's project is the same folder, and the host's row still moves.
+  fs.writeFileSync(path.join(state, 'history.json'), JSON.stringify({ v: 1,
+    rows: [row('2026-11-10', 2), row('2026-09-01', 5), { ...row('2026-09-01', 3), where: 'host', box: null, project: tree }],
     sessions: [{ d: '2026-11-10', agent: 'claude', where: 'container', box: win, project: win, n: 1 }] }));
   const one = run(home, ['--state', state]);
-  assert.deepEqual(rows(one), [['2026-09-01', 'container', 'winbox', win, 1, 5], ...now]);
-  assert.deepEqual(one.sessions.map((s) => [s.d, s.box, s.n]), [['2026-11-10', 'winbox', 1], ['2026-11-11', 'odd\\box', 1]]);
+  assert.deepEqual(rows(one), [['2026-09-01', 'container', 'winbox', win, 1, 5], ['2026-09-01', 'host', null, 'C:\\code\\app', 1, 3], ...now]);
+  assert.deepEqual(one.sessions.map((s) => [s.d, s.box, s.n]), [['2026-11-10', 'winbox', 1], ['2026-11-11', 'odd\\box', 1], ['2026-11-12', 'feat', 1]]);
   assert.deepEqual(rows(run(home, ['--state', state])), rows(one));
   // An older collector wrote the file in between: the day it can still read is back under the whole folder.
   const hfile = path.join(state, 'history.json');
