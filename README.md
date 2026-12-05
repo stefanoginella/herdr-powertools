@@ -236,6 +236,8 @@ The feature recipes explain where to place the mods and which companion tools th
 
 Open **Packages** and choose **Update all** to update installed mods and layouts. Newly added tools and future shortcut changes are handled separately. To see daily update status, add a layout block with `{"mod":"pkg","props":{"bar":true}}`.
 
+**On Windows.** These notes come from a report on Windows 11 with Herdr 0.1.20 ([#14](https://github.com/stefanoginella/herdr-powertools/issues/14)); I have no Windows machine to try them on. Run the scripts above in Git Bash, with `py -3` in place of `python3`, which on Windows is often only the Microsoft Store's alias. `jq` and ripgrep install with winget (`jqlang.jq`, `BurntSushi.ripgrep.MSVC`). The `file-explorer` package takes about ten minutes, because its roughly 1,280 files are fetched one by one. Spotify Mini works on macOS only.
+
 ### Dependencies and layout placement
 
 - The collection was built against Herdr 0.1.20. The layout needs 0.1.19 or later (its options and the program-colored tabs and pane headers).
