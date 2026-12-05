@@ -30,12 +30,10 @@ jobs:
       - name: Run every mod's tests
         run: node --test packages/*/mods/*/*.test.mjs
 
-  # The same tests on Windows. Some fail there (#20): until they pass, this job shows what
-  # fails without failing the run.
+  # The same tests on Windows.
   tests-windows:
     name: Tests on Windows
     runs-on: windows-latest
-    continue-on-error: true
     defaults:
       run:
         shell: bash
