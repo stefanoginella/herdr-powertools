@@ -10,8 +10,8 @@ import * as git from "./git.js";
 
 const source = name => new URL(`./${name}.js`, import.meta.url);
 
-// A scratch repository with three commits on one branch, and the panel as it stands after
-// reading it: the newest commit is the first row.
+// A scratch repository with three commits on one branch and one on a branch of its own, and
+// the panel as it stands after reading it: a commit is always above its parents.
 const fixture = (t) => {
   let root = realpathSync(mkdtempSync(join(tmpdir(), "git-panel-compare-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -40,8 +40,12 @@ const fixture = (t) => {
   const first = commit("First", { "story.txt": "one\n", "keep.txt": "same\n" });
   const second = commit("Second", { "story.txt": "one\ntwo\n" });
   const third = commit("Third", { "story.txt": "one\ntwo\nthree\n", "new.txt": "added\n" });
+  run("switch", "-qc", "side", second);
+  const side = commit("Side", { "side.txt": "elsewhere\n" });
+  run("switch", "-q", "main");
 
-  let sent, overlay, requested;
+  let sent, overlay, requested, platform = "macos";
+  const scrolled = [];
   const { rows } = functionsFrom(source("menu"), { openOverlay() {}, ops: { request: (r) => { requested = r; } } }, ["rows"]);
   const panel = view(source("main"), {
     git, exec, any: () => true, height: () => 100,
@@ -50,17 +54,20 @@ const fixture = (t) => {
     panes: () => [{ tab: "tab", pane: "pane" }],
     setShared: (key, value) => { sent = { key, value }; },
     run() {},
+    app: () => ({ platform }),
   });
   const commits = git.parseLog(run(...git.logArgs(10)));
   Object.assign(panel, {
     root, on: null, commits, index: new Map(commits.map((c, i) => [c.sha, i])), details: new Map(), tasks: [],
     status: { branch: "main", oid: third, staged: [], unstaged: [] }, remoteNames: [], hub: null,
-    scroll: { scroll_to_item() {} },
+    scroll: { scroll_to_item: (at) => { scrolled.push(at); } },
+    view: "graph", setView(view) { this.view = view; },
   });
   const cx = { notify() {} };
   // The reads a draw would start.
   const settle = async () => { for (const body of panel.tasks.splice(0)) await body(cx); };
-  return { panel, rows, first, second, third, cx, settle, sent: () => sent, overlay: () => overlay, requested: () => requested };
+  return { panel, rows, first, second, third, side, cx, settle, scrolled, sent: () => sent, forget: () => { sent = undefined; },
+    overlay: () => overlay, requested: () => requested, on: (name) => { platform = name; } };
 };
 
 test("a second commit is compared with the selected one, the older first whichever was clicked first", async (t) => {
@@ -78,6 +85,7 @@ test("a second commit is compared with the selected one, the older first whichev
   const between = panel.details.get(`${first}..${third}`);
   assert.equal(between.error, undefined);
   assert.deepEqual(between.files.map((f) => [f.path, f.mark, f.add, f.del]), [["new.txt", "A", 1, 0], ["story.txt", "M", 2, 0]]);
+  assert.equal(between.apart, false);
   // The selected commit's own files are still those against its parent.
   assert.deepEqual(panel.details.get(third).files.map((f) => f.path), ["new.txt", "story.txt"]);
   assert.deepEqual(panel.details.get(first).files.map((f) => f.path), ["keep.txt", "story.txt"]);
@@ -131,7 +139,7 @@ test("a file of a comparison asks Git Diff for both commits", (t) => {
 });
 
 test("the commit menu compares with the selected commit, through a request", async (t) => {
-  const { panel, rows, first, second, third, cx, overlay, requested } = fixture(t);
+  const { panel, rows, first, second, third, cx, settle, overlay, requested, sent, forget } = fixture(t);
   const find = (menu) => rows(menu).find((row) => row.label === "Compare with Selected Commit");
   const about = { root: panel.root, on: null, kind: "commit", sha: first, subject: "First", branches: [] };
   assert.equal(find({ ...about, selected: null }), undefined);
@@ -142,12 +150,74 @@ test("the commit menu compares with the selected commit, through a request", asy
   find(overlay().props.menu).act();
   assert.deepEqual({ op: requested().op, sha: requested().sha, with: requested().with }, { op: "compare", sha: first, with: third });
 
+  assert.equal(requested().tab, "tab");
+
+  // The menu's choice is a command: once the files are read, the first one opens in Git Diff.
   await panel.act(requested(), cx);
   assert.deepEqual({ ...panel.sel }, { kind: "commit", sha: third, other: first });
   assert.deepEqual([panel.pair().from.sha, panel.pair().to.sha], [first, third]);
+  assert.equal(sent(), undefined);
+  await settle();
+  assert.equal(sent().key, "git-diff.open");
+  assert.equal(sent().value.path, "new.txt");
+  assert.deepEqual([sent().value.source.kind, sent().value.source.from, sent().value.source.to], ["compare", first, third]);
+
+  // Asked again, with the files already read, it opens at once.
+  forget();
+  await panel.act(requested(), cx);
+  assert.equal(sent().value.path, "new.txt");
+
+  // Nothing opens in a tab that is no longer the focused one, or after another selection.
+  forget();
+  await panel.act({ ...requested(), tab: "another" }, cx);
+  await panel.act({ ...requested(), sha: second }, cx);
+  panel.pick({ kind: "commit", sha: first });
+  await settle();
+  assert.equal(sent(), undefined);
 
   // A commit that is no longer among those read leaves the selection as it was.
   panel.pick({ kind: "commit", sha: second });
   await panel.act({ ...requested(), with: "gone" }, cx);
   assert.deepEqual({ ...panel.sel }, { kind: "commit", sha: second });
+  assert.equal(sent(), undefined);
+});
+
+test("two commits on separate lines of history are compared with a warning, here and in Git Diff", async (t) => {
+  const { panel, third, side, settle, sent } = fixture(t);
+  panel.pick({ kind: "commit", sha: third });
+  panel.compare(side);
+  await settle();
+  const { from, to } = panel.pair();
+  assert.deepEqual([from.sha, to.sha].sort(), [third, side].sort());
+  assert.equal(panel.details.get(`${from.sha}..${to.sha}`).apart, true);
+  panel.show("side.txt", null);
+  assert.match(sent().value.source.sub, /^Separate lines of history · /);
+});
+
+test("Shift adds a commit, and so does Cmd on a Mac or Ctrl elsewhere", (t) => {
+  const { panel, on } = fixture(t);
+  const keys = (held) => ({ shift: false, platform: false, control: false, alt: false, ...held });
+  assert.equal(panel.adds(keys({})), false);
+  assert.equal(panel.adds(keys({ alt: true })), false);
+  assert.equal(panel.adds(undefined), false);
+  for (const name of ["macos", "linux", "windows"]) {
+    on(name);
+    assert.equal(panel.adds(keys({ shift: true })), true);
+    assert.equal(panel.adds(keys({ platform: true })), name === "macos");
+    assert.equal(panel.adds(keys({ control: true })), name !== "macos");
+  }
+});
+
+test("an end of a comparison leads to its row and keeps the selection", (t) => {
+  const { panel, first, third, scrolled } = fixture(t);
+  panel.pick({ kind: "commit", sha: third });
+  panel.compare(first);
+  const selected = { ...panel.sel };
+  panel.view = "refs";
+  panel.reveal(first);
+  assert.equal(panel.view, "graph");
+  assert.deepEqual(scrolled, [panel.index.get(first)]);
+  assert.deepEqual({ ...panel.sel }, selected);
+  panel.reveal("gone");
+  assert.equal(scrolled.length, 1);
 });
