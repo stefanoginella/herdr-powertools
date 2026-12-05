@@ -1389,7 +1389,7 @@ export default class GitPanel extends View {
       .child(div().text_color(t.foreground).font_medium().child("Changes between two commits"))
       .child(v_flex().gap(1).child(end("from", pair.from)).child(end("to", pair.to)))
       // Not one after the other: the diff is of one commit's files with the other's.
-      .when(Boolean(d?.apart), (e) => e.child(div().text_size(11).text_color(t.blocked)
+      .when(Boolean(d?.apart), (e) => e.child(div().text_size(11).text_color(t.muted)
         .child("Separate lines of history: what only the first commit has shows as removed.")));
   }
 
