@@ -39,13 +39,49 @@ Above Spaces, each agent gets a row for its most urgent limit. The shared note b
 It only reads, and it asks the network nothing.
 
 - **Usage:** Claude Code's transcripts and cost records (`~/.claude/projects`) and Codex's sessions (`~/.codex/sessions`), read by one Node script, `packages/agent-usage/mods/agent-usage/collect.mjs`. It needs `node` 18 or later, and uses ripgrep when there is one.
-- **Limits:** Codex's come from its own session files, leaving out a sub-agent's copy of its parent's history (old readings, stamped anew) and a model's own limit such as Spark's; a reading 3 points or more lower is believed, as a reset, once another 10 minutes later is as low. Claude's come from the file my statusline writes, `~/.claude/statusline/.usage-cache.json`: without one there is no Claude limit, and the usage still shows. Every Claude Code session writes that file with the reading of its own last reply, so a session left idle puts an older, lower one back. A reset of the limit inside the week shows as soon as the statusline sees it, when the file keeps each session's last reading (`week.seen`); without that, a lower reading is believed once the file has said it twice, at least ten minutes apart, with nothing higher in between.
+- **Limits:** Codex's come from its own session files, leaving out a sub-agent's copy of its parent's history (old readings, stamped anew) and a model's own limit such as Spark's; a reading 3 points or more lower is believed, as a reset, once another 10 minutes later is as low. Claude's come from the file my statusline writes, `~/.claude/statusline/.usage-cache.json`: without one there is no Claude limit, and the usage still shows ([a few lines of your own are enough](#limits-from-a-statusline-of-your-own)). Every Claude Code session writes that file with the reading of its own last reply, so a session left idle puts an older, lower one back. A reset of the limit inside the week shows as soon as the statusline sees it, when the file keeps each session's last reading (`week.seen`); without that, a lower reading is believed once the file has said it twice, at least ten minutes apart, with nothing higher in between.
 - **Other machines:** the same script runs there through Herdr, with nothing installed. From Herdr on Windows the script is too long to pass as it is, so a copy is kept in that machine's `~/.cache/herdr-agent-usage` (it needs `sh` there). A machine that fails, or has no `node`, is shown as unreachable.
 - **Dev containers:** collected by default through Docker and counted under their projects. If Docker cannot answer, **Machines** shows the error for that machine. If you only run agents on the host, turn off **Collect devcontainer usage** in [Power Tools Settings](powertools-settings.md) → **Agent Usage**. The warning’s **Open settings** link jumps there when the settings mod is installed. On the next refresh, Docker is skipped on this computer and connected machines, and only host usage is shown. Previously collected container history is kept for when you turn collection back on.
 - **History:** Claude Code keeps its transcripts for 30 days, so the day totals are kept in `~/.local/state/herdr-usage/` on each machine, with each weekly window's readings.
 - **Codex prices:** the table `CODEX_PRICES` in `collect.mjs`, with the day it was fetched. A model not in it shows "no price".
 
 The dialog reads again every 5 minutes while it is open and Herdr is the active app, every 2 while an agent works.
+
+### Limits from a statusline of your own
+
+Claude Code gives its limits to any statusline command, as `rate_limits` in the JSON it sends: a percentage and a reset time for the five-hour and the seven-day window. They are there only for subscribers, and only after a session's first reply. This script writes them where Agent Usage reads them and prints the week's reading as the statusline. Save it as `~/.claude/statusline/limits.mjs`:
+
+```js
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const { five_hour: five, seven_day: week } = JSON.parse(readFileSync(0, "utf8")).rate_limits ?? {};
+if (five || week) {
+  const dir = join(homedir(), ".claude", "statusline");
+  const file = join(dir, ".usage-cache.json");
+  const reading = {};
+  // Claude Code gives a percentage from 0 to 100 and the reset in seconds; the file wants milliseconds.
+  if (week) Object.assign(reading, { sevenDay: Math.round(week.used_percentage), sevenDayResets: week.resets_at * 1000 });
+  if (five) Object.assign(reading, { fiveHour: Math.round(five.used_percentage), fiveHourResets: five.resets_at * 1000 });
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(`${file}.${process.pid}`, JSON.stringify(reading));
+    renameSync(`${file}.${process.pid}`, file);
+  } catch {}
+}
+console.log(week ? `week ${Math.round(week.used_percentage)}%` : "");
+```
+
+Then name it in `~/.claude/settings.json`:
+
+```json
+{
+  "statusLine": { "type": "command", "command": "node ~/.claude/statusline/limits.mjs" }
+}
+```
+
+If you already have a statusline, add the same write to it. The file holds `sevenDay` and `fiveHour` as percentages, and `sevenDayResets` and `fiveHourResets` as milliseconds or as a date.
 
 ---
 
