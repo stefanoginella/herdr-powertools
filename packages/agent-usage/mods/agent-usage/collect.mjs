@@ -318,6 +318,12 @@ function firstCwd(file) {
 
 // ---------------------------------------------------------------- sources
 
+// A Windows path: a drive letter, then a slash either way (C:\Users\me\app). Only such a path has
+// `\` between its parts and is the same in any case: on macOS and Linux a backslash is a legal
+// character in a folder's name. Paths are printed as they were read; reduce.js rewrites them.
+const WIN_PATH = /^[a-z]:[\\/]/i;
+const baseName = (p) => (WIN_PATH.test(p) ? path.win32 : path.posix).basename(p);
+
 function expandHome(p, home) {
   if (p === '~') return home;
   if (p.startsWith('~/')) return path.join(home, p.slice(2));
@@ -650,7 +656,7 @@ async function readContainers(stateDir, timeout) {
   infos.sort((a, b) => (String(a.Id) < String(b.Id) ? -1 : 1));
   const results = await Promise.all(infos.map(async (info) => {
     const folder = ((info.Config && info.Config.Labels) || {})['devcontainer.local_folder'];
-    const box = folder ? path.posix.basename(folder) : String(info.Name || info.Id).replace(/^\//, '');
+    const box = folder ? baseName(folder) : String(info.Name || info.Id).replace(/^\//, '');
     try { return { info, folder, box, ...(await readContainer(info, stateDir, timeout)) }; } catch (e) {
       return { info, folder, box, error: firstLine(e.message) };
     }
@@ -784,11 +790,6 @@ function herdrWorktrees(home) {
   return d ? expandHome(d, home) : path.join(home, '.herdr', 'worktrees');
 }
 
-// A Windows path: a drive letter, then a slash either way (C:\Users\me\app). Only such a path has
-// `\` between its parts and is the same in any case: on macOS and Linux a backslash is a legal
-// character in a folder's name. Paths are printed as they were read; reduce.js rewrites them.
-const WIN_PATH = /^[a-z]:[\\/]/i;
-const baseName = (p) => (WIN_PATH.test(p) ? path.win32 : path.posix).basename(p);
 const sepOf = (p) => (WIN_PATH.test(p) && p.includes('\\') ? '\\' : '/');
 // The parts of p under the folder dir: [] for dir itself, null when p is not inside it.
 function partsUnder(p, dir) {
@@ -1432,18 +1433,20 @@ function readState(file, empty) {
 }
 
 // A history.json without `paths` was written when a worktree on Windows stayed a project of its
-// own (its path has `\` between its parts, which nothing looked for). Its rows and sessions move
-// to the project a scan gives them now, added to what that project has on the day: the scan counts
-// them there, and the day would be counted under both. Only Windows paths are looked at.
+// own, and a dev container there was named by its whole folder (their paths have `\` between
+// their parts, which nothing looked for). Its rows and sessions move to the project and the
+// container's name a scan gives them now, added to what is there on the day: the scan counts them
+// there, and the day would be counted under both. Only Windows paths are looked at.
 // → whether anything moved.
 function remapHistory(h, mapProject) {
   const now = (r) => (r.where === 'host' && typeof r.project === 'string' && WIN_PATH.test(r.project) ? mapProject(r.project) : r.project);
+  const box = (r) => (r.where === 'container' && typeof r.box === 'string' && WIN_PATH.test(r.box) ? baseName(r.box) : r.box);
   const lists = [h.rows, h.sessions].map((l) => (Array.isArray(l) ? l : []));
-  if (!lists.some((l) => l.some((r) => now(r) !== r.project))) return false; // as every other machine's
+  if (!lists.some((l) => l.some((r) => now(r) !== r.project || box(r) !== r.box))) return false; // as every other machine's
   const move = (list, key, add) => {
     const out = new Map();
     for (const r of list) {
-      const x = { ...r, project: now(r) };
+      const x = { ...r, project: now(r), box: box(r) };
       const k = key(x);
       const o = out.get(k);
       if (o) add(o, x); else out.set(k, x);

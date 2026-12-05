@@ -473,6 +473,35 @@ test('history kept before Windows worktrees were mapped: their days move to the 
   assert.equal(fs.readFileSync(path.join(state, 'history.json'), 'utf8'), JSON.stringify(kept));
 });
 
+test('a dev container of a Windows folder is named by the folder, in kept history too', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-winbox-'));
+  const D = path.join(home, '.fake-docker');
+  const win = 'c:\\Users\\me\\code\\winbox';
+  const odd = '/srv/www/odd\\box'; // no Windows path: the folder's name has a backslash
+  const box = (ch, name, folder, day) => {
+    const id = ch.repeat(64);
+    const S = `${ch.repeat(8)}-0000-0000-0000-000000000001`;
+    put(path.join(D, id, 'fs', 'root/.claude/projects/-workspace', `${S}.jsonl`), jl(
+      { type: 'user', cwd: '/workspace', sessionId: S, timestamp: `2026-11-${day}T08:59:00Z` },
+      asst(S, `box-${ch}`, `2026-11-${day}T09:00:00Z`, 'claude-opus-5-5', { in: 2, out: 2 }, { cwd: '/workspace' }),
+    ));
+    return { id, name, running: false, finished: '2026-11-24T09:30:00Z', user: 'root', labels: { 'devcontainer.local_folder': folder } };
+  };
+  put(path.join(D, 'containers.json'), JSON.stringify([box('c', 'win-1', win, '10'), box('d', 'odd-1', odd, '11')]));
+  const rows = (doc) => doc.rows.map((r) => [r.d, r.where, r.box, r.project, r.n, r.in]);
+  const now = [['2026-11-10', 'container', 'winbox', win, 1, 2], ['2026-11-11', 'container', 'odd\\box', odd, 1, 2]];
+  assert.deepEqual(rows(run(home, ['--no-state'])), now);
+  // History from before: the box was the whole folder. One day is still in the transcripts, one is not.
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-state-'));
+  const row = (d, n) => ({ d, h: null, agent: 'claude', where: 'container', box: win, project: win, model: 'claude-opus-5-5', sub: false, n: 1, in: n, out: n, cr: 0, cw: 0, cost: null });
+  fs.writeFileSync(path.join(state, 'history.json'), JSON.stringify({ v: 1, rows: [row('2026-11-10', 2), row('2026-09-01', 5)],
+    sessions: [{ d: '2026-11-10', agent: 'claude', where: 'container', box: win, project: win, n: 1 }] }));
+  const one = run(home, ['--state', state]);
+  assert.deepEqual(rows(one), [['2026-09-01', 'container', 'winbox', win, 1, 5], ...now]);
+  assert.deepEqual(one.sessions.map((s) => [s.d, s.box, s.n]), [['2026-11-10', 'winbox', 1], ['2026-11-11', 'odd\\box', 1]]);
+  assert.deepEqual(rows(run(home, ['--state', state])), rows(one));
+});
+
 test('Claude cost: session cost spread by weight, rate elsewhere, null without one', () => {
   const opus = (...ids) => ids.reduce((a, id) => a + weight(M[id]), 0);
   // own cost per session: S1 1.0 (largest cost-state), S3 0.01, S4 1.0, S5 1.5 - 1.0
