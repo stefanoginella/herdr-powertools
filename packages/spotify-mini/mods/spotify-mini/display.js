@@ -22,12 +22,18 @@ export function hasStatus(tree, values, mod) {
   for (const [key, option] of Object.entries(tree?.options ?? {})) {
     const value = values?.[key];
     const patches = option?.set?.[value === true ? "on" : value === false ? "off" : value];
+    // `"hidden": null` clears the field, so the node shows.
     for (const [id, patch] of Object.entries(patches ?? {}))
-      if (typeof patch?.hidden === "boolean") set.set(id, patch.hidden);
+      if (patch && "hidden" in patch) set.set(id, patch.hidden === true);
   }
+  const hidden = node => set.get(node.id) ?? Boolean(node.hidden);
   const shown = node => {
-    if (!node || (set.get(node.id) ?? node.hidden)) return false;
-    if (node.type === "stack") return shown(node.children?.find(child => child.id === node.active));
+    if (!node || hidden(node)) return false;
+    if (node.type === "stack") {
+      // Herdr shows the active child among those not hidden, else the first of them.
+      const children = (node.children ?? []).filter(child => !hidden(child));
+      return shown(children.find(child => child.id === node.active) ?? children[0]);
+    }
     return node.content?.mod === mod && Boolean(node.content.props?.statusBlock) ||
       Boolean(node.children?.some(shown));
   };

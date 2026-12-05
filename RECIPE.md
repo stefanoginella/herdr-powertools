@@ -21,7 +21,7 @@ Install the mod packages under `packages/`, then install `layouts/herdr-powertoo
 
 ## Watch out
 
-Run Git and ripgrep on the machine holding the project. Agent Usage needs Node 18+ on each machine it reads. Claude's quota needs the statusline cache described in the usage guide. GitHub marks use an authenticated `gh`. The optional message writer sends the change to the chosen provider when requested. Finder, Trash and the system clipboard integrations are Mac-specific. Spotify Mini works on macOS only. Herdr requires the mod of every block unless a layout option can hide the block: without the `spotify_mini` switch, a home that lacks the `spotify-mini` package gets the mod's name in red in the status row, and Herdr's own layout at the next start. Keep real identifiers for actions while drawing disguised names. Screenshots use a separate demo workspace.
+Run Git and ripgrep on the machine holding the project. Agent Usage needs Node 18+ on each machine it reads. Claude's quota needs the statusline cache described in the usage guide. GitHub marks use an authenticated `gh`. The optional message writer sends the change to the chosen provider when requested. Finder, Trash and the system clipboard integrations are Mac-specific. Spotify Mini works on macOS only. Herdr requires the mod of every block that is neither hidden in the file nor hideable by a layout option, itself or a node above it: without the `spotify_mini` switch, a home that lacks the `spotify-mini` package gets the mod's name in red in the status row, and Herdr's own layout at the next start. Keep real identifiers for actions while drawing disguised names. Screenshots use a separate demo workspace.
 
 ## Done when
 

@@ -18,7 +18,7 @@ Spotify Mini uses the local desktop app so it works with Spotify Free. Spotify's
 
 ### Keyboard controls
 
-The middle column works anywhere in the active Herdr window while Spotify Mini is in the status bar, including when you are typing in a terminal. With it switched off, or in a layout without it, those keys work while the player is open. The right column works inside the open player. The pin form keeps ordinary text-editing keys.
+The middle column works anywhere in the active Herdr window while Spotify Mini is in the status bar, including when you are typing in a terminal. With it switched off, or in a layout without it, those keys work while the player is open. With the player closed Herdr answers them with an error notice. The right column works inside the open player. The pin form keeps ordinary text-editing keys.
 
 | Action | Anywhere in Herdr | In the player |
 |---|---|---|

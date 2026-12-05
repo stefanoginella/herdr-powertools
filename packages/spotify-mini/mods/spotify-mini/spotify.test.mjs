@@ -46,6 +46,15 @@ test("a status block counts only where the layout shows it", () => {
   const stack = active => ({ id: "root", type: "stack", active, children: [statusBlock, { id: "other", type: "block", content: { mod: "other" } }] });
   assert.equal(shows(stack("spotify-status"), {}), true);
   assert.equal(shows(stack("other"), {}), false);
+  // Herdr shows a stack's first child that is not hidden when `active` names none of them.
+  assert.equal(shows(stack(undefined), {}), true);
+  assert.equal(shows(stack("gone"), {}), true);
+  const hiddenFirst = stack("spotify-status");
+  hiddenFirst.children[0] = { ...statusBlock, hidden: true };
+  assert.equal(shows(hiddenFirst, {}), false);
+  const hiddenOther = stack("other");
+  hiddenOther.children[1] = { ...hiddenOther.children[1], hidden: true };
+  assert.equal(shows(hiddenOther, {}), true);
 });
 
 test("a layout option's selected value hides or shows the status block over the saved click", () => {
@@ -66,6 +75,17 @@ test("a layout option's selected value hides or shows the status block over the 
   assert.equal(shows(withStatus({ ...statusBlock, hidden: true }, { spotify_mini: on }), { spotify_mini: false }), false);
   // Several options on the same field: the last one in file order wins.
   assert.equal(shows(withStatus(statusBlock, { spotify_mini: off, later: on }), { spotify_mini: false, later: true }), true);
+  // `"hidden": null` clears a saved Hide click.
+  const clear = { kind: "switch", label: "Spotify Mini", default: false, set: { on: { "spotify-status": { hidden: null } } } };
+  assert.equal(shows(withStatus({ ...statusBlock, hidden: true }, { clear }), { clear: true }), true);
+  // An option that hides a stack's active child leaves the stack on its next one.
+  const stacked = hide => ({
+    id: "root", type: "stack", active: "other", options: { hide },
+    children: [statusBlock, { id: "other", type: "block", content: { mod: "other" } }],
+  });
+  const hideOther = { kind: "switch", label: "Other", default: true, set: { off: { other: { hidden: true } } } };
+  assert.equal(shows(stacked(hideOther), { hide: true }), false);
+  assert.equal(shows(stacked(hideOther), { hide: false }), true);
   // A patch of other fields leaves the visibility alone.
   const size = { kind: "switch", label: "Wide", default: false, set: { on: { "spotify-status": { size: { px: 64 } } } } };
   assert.equal(shows(withStatus(statusBlock, { size }), { size: true }), true);
@@ -86,6 +106,14 @@ test("the Power Tools layout loads without this package: an option can hide ever
   visit(layout, false);
   assert.deepEqual(blocks, ["spotify-status"]);
   assert.deepEqual(required, []);
+  // Herdr always asks for the mod of a pane or stack header, and this walk reads no floating
+  // block: the mod is named nowhere but in that block.
+  assert.equal(JSON.stringify(layout).split('"mod":"spotify-mini"').length - 1, blocks.length);
+  // Herdr refuses the whole layout for a `set` value its option doesn't have.
+  for (const [key, option] of Object.entries(layout.options)) {
+    const values = option.kind === "switch" ? ["on", "off"] : option.choices.map(choice => choice.value);
+    for (const value of Object.keys(option.set ?? {})) assert.ok(values.includes(value), key + ".set." + value);
+  }
   // With its default, the switch shows the block, as before it existed.
   assert.equal(layout.options.spotify_mini.default, true);
   const defaults = Object.fromEntries(Object.entries(layout.options).map(([key, option]) => [key, option.default]));
