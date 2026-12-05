@@ -30,6 +30,25 @@ jobs:
       - name: Run every mod's tests
         run: node --test packages/*/mods/*/*.test.mjs
 
+  # The same tests on Windows. Some fail there (#20): until they pass, this job shows what
+  # fails without failing the run.
+  tests-windows:
+    name: Tests on Windows
+    runs-on: windows-latest
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - name: Run every mod's tests
+        run: node --test packages/*/mods/*/*.test.mjs
+
   files:
     name: Shared helpers and gallery
     runs-on: ubuntu-latest
