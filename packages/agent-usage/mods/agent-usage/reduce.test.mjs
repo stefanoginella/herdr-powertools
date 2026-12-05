@@ -202,6 +202,41 @@ test('the home folder and folders holding projects join "Other folders"', () => 
   assert.equal(rangeView(d, 'week', null, now, []).projects.find((p) => p.key === SCRATCH_KEY).cost, 7);
 });
 
+test('Windows paths: projects by folder; the drive\'s root, C:/Users/<name>, Temp and Windows join "Other folders"', () => {
+  const rows = [row({ d: day(0), h: 10, project: 'C:\\Users\\u', cost: 1 }), row({ d: day(0), h: 10, project: 'C:\\work', cost: 2 }),
+    row({ d: day(0), h: 10, project: 'C:\\work\\app', cost: 3 }), row({ d: day(0), h: 10, project: 'C:\\Users\\u\\Documents\\site', cost: 4 }),
+    row({ d: day(0), h: 10, project: 'C:\\Users\\u\\AppData\\Local\\Temp\\x', cost: 5 }), row({ d: day(0), h: 10, project: 'C:\\Windows\\System32', cost: 6 }),
+    row({ d: day(0), h: 10, project: 'D:\\', cost: 7 }), row({ d: day(0), h: 10, project: 'D:\\app', cost: 8 })];
+  const d = prepare([{ machine: null, doc: { ...here, rows } }], now);
+  assert.equal(d.projects['\nc:/work/app'].name, 'app');
+  assert.equal(d.projects['\nc:/work/app'].path, 'C:/work/app');
+  assert.equal(d.projects['\nc:/users/u/documents/site'].name, 'site');
+  assert.equal(d.projects['\nc:/users/u/documents/site'].parent, 'Documents');
+  // Right under a drive is a project, as /Volumes/Ext/app is on a Mac; so is a folder holding one project.
+  assert.equal(d.projects['\nd:/app'].name, 'app');
+  assert.equal(d.projects['\nc:/work'].name, 'work');
+  assert.ok(!d.projects['\nc:/users/u'] && !d.projects['\nd:/']);
+  assert.equal(rangeView(d, 'week', null, now, []).projects.find((p) => p.key === SCRATCH_KEY).cost, 19);
+});
+
+test('Windows paths: one folder in two letter cases is one project, named as first seen', () => {
+  const rows = [row({ d: day(0), h: 10, project: 'C:\\Users\\u\\code\\app', cost: 1 }), row({ d: day(0), h: 11, project: 'c:\\users\\u\\Code\\App', cost: 2 }),
+    row({ d: day(0), h: 12, project: 'c:/Users/u/code/app', cost: 4 })];
+  const d = prepare([{ machine: null, doc: { ...here, rows } }], now);
+  const keys = Object.keys(d.projects).filter((k) => /^\n[a-z]:/i.test(k));
+  assert.deepEqual(keys, ['\nc:/users/u/code/app']);
+  assert.equal(d.projects[keys[0]].name, 'app');
+  assert.equal(rangeView(d, 'week', null, now, []).projects.find((p) => p.key === keys[0]).cost, 7);
+});
+
+test('macOS and Linux paths keep their backslashes and their case', () => {
+  const rows = [row({ d: day(0), h: 10, project: '/home/u/code/my\\app', cost: 1 }), row({ d: day(0), h: 10, project: '/home/u/code/My\\App', cost: 2 })];
+  const d = prepare([{ machine: null, doc: { ...here, rows } }], now);
+  assert.equal(d.projects['\n/home/u/code/my\\app'].name, 'my\\app');
+  assert.equal(d.projects['\n/home/u/code/My\\App'].name, 'My\\App');
+  assert.ok(!d.projects['\n/home/u/code/my/app'] && !d.projects['\n/home/u/code/app']);
+});
+
 test('the colors: the limits\' claims first, then the range\'s own biggest, six at most', () => {
   const v = rangeView(data, 'month', null, now, ['\n/fixtures/u/b']);
   assert.equal(v.segKeys[0], '\n/fixtures/u/b');

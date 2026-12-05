@@ -477,9 +477,13 @@ export default class Usage extends View {
   // The project a folder belongs to: the longest project folder that is it or holds it.
   projectOf(machine, cwd) {
     let best = null, len = 0;
+    // A Windows folder (C:\Users\me\app) is compared with "/" and without regard to case.
+    const norm = (p) => (/^[a-z]:[\\/]/i.test(p) ? p.replace(/\\/g, "/").toLowerCase() : p);
+    const dir = norm(cwd ?? "");
     for (const pr of Object.values(this.snap?.projects ?? {})) {
       if (!pr?.path || pr.key === SCRATCH_KEY || (pr.machine ?? null) !== machine) continue;
-      if ((cwd === pr.path || cwd.startsWith(pr.path + "/")) && pr.path.length > len) { best = pr.key; len = pr.path.length; }
+      const pp = norm(pr.path);
+      if ((dir === pp || dir.startsWith(pp + "/")) && pp.length > len) { best = pr.key; len = pp.length; }
     }
     return best;
   }
