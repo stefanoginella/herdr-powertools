@@ -804,7 +804,7 @@ function partsUnder(p, dir) {
 
 function claudeWorktree(p) {
   const m = p.match(WIN_PATH.test(p) ? /^(.+?)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+([\\/].*)?$/ : /^(.+?)\/\.claude\/worktrees\/[^/]+(\/.*)?$/);
-  return m ? m[1] + (m[2] || '') : p;
+  return m && !/^[a-z]:$/i.test(m[1]) ? m[1] + (m[2] || '') : p; // not C:\.claude\worktrees\x, as not /.claude/worktrees/x
 }
 
 function decodeProjdir(dir) {
@@ -1034,8 +1034,13 @@ function finish(col, sources, home, now) {
   const punch = new Map(); // dow*24+h -> {n, cost}
   const recent = new Map(); // agent, where, box, project -> what the last 60 and 15 minutes cost
   let firstDay = null;
+  // The folders the mapper moved (a worktree), and the days each has a row on: remapHistory.
+  const readAt = new Map(); // base -> the folder it was read at
+  const rawDays = new Set(); // day SEP folder
+  const from = (base, raw) => { if (base.where === 'host' && raw !== base.project) readAt.set(base, raw); return base; };
   const add = (base, m, cost, sessionId) => {
     const { d, h, dow } = localParts(m.ts);
+    if (readAt.has(base)) rawDays.add(d + SEP + readAt.get(base));
     if (m.ts > now - RECENT_MS && m.ts <= now + RECENT_SHORT_MS) {
       const k = JSON.stringify([base.agent, base.where, base.box, base.project]);
       let x = recent.get(k);
@@ -1073,7 +1078,7 @@ function finish(col, sources, home, now) {
   const tops = [];
   const sortedSessions = [...sessions.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   for (const s of sortedSessions) {
-    const base = { agent: 'claude', where: s.src.where, box: s.src.box, project: s.project };
+    const base = from({ agent: 'claude', where: s.src.where, box: s.src.box, project: s.project }, s.raw);
     const cs = s.own || null;
     const t = { cost: 0, tok: 0, subTok: 0, models: new Map() };
     const spent = (model, cost, sub, tok) => {
@@ -1128,7 +1133,7 @@ function finish(col, sources, home, now) {
     const meta = st.meta || {};
     const src = meta.source;
     const sub = !!(src && typeof src === 'object' && src.subagent) || meta.thread_source === 'subagent';
-    const base = { agent: 'codex', where: st.src.where, box: st.src.box, project: st.src.project || mapProject(st.raw) };
+    const base = from({ agent: 'codex', where: st.src.where, box: st.src.box, project: st.src.project || mapProject(st.raw) }, st.raw);
     const sid = `${st.src.id}:${meta.session_id || meta.id || path.basename(st.file, '.jsonl')}`;
     for (const ev of st.events) {
       const b = best.get(ev.fp);
@@ -1225,7 +1230,7 @@ function finish(col, sources, home, now) {
   const recentOut = [...recent.values()].filter((x) => x.n60 > 0)
     .map((x) => ({ ...x, cost15: round6(x.cost15), cost60: round6(x.cost60) }))
     .sort((a, b) => b.tok60 - a.tok60 || b.n60 - a.n60 || (a.project < b.project ? -1 : 1));
-  return { rows: outRows, sessions: outSess, codexLimits, codexWindows, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut, mapProject };
+  return { rows: outRows, sessions: outSess, codexLimits, codexWindows, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut, mapProject, rawDays };
 }
 
 // ---------------------------------------------------------------- limits and history
@@ -1434,30 +1439,40 @@ function readState(file, empty) {
 
 // A history.json without `paths` was written when a worktree on Windows stayed a project of its
 // own, and a dev container there was named by its whole folder (their paths have `\` between
-// their parts, which nothing looked for). Its rows and sessions move to the project and the
-// container's name a scan gives them now, added to what is there on the day: the scan counts them
-// there, and the day would be counted under both. Only Windows paths are looked at.
-// → whether anything moved.
-function remapHistory(h, mapProject) {
-  const now = (r) => (r.where === 'host' && typeof r.project === 'string' && WIN_PATH.test(r.project) ? mapProject(r.project) : r.project);
+// their parts, which nothing looked for). Only Windows paths are looked at, and a project the scan
+// prints now is mapped already.
+//   - A worktree's row of a day the scan still reads that worktree on is dropped: the scan's row
+//     for the repository has it. Of any other day it moves to the project the mapper gives it now,
+//     added to what is there: nothing else knows that usage any more.
+//   - A container's row is renamed. Where the new name has a row already, they are the same row
+//     under two names, and the bigger stays.
+// So a file an older collector wrote in between (it drops `paths`, and puts the old rows back
+// for the days it can still read) is put right again and nothing is counted twice.
+// → whether anything changed.
+function remapHistory(h, res) {
+  const made = new Set(res.rows.map((r) => r.project));
+  const to = (r) => (r.where === 'host' && typeof r.project === 'string' && WIN_PATH.test(r.project) && !made.has(r.project) ? res.mapProject(r.project) : r.project);
   const box = (r) => (r.where === 'container' && typeof r.box === 'string' && WIN_PATH.test(r.box) ? baseName(r.box) : r.box);
   const lists = [h.rows, h.sessions].map((l) => (Array.isArray(l) ? l : []));
-  if (!lists.some((l) => l.some((r) => now(r) !== r.project || box(r) !== r.box))) return false; // as every other machine's
-  const move = (list, key, add) => {
+  if (!lists.some((l) => l.some((r) => to(r) !== r.project || box(r) !== r.box))) return false; // as every other machine's
+  const move = (list, key, more, add) => {
     const out = new Map();
     for (const r of list) {
-      const x = { ...r, project: now(r), box: box(r) };
+      const x = { ...r, project: to(r), box: box(r) };
+      if (x.project !== r.project && res.rawDays.has(r.d + SEP + r.project)) continue;
       const k = key(x);
       const o = out.get(k);
-      if (o) add(o, x); else out.set(k, x);
+      if (!o) out.set(k, x);
+      else if (x.where === 'container') { if (more(x, o)) out.set(k, x); }
+      else add(o, x);
     }
     return [...out.values()];
   };
-  h.rows = move(lists[0], (r) => rowKey(r, false), (o, r) => {
+  h.rows = move(lists[0], (r) => rowKey(r, false), bigger, (o, r) => {
     for (const f of ['n', 'in', 'out', 'cr', 'cw']) o[f] += r[f];
     if (r.cost !== null) o.cost = round6((o.cost ?? 0) + r.cost);
   });
-  h.sessions = move(lists[1], sessKey, (o, r) => { o.n += r.n; });
+  h.sessions = move(lists[1], sessKey, (a, b) => a.n > b.n, (o, r) => { o.n += r.n; });
   return true;
 }
 
@@ -1484,7 +1499,7 @@ function history(stateDir, res, limits, codex, now) {
     const hfile = path.join(stateDir, 'history.json');
     const h = readState(hfile, () => ({ v: STATE_V, paths: PATHS_V, rows: [], sessions: [] }));
     let changed = !exists(hfile);
-    if (h.paths !== PATHS_V && remapHistory(h, res.mapProject)) changed = true;
+    if (h.paths !== PATHS_V && remapHistory(h, res)) changed = true;
     const hr = new Map();
     for (const r of h.rows || []) hr.set(rowKey(r, false), r);
     for (const [k, r] of daily) { const s = hr.get(k); if (!s || bigger(r, s)) { hr.set(k, r); changed = true; } }

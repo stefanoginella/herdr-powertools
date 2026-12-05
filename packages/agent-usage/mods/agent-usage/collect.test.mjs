@@ -436,7 +436,7 @@ test('projects: a worktree under .claude\\worktrees of a Windows path is its rep
   assert.deepEqual(names, ['/srv/www/odd\\.claude\\worktrees\\x', 'C:/code/app', 'C:/code/app/sub', 'D:/work/site']);
 });
 
-test('history kept before Windows worktrees were mapped: their days move to the repository, once', () => {
+test('history kept before Windows worktrees were mapped: their days move to the repository, and are counted once', () => {
   const { home, session } = winHome();
   session('C--code-app', 1, 'C:\\code\\app', '10');
   session('C--code-app--claude-worktrees-feat', 2, 'C:\\code\\app\\.claude\\worktrees\\feat', '10');
@@ -453,11 +453,12 @@ test('history kept before Windows worktrees were mapped: their days move to the 
       row('2026-09-02', wt, 40, { where: 'container', box: 'app' }), // a container's project is its label: left alone
     ],
     sessions: [sess('2026-11-10', 'C:\\code\\app'), sess('2026-11-10', wt), sess('2026-09-01', 'C:\\code\\app', 2), sess('2026-09-01', wt, 3)] };
-  fs.writeFileSync(path.join(state, 'history.json'), JSON.stringify(old));
+  const hfile = path.join(state, 'history.json');
+  fs.writeFileSync(hfile, JSON.stringify(old));
   const flags = ['--state', state, '--no-devcontainers'];
   const one = run(home, flags);
   const of = (doc, key, d) => pick(doc[key], { d, where: 'host' }).map((r) => [r.project, r.n, r.in ?? null, r.cost ?? null]).sort();
-  assert.deepEqual(of(one, 'rows', '2026-11-10'), [['C:\\code\\app', 2, 3, null]]); // the scan's row, not the two added to it
+  assert.deepEqual(of(one, 'rows', '2026-11-10'), [['C:\\code\\app', 2, 3, null]]); // the scan reads both sessions: its row, the worktree's kept one dropped
   assert.deepEqual(of(one, 'rows', '2026-09-01'), [['C:\\code\\app', 2, 30, 0.75]]);
   assert.deepEqual(of(one, 'rows', '2026-09-02'), [['/srv/www/odd\\.claude\\worktrees\\x', 1, 7, null], ['C:\\code\\app', 1, 30, null]]);
   assert.deepEqual(of(one, 'sessions', '2026-11-10'), [['C:\\code\\app', 2, null, null]]);
@@ -470,7 +471,17 @@ test('history kept before Windows worktrees were mapped: their days move to the 
   const two = run(home, flags);
   assert.deepEqual(two.rows, one.rows);
   assert.deepEqual(two.sessions, one.sessions);
-  assert.equal(fs.readFileSync(path.join(state, 'history.json'), 'utf8'), JSON.stringify(kept));
+  assert.equal(fs.readFileSync(hfile, 'utf8'), JSON.stringify(kept));
+  // An older collector wrote the file in between: `paths` is gone, and the worktree's rows are back
+  // for the day it can still read. They are not added to the repository's a second time.
+  fs.writeFileSync(hfile, JSON.stringify({ v: 1, rows: [...kept.rows, row('2026-11-10', wt, 2)], sessions: [...kept.sessions, sess('2026-11-10', wt)] }));
+  const three = run(home, flags);
+  assert.deepEqual(three.rows, one.rows);
+  assert.deepEqual(three.sessions, one.sessions);
+  assert.equal(fs.readFileSync(hfile, 'utf8'), JSON.stringify(kept));
+  // A repository at a drive's root is left alone, as one at / is.
+  session('C---claude-worktrees-x', 9, 'C:\\.claude\\worktrees\\x');
+  assert.equal(pick(run(home, ['--no-state', '--no-devcontainers']).rows, { project: 'C:\\.claude\\worktrees\\x' }).length, 1);
 });
 
 test('a dev container of a Windows folder is named by the folder, in kept history too', () => {
@@ -500,6 +511,13 @@ test('a dev container of a Windows folder is named by the folder, in kept histor
   assert.deepEqual(rows(one), [['2026-09-01', 'container', 'winbox', win, 1, 5], ...now]);
   assert.deepEqual(one.sessions.map((s) => [s.d, s.box, s.n]), [['2026-11-10', 'winbox', 1], ['2026-11-11', 'odd\\box', 1]]);
   assert.deepEqual(rows(run(home, ['--state', state])), rows(one));
+  // An older collector wrote the file in between: the day it can still read is back under the whole folder.
+  const hfile = path.join(state, 'history.json');
+  const kept = JSON.parse(fs.readFileSync(hfile, 'utf8'));
+  assert.equal(kept.paths, 1);
+  fs.writeFileSync(hfile, JSON.stringify({ v: 1, rows: [...kept.rows, row('2026-11-10', 2)], sessions: kept.sessions }));
+  assert.deepEqual(rows(run(home, ['--state', state])), rows(one));
+  assert.equal(JSON.parse(fs.readFileSync(hfile, 'utf8')).rows.length, kept.rows.length);
 });
 
 test('Claude cost: session cost spread by weight, rate elsewhere, null without one', () => {
