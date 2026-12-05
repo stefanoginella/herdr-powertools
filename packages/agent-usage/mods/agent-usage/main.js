@@ -568,8 +568,9 @@ export default class Usage extends View {
     const real = this.snap?.projects?.[key]?.name ?? "";
     return this.hidden() ? alias.project(real) : real;
   }
+  // This computer is named as its platform names it, and "This Mac" while there is no window to ask.
   machineName(m) {
-    if (m === "" || m === null) return "This Mac";
+    if (m === "" || m === null) return { windows: "This PC", linux: "This computer" }[app()?.platform] ?? "This Mac";
     return this.hidden() ? alias.machine(m) : m;
   }
 
