@@ -27,6 +27,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
+      # go-to-file's tests run its real listing, which is ripgrep's. The runner has none.
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install --yes ripgrep
       - name: Run every mod's tests
         run: node --test packages/*/mods/*/*.test.mjs
 

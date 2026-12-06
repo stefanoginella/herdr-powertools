@@ -2,11 +2,15 @@
 // keys.json opens it (`mod.open:go-to-file`, and the same key closes it again).
 //
 // The project is the repository the focused pane is in, else its folder: what the Files and
-// the Search panels show. Its files are listed once, when the popup opens, by ripgrep on the
-// project's own machine (ops.js), and what is typed is looked for in that list here (match.js):
+// the Search panels show. Ripgrep lists files on the project's own machine (ops.js).
+// What is typed is looked for in the list here (match.js):
 // words in any order, in the name first, then in the folders, then as letters in order.
 // "name:12" goes to a line. A project with more files than are listed (match.MOST) is asked
 // for the files that match instead, each time the typing stops.
+//
+// Another machine's first answer is a sample, so that opening the popup never waits for a
+// long list over a slow link. Over a fast one the whole list follows (`fill()`) and is searched
+// here like a local one; otherwise that machine is asked, as for a project too big to list.
 //
 // The file opens in the tab's editor (the `file-editor` mod), a pane split in beside the
 // focused one when the tab has none yet. With nothing typed the files opened lately from here
@@ -35,6 +39,7 @@ const REFOCUS = 600;
 
 const num = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
 const count = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+const queryKey = (q) => q.terms.join(" ");
 // A space as one that is not dropped: a name is drawn in pieces, and a piece would lose the
 // spaces at its ends.
 const hard = (text) => text.replace(/ /g, " ");
@@ -48,6 +53,7 @@ export default class GoToFile extends View {
     this.rows = []; this.total = 0; this.at = 0; this.turn = 0;
     // `ix`: the project's list. `pool`: what is looked in, the list or the machine's last answer.
     this.ix = null; this.pool = null; this.cut = false; this.more = false;
+    this.poolKey = null; this.typedKey = null; this.filling = false;
     this.error = null; this.loading = false; this.asking = false; this.again = false;
     this.lately = []; this.late = new Set();
     this.input = InputState.new({ placeholder: "Go to a file…" });
@@ -112,9 +118,30 @@ export default class GoToFile extends View {
         const top = ops.under(got.root, "");
         this.current = file?.startsWith(top) ? file.slice(top.length) : null;
         this.show();
+        if (got.fill) this.fill(cx, cwd, on);
         // Typed while the files were read.
         if (this.cut && match.parse(this.input.value()).terms.length) this.ask(cx);
       }
+      cx.notify();
+    });
+  }
+
+  // The link to the project's machine is fast (ops.worth()): the whole list takes the sample's
+  // place, and what is typed is then looked for here at every key, as on this computer. The
+  // machine is not asked meanwhile: its answer would wait behind the list. A list that does
+  // not come leaves the sample, and the machine is asked after all.
+  fill(cx, cwd, on) {
+    this.filling = true;
+    cx.spawn(async (cx) => {
+      let got;
+      try { got = await ops.list(cwd, on, [], true); } catch (e) { got = { error: String(e?.message ?? e) }; }
+      this.filling = false;
+      if (!got.error && !got.cut) {
+        this.ix = this.pool = match.index(got.paths); this.poolKey = null;
+        this.cut = this.more = false; this.error = null;
+        this.show();
+        this.at = Math.min(this.at, Math.max(0, this.rows.length - 1));
+      } else if (match.parse(this.input.value()).terms.length) this.ask(cx);
       cx.notify();
     });
   }
@@ -123,7 +150,9 @@ export default class GoToFile extends View {
   show() {
     const q = match.parse(this.input.value());
     // With nothing typed it is the project's own list, also while an answer for words is at hand.
-    const ix = q.terms.length ? this.pool : this.ix;
+    // The machine's last answer stays while the next is awaited, as what is looked in: one more
+    // letter narrows it at once, where the list would show its few matches, or none.
+    const ix = q.terms.length && this.cut && this.poolKey != null ? this.pool : this.ix;
     this.rows = []; this.total = 0;
     if (!ix) return;
     const row = (path, pieces) => {
@@ -153,6 +182,11 @@ export default class GoToFile extends View {
     this.scroll.scroll_to_item(0);
     this.show();
     if (!this.ix || !this.cut) return;
+    const key = queryKey(match.parse(this.input.value()));
+    // Changing just the destination line or column doesn't need another search.
+    if (key === this.typedKey) return;
+    this.typedKey = key;
+    this.error = null;
     const turn = ++this.turn;
     cx.timer.after(TYPE_AFTER, (cx) => { if (turn === this.turn) this.ask(cx); });
   }
@@ -160,20 +194,29 @@ export default class GoToFile extends View {
   // The project has more files than are listed: its machine is asked for those that match what
   // the field says. One answer at a time; asked again meanwhile, the next starts when it ends.
   ask(cx) {
-    if (this.asking) { this.again = true; return; }
     const q = match.parse(this.input.value());
-    if (!q.terms.length) { this.pool = this.ix; this.more = false; this.show(); cx.notify(); return; }
+    const key = queryKey(q);
+    this.typedKey = key;
+    if (!this.cut || this.filling || !key || this.poolKey === key) return;
+    if (this.asking) { this.again = true; return; }
     this.asking = true;
+    cx.notify();
     cx.spawn(async (cx) => {
       let got;
-      try { got = await ops.list(this.root, this.on, q.terms.map(match.pattern)); } catch (e) { got = { error: String(e?.message ?? e) }; }
+      try { got = await ops.list(this.root, this.on, q.terms); } catch (e) { got = { error: String(e?.message ?? e) }; }
       this.asking = false;
-      this.error = got.error ?? null;
-      if (!got.error) { this.pool = match.index(got.paths); this.more = got.cut; }
-      this.show();
-      this.at = Math.min(this.at, Math.max(0, this.rows.length - 1));
+      const current = queryKey(match.parse(this.input.value()));
+      // The whole list may have come meanwhile (fill()): the answer is then of no use.
+      if (current === key && this.cut) {
+        this.error = got.error ?? null;
+        if (!got.error) { this.pool = match.index(got.paths); this.poolKey = key; this.more = got.cut; }
+        this.show();
+        this.at = Math.min(this.at, Math.max(0, this.rows.length - 1));
+      }
+      const again = this.again;
+      this.again = false;
+      if (again && current !== key) this.ask(cx);
       cx.notify();
-      if (this.again) { this.again = false; this.ask(cx); }
     });
   }
 
@@ -215,10 +258,15 @@ export default class GoToFile extends View {
     if (this.loading) return "Reading the files…";
     if (!this.ix) return "";
     const where = this.on ?? "this computer";
-    if (!q.terms.length) return this.cut ? `More than ${num(match.MOST)} files: type to have ${where} look for one` : count(this.total, "file", "files");
-    if (this.cut && this.asking) return "Looking…";
+    if (!q.terms.length) {
+      if (!this.cut) return count(this.total, "file", "files");
+      if (this.filling) return "Reading the files…";
+      return this.on ? `Showing a sample from ${where}. Type to search all files.` : `More than ${num(match.MOST)} files: type to have ${where} look for one`;
+    }
+    // Also before the machine is asked: what shows is from its last answer, or from the list.
+    if (this.cut && (this.asking || this.poolKey !== queryKey(q))) return "Looking…";
+    if (this.cut && this.more && this.poolKey === queryKey(q)) return `Many matches on ${where}. Type more to narrow them.`;
     if (!this.rows.length) return "No file matches";
-    if (this.cut && this.more) return `More than ${num(match.MOST)} match: type more`;
     return this.total > this.rows.length ? `The best ${num(this.rows.length)} of ${count(this.total, "match", "matches")}` : count(this.total, "match", "matches");
   }
 
