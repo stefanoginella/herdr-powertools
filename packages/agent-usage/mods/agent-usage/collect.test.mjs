@@ -1088,3 +1088,131 @@ test('Codex weeks: a temporary later reset does not hide the week that actually 
   fs.unlinkSync(oldFile);
   assert.deepEqual(read().limits.codex.weeks, expected);
 });
+
+// ------------------------------------------------------------------ plugin evals
+
+// A home whose sessions started in two plugin projects, each with `claude plugin eval` results:
+// `plug` under evals/ (a run with its trace kept, one without, the same file copied once more, and
+// a code-review result of the same name), `other` under the eval folder its manifest names.
+function evalHome() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-evals-'));
+  const P = path.join(home, '.claude', 'projects');
+  const plug = path.join(home, 'work', 'plug');
+  const other = path.join(home, 'work', 'other');
+  const session = (dir, id, cwd, ts) => put(path.join(P, dir, `${id}.jsonl`), jl(
+    { type: 'user', cwd, sessionId: id, timestamp: ts },
+    asst(id, `e-${id}`, ts, 'claude-opus-5-5', { in: 1, out: 1 }, { cwd }),
+  ));
+  session('-work-plug', 'cccccccc-0000-0000-0000-000000000001', plug, '2026-11-24T09:00:00Z');
+  session('-work-other', 'cccccccc-0000-0000-0000-000000000002', other, '2026-11-24T09:30:00Z');
+
+  // The kept trace: a result line a turn, cumulative; the last one is longer than the tail read
+  // first (it holds the final message), so the whole file is read.
+  const trace = path.join(home, 'tmp', 'e-kept', 'out', 'trace.jsonl');
+  const result = (turns, opus, haiku, text) => ({ type: 'result', subtype: 'success', num_turns: turns, result: text, total_cost_usd: opus[4] + haiku[4],
+    modelUsage: Object.fromEntries([['claude-opus-5-5', opus], ['claude-haiku-5-5', haiku]].map(([m, u]) => [m, { inputTokens: u[0], outputTokens: u[1], cacheReadInputTokens: u[2], cacheCreationInputTokens: u[3], costUSD: u[4], contextWindow: 200000 }])) });
+  put(trace, jl(
+    { type: 'system', subtype: 'init', model: 'claude-opus-5-5' },
+    result(2, [4, 700, 30000, 9000, 0.1], [50, 20, 0, 0, 0.05], 'part'),
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'y'.repeat(100) }] } },
+    result(5, [8, 1752, 91234, 23156, 0.3], [100, 50, 0, 0, 0.1], 'x'.repeat(300 * 1024)),
+  ));
+  const run = (o) => ({ score: 1, passed: true, error: null, graders: [], ...o });
+  const kept = run({ turns: 5, costUsd: 0.5, judgeCostUsd: 0.1, durationSeconds: 120, startedAt: '2026-11-23T10:00:00.000Z', tracePath: trace });
+  // Its temp folder is gone; across midnight in Rome: 23:30 + an hour is 00:30 on the 23rd.
+  const gone = run({ turns: 2, costUsd: 0.3, judgeCostUsd: 0.05, durationSeconds: 3600, startedAt: '2026-11-22T22:30:00.000Z', tracePath: path.join(home, 'tmp', 'e-gone', 'out', 'trace.jsonl') });
+  const doc = (cases, root = plug) => JSON.stringify({ schemaVersion: 1, claudeVersion: '2.1.337', startedAt: '2026-11-22T22:30:00.000Z', costUsd: 0.8, partial: false,
+    suite: { root, modelOverride: 'claude-opus-5-5', judgeModel: 'claude-sonnet-5-5', plugins: [{ name: 'plug', version: '1.0.0', path: root }] }, cases });
+  const first = path.join(plug, 'evals', 'results', '2026-11-22T22-30-00-000Z', 'aggregate-result.json');
+  put(first, doc([{ name: 'release', arms: { with: [kept], without: [gone] } }]));
+  fs.utimesSync(first, 1795400000, 1795400000);
+  put(path.join(plug, 'evals', 'results', 'suite', 'release', 'aggregate-result.json'), doc([{ name: 'release', arms: { with: [kept] } }])); // a copy
+  put(path.join(plug, 'evals', 'results', 'review', 'aggregate-result.json'), JSON.stringify({ schemaVersion: 1, findings: [], costUsd: 9 })); // not a plugin eval's
+  put(path.join(plug, 'evals', 'results', 'a', 'b', 'c', 'd', 'e', 'aggregate-result.json'), doc([{ name: 'deep', arms: { with: [run({ turns: 1, costUsd: 9, startedAt: '2026-11-23T10:00:00.000Z' })] } }])); // too deep
+
+  put(path.join(other, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'other', experimental: { evals: 'tests/evals' } }));
+  // Before the first transcript: no stand-in for Claude Code's own counts of those days.
+  put(path.join(other, 'tests', 'evals', 'results', 'x', 'aggregate-result.json'),
+    doc([{ name: 'old', arms: { with: [run({ turns: 3, costUsd: 0.2, judgeCostUsd: 0, durationSeconds: 10, startedAt: '2026-11-10T09:00:00.000Z', tracePath: null })] } }], other));
+  put(path.join(home, '.claude', 'stats-cache.json'), JSON.stringify({
+    dailyActivity: [{ date: '2026-11-01', messageCount: 5, sessionCount: 1 }, { date: '2026-11-15', messageCount: 9, sessionCount: 2 }], dailyModelTokens: [],
+  }));
+  return { home, plug, other, trace, first };
+}
+const evalRows = (doc) => pick(doc.rows, { where: 'eval' }).map((r) => [r.d, r.h, r.project, r.model, r.n, r.in, r.out, r.cr, r.cw, Math.round(r.cost * 1e6) / 1e6]).sort();
+
+test('plugin evals: each run of a result file under its project, tokens from a kept trace, its cost alone without', () => {
+  const h = evalHome();
+  const doc = run(h.home, ['--no-state']);
+  assert.deepEqual(evalRows(doc), [
+    ['2026-11-10', null, h.other, 'claude-opus-5-5', 3, 0, 0, 0, 0, 0.2],
+    // the run without its trace: its cost less the judge's, on the suite's model; the judge's own row
+    ['2026-11-23', 0, h.plug, 'claude-opus-5-5', 2, 0, 0, 0, 0, 0.25],
+    ['2026-11-23', 0, h.plug, 'claude-sonnet-5-5', 0, 0, 0, 0, 0, 0.05],
+    // the kept trace's last result line: a row a model, the turns on the costliest
+    ['2026-11-23', 11, h.plug, 'claude-haiku-5-5', 0, 100, 50, 0, 0, 0.1],
+    ['2026-11-23', 11, h.plug, 'claude-opus-5-5', 5, 8, 1752, 91234, 23156, 0.3],
+    ['2026-11-23', 11, h.plug, 'claude-sonnet-5-5', 0, 0, 0, 0, 0, 0.1],
+  ]);
+  for (const r of pick(doc.rows, { where: 'eval' })) assert.deepEqual([r.agent, r.box, r.sub], ['claude', null, false]);
+  assert.deepEqual(pick(doc.sessions, { where: 'eval' }).map((s) => [s.d, s.project, s.n]).sort(), [['2026-11-10', h.other, 1], ['2026-11-23', h.plug, 2]]);
+  assert.ok(doc.top.length > 0 && doc.top.every((s) => s.where === 'host'));
+  const { ms, ...took } = doc.took.evals;
+  assert.deepEqual(took, { files: 3, runs: 3, traces: 1 });
+  assert.ok(ms >= 0);
+  // Claude Code's own counts before the first transcript: the eval of the 10th is no transcript.
+  assert.deepEqual(doc.older.activity.map((x) => x.date), ['2026-11-01', '2026-11-15']);
+  // Host only: eval runs are no container's.
+  const host = run(h.home, ['--no-state', '--no-devcontainers']);
+  assert.deepEqual(evalRows(host), evalRows(doc));
+  // Without results, no figure.
+  assert.ok(!('evals' in base.took));
+});
+
+test('plugin evals: evals.json keeps a trace\'s tokens after it is gone, and an unchanged file unread', () => {
+  const h = evalHome();
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-state-'));
+  const one = run(h.home, ['--state', state]);
+  const cfile = path.join(state, 'evals.json');
+  const text = fs.readFileSync(cfile, 'utf8');
+  const mtime = fs.statSync(cfile).mtimeMs;
+  assert.equal(JSON.parse(text).v, 1);
+  const two = run(h.home, ['--state', state]);
+  assert.deepEqual(evalRows(two), evalRows(one));
+  assert.equal(fs.readFileSync(cfile, 'utf8'), text);
+  assert.equal(fs.statSync(cfile).mtimeMs, mtime); // nothing changed: not written
+
+  fs.rmSync(path.dirname(path.dirname(h.trace)), { recursive: true });
+  assert.ok(evalRows(run(h.home, ['--state', state])).some((r) => r[3] === 'claude-haiku-5-5' && r[5] === 100));
+  assert.equal(pick(run(h.home, ['--no-state']).rows, { where: 'eval', model: 'claude-haiku-5-5' }).length, 0); // no cache: the cost alone
+
+  // The same size and time: not parsed again.
+  const t = fs.readFileSync(h.first, 'utf8');
+  fs.writeFileSync(h.first, t.replace('"costUsd":0.3,', '"costUsd":0.7,'));
+  fs.utimesSync(h.first, 1795400000, 1795400000);
+  assert.deepEqual(evalRows(run(h.home, ['--state', state])), evalRows(one));
+  // Written again: read again, the known run keeping its trace's tokens.
+  fs.utimesSync(h.first, 1795400100, 1795400100);
+  const three = evalRows(run(h.home, ['--state', state]));
+  assert.ok(three.some((r) => r[1] === 0 && r[3] === 'claude-opus-5-5' && r[9] === 0.65));
+  assert.ok(three.some((r) => r[3] === 'claude-haiku-5-5' && r[5] === 100));
+
+  // A project that can't be reached (a volume not mounted) counts for nothing and is not forgotten:
+  // back, its runs still have the tokens of the trace that is gone.
+  const away = `${h.plug}-away`;
+  fs.renameSync(h.plug, away);
+  assert.equal(pick(run(h.home, ['--state', state]).rows, { where: 'eval', project: h.plug }).length, 0);
+  fs.renameSync(away, h.plug);
+  assert.ok(evalRows(run(h.home, ['--state', state])).some((r) => r[3] === 'claude-haiku-5-5' && r[5] === 100));
+
+  // A project whose transcripts are gone is still looked in, from evals.json.
+  fs.rmSync(path.join(h.home, '.claude', 'projects', '-work-plug'), { recursive: true });
+  assert.ok(pick(run(h.home, ['--state', state]).rows, { where: 'eval', project: h.plug }).length > 0);
+  assert.equal(pick(run(h.home, ['--no-state']).rows, { where: 'eval', project: h.plug }).length, 0);
+
+  // An unreadable cache is made again, not set aside.
+  fs.writeFileSync(cfile, '{');
+  run(h.home, ['--state', state]);
+  assert.equal(JSON.parse(fs.readFileSync(cfile, 'utf8')).v, 1);
+  assert.ok(!fs.readdirSync(state).some((f) => f.includes('corrupt')));
+});

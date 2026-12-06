@@ -20,7 +20,8 @@
 //               version, agent and size; side() is that agent's Burning now and what 1% costs
 //   toolbar()   the range tabs and the range's figures
 //   projects(), middle() (bars, biggest sessions), models() and machines(): the model groups
-//               and a machine with containers fold (folds); the Machines heading does not
+//               and a machine with containers or plugin evals fold (folds); the Machines heading
+//               does not
 //   year()      the calendar, its records and the earlier weeks, across the whole width
 //   name(), machineName(): every name drawn, made up while shared `names.hidden` is on (alias.js)
 //
@@ -35,7 +36,7 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { exec, readTextFile, writeTextFile, home, appHome, checking, machines, spaces, panes, agents, theme, settings, shared, setShared, run, props, nextCommand, openOverlay, closeOverlay, window as app } from "herdr";
-import { prepare, weekView, rangeView, yearView, burning, tokens, weekSpan, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
+import { prepare, weekView, rangeView, yearView, burning, tokens, weekSpan, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
 import { HOUR_MS, localMidnight, nextLocalMidnight, usableStart, WEEK_MS, evenAt } from "./pace.js";
 import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, shortWhen as whenShort } from "./limits.js";
 import Glance, { agentIcon, publishLimits } from "./glance.js";
@@ -1570,12 +1571,12 @@ export default class Usage extends View {
     return el;
   }
 
-  // The machines, each with its dev containers (foldable), and the subagents' share. `pinned`:
-  // under the models, never scrolling; else a column of its own.
+  // The machines, each with its dev containers and plugin evals (foldable), and the subagents'
+  // share. `pinned`: under the models, never scrolling; else a column of its own.
   machines(t, rv, pinned) {
     // A section like Models: its title, then the machines drawn as Models draws its groups (a
-    // chevron where there are containers to fold, the name in semibold, at the model rows'
-    // indent), their containers one indent further.
+    // chevron where there is something to fold, the name in semibold, at the model rows'
+    // indent), their containers and plugin evals one indent further.
     const el = v_flex().flex_none()
       .when(pinned, (d) => d.pt(10).pb(10).border_t(1).border_color(t.border))
       .when(!pinned, (d) => d.w("50%").min_w(0).pl(16).pr(PAD).pt(14));
@@ -1587,22 +1588,28 @@ export default class Usage extends View {
     ms.forEach((m) => {
       seen.add(m.m);
       if (m.box === null) {
-        const boxes = ms.filter((x) => x.m === m.m && x.box !== null).length;
+        const boxes = ms.filter((x) => x.m === m.m && x.box !== null && x.box !== EVAL_BOX).length;
+        const evals = ms.some((x) => x.m === m.m && x.box === EVAL_BOX);
         const id = `machine:${m.m || "here"}`;
         const shut = Boolean(this.folds[id]);
-        // A machine with containers folds them: a chevron before its name, their number when folded.
+        // A machine with containers or plugin evals folds them: a chevron before its name, what is
+        // folded when folded.
+        const folded = [...(boxes ? [`${boxes} ${boxes === 1 ? "container" : "containers"}`] : []), ...(evals ? ["plugin evals"] : [])].join(", ");
         const name = [
-          boxes ? svg(shut ? CHEVRON.shut : CHEVRON.open).size(10).flex_none().text_color(t.dim) : div().w(10).flex_none(),
+          folded ? svg(shut ? CHEVRON.shut : CHEVRON.open).size(10).flex_none().text_color(t.dim) : div().w(10).flex_none(),
           div().min_w(0).truncate().font_semibold().child(this.machineName(m.m)),
-          ...(boxes && shut ? [div().flex_none().text_size(LABEL).text_color(t.dim).child(`${boxes} ${boxes === 1 ? "container" : "containers"}`)] : []),
+          ...(folded && shut ? [div().flex_none().text_size(LABEL).text_color(t.dim).child(folded)] : []),
         ];
-        const row = this.barRow(t, { id: boxes ? `usage-fold-${id}` : null, name, indent: 0, bar: m.T / topM, T: m.T, part: m.share });
-        if (boxes) row.px(4).mx(-4).rounded(4).cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => this.fold(id, cx));
+        const row = this.barRow(t, { id: folded ? `usage-fold-${id}` : null, name, indent: 0, bar: m.T / topM, T: m.T, part: m.share });
+        if (folded) row.px(4).mx(-4).rounded(4).cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => this.fold(id, cx));
         el.child(row);
         return;
       }
       if (this.folds[`machine:${m.m || "here"}`]) return;
-      const name = [div().min_w(0).truncate().child(this.hidden() ? alias.project(m.box) : m.box), div().flex_none().text_size(LABEL).text_color(t.dim).child("container")];
+      // A run whose trace is gone has a cost and no tokens: its dollars say what the tokens can't.
+      const name = m.box === EVAL_BOX
+        ? [div().min_w(0).truncate().child("Plugin evals"), ...(m.cost > 0 ? [div().flex_none().text_size(LABEL).text_color(t.dim).child(money(m.cost, m.est))] : [])]
+        : [div().min_w(0).truncate().child(this.hidden() ? alias.project(m.box) : m.box), div().flex_none().text_size(LABEL).text_color(t.dim).child("container")];
       // One indent further than a model row: a machine has no icon, so its name is at CHILD.
       el.child(this.barRow(t, { name, indent: 2 * CHILD, bar: m.T / topM, T: m.T, part: m.share }));
     });

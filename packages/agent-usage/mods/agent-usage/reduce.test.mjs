@@ -2,7 +2,7 @@
 // What the dashboard works out, on a small made-up answer of collect.mjs from two machines.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { prepare, weekView, rangeView, yearView, modelName, dayString, burning, tokens, weekSpan, SCRATCH_KEY } from './reduce.js';
+import { prepare, weekView, rangeView, yearView, modelName, dayString, burning, tokens, weekSpan, SCRATCH_KEY, EVAL_BOX } from './reduce.js';
 
 const H = 3_600_000;
 const now = new Date(2026, 10, 24, 18, 30).getTime(); // Tue 24 Nov, 18:30 local
@@ -172,6 +172,36 @@ test('ranges: tokens, dollars, filter, machines, models, subagents', () => {
   const dayv = rangeView(data, 'day', null, now, claims);
   assert.equal(dayv.bars.length, 24);
   assert.equal(dayv.bars.reduce((a, b) => a + b.v, 0), 10 * (30 + 10 + 8)); // yesterday's rows are before 18:30
+});
+
+test('plugin evals: their project\'s rows, one row under their machine in Machines, no Claude transcript', () => {
+  const evals = [
+    row({ d: day(0), h: 9, where: 'eval', project: '/fixtures/u/a', cost: 3, n: 4 }),
+    row({ d: day(-1), h: 9, where: 'eval', project: '/fixtures/u/a', model: 'claude-haiku-5-5', cost: 0.5, n: 0, tk: 0 }), // a judge: cost, no tokens
+    row({ d: day(-2), h: 9, where: 'eval', project: '/fixtures/u/evalonly', cost: 2, n: 3, tk: 0 }), // its trace gone: cost only
+    row({ d: day(-300), where: 'eval', project: '/fixtures/u/a', cost: 1, n: 1, tk: 0 }),
+  ];
+  const d = prepare([{ machine: null, doc: { ...here, rows: [...here.rows, ...evals] } }, { machine: 'server', doc: there }], now);
+  assert.equal(d.firstClaude, data.firstClaude); // the eval 300 days ago is no transcript
+  assert.deepEqual(d.rows.filter((r) => r.ev).length, 4);
+  assert.ok(d.rows.filter((r) => !r.ev).length === data.rows.length);
+  const week = rangeView(d, 'week', null, now, []);
+  const plain = rangeView(data, 'week', null, now, []);
+  // After the containers by tokens: the evals' 30 tokens are more than the container's 20.
+  assert.deepEqual(week.machines.map((m) => [m.m, m.box]), [['', null], ['', EVAL_BOX], ['', 'proj'], ['server', null]]);
+  const ev = week.machines[1];
+  assert.deepEqual([ev.T, ev.cost, ev.n], [30, 5.5, 7]);
+  assert.deepEqual(week.machines[0], { ...plain.machines[0], share: week.machines[0].share }); // the machine's own folders alone
+  assert.equal(week.cost, plain.cost + 5.5);
+  const only = week.projects.find((p) => p.key === '\n/fixtures/u/evalonly');
+  assert.deepEqual([only.T, only.cost, only.n, only.share], [0, 2, 3, null]);
+  assert.ok(!week.claude.some((m) => m.id === 'claude-haiku-5-5')); // no tokens: no model row, its cost in the group
+  assert.equal(week.cgroup.cost, plain.cgroup.cost + 5.5);
+  const filtered = rangeView(d, 'week', '\n/fixtures/u/evalonly', now, []);
+  // A machine with eval runs alone still has its own row, empty, to list them under.
+  assert.deepEqual([filtered.T, filtered.cost, filtered.machines.map((m) => [m.box, m.T, m.cost])], [0, 2, [[null, 0, 0], [EVAL_BOX, 0, 2]]]);
+  assert.ok(rangeView(d, 'all', null, now, []).bars.length > 0);
+  assert.ok(yearView(d, now).steps.length > 0);
 });
 
 test('biggest sessions: at or over the average, at least three, at most six', () => {

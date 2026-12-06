@@ -14,6 +14,9 @@
 //   rangeView()  the range's figures, its bars and the three columns, for one range and filter
 //   yearView()   the calendar of the last 53 weeks and its records
 //
+// A row of a plugin eval run (`where: "eval"`) is its project's like any other, may have a cost
+// and no tokens, and is not Claude's transcripts (firstClaude).
+//
 // Every part of a v2 or v3 document (top, recent, limits.*.weeks, took.docker) is optional: an
 // older document leaves that part out. The results are plain data, small enough to keep as the
 // snapshot shown at the next open.
@@ -38,6 +41,9 @@ export const YEAR_WEEKS = 53;
 // Folders whose projects are summed as one row.
 const SCRATCH = ["/private/tmp/", "/private/var/", "/tmp/", "/var/folders/"];
 export const SCRATCH_KEY = "scratch";
+// The `box` of a machine's plugin eval runs in Machines: listed under it as a container is. No
+// container's name has a NUL.
+export const EVAL_BOX = "\u0000evals";
 
 export const RANGES = [
   { id: "day", label: "24 hours", title: "Last 24 hours", before: "the day before", empty: "Nothing ran in the last 24 hours." },
@@ -163,12 +169,14 @@ export function prepare(docs, now) {
       const p = project(machine, r.project ?? "");
       const dm = day(r.d);
       if (firstDay === null || dm < firstDay) firstDay = dm;
-      if (r.agent === "claude" && (firstClaude === null || dm < firstClaude)) firstClaude = dm;
+      // A plugin eval's result is no transcript: Claude's record starts with the transcripts.
+      const ev = r.where === "eval";
+      if (r.agent === "claude" && !ev && (firstClaude === null || dm < firstClaude)) firstClaude = dm;
       const tok = [r.in ?? 0, r.out ?? 0, r.cw ?? 0, r.cr ?? 0];
       const priced = typeof r.cost === "number";
       rows.push({
         t: r.h === null || r.h === undefined ? null : hour(r.d, r.h), day: dm, a: r.agent, m: machine,
-        box: r.where === "container" ? (r.box ?? "container") : null, p, model: r.model ?? "unknown", sub: !!r.sub,
+        box: r.where === "container" ? (r.box ?? "container") : null, ev, p, model: r.model ?? "unknown", sub: !!r.sub,
         n: r.n ?? 0, cost: priced ? r.cost : 0, priced, est: priced && r.cost > 0 && r.est === true ? r.cost : 0,
         // Tokens: input (uncached, for both agents: the collector takes Codex's cached input out of
         // its input), output, cache write, cache read; T is their total.
@@ -547,12 +555,14 @@ export function rangeView(data, id, filter, now, claims) {
   const biggest = cands.filter((s, i) => s.tok >= avg || i < SESSIONS_LEAST).slice(0, SESSIONS_MOST)
     .map((s) => ({ p: s.p, agent: s.agent, title: s.title, last: s.last, tok: s.tok, cost: s.cost === null ? null : round2(s.cost), est: round2(s.est), sub: s.sub }));
 
-  // Machines: each machine's own folders, then its dev containers, one row a container project.
+  // Machines: each machine's own folders, then its dev containers, one row a container project,
+  // and its plugin eval runs as one row (EVAL_BOX), ordered among them.
   const mm = new Map();
   for (const r of mine) {
-    const k = `${r.m ?? ""}\n${r.box ?? ""}`;
+    const box = r.ev ? EVAL_BOX : r.box;
+    const k = `${r.m ?? ""}\n${box ?? ""}`;
     let m = mm.get(k);
-    if (!m) { m = { m: r.m ?? "", box: r.box, T: 0, cost: 0, est: 0, n: 0 }; mm.set(k, m); }
+    if (!m) { m = { m: r.m ?? "", box, T: 0, cost: 0, est: 0, n: 0 }; mm.set(k, m); }
     m.T += r.T; m.cost += r.cost; m.n += r.n; m.est += r.est;
   }
   const hostOf = new Map();

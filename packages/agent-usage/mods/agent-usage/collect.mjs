@@ -5,8 +5,8 @@
 //
 // Flags:
 //   --home <dir>    the home folder every source is read from (default: the user's)
-//   --state <dir>   where history is kept (default: <home>/.local/state/herdr-usage)
-//   --no-state      read and write no history
+//   --state <dir>   where history and caches are kept (default: <home>/.local/state/herdr-usage)
+//   --no-state      read and write no history and no cache
 //   --no-rg         don't use ripgrep even when it is on PATH
 //   --now <ms>      the time to count days from (tests)
 //   --no-devcontainers  skip Docker and show only host usage, without removing container history
@@ -29,17 +29,20 @@
 //             and subagent flag: replies (n), tokens (in: uncached input, out, cr: cache read, cw:
 //             cache write) and cost in USD. Claude's cost is Claude Code's own; Codex's is an
 //             estimate from CODEX_PRICES (est: true), worked out when the document is printed, so
-//             a new price table re-prices the past. A model with no price has cost null.
-//   sessions  sessions a day, per project
+//             a new price table re-prices the past. A model with no price has cost null. `where`:
+//             host (this machine's transcripts), container (a dev container's, `box` its name) or
+//             eval (a `claude plugin eval` run of the project, from its result file: tokens only
+//             while its trace was kept, else its cost alone; the judge's cost a row with n 0)
+//   sessions  sessions a day, per project (an eval run is one)
 //   limits    claude: the statusline's reading as believed (claudeStep), its trail, its restarts
 //             (resets of the limit inside the window) and earlier weeks; codex: the newest
 //             rate_limits (primary, secondary, plan) and, for its weekly window, the reading, the
 //             hourly trail, recent samples and its restarts (week: { pct, resets, trail, samples, restarts },
 //             codexTrail) and the earlier weeks' peaks (weeks)
-//   top       the TOP_MOST biggest sessions by tokens of the last TOP_DAYS, both agents
+//   top       the TOP_MOST biggest sessions by tokens of the last TOP_DAYS, both agents, no eval run
 //   recent    what each project spent in the last 60 and 15 minutes (replies, tokens, cost)
 //   older     Claude Code's own daily counts from before the first transcript
-//   punch, punchDays, took
+//   punch, punchDays, took (evals: { files, runs, traces, ms } when there is an eval result file)
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -692,6 +695,194 @@ async function readContainers(stateDir, timeout) {
   return { status: 'ok', sources, entries, ms: Date.now() - t0 };
 }
 
+// ---------------------------------------------------------------- plugin evals
+//
+// `claude plugin eval` gives each run a config folder of its own, so its transcripts never reach
+// ~/.claude/projects. What a run spent is in the result file the harness keeps under the plugin's
+// project, <project>/<eval dir>/results/.../aggregate-result.json (schemaVersion 1): its cost, the
+// judge's included, and its turns. Its tokens are only in its trace, which lives as long as the
+// temp folder kept with --keep-temp. <state>/evals.json keeps every result file's runs and what
+// each trace gave, so a trace is read once, its tokens outlive it, and an unchanged file (a project
+// can hold 2,500 of them) is never parsed again.
+
+const EVALS_V = 1; // evals.json
+const EVAL_DEPTH = 4; // folders under results/ a result file can be in (--output-dir: <suite>/<case>/)
+const EVAL_DIRS_MOST = 20000; // folders looked at under all results/ together, a collection
+const TRACE_TAIL = 256 * 1024; // a trace's last bytes, where its last result line is
+
+// A project's eval folders: `evals`, and the manifest's experimental.evals when it is a relative
+// path of plain names.
+function evalDirs(p) {
+  const out = ['evals'];
+  const m = readJson(path.join(p, '.claude-plugin', 'plugin.json'));
+  const d = m && m.experimental && typeof m.experimental === 'object' ? m.experimental.evals : null;
+  if (typeof d === 'string' && !path.posix.isAbsolute(d) && !path.win32.isAbsolute(d)) {
+    const parts = d.split(/[\\/]/);
+    if (parts.every((x) => x && x !== '.' && x !== '..')) { const j = path.join(...parts); if (!out.includes(j)) out.push(j); }
+  }
+  return out;
+}
+
+// Every aggregate-result.json under dir, at most EVAL_DEPTH folders down, symlinks not followed.
+function findResults(dir, depth, out, budget) {
+  if (budget.n-- <= 0) return;
+  let ents;
+  try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of ents) {
+    if (e.isFile() && e.name === 'aggregate-result.json') out.push(path.join(dir, e.name));
+    else if (e.isDirectory() && depth < EVAL_DEPTH) findResults(path.join(dir, e.name), depth + 1, out, budget);
+  }
+}
+
+// A plugin eval's result → { model, judge, runs } or null. Claude Code's code-review evals write a
+// file of the same name and another shape: only the shape tells them apart.
+function evalResult(doc) {
+  if (!doc || typeof doc !== 'object' || doc.schemaVersion !== 1 || !doc.suite || typeof doc.suite !== 'object' || !Array.isArray(doc.suite.plugins) || !Array.isArray(doc.cases)) return null;
+  const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+  const str = (x) => (typeof x === 'string' && x ? x : null);
+  const runs = [];
+  for (const c of doc.cases) {
+    if (!c || typeof c !== 'object' || !c.arms || typeof c.arms !== 'object') continue;
+    const name = typeof c.name === 'string' ? c.name : '';
+    for (const [arm, list] of Object.entries(c.arms)) {
+      if (!Array.isArray(list)) continue;
+      list.forEach((r, i) => {
+        const start = r && typeof r === 'object' && typeof r.startedAt === 'string' ? Date.parse(r.startedAt) : NaN;
+        if (!Number.isFinite(start)) return;
+        const cost = Math.max(0, num(r.costUsd)); // the judge's included
+        const trace = str(r.tracePath);
+        runs.push({
+          id: [r.startedAt, name, arm, trace ?? i], ts: start + Math.max(0, num(r.durationSeconds)) * 1000,
+          cost, judge: Math.min(cost, Math.max(0, num(r.judgeCostUsd))), n: Math.max(0, Math.round(num(r.turns))), trace, tried: false, use: null,
+        });
+      });
+    }
+  }
+  return { model: str(doc.suite.modelOverride), judge: str(doc.suite.judgeModel), runs };
+}
+
+// A kept trace's tokens and cost by model, { model: [in, out, cr, cw, usd] }, from its last result
+// line (each is cumulative), or null.
+function traceUsage(file) {
+  if (path.basename(file) !== 'trace.jsonl') return null;
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch { return null; }
+  try {
+    const size = fs.fstatSync(fd).size;
+    const last = (from) => {
+      const buf = Buffer.allocUnsafe(size - from);
+      let got = 0;
+      while (got < buf.length) { const n = fs.readSync(fd, buf, got, buf.length - got, from + got); if (!n) break; got += n; }
+      const lines = buf.toString('utf8', 0, got).split('\n');
+      if (from > 0) lines.shift(); // cut
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i].includes('"type":"result"')) continue;
+        let o;
+        try { o = JSON.parse(lines[i]); } catch { continue; }
+        if (o && o.type === 'result' && o.modelUsage && typeof o.modelUsage === 'object' && !Array.isArray(o.modelUsage)) return o.modelUsage;
+      }
+      return null;
+    };
+    const mu = (size > TRACE_TAIL && last(size - TRACE_TAIL)) || last(0);
+    if (!mu) return null;
+    const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+    const use = {};
+    for (const [model, u] of Object.entries(mu)) {
+      if (u && typeof u === 'object') use[model] = [num(u.inputTokens), num(u.outputTokens), num(u.cacheReadInputTokens), num(u.cacheCreationInputTokens), num(u.costUSD)];
+    }
+    return Object.keys(use).length ? use : null;
+  } catch {
+    return null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// The runs of every plugin eval result under the folders, and under those evals.json remembers (a
+// project whose transcripts are gone), each run once: a run in two files (a copied results folder)
+// is the first file's, by path. → { found: [{ dir, model, judge, runs }], took } or null when
+// there is no result file.
+function readEvals(folders, stateDir) {
+  const t0 = Date.now();
+  const cfile = stateDir ? path.join(stateDir, 'evals.json') : null;
+  let cache = cfile ? readJson(cfile) : null;
+  let changed = false;
+  // A cache, not a record: one that can't be read is made again (readState would set it aside).
+  if (!cache || typeof cache !== 'object' || cache.v !== EVALS_V || !cache.files || typeof cache.files !== 'object') {
+    changed = !!cfile && exists(cfile);
+    cache = { files: {} };
+  }
+  const old = cache.files;
+  const own = (f) => Object.prototype.hasOwnProperty.call(old, f) && old[f] && typeof old[f] === 'object' ? old[f] : null;
+  const dirs = [...new Set([...folders, ...Object.keys(old).map((f) => own(f)?.dir)].filter((d) => typeof d === 'string' && d))].sort();
+  const at = new Map(); // result file -> the project it was found in
+  const budget = { n: EVAL_DIRS_MOST };
+  for (const p of dirs) {
+    for (const d of evalDirs(p)) {
+      const found = [];
+      findResults(path.join(p, d, 'results'), 0, found, budget);
+      for (const f of found) if (!at.has(f)) at.set(f, p);
+    }
+  }
+  const paths = [...at.keys()].sort();
+  const files = {};
+  for (const f of paths) {
+    let st;
+    try { st = fs.statSync(f); } catch { continue; }
+    const o = own(f);
+    const dir = at.get(f);
+    if (o && o.size === st.size && o.mtime === st.mtimeMs && (o.runs === null || Array.isArray(o.runs))) {
+      if (o.dir !== dir) { o.dir = dir; changed = true; }
+      files[f] = o;
+      continue;
+    }
+    changed = true;
+    const r = evalResult(readJson(f)); // null: another shape, or unreadable; kept so, until the file changes
+    const e = { dir, size: st.size, mtime: st.mtimeMs, model: r ? r.model : null, judge: r ? r.judge : null, runs: r ? r.runs : null };
+    if (r && o && Array.isArray(o.runs)) { // written again: a run already known keeps what its trace gave
+      const known = new Map(o.runs.filter((x) => x && Array.isArray(x.id)).map((x) => [JSON.stringify(x.id), x]));
+      for (const x of e.runs) { const k = known.get(JSON.stringify(x.id)); if (k) { x.tried = !!k.tried; x.use = k.use ?? null; } }
+    }
+    files[f] = e;
+  }
+  // A file no longer found is forgotten, but not while its project can't be reached (a volume not
+  // mounted): its traces may be gone by the time it is back. Kept, it counts for nothing.
+  for (const f of Object.keys(old)) {
+    if (files[f]) continue;
+    const o = own(f);
+    if (o && typeof o.dir === 'string' && o.dir && !isDir(o.dir)) files[f] = o; else changed = true;
+  }
+
+  const seen = new Set();
+  const found = [];
+  let n = 0, runs = 0, traces = 0;
+  for (const f of paths) {
+    const e = files[f];
+    if (!e || !Array.isArray(e.runs)) continue;
+    n++;
+    const mine = [];
+    for (const x of e.runs) {
+      if (!x || !Array.isArray(x.id)) continue;
+      const k = JSON.stringify(x.id);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      // Looked at once, found or not: a deleted trace doesn't come back.
+      if (!x.tried && typeof x.trace === 'string') { x.tried = true; x.use = traceUsage(x.trace); changed = true; }
+      if (x.use) traces++;
+      mine.push(x);
+    }
+    runs += mine.length;
+    if (mine.length) found.push({ dir: e.dir, model: e.model, judge: e.judge, runs: mine });
+  }
+  if (cfile && changed) {
+    try {
+      fs.mkdirSync(stateDir, { recursive: true });
+      writeAtomic(cfile, { v: EVALS_V, files });
+    } catch (e) { process.stderr.write(`collect: eval results not kept: ${e.message}\n`); }
+  }
+  return n ? { found, took: { files: n, runs, traces, ms: Date.now() - t0 } } : null;
+}
+
 // ---------------------------------------------------------------- collecting
 
 class Collector {
@@ -915,7 +1106,8 @@ function earlierCodexWeeks(weeks, current) {
   return earlierWeeks(prior, current);
 }
 
-function finish(col, sources, home, now) {
+// evals: (the folders host sessions started in) → readEvals()'s answer, or null for none.
+function finish(col, sources, home, now, evals = null) {
   const today = localParts(now).d;
   const hourlyFrom = dayShift(today, -(HOURLY_DAYS - 1));
   const wt = herdrWorktrees(home);
@@ -1005,6 +1197,15 @@ function finish(col, sources, home, now) {
   }
 
   const mapProject = projectMapper(raws, wt);
+  // Plugin evals are run from their project: look where host sessions started, and in the
+  // repository of a worktree.
+  let ev = null;
+  if (evals) {
+    const starts = [...new Set(raws.map((r) => r.path))];
+    try { ev = evals([...new Set([...starts, ...starts.map(mapProject)])]); } catch (e) {
+      process.stderr.write(`collect: plugin evals left out: ${e.message}\n`);
+    }
+  }
 
   // --- Claude cost
   const rate = new Map(); // model -> [usd, weight]
@@ -1176,6 +1377,26 @@ function finish(col, sources, home, now) {
     tops.push({ ...rest, model, cost: x.cost === null ? null : round6(x.cost), est: true, sub: x.tok > 0 ? Math.round((subTok / x.tok) * 1e4) / 1e4 : 0 });
   }
 
+  // --- Plugin evals: a run is a session of its project, at its end, marked where 'eval'. With its
+  // trace's tokens, a row a model and its turns on the costliest; without, its cost alone, on the
+  // suite's model. The judge's cost is a row of its own. Not among the biggest sessions.
+  for (const e of ev ? ev.found : []) {
+    const base = { agent: 'claude', where: 'eval', box: null, project: mapProject(e.dir) };
+    for (const x of e.runs) {
+      const sid = 'eval:' + JSON.stringify(x.id);
+      const none = { ts: x.ts, sub: false, in: 0, out: 0, cr: 0, cw: 0 };
+      const use = x.use && typeof x.use === 'object' ? Object.entries(x.use).filter(([, u]) => Array.isArray(u)).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)) : [];
+      let model = e.model || 'unknown';
+      if (use.length) {
+        model = use.reduce((a, b) => (b[1][4] > a[1][4] ? b : a))[0]; // ties: the first by name
+        for (const [m, u] of use) {
+          add(base, { ts: x.ts, model: m, sub: false, count: m === model ? x.n : 0, in: u[0], out: u[1], cr: u[2], cw: u[3] }, u[4], m === model ? sid : null);
+        }
+      } else add(base, { ...none, model, count: x.n }, x.cost - x.judge, sid);
+      if (x.judge > 0) add(base, { ...none, model: e.judge || model, count: 0 }, x.judge, null);
+    }
+  }
+
   // --- Codex limits: the newest event carrying them, replays of other files' events left out, and
   // copies of another thread's history (CODEX_BURST_MS) and a model's own limits too.
   // Every reading of the weekly window, grouped by its reset (codexWindows), is that window's
@@ -1235,7 +1456,7 @@ function finish(col, sources, home, now) {
   const recentOut = [...recent.values()].filter((x) => x.n60 > 0)
     .map((x) => ({ ...x, cost15: round6(x.cost15), cost60: round6(x.cost60) }))
     .sort((a, b) => b.tok60 - a.tok60 || b.n60 - a.n60 || (a.project < b.project ? -1 : 1));
-  return { rows: outRows, sessions: outSess, codexLimits, codexWindows, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut, mapProject, unmapped };
+  return { rows: outRows, sessions: outSess, codexLimits, codexWindows, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut, mapProject, unmapped, evals: ev ? ev.took : null };
 }
 
 // ---------------------------------------------------------------- limits and history
@@ -1629,7 +1850,7 @@ async function main(argv) {
     }
   }
 
-  const res = finish(col, sources, home, now);
+  const res = finish(col, sources, home, now, (folders) => readEvals(folders, stateDir));
   const limits = claudeLimits(home);
   const codex = res.codexLimits;
   if (codex) codex.weeks = earlierCodexWeeks(Object.fromEntries(res.codexWindows.slice(-TRAIL_WEEKS).map((w) => [String(w.resets), w.trail])), codex.week ? String(res.codexWindows.find((w) => w.current).resets) : null);
@@ -1655,7 +1876,8 @@ async function main(argv) {
   rows.sort(cmp);
   sessions.sort(cmp);
 
-  const firstClaude = rows.reduce((m, r) => (r.agent === 'claude' && (m === null || r.d < m) ? r.d : m), null);
+  // Eval results are no transcripts: a run before the first transcript leaves Claude Code's own counts.
+  const firstClaude = rows.reduce((m, r) => (r.agent === 'claude' && r.where !== 'eval' && (m === null || r.d < m) ? r.d : m), null);
   const stats = readJson(path.join(home, '.claude', 'stats-cache.json'));
   const before = (x) => x && typeof x.date === 'string' && (firstClaude === null || x.date < firstClaude);
   const older = {
@@ -1680,6 +1902,7 @@ async function main(argv) {
       ],
       // "ok", "absent" (no docker on PATH), "timeout", or the first line of docker's error
       ...(dk ? { docker: dk.status, dockerMs: dk.ms } : {}),
+      ...(res.evals ? { evals: res.evals } : {}),
     },
     limits: { claude: limits, codex },
     rows,
