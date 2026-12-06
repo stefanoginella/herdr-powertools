@@ -33,7 +33,7 @@ const ICON = {
   copy: `mods/${MOD}/copy.svg`, open: `mods/${MOD}/open.svg`, trash: `mods/${MOD}/trash.svg`, fetch: `mods/${MOD}/fetch.svg`,
   up: `mods/${MOD}/up.svg`, down: `mods/${MOD}/down.svg`, tag: `mods/${MOD}/tag.svg`, stash: `mods/${MOD}/stash.svg`,
   discard: `mods/${MOD}/discard.svg`, edit: `mods/${MOD}/edit.svg`, branch: "mods/workspace-chrome/git-branch.svg",
-  graph: `mods/${MOD}/graph.svg`, write: `mods/${MOD}/write.svg`, folder: "mods/workspace-chrome/folder.svg", none: null, plus: "mods/workspace-chrome/plus.svg", minus: "mods/workspace-chrome/minus.svg", check: "mods/workspace-chrome/check.svg",
+  history: "mods/workspace-chrome/clock.svg", graph: `mods/${MOD}/graph.svg`, write: `mods/${MOD}/write.svg`, folder: "mods/workspace-chrome/folder.svg", none: null, plus: "mods/workspace-chrome/plus.svg", minus: "mods/workspace-chrome/minus.svg", check: "mods/workspace-chrome/check.svg",
 };
 const short = (sha) => sha.slice(0, 7);
 
@@ -162,6 +162,8 @@ function rows(m) {
         : { label: "Stage", icon: "plus", act: ask({ op: "stage", paths: [m.path], expect: here }) });
     }
     if (m.mark !== "D") out.push({ label: "Open in Editor", icon: "edit", act: ask({ op: "edit", path: m.path }) });
+    // The commits that changed the file. One git doesn't have yet has none.
+    if (m.mark !== "U" && !(m.work && m.mark === "A")) out.push({ label: "Open History", icon: "history", act: ask({ op: "history", path: m.path, tab: m.tab }) });
     out.push(copy("Copy Path", m.path));
     const discardFile = m.work && !m.staged && m.mark !== "!";
     if (discardFile) out.push({

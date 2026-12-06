@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { tabLabels } from "./edit.js";
-import { view } from "../../../../docs/tests/mod-view.mjs";
+import { events, view } from "../../../../docs/tests/mod-view.mjs";
 
 test("tab labels add just enough of each path, including the machine for identical paths", () => {
   const paths = ["/x/a/src/index.js", "/x/b/src/index.js", "/lib/index.js", "/lib/index.js", "/x/unique.md"];
@@ -12,9 +12,10 @@ test("tab labels add just enough of each path, including the machine for identic
 });
 
 // Hold the disk reads so another open can arrive while the first file is loading.
-function editorTabs() {
+function editorTabs(host = {}) {
   const storage = new Map(), notes = [], left = [];
   const editor = view(new URL("./main.js", import.meta.url), {
+    ...host,
     localStorage: { setItem: (k, v) => storage.set(k, v), getItem: k => storage.get(k) },
     previews: { format: path => (path.endsWith(".md") ? "markdown" : null), binary: () => false, discard() {} },
     InputState: { new: () => ({ on() {}, release() {}, value: () => "" }) },
@@ -271,4 +272,49 @@ test("a close that waits goes back to a file that is still there, and Escape can
   editor.command("escape", cx);
   assert.equal(editor.closing, null);
   assert.deepEqual(strips(), ["[note.md]", "[y]"]);
+});
+
+test("a tab's menu opens the file's history in the diff pane, named as git has the file", async () => {
+  const overlays = [], sent = [], commands = [], calls = [];
+  let panesNow = [{ pane: "editor", tab: "tab", mod: "file-editor" }];
+  let answer = { code: 0, stdout: "/repo\nsrc/deep/\n" };
+  const { editor, open, notes } = editorTabs({
+    openOverlay: overlay => overlays.push(overlay),
+    exec: async (...args) => { calls.push(args); return answer; },
+    panes: () => panesNow,
+    setShared: (key, value) => sent.push([key, value]),
+    run: (command, args) => commands.push([command, args]),
+  });
+  editor.tab = "tab";
+  const d = open("/link/to/src/deep/file[1].js", false, "remote");
+  const items = () => { editor.openTabMenu(d); return overlays.at(-1).props.tabMenu.items.map(item => item[0]); };
+  // Without the diff pane installed there is nothing to show a history.
+  assert.equal(items().includes("history"), false);
+  editor.diffThere = true;
+  assert.equal(items().at(-1), "history");
+
+  const { cx, settle } = events();
+  const choose = async () => { editor.tabAction("history", d, cx); await settle(); };
+  await choose();
+  // Asked of git in the file's folder, on the file's machine: the path may reach it by a link.
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ["git", ["rev-parse", "--show-toplevel", "--show-prefix"], { cwd: "/link/to/src/deep", on: "remote", timeout: 10000 }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(commands.at(-1))), ["pane.split", { pane: "editor", direction: "down", mod: "git-diff", props: { tab: "tab" } }]);
+  const [key, { at, ...request }] = JSON.parse(JSON.stringify(sent.at(-1)));
+  assert.equal(key, "git-diff.open");
+  assert.equal(typeof at, "number");
+  assert.deepEqual(request, { tab: "tab", root: "/repo", on: "remote", source: { kind: "history", path: "src/deep/file[1].js" } });
+
+  // The tab's diff pane takes it when there is one. A file at the top of its checkout has no folder before its name.
+  panesNow = [...panesNow, { pane: "diff", tab: "tab", mod: "git-diff" }];
+  answer = { code: 0, stdout: "/repo\n\n" };
+  await choose();
+  assert.deepEqual(JSON.parse(JSON.stringify(commands.at(-1))), ["pane.focus", { pane: "diff" }]);
+  assert.equal(sent.at(-1)[1].source.path, "file[1].js");
+
+  // Not in a repository: it says so, and asks the diff pane for nothing.
+  answer = { code: 128, stdout: "", stderr: "fatal: not a git repository" };
+  const before = sent.length;
+  await choose();
+  assert.equal(sent.length, before);
+  assert.equal(notes.at(-1), "This file is not in a Git repository");
 });

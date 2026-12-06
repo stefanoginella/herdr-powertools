@@ -138,6 +138,40 @@ test("a file of a comparison asks Git Diff for both commits", (t) => {
   assert.equal(sent().value.source.sha, third);
 });
 
+test("a file's menu opens its history in Git Diff, at the commit the file is of", async (t) => {
+  const { panel, rows, first, third, cx, sent, forget, requested } = fixture(t);
+  const item = (m) => rows({ root: panel.root, on: null, tab: "tab", kind: "file", ...m }).find((r) => r.label === "Open History");
+  // No commit changed a file git doesn't have yet: one not tracked, or only just added.
+  assert.equal(item({ path: "new.txt", mark: "U", work: true, staged: false }), undefined);
+  assert.equal(item({ path: "new.txt", mark: "A", work: true, staged: true }), undefined);
+  assert.equal(item({ path: "new.txt", mark: "A", work: true, staged: false }), undefined);
+  // A file a commit added has that commit, and a deleted one its past.
+  assert.notEqual(item({ path: "new.txt", mark: "A", work: false, staged: false }), undefined);
+  assert.notEqual(item({ path: "story.txt", mark: "D", work: true, staged: false }), undefined);
+
+  // The menu leaves a request, and the panel sends it on: nothing is run by the menu.
+  item({ path: "story.txt", mark: "M", work: true, staged: false }).act();
+  assert.deepEqual({ ...requested() }, { root: panel.root, on: null, op: "history", path: "story.txt", tab: "tab" });
+  const ask = async () => { forget(); await panel.act(requested(), cx); return sent(); };
+
+  // Of what is not committed: the whole history, from the last commit.
+  panel.sel = { kind: "work" };
+  let { key, value } = await ask();
+  assert.equal(key, "git-diff.open");
+  assert.equal(value.tab, "tab");
+  assert.equal(value.root, panel.root);
+  assert.deepEqual({ ...value.source }, { kind: "history", path: "story.txt" });
+  // Of a commit: that commit is the one shown first. Of a comparison: the newer of the two.
+  panel.pick({ kind: "commit", sha: first });
+  assert.deepEqual({ ...(await ask()).value.source }, { kind: "history", path: "story.txt", at: first });
+  panel.compare(third);
+  assert.deepEqual({ ...(await ask()).value.source }, { kind: "history", path: "story.txt", at: third });
+  // Only in the tab the menu was opened in.
+  forget();
+  await panel.act({ ...requested(), tab: "another" }, cx);
+  assert.equal(sent(), undefined);
+});
+
 test("the commit menu compares with the selected commit, through a request", async (t) => {
   const { panel, rows, first, second, third, cx, settle, overlay, requested, sent, forget } = fixture(t);
   const find = (menu) => rows(menu).find((row) => row.label === "Compare with Selected Commit");

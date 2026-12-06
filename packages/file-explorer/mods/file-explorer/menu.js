@@ -1,7 +1,8 @@
 // The panel's right-click menu, opened as a popup with props { menu: { root, on, path, dir,
-// project, repo, tab, diff } }. `path` (under root) is the file or folder clicked, null for the header or
+// project, repo, tab, diff, history } }. `path` (under root) is the file or folder clicked, null for the header or
 // the room under the list. `project` is the repo's top folder, else the panel's own; `repo` only the former.
-// `diff` names a changed file by its own checkout root and Git-relative path.
+// `diff` names a changed file by its own checkout root and Git-relative path, and `history` a
+// file git has, the same way.
 // ↑/↓ move, Enter runs, Esc closes. Drawn like Herdr's own menu.
 
 import { div, svg } from "gpui-kit";
@@ -20,7 +21,7 @@ const ICON = {
   open: `mods/${MOD}/open.svg`, trash: `mods/${MOD}/trash.svg`, copy: `mods/${MOD}/copy.svg`, paste: `mods/${MOD}/clipboard.svg`,
   file: `mods/${MOD}/file-plus.svg`, folder: "mods/workspace-chrome/folder-plus.svg",
   rename: "mods/workspace-chrome/square-pen.svg", duplicate: "mods/workspace-chrome/layers.svg", reveal: "mods/workspace-chrome/folder.svg",
-  find: "mods/workspace-chrome/search.svg", add: "mods/workspace-chrome/files.svg", diff: "mods/workspace-chrome/git-compare.svg",
+  find: "mods/workspace-chrome/search.svg", history: "mods/workspace-chrome/clock.svg", add: "mods/workspace-chrome/files.svg", diff: "mods/workspace-chrome/git-compare.svg",
 };
 
 // Rows: { label, icon, act, rule? (a line above) } and { section, rule? } (a heading, not a choice).
@@ -50,6 +51,11 @@ function rows(m, apps, diffInstalled) {
   if (m.path) {
     const name = ops.base(m.path), abs = ops.under(m.root, m.path);
     const actions = opening({ path: abs, dir: m.dir });
+    // The commits that changed the file, in the diff pane: under Open Diff, when there is one.
+    if (!m.dir && m.tab && m.history && diffInstalled) actions.unshift({
+      label: "Open History", icon: "history",
+      act: () => ops.openPane(DIFF, m.tab, { root: m.history.root, on: m.on ?? null, source: { kind: "history", path: m.history.path } }),
+    });
     if (!m.dir && m.tab && m.diff && diffInstalled) actions.unshift({
       label: "Open Diff", icon: "diff",
       act: () => ops.openPane(DIFF, m.tab, { ...m.diff, on: m.on ?? null, source: { kind: "work" } }),
@@ -98,7 +104,7 @@ export default class Menu {
     this.handle = cx.focus_handle();
     this.handle.focus();
     const menu = props()?.menu;
-    if (menu?.tab && menu.diff) cx.spawn(async (cx) => {
+    if (menu?.tab && (menu.diff || menu.history)) cx.spawn(async (cx) => {
       this.diffInstalled = await readTextFile(`${appHome()}/mods/${DIFF}/mod.json`).then(text => text != null, () => false);
       this.at = 0;
       cx.notify();

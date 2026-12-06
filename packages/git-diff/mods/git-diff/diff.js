@@ -49,6 +49,13 @@ export function parse(text, originals = false, capture = false) {
   return out;
 }
 
+// How many lines a parsed diff adds and removes: { add, del }.
+export function counts(d) {
+  let add = 0, del = 0;
+  for (const h of d.hunks ?? []) for (const l of h.lines) { if (l.kind === "+") add++; else if (l.kind === "-") del++; }
+  return { add, del };
+}
+
 // A file git doesn't have yet, as one hunk of added lines.
 export function added(text) {
   const all = text.replace(/\r?\n$/, "").split(/\r?\n/);

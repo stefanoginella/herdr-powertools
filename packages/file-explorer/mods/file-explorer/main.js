@@ -229,7 +229,7 @@ function gitMarks(status, root, checkout = root) {
       for (let dir = ops.parent(path); dir.length > root.length; dir = ops.parent(dir)) changed[dir] = mix(changed[dir], mark);
     }
   }
-  return { checkout, marks, changed, ignored, rootMark };
+  return { root, checkout, marks, changed, ignored, rootMark };
 }
 
 const EMPTY_GIT = gitMarks(null);
@@ -438,7 +438,7 @@ export default class Files extends View {
     const project = this.top ?? this.root;
     const m = {
       root: this.root, on: this.on, path: entry?.path ?? null, dir: Boolean(entry?.dir),
-      project, repo: this.top, tab: focused()?.tab ?? null, diff: entry?.diff ?? null,
+      project, repo: this.top, tab: focused()?.tab ?? null, diff: entry?.diff ?? null, history: entry?.history ?? null,
     };
     // A popup is as tall as its items; height is only the most.
     if (any(m)) openOverlay({ mod: MOD, kind: "popup", width: 236, height: 620, props: { menu: m } });
@@ -732,7 +732,10 @@ export default class Files extends View {
         .on_mouse_up("left", (e, cx) => { this.aim(into, cx); this.release(cx, path, e.click_count, Boolean(e.modifiers?.alt)); })
         .on_mouse_down("right", () => {
           const diff = !entry.dir && change ? { root: git.checkout, path: change.path, group: change.group } : null;
-          this.menu({ path, dir: entry.dir, diff });
+          // A file git has: not one it ignores, and not a new one (mark A), which no commit changed.
+          const tracked = !entry.dir && git.root && !ignored && change?.mark !== "A" && absolute.startsWith(`${git.root}/`);
+          const history = tracked ? { root: git.checkout, path: absolute.slice(git.root.length + 1) } : null;
+          this.menu({ path, dir: entry.dir, diff, history });
         })
         .on_drop((e, cx) => this.dropped(e.paths, into, cx))
         .child(entry.dir ? svg(`mods/file-explorer/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())

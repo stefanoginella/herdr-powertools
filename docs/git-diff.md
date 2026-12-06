@@ -1,6 +1,6 @@
 # Git Diff
 
-A pane beside the terminals for reading a change, opened by clicking a file in the [Git panel](git-panel.md): of what is not committed, of a commit, of a stash, of a branch comparison, or of what changed between two commits. One a tab; the next file clicked shows in the same pane.
+A pane beside the terminals for reading a change, opened by clicking a file in the [Git panel](git-panel.md): of what is not committed, of a commit, of a stash, of a branch comparison, or of what changed between two commits. It also shows [one file's history](#a-files-history), commit by commit. One a tab; the next file clicked shows in the same pane.
 
 ![The diff pane with its file list and a changed function](images/git-diff.webp)
 
@@ -16,7 +16,23 @@ A pane beside the terminals for reading a change, opened by clicking a file in t
 - **Two commits:** select two commits in the Git panel's graph (click, then Shift-click or Cmd-click) and click a file. The header names both by their short IDs, the older one first, and the file list, the views and the ticks work as for one commit. The ticks belong to that pair of commits. The header says **Separate lines of history** when neither commit leads to the other.
 - **To the editor:** `O`, or the pencil, opens the file as it is now in the [editor](file-editor.md), at the first changed line for an uncommitted file.
 
-Uncommitted changes refresh as files change while Herdr is active, less often after a slow read. Commit, stash, branch and two-commit comparisons are read-only. The shortcuts work while the pane has the keyboard. The diff displays up to 6,000 patch lines.
+Uncommitted changes refresh as files change while Herdr is active, less often after a slow read. Commit, stash, branch and two-commit comparisons are read-only, and so is a file's history. The shortcuts work while the pane has the keyboard. The diff displays up to 6,000 patch lines.
+
+## A file's history
+
+![One file's history: its three commits listed beside what the newest one changed in it](images/file-history.webp)
+
+The commits that changed one file, newest first, in the place of the file list. Each row has the commit's subject, its author and its day, and says when the commit added, renamed or deleted the file. Click a row to see what that commit changed in the file, in the same Unified and Split views.
+
+- **Ways in.** In this pane, the clock above a file's diff, or `H`: the history of the file shown, at the commit you were reading, or at the last one before it that changed the file. **Open History** is also in a file's menu in the [Git panel](git-panel.md), in the menu of a file Git has in [Files](file-actions.md), and in a tab's menu in the [editor](file-editor.md).
+- **From one commit to the next.** `J`, the down arrow and the mouse's forward button go to the older commit. `K`, the up arrow and the back button go to the newer one. The bar above the diff names the commit shown, with its short ID, author and time, and its place in the list.
+- **Renames.** The history goes on past a rename. The commit that renamed the file says **Renamed**, the bar says what the file was called before, and the diff shows only the lines that commit changed. Older commits are read under the old name.
+- **Uncommitted changes.** When the file has changes that are not committed, staged or not, they are the first row, compared with the last commit. To stage one of its hunks, open the file from the Git panel's uncommitted changes.
+- **Long histories.** The newest 100 commits are read first. Scrolling to the end of the list, **Load older commits**, or `J` on the last row reads further back, up to 3,000 commits.
+- **In a narrow pane** the list is left out. Click the commit's subject above the diff, or press `F`, to find a commit by its subject, its author or the start of its ID.
+- **Back.** A history opened from another diff has an arrow at the start of its header. Click it, or press `B`, to go back to what the pane showed before.
+
+A history is read from the checked-out commit. Opened from a commit that it doesn't lead back to, such as one on another branch, the list starts at that commit and has no row for uncommitted changes. A merge commit is never a row, even when the merge itself changed the file: Git lists none when it follows a file across renames. There are no viewed ticks. A new commit and a change to the file show in an open history the way uncommitted changes refresh. `O` opens the file as it is now, under the name it has now.
 
 ## Review a branch
 
@@ -29,7 +45,7 @@ In the Git panel’s Refs view, right-click the branch you want to read, choose 
 - Click an added or removed line to write feedback. A split row with changes on both sides lets you choose the side. **Save note** keeps its path, original revision, side, line, excerpt and feedback. **Notes** lists these drafts for this checkout, branch and base, including after a restart. A note follows its line only when its context matches one changed line. Ambiguous or missing lines are marked outdated.
 - In **Notes**, tick the feedback to include and choose **Copy review notes**. The copy names the branch, the base and the pinned tip. Outdated or unverified notes stay in the list. **Remove** deletes a saved note.
 
-You can bind `git-diff.next`, `git-diff.prev`, `git-diff.viewed`, `git-diff.mode`, `git-diff.wrap`, `git-diff.whole`, `git-diff.edit` and `git-diff.files` in `keys.json`. Use `git-diff.unified`, `git-diff.split` or `git-diff.auto` to choose a layout directly.
+You can bind `git-diff.next`, `git-diff.prev`, `git-diff.viewed`, `git-diff.mode`, `git-diff.wrap`, `git-diff.whole`, `git-diff.edit`, `git-diff.files`, `git-diff.history` and `git-diff.back` in `keys.json`. Use `git-diff.unified`, `git-diff.split` or `git-diff.auto` to choose a layout directly.
 
 ---
 

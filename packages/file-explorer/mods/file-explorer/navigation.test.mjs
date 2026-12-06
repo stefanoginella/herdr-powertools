@@ -27,7 +27,9 @@ test("a file row requests a preview on one click and a permanent tab on double-c
   assert.deepEqual(requests, [["file-editor.open", true], ["file-editor.open", false]]);
 });
 
-test("the Git diff action targets the clicked checkout, path and change group", () => {
+// A panel on /project/src, a folder of the checkout /project, with a checkout of its own in
+// `nested`: the menu of each row, and what a choice asks for.
+function checkouts() {
   const menus = [], requests = [], commands = [], rightClicks = new Map();
   let id;
   const element = new Proxy({}, { get: (_, method) => (...args) => {
@@ -65,13 +67,18 @@ test("the Git diff action targets the clicked checkout, path and change group", 
   });
   panel.rows("", 0, [], {}, { git });
   const menuFor = path => { rightClicks.get(`file-${path}`)(); return menus.at(-1); };
+  return { rows, menuFor, requests, commands, root, checkout, split: () => { currentPanes = [terminal]; }, shown: () => { currentPanes = [terminal, existing]; } };
+}
+
+test("the Git diff action targets the clicked checkout, path and change group", () => {
+  const { rows, menuFor, requests, commands, root, checkout, shown } = checkouts();
   const diff = (menu, installed = true) => rows(menu, null, installed).find(row => row.label === "Open Diff");
   for (const path of ["clean.txt", "ignored.txt", "nested"]) assert.equal(diff(menuFor(path)), undefined);
   assert.equal(diff(menuFor("staged.txt"), false), undefined);
 
   diff(menuFor("staged.txt")).act();
   assert.deepEqual(JSON.parse(JSON.stringify(commands.at(-1))), ["pane.split", { pane: "terminal", direction: "right", mod: "git-diff", props: { tab: "tab" } }]);
-  currentPanes = [terminal, existing];
+  shown();
   for (const [file, worktree, path, group] of [
     ["staged.txt", root, "src/staged.txt", "staged"],
     ["both.txt", root, "src/both.txt", "unstaged"],
@@ -85,6 +92,36 @@ test("the Git diff action targets the clicked checkout, path and change group", 
     const { at, ...target } = request;
     assert.equal(typeof at, "number");
     assert.deepEqual(target, { tab: "tab", root: worktree, on: "remote", source: { kind: "work" }, path, group });
+  }
+});
+
+test("a file git has opens its history in the diff pane, by its checkout and its path there", () => {
+  const { rows, menuFor, requests, commands, root, checkout, shown } = checkouts();
+  const labels = (menu, installed = true) => Array.from(rows(menu, null, installed)).filter(row => row.act).map(row => row.label);
+  const history = (menu, installed = true) => rows(menu, null, installed).find(row => row.label === "Open History");
+  // No commit changed a file git doesn't have yet, or one it ignores; a folder has no history.
+  for (const path of ["new.txt", "ignored.txt", "nested"]) assert.equal(history(menuFor(path)), undefined);
+  // The diff pane is not installed: nothing would show it.
+  assert.equal(history(menuFor("clean.txt"), false), undefined);
+  // A changed file has both, the diff first.
+  assert.deepEqual(labels(menuFor("both.txt")).slice(0, 2), ["Open Diff", "Open History"]);
+  assert.equal(labels(menuFor("clean.txt"))[0], "Open History");
+
+  history(menuFor("clean.txt")).act();
+  assert.deepEqual(JSON.parse(JSON.stringify(commands.at(-1))), ["pane.split", { pane: "terminal", direction: "right", mod: "git-diff", props: { tab: "tab" } }]);
+  shown();
+  for (const [file, worktree, path] of [
+    ["clean.txt", root, "src/clean.txt"],
+    ["staged.txt", root, "src/staged.txt"],
+    ["nested/[draft].txt", checkout, "[draft].txt"],
+  ]) {
+    history(menuFor(file)).act();
+    assert.deepEqual(JSON.parse(JSON.stringify(commands.at(-1))), ["pane.focus", { pane: "diff" }]);
+    const [key, request] = JSON.parse(JSON.stringify(requests.at(-1)));
+    assert.equal(key, "git-diff.open");
+    const { at, ...target } = request;
+    assert.equal(typeof at, "number");
+    assert.deepEqual(target, { tab: "tab", root: worktree, on: "remote", source: { kind: "history", path } });
   }
 });
 

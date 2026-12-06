@@ -593,6 +593,7 @@ export default class GitPanel extends View {
     if (r.op === "copy") { cx.write_to_clipboard(String(r.text ?? "")); this.say("Copied"); return; }
     if (r.op === "url") { if (/^https:\/\//.test(r.url ?? "")) cx.open_url(r.url); return; }
     if (r.op === "edit") { this.edit(r.path); return; }
+    if (r.op === "history") { this.fileHistory(r.path, r.tab); return; }
     if (r.op === "choose-review-base") { this.branches(r); return; }
     if (r.op === "review-branch") {
       this.pane(DIFF, { root: this.root, source: { kind: "branch", branch: r.branch, base: r.base } }, r.tab);
@@ -923,6 +924,15 @@ export default class GitPanel extends View {
 
   edit(path) {
     this.pane(EDITOR, { path: `${this.root}/${path}` });
+  }
+
+  // Shows the commits that changed a file, in the tab's diff pane. From a commit's file, or
+  // one of a comparison, that commit (the newer one) is the one shown first.
+  // `tab`: only when that tab is still the focused one (a menu's choice, answered later).
+  fileHistory(path, tab) {
+    const s = this.sel, pair = this.pair();
+    const at = pair ? pair.to.sha : s?.kind === "commit" ? s.sha : null;
+    this.pane(DIFF, { root: this.root, source: { kind: "history", path, ...(at ? { at } : {}) } }, tab);
   }
 
   // ---- drawing

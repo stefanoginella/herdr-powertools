@@ -3,18 +3,23 @@
 //   { tab, root, on, source, path, group, at }
 // `source` is { kind: "work" } (what is not committed), { kind: "commit", sha, parent, title,
 // sub }, { kind: "compare", from, to, title, sub } (two commit IDs, the older one first),
-// { kind: "branch", branch, base } (two full refs) or { kind: "stash", sha, title, sub }. `path` is the file to show first, and `group`
+// { kind: "branch", branch, base } (two full refs), { kind: "stash", sha, title, sub } or
+// { kind: "history", path, at } (one file's commits: `at` is the one to show first). `path` is the file to show first, and `group`
 // which list it is in when there are two: "staged" or "unstaged", "untracked" in a stash.
 //
 //   take()      a request: reads the lists of files (lists(), read()) and shows one (open())
 //   open()      reads one file's diff and makes its rows (diff.js)
 //   table()     draws them, side by side or one under the other
 //   mark()      a file as viewed; a mark goes when the file changes again
+//   readHistory()  one file's commits (history.js), in the place of the list of files:
+//               showStep() shows what one of them changed, more() reads further back,
+//               peek() looks for a new commit, and `before` is the way back
 //
 // Only the explicit hunk actions in a working-tree diff change the Git index.
 //
 // Keys, while the pane has the keyboard: J/K or ↓/↑ the next and the previous file, V viewed
-// (and on to the next one not viewed), S side by side or not, W the whole file, O the editor.
+// (and on to the next one not viewed), S side by side or not, W the whole file, O the editor,
+// H the file's history and B back from it. In a history J/K are the older and the newer commit.
 // The mouse's back and forward buttons, over the pane: the previous and the next file.
 //
 // A task begun in render() (title(), requests(), filePicked(), wrapPlan(), and the pickers' and
@@ -27,6 +32,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, props, openOverlay, run, shared, setShared, nextCommand, checking, window as app } from "herdr";
 import * as diff from "./diff.js";
+import * as history from "./history.js";
 import * as review from "./review.js";
 import * as syntax from "./syntax.js";
 import * as wrap from "./wrap.js";
@@ -47,6 +53,8 @@ const READ = ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonito
 const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
 const PATCH = [...DIFF, "--full-index", "--src-prefix=a/", "--dst-prefix=b/", "--line-prefix=", "--submodule=short"];
 const patchArgs = (range, context, path) => [...PATCH, `-U${context}`, ...range, "--", path];
+// The commit that renamed a file, read with both of its names: one diff, of what changed in it.
+const renamedArgs = (range, context, from, path) => [...PATCH.filter((a) => a !== "--no-renames"), "-M", `-U${context}`, ...range, "--", from, path];
 // These scripts take data as arguments on the checkout's machine.
 const APPLY = 'patch=$1; shift; printf "%s" "$patch" | git -c apply.ignoreWhitespace=no apply --cached --whitespace=nowarn "$@" -';
 const READ_CONTEXT = `git cat-file blob "$1" | LC_ALL=C awk -v first="$2" -v last="$3" 'NR >= first {print substr($0, 1, 8004)} NR == last {exit}'`;
@@ -68,6 +76,8 @@ function fit() {
 // The list of files: its width, the most files drawn, and the pane's width under which it
 // is left out.
 const LIST = 250, FILES = 500, NARROW = 700;
+// A row of a file's history: the subject, and under it who and when.
+const STEP = 42;
 // Side by side by itself only in a pane at least this wide.
 const WIDE = 900;
 // Lines around a change, and "all of them" for the whole file.
@@ -107,6 +117,8 @@ export default class GitDiff extends View {
     this.pending = {};
     this.handle = cx.focus_handle();
     this.scroll = VirtualListScrollHandle.new();
+    this.stepScroll = VirtualListScrollHandle.new();
+    this.hist = null; this.stepId = null; this.before = null;
     this.seen = 0; this.req = null; this.groups = []; this.cur = null; this.doc = null; this.whole = false;
     this.mode = ["split", "unified"].includes(localStorage.getItem("mode")) ? localStorage.getItem("mode") : "auto";
     this.wrap = localStorage.getItem("wrap") !== "false";
@@ -115,7 +127,12 @@ export default class GitDiff extends View {
     // What it showed before the app was closed.
     try {
       const last = JSON.parse(localStorage.getItem("last") ?? "null");
-      if (last?.root && last?.source) this.take(last, cx);
+      if (last?.root && last?.source) {
+        // The way back first: take() keeps it with what to restore next time.
+        const b = last.before;
+        if (last.source.kind === "history" && typeof b?.root === "string" && b.source && b.source.kind !== "history") this.before = b;
+        this.take(last, cx);
+      }
     } catch { /* nothing to restore */ }
     cx.timer.every(TICK, (cx) => this.tick(cx));
     cx.spawn(async (cx) => {
@@ -153,19 +170,26 @@ export default class GitDiff extends View {
   // A request from the Git panel, or the one kept from last time.
   take(o, cx) {
     const same = o.source.kind !== "branch" && this.req && this.req.root === o.root && (this.req.on ?? null) === (o.on ?? null) && sourceKey(this.req.source) === sourceKey(o.source);
+    // The way back from a file's history is what the pane showed before it.
+    const past = o.source.kind === "history";
+    if (!past) this.before = null;
+    else if (this.req && this.req.source.kind !== "history") this.before = { ...this.req, path: this.cur?.path ?? null, group: this.cur?.group ?? null, scope: this.scope };
     this.req = { root: o.root, on: o.on ?? null, source: o.source };
     this.scope = o.scope ?? "auto"; this.range = null; this.error = null;
     this.actionError = null;
     this.reviewKey = o.source.kind === "branch" ? review.storeKey(this.req) : null;
     this.want = { path: o.path ?? null, group: o.group ?? null };
     this.remember("last", JSON.stringify({ ...this.req, path: o.path ?? null, group: o.group ?? null }));
-    if (!same) { this.groups = []; this.cur = null; this.doc = null; this.whole = false; this.loaded = false; }
+    if (!same) { this.groups = []; this.cur = null; this.doc = null; this.whole = false; this.loaded = false; this.hist = null; this.stepId = null; }
+    // The commit to show: the one asked for, else the one shown, else the newest.
+    this.wantStep = past ? o.pick ?? o.source.at ?? this.stepId : null;
+    if (past) this.keepStep(this.wantStep);
     this.lists(cx);
     this.watch(cx);
   }
 
   watch(cx) {
-    const root = this.req?.source.kind === "work" && !this.req.on ? this.req.root : null;
+    const root = ["work", "history"].includes(this.req?.source.kind) && !this.req.on ? this.req.root : null;
     if (this.watching === root) return;
     this.watched?.cancel?.();
     this.watching = root;
@@ -181,7 +205,8 @@ export default class GitDiff extends View {
   }
 
   tick(cx) {
-    if (this.req?.source.kind !== "work" || !this.shown()) return;
+    const kind = this.req?.source.kind;
+    if ((kind !== "work" && kind !== "history") || !this.shown()) return;
     // While Herdr is not the active app the lists aren't read: a watch only marks them stale,
     // and the first tick with Herdr active again reads at once. A request (`take()`) still
     // reads at once. `app` is Herdr's `window()`, as in the Git panel.
@@ -190,7 +215,15 @@ export default class GitDiff extends View {
     // A reading that took long is not started again at once: in a big repository an agent at
     // work changes files all the time, and the readings would run back to back.
     if (Date.now() - (this.listedAt ?? 0) < (this.cost ?? 0) * 4) return;
-    if (this.stale || (this.req.on && Date.now() - (this.listedAt ?? 0) > THERE_EVERY)) { this.stale = false; this.lists(cx); }
+    if (this.stale || (this.req.on && Date.now() - (this.listedAt ?? 0) > THERE_EVERY)) {
+      // A history that was not read (the read failed, or there was no commit yet) is read
+      // again as a whole. One that was read is only looked at (peek()), and not while a read
+      // is under way: the change stays to be seen at the next tick.
+      const read = kind !== "history" || !this.hist?.rev;
+      if (!read && (this.listing || this.peeking)) return;
+      this.stale = false;
+      if (read) this.lists(cx); else this.peek(cx);
+    }
   }
 
   // The files of what is shown, in one list or two.
@@ -212,6 +245,7 @@ export default class GitDiff extends View {
   }
 
   async read(cx, req, s) {
+    if (s.kind === "history") return this.readHistory(cx, req, s);
     const files = async (label, id, args) => {
       const [names, stats] = await Promise.all([this.gitOf(req, [...DIFF, "--name-status", "-z", ...args]), this.gitOf(req, [...DIFF, "--numstat", "-z", ...args])]);
       if (names.code !== 0) throw new Error(names.stderr.trim() || "git diff failed");
@@ -279,6 +313,162 @@ export default class GitDiff extends View {
     if (other || !this.doc || s.kind === "work") await this.open(cx, other);
   }
 
+  // ---- one file's history
+
+  // git's empty tree, which a first commit is compared with.
+  async emptyTree(req) {
+    const key = `${req.on ?? ""}|${req.root}`;
+    if (this.empty?.key !== key) this.empty = { key, tree: (await this.gitOf(req, ["hash-object", "-t", "tree", "/dev/null"])).stdout.trim() };
+    return this.empty.tree;
+  }
+
+  // What is not committed in the file, against the last commit: { path, mark, add, del }, or
+  // null. Staged or not, as one change.
+  async uncommitted(req, path) {
+    const args = ["HEAD", "--", path];
+    const [names, stats] = await Promise.all([this.gitOf(req, [...DIFF, "--name-status", "-z", ...args]), this.gitOf(req, [...DIFF, "--numstat", "-z", ...args])]);
+    if (names.code !== 0 || stats.code !== 0) return null;
+    const file = diff.parseNameStatus(names.stdout)[0], count = diff.parseNumstat(stats.stdout)[path];
+    // Only what `--numstat` lists too, as in the lists of files: a read doesn't refresh the index.
+    return file && count ? { path, mark: file.mark, add: count.add, del: count.del } : null;
+  }
+
+  // The commits that changed the file, read from the last commit, or from the commit asked
+  // for when the last commit doesn't have it behind it (a commit of another branch).
+  async readHistory(cx, req, s) {
+    history.check(s, review.oid);
+    const git = (args) => this.gitOf(req, args);
+    const tip = await git(["rev-parse", "-q", "--verify", "HEAD^{commit}"]);
+    const head = tip.code === 0 && review.oid(tip.stdout.trim()) ? tip.stdout.trim() : null;
+    const within = s.at && head && (s.at === head || (await git(["merge-base", "--is-ancestor", s.at, head])).code === 0);
+    const rev = s.at && !within ? s.at : head, live = Boolean(head) && rev === head;
+    let steps = [], more = false, work = null;
+    if (rev) {
+      // As many as were listed and a page more, so the commit shown is still in the list when
+      // new commits came before it, and enough to find the commit asked for.
+      const had = this.hist?.steps.length ?? 0;
+      const limit = Math.min(history.MOST, Math.max(history.PAGE, s.at ? history.FIND : 0, had ? had + history.PAGE : 0));
+      const [log, changed] = await Promise.all([git(history.logArgs(rev, s.path, limit)), live ? this.uncommitted(req, s.path) : null]);
+      if (log.code !== 0) throw new Error(log.stderr.trim() || "git log failed");
+      steps = history.parseLog(log.stdout); more = steps.length >= limit && limit < history.MOST; work = changed;
+    }
+    const rows = history.rows(steps, work), want = this.wantStep ?? this.stepId;
+    let next = rows.find((r) => r.id === want);
+    // The commit asked for didn't change the file (a merge, the newer end of a comparison, a
+    // branch's tip): the row to show is the last commit before it that did.
+    if (!next && want && want === s.at && rev !== s.at) {
+      const near = await git(history.logArgs(s.at, s.path, 1));
+      const sha = near.code === 0 ? history.parseLog(near.stdout)[0]?.sha : null;
+      next = rows.find((r) => r.id === sha);
+    }
+    if (this.req !== req) return;
+    this.hist = { rev, head, live, steps, more, work, rows, full: steps.length >= history.MOST };
+    this.error = null; this.loaded = true; this.range = null; this.workHead = null;
+    this.wantStep = null;
+    next = next ?? rows[0] ?? null;
+    if (!next) { this.groups = []; this.cur = null; this.doc = null; this.stepId = null; return; }
+    // A commit's change never changes: the one shown stays as it is drawn.
+    if (next.id === this.stepId && this.doc && next.id !== "work") return;
+    await this.showStep(cx, next.id, next.id !== this.stepId);
+  }
+
+  step() {
+    return this.hist?.rows.find((r) => r.id === this.stepId) ?? null;
+  }
+
+  // Shows what one row changed in the file. The pane's lists hold that one file, with the name
+  // it had then, so the diff is read and drawn as any commit's.
+  async showStep(cx, id, fresh = true) {
+    const row = this.hist?.rows.find((r) => r.id === id);
+    if (!row) return;
+    const moved = id !== this.stepId;
+    this.stepId = id; this.actionError = null;
+    this.groups = [{ id: "files", label: "Files", files: [{ path: row.path, mark: row.mark, from: row.from }] }];
+    this.cur = { group: "files", path: row.path };
+    if (moved) { this.whole = false; this.doc = null; this.keepStep(id); this.stepScroll.scroll_to_item(this.hist.rows.indexOf(row)); }
+    await this.open(cx, fresh);
+  }
+
+  // What the pane shows again after a restart: the history, its commit and the way back.
+  keepStep(id) {
+    this.remember("last", JSON.stringify({ ...this.req, pick: id ?? null, before: this.before }));
+  }
+
+  // The next row or the one before: `by` is 1 for the older one. Past the last row listed, the
+  // next page is read first.
+  stepBy(by, cx) {
+    const h = this.hist, rows = h?.rows ?? [], at = rows.findIndex((r) => r.id === this.stepId);
+    if (at < 0) return;
+    const to = at + by;
+    if (to >= rows.length) { if (h.more) this.more(cx, true); return; }
+    if (to >= 0) cx.spawn(async (cx) => { await this.showStep(cx, rows[to].id); cx.notify(); });
+  }
+
+  // More of the commits, once at a time: the list is read again twice as long (history.js
+  // says why not from where it ended). `go`: on to the first row that is new.
+  more(cx, go = false) {
+    const h = this.hist, req = this.req;
+    if (!h?.more || h.paging) return;
+    h.paging = true;
+    cx.spawn(async (cx) => {
+      try {
+        const limit = Math.min(history.MOST, Math.max(history.PAGE, h.steps.length * 2));
+        const log = await this.gitOf(req, history.logArgs(h.rev, req.source.path, limit));
+        if (this.hist !== h || this.req !== req) return;
+        if (log.code !== 0) throw new Error(log.stderr.trim() || "git log failed");
+        const have = new Set(h.steps.map((s) => s.sha)), all = history.parseLog(log.stdout), fresh = all.filter((s) => !have.has(s.sha));
+        h.steps.push(...fresh);
+        h.full = h.steps.length >= history.MOST;
+        h.more = all.length >= limit && fresh.length > 0 && !h.full;
+        h.rows = history.rows(h.steps, h.work);
+        if (go && fresh.length) await this.showStep(cx, fresh[0].sha);
+      } catch (e) { if (this.hist === h) { h.more = false; this.actionError = String(e?.message ?? e); } }
+      finally { h.paging = false; cx.notify(); }
+    });
+  }
+
+  // Whether the list of commits is scrolled to within a screen of its end.
+  stepsNearEnd() {
+    const s = this.stepScroll, high = s.content_size().height, view = s.viewport_size().height;
+    return high > 0 && view > 0 && s.offset().y + view >= high - view;
+  }
+
+  // The folder changed: whether there is a new commit, and what is not committed in the file
+  // now. The commits are read again only when the last commit is another one.
+  peek(cx) {
+    const req = this.req, h = this.hist;
+    if (!h?.live || this.listing || this.peeking) return;
+    this.peeking = true;
+    const began = this.listedAt = Date.now();
+    cx.spawn(async (cx) => {
+      try {
+        const tip = await this.gitOf(req, ["rev-parse", "-q", "--verify", "HEAD^{commit}"]);
+        if (this.req !== req || this.hist !== h) return;
+        if ((tip.code === 0 ? tip.stdout.trim() : null) !== h.head) { this.lists(cx); return; }
+        const work = await this.uncommitted(req, req.source.path);
+        if (this.req !== req || this.hist !== h) return;
+        const had = Boolean(h.work);
+        h.work = work; h.rows = history.rows(h.steps, work);
+        // The row shown is gone (committed, or put back): the newest commit takes its place.
+        if (this.stepId === "work" && !work) { if (h.rows[0]) await this.showStep(cx, h.rows[0].id); else { this.groups = []; this.cur = null; this.doc = null; this.stepId = null; } }
+        else if (this.stepId === "work") await this.open(cx, false);
+        else if (had !== Boolean(work)) this.stepScroll.scroll_to_item(Math.max(0, h.rows.findIndex((r) => r.id === this.stepId)));
+        this.cost = Date.now() - began;
+      } catch { /* the next look tries again */ }
+      finally { this.peeking = false; cx.notify(); }
+    });
+  }
+
+  // The request for the history of the file shown, or null when it has none to show: a file
+  // git doesn't have yet. From a commit, that commit is the one shown first.
+  historyOf(f) {
+    const r = this.req, s = r?.source;
+    if (!f || !s || s.kind === "history" || f.group === "untracked") return null;
+    if (s.kind === "work" && (f.mark === "U" || f.mark === "A")) return null;
+    const at = s.kind === "commit" ? s.sha : s.kind === "compare" ? s.to : s.kind === "branch" ? this.range?.tip : null;
+    return { root: r.root, on: r.on, source: { kind: "history", path: f.path, ...(at ? { at } : {}) } };
+  }
+
   // Every file, in the order drawn, each with its group.
   all() {
     return this.groups.flatMap((g) => g.files.map((f) => ({ ...f, group: g.id })));
@@ -305,8 +495,17 @@ export default class GitDiff extends View {
         raw = r.stdout;
         parsed = r.code !== 0 ? { note: "This file can't be read" } : raw.includes("\0") ? { binary: true, hunks: [] } : diff.added(raw);
       } else {
-        const range = s.kind === "work" ? (cur.group === "staged" ? ["--cached"] : []) : [from, this.range?.tip ?? review.sourceEnds(s)[1]];
-        const r = await this.gitOf(req, patchArgs(range, whole ? WHOLE : CONTEXT, f.path));
+        const step = s.kind === "history" ? this.step() : null, context = whole ? WHOLE : CONTEXT;
+        // A row's IDs become arguments of git: commit IDs and nothing else (history.js checks too).
+        if (step?.sha && (!review.oid(step.sha) || (step.parent && !review.oid(step.parent)))) throw new Error("This commit can't be read.");
+        // A row of a file's history: that commit against its parent, or what is not committed
+        // against the last commit.
+        const range = s.kind === "work" ? (cur.group === "staged" ? ["--cached"] : [])
+          : s.kind === "history" ? (step?.sha ? [step.parent ?? await this.emptyTree(req), step.sha] : ["HEAD"])
+          : [from, this.range?.tip ?? review.sourceEnds(s)[1]];
+        let r = step?.from ? await this.gitOf(req, renamedArgs(range, context, step.from, f.path)) : null;
+        // Not paired as a rename after all: the file as that commit added it.
+        if (!r || r.code !== 0 || !history.paired(r.stdout)) r = await this.gitOf(req, patchArgs(range, context, f.path));
         if (r.code !== 0) throw new Error(r.stderr.trim() || "git diff failed");
         raw = r.stdout;
         parsed = diff.parse(raw, s.kind === "branch", editable);
@@ -319,6 +518,8 @@ export default class GitDiff extends View {
     // `sum` is of what changed, the same with three lines around it or the whole file: a
     // tick is kept with it. `raw` is of everything read: the rows are made again when it moves.
     const sum = diff.changes(parsed), text = diff.hash(raw ?? "");
+    // A row of a history has no list to say how much it changed: the diff says.
+    if (s.kind === "history" && this.groups[0]?.files[0]) Object.assign(this.groups[0].files[0], diff.counts(parsed));
     // A file marked as viewed that changed since is to be looked at again.
     const key = this.key(f), seen = this.viewed[key];
     if (seen && s.kind === "work" && seen.h !== sum) { delete this.viewed[key]; this.keep(); }
@@ -445,7 +646,7 @@ export default class GitDiff extends View {
     cx.spawn(async (cx) => { await this.open(cx, true); cx.notify(); });
   }
 
-  step(by, cx) {
+  stepFile(by, cx) {
     const all = this.all(), at = all.findIndex((f) => f.path === this.cur?.path && f.group === this.cur?.group);
     if (all.length) this.select(all[(Math.max(0, at) + by + all.length) % all.length], cx);
   }
@@ -578,9 +779,12 @@ export default class GitDiff extends View {
       this.take({ ...this.req, path: this.cur?.path, scope }, cx);
     } else if (name === "checkpoint" && this.range) this.checkpoint(cx);
     else if (name === "review-notes") this.reviewNotes();
-    else if (name === "next") this.step(1, cx);
-    else if (name === "prev") this.step(-1, cx);
-    else if (name === "viewed") this.mark(cx);
+    else if (name === "history") { const ask = this.historyOf(this.file()); if (ask) this.take(ask, cx); }
+    else if (name === "back") { if (this.before) this.take(this.before, cx); }
+    else if (this.hist && (name === "next" || name === "prev")) this.stepBy(name === "next" ? 1 : -1, cx);
+    else if (name === "next") this.stepFile(1, cx);
+    else if (name === "prev") this.stepFile(-1, cx);
+    else if (name === "viewed") { if (!this.hist) this.mark(cx); }
     else if (name === "files") this.pickFile();
     else if (name === "wrap") {
       this.wrap = !this.wrap;
@@ -601,12 +805,18 @@ export default class GitDiff extends View {
   }
 
   pickFile() {
-    const files = this.groups.flatMap((g) => g.files.map((f) => ({ path: f.path, group: g.id, label: g.id === "files" ? "" : g.label })));
+    // In a file's history the list is of its commits: a row is found by its subject, its
+    // author or the start of its ID.
+    const steps = this.hist?.rows;
+    const files = steps
+      ? steps.map((r) => ({ path: r.subject, group: r.id, label: r.line, words: `${r.subject} ${r.author ?? ""} ${r.sha ?? ""}` }))
+      : this.groups.flatMap((g) => g.files.map((f) => ({ path: f.path, group: g.id, label: g.id === "files" ? "" : g.label })));
     if (!files.length) return;
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2);
     this.fileChoice = { id, req: this.req };
+    const step = steps ? this.step() : null;
     openOverlay({ mod: MOD, kind: "dialog", width: 500, height: 386, props: {
-      filePicker: { id, files, current: this.cur },
+      filePicker: { id, files, current: steps ? { path: step?.subject, group: step?.id } : this.cur, ...(steps ? { title: "Commits", placeholder: "Find a commit", none: "No matching commits" } : {}) },
     } });
   }
 
@@ -617,7 +827,9 @@ export default class GitDiff extends View {
     cx.spawn(async (cx) => {
       await cx.sleep(0);
       if (shared(FILE_PICK)?.target === choice.id) setShared(FILE_PICK, null);
-      if (choice.req === this.req) this.select(this.all().find((file) => file.path === result.path && file.group === result.group), cx);
+      if (choice.req !== this.req) return;
+      if (this.hist) await this.showStep(cx, result.group);
+      else this.select(this.all().find((file) => file.path === result.path && file.group === result.group), cx);
       cx.notify();
     });
   }
@@ -631,7 +843,9 @@ export default class GitDiff extends View {
     if (!editor && !me) return;
     const first = this.doc?.unified.find((row) => row.kind === "+" || row.kind === "-");
     const line = first?.next ?? null;
-    setShared(`${EDITOR}.open`, { tab: this.tab, path: `${r.root}/${f.path}`, on: r.on ?? null, at: Date.now(), ...(line && r.source.kind === "work" ? { select: { line, start: 0, end: 0 } } : {}) });
+    // In a history, the file by the name it has now, whatever it was called in the commit shown.
+    const path = r.source.kind === "history" ? r.source.path : f.path;
+    setShared(`${EDITOR}.open`, { tab: this.tab, path: `${r.root}/${path}`, on: r.on ?? null, at: Date.now(), ...(line && r.source.kind === "work" ? { select: { line, start: 0, end: 0 } } : {}) });
     if (editor) run("pane.focus", { pane: editor.pane });
     else run("pane.split", { pane: me.pane, direction: "down", mod: EDITOR, props: { tab: this.tab } });
   }
@@ -681,14 +895,18 @@ export default class GitDiff extends View {
 
   head(t) {
     const s = this.req?.source, all = this.all(), seen = all.filter((f) => this.isViewed(f)).length;
-    const title = !s ? "Diff" : s.kind === "work" ? "Uncommitted changes" : s.kind === "branch" ? review.branchName(s.branch) : s.title || (s.kind === "compare" ? `${String(s.from).slice(0, 7)} → ${String(s.to).slice(0, 7)}` : s.sha.slice(0, 7));
-    const sub = !s ? "" : s.kind === "work" ? base(this.req.root) : s.kind === "branch" ? "against " + review.branchName(s.base) : s.sub ?? "";
+    const past = s?.kind === "history", h = past ? this.hist : null, dir = past ? parent(String(s.path)) : "";
+    const title = !s ? "Diff" : past ? base(String(s.path)) : s.kind === "work" ? "Uncommitted changes" : s.kind === "branch" ? review.branchName(s.branch) : s.title || (s.kind === "compare" ? `${String(s.from).slice(0, 7)} → ${String(s.to).slice(0, 7)}` : s.sha.slice(0, 7));
+    const sub = !s ? "" : past ? `History${dir ? ` · ${dir}` : ""}` : s.kind === "work" ? base(this.req.root) : s.kind === "branch" ? "against " + review.branchName(s.base) : s.sub ?? "";
     const side = this.layout() === "split", compact = this.width() < 490;
+    // A history counts its commits where the other views count the files viewed.
+    const count = h ? `${h.steps.length}${h.more || h.full ? "+" : ""} ${h.steps.length === 1 ? "commit" : "commits"}` : `${seen} / ${all.length} viewed`;
     return h_flex().flex_none().h(40).px(12).gap(8).items_center().border_b(1).border_color(t.border)
-      .child(div().flex_none().max_w("55%").truncate().font_semibold().child(title))
+      .when(Boolean(past && this.before), (e) => e.child(this.button(t, "gd-back", CHROME("chevron-left"), "Back to what was shown before (B)", "back")))
+      .child(div().id("gd-title").flex_none().max_w("55%").truncate().font_semibold().when(past, (e) => e.tooltip(String(s.path))).child(title))
       .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(sub))
       .when(all.length > 0, (e) => e
-        .when(!compact, (x) => x.child(div().flex_none().text_size(11).text_color(seen === all.length ? t.ansi2 : t.dim).child(`${seen} / ${all.length} viewed`)))
+        .when(!compact, (x) => x.child(div().flex_none().text_size(11).text_color(!h && seen === all.length ? t.ansi2 : t.dim).child(count)))
         .child(compact
           ? this.button(t, "gd-mode", ICON(side ? "split" : "unified"), "Switch diff layout (S)", "mode", { label: side ? "Split" : "Unified", on: true })
           : h_flex().flex_none().rounded(7).gap(1).p(2).bg(t.raised)
@@ -738,6 +956,70 @@ export default class GitDiff extends View {
       .child(Scrollbar.vertical("gd-files").absolute().inset_0());
   }
 
+  // The commits of a file's history, in the place of the list of files: newest first, each
+  // with its subject, and under it who made it and when.
+  timeline(t) {
+    const h = this.hist, rows = h.rows, tail = h.more || h.full ? 1 : 0;
+    // A virtual list can size a row from what is in it: each is as wide as the column, so a
+    // long subject is cut. A row has no hover and no handler of its own: the list has one.
+    const wide = LIST - 13;
+    const list = v_virtual_list("gd-steps", rows.length + tail, STEP, (i) => rows[i]?.id ?? "more", (range) => {
+      const out = [];
+      for (let i = range.start; i < range.end; i++) {
+        const r = rows[i];
+        if (!r) {
+          out.push(h_flex().w(wide).h(STEP).flex_none().px(8).items_center().text_size(11).text_color(h.more ? t.muted : t.dim)
+            .when(h.more, (e) => e.cursor_pointer())
+            .child(h.more ? (h.paging ? "Reading…" : "Load older commits") : `Only the newest ${history.MOST} commits are listed`));
+          continue;
+        }
+        const on = r.id === this.stepId, changed = r.mark !== "M";
+        out.push(v_flex().w(wide).h(STEP).flex_none().overflow_hidden().px(8).justify_center().gap(1).rounded(6).cursor_pointer()
+          .when(on, (e) => e.bg(t.selected))
+          .child(div().w_full().truncate().text_color(r.id === "work" ? t.muted : t.foreground).child(r.subject || "(no subject)"))
+          .child(h_flex().w_full().gap(6).items_center().text_size(11).text_color(t.dim)
+            .child(div().flex_1().min_w(0).truncate().child(r.line))
+            // What the commit did to the file, when it was more than an edit.
+            .when(changed, (e) => e.child(div().flex_none().text_color(markColor(t, r.mark)).child(r.mark === "A" ? "Added" : r.mark === "D" ? "Deleted" : r.mark === "R" ? "Renamed" : r.mark)))));
+      }
+      return out;
+    }).track_scroll(this.stepScroll).size_full()
+      .on_item_click((key, cx) => {
+        if (h !== this.hist) return;
+        this.handle.focus();
+        if (key === "more") this.more(cx);
+        else cx.spawn(async (cx) => { await this.showStep(cx, key); cx.notify(); });
+        cx.notify();
+      });
+    return div().w(LIST).flex_none().h_full().relative().border_r(1).border_color(t.border)
+      // A scroll area doesn't stop the wheel: near the end, the next page is read by itself.
+      .child(div().id("gd-steps-area").absolute().inset_0().p(6).on_scroll_wheel((_e, cx) => { if (this.stepsNearEnd()) this.more(cx); }).child(list))
+      .child(Scrollbar.vertical("gd-steps").viewport_from_layout().absolute().inset_0());
+  }
+
+  // The bar over a diff of a file's history: which commit, and the way to the ones around it.
+  stepBar(t) {
+    const h = this.hist, rows = h?.rows ?? [], at = rows.findIndex((r) => r.id === this.stepId), row = rows[at], f = this.file();
+    if (!row || !f) return div();
+    const narrow = this.narrow(), compact = this.width() < 490;
+    return h_flex().flex_none().h(34).px(10).gap(7).items_center().border_b(1).border_color(t.border).bg(t.surface)
+      .child(div().flex_none().text_size(11).text_color(markColor(t, f.mark)).child(f.mark))
+      .child(h_flex().id("gd-current-step").flex_1().min_w(0).h(25).gap(5).items_center()
+        .when(narrow, (e) => e.px(4).rounded(5).cursor_pointer().hover((x) => x.bg(t.hover))
+          .tooltip(`Choose a commit (F) · ${row.sub}`).on_click(() => this.pickFile()))
+        .child(div().flex_none().max_w(narrow ? "85%" : "55%").truncate().font_medium().child(row.subject || "(no subject)"))
+        .when(!narrow, (e) => e.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(row.sub)))
+        .when(narrow, (e) => e.child(svg(CHROME("chevron-down")).size(10).flex_none().text_color(t.muted))))
+      .child(this.counts(t, f))
+      .when(rows.length > 1, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(`${at + 1} / ${rows.length}${h.more || h.full ? "+" : ""}`)))
+      .when(rows.length > 1 && !compact, (e) => e
+        .child(this.button(t, "gd-newer", CHROME("chevron-left"), "The newer commit (K)", "prev"))
+        .child(this.button(t, "gd-older", CHROME("chevron-right"), "The older commit (J)", "next")))
+      .when(f.mark !== "D", (e) => e.child(this.button(t, "gd-edit", ICON("edit"), "Open the file as it is now in the editor (O)", "edit")))
+      .when(Boolean(this.doc?.hunks.length), (e) => e.child(this.button(t, "gd-wrap", null,
+        this.wrap ? "Turn off line wrapping" : "Wrap long lines to fit the pane", "wrap", { label: "Wrap", on: this.wrap })));
+  }
+
   counts(t, file) {
     return h_flex().flex_none().gap(4).items_center().text_size(11)
       .when(file.add > 0, (e) => e.child(div().text_color(t.ansi2).child(`+${file.add}`)))
@@ -764,6 +1046,7 @@ export default class GitDiff extends View {
         .child(this.button(t, "gd-prev", CHROME("chevron-left"), "The previous file (K)", "prev"))
         .child(this.button(t, "gd-next", CHROME("chevron-right"), "The next file (J)", "next")))
       .when(f.mark !== "D", (e) => e.child(this.button(t, "gd-edit", ICON("edit"), "Open the file in the editor (O)", "edit")))
+      .when(Boolean(this.historyOf(f)), (e) => e.child(this.button(t, "gd-history", CHROME("clock"), "Show the commits that changed this file (H)", "history")))
       .when(Boolean(this.doc?.hunks.length), (e) => e.child(this.button(t, "gd-wrap", null,
         this.wrap ? "Turn off line wrapping" : "Wrap long lines to fit the pane", "wrap", { label: "Wrap", on: this.wrap })))
       .child(this.button(t, "gd-viewed", CHROME("check"), viewed ? "Viewed: click to take the mark back (V)" : "Mark as viewed, and go to the next file (V)", "viewed", { label: "Viewed", on: viewed }));
@@ -885,11 +1168,12 @@ export default class GitDiff extends View {
   table(t, cx) {
     const doc = this.doc, f = this.file();
     const say = (text) => div().p(16).text_color(t.dim).child(text);
-    if (!doc) return say(this.error ?? (!this.req ? "Click a file in the Git panel to see its diff here" : this.cur || !this.loaded ? "Reading…" : "Nothing changed here"));
+    if (!doc) return say(this.error ?? (!this.req ? "Click a file in the Git panel to see its diff here" : this.cur || !this.loaded ? "Reading…"
+      : this.req.source.kind === "history" ? "No commit changed this file: Git doesn't have it yet, or it is not in this repository" : "Nothing changed here"));
     if (doc.note) return say(doc.note);
     if (doc.binary) return say("A binary file: there are no lines to compare");
     const side = this.layout() === "split", rows = side ? doc.split : doc.unified;
-    if (!rows.length) return say(f?.mark === "D" ? "The file was deleted, and it was empty" : "No lines changed (only the file's mode, or it is empty)");
+    if (!rows.length) return say(f?.mark === "D" ? "The file was deleted, and it was empty" : f?.from ? `Renamed from ${f.from}, with no line changed` : "No lines changed (only the file's mode, or it is empty)");
     const plan = this.wrapPlan(rows, side, cx);
     this.drawn = { rows, plan, height: ROW };
     const width = side || this.wrap ? 0 : NUMBER * 2 + SIGN + (doc.widest + 2) * CHAR;
@@ -937,7 +1221,7 @@ export default class GitDiff extends View {
       .on_key_down((e, cx) => {
         const m = e.modifiers ?? {};
         if (m.control || m.alt || m.platform) return;
-        const name = { j: "next", down: "next", k: "prev", up: "prev", v: "viewed", s: "mode", w: "whole", o: "edit", f: "files" }[e.key];
+        const name = { j: "next", down: "next", k: "prev", up: "prev", v: "viewed", s: "mode", w: "whole", o: "edit", f: "files", h: "history", b: "back" }[e.key];
         if (!name) return;
         this.command(name, cx);
         cx.stop_propagation();
@@ -946,9 +1230,10 @@ export default class GitDiff extends View {
       .child(this.head(t))
       .when(Boolean(this.reviewKey), (e) => e.child(this.reviewBar(t)))
       .child(h_flex().flex_1().min_h(0).items_stretch()
-        .when(!this.narrow() && this.groups.length > 0, (e) => e.child(this.list(t)))
+        .when(!this.narrow() && !this.hist && this.groups.length > 0, (e) => e.child(this.list(t)))
+        .when(!this.narrow() && Boolean(this.hist?.rows.length), (e) => e.child(this.timeline(t)))
         .child(v_flex().flex_1().min_w(0).min_h(0)
-          .child(this.bar(t))
+          .child(this.hist ? this.stepBar(t) : this.bar(t))
           .when(Boolean(this.actionError), (e) => e.child(h_flex().flex_none().px(10).py(5).gap(6).items_center().bg(t.surface)
             .child(div().flex_1().min_w(0).text_size(11).text_color(t.ansi1).child(this.actionError))
             .child(div().id("gd-dismiss-error").cursor_pointer().text_color(t.muted).tooltip("Dismiss")

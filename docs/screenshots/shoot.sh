@@ -1,7 +1,7 @@
 #!/bin/bash
 # shoot.sh [step ...]: the raw shots the pictures are made from, each the whole window as the app
 # drew it, into the sandbox's raw/. After scene.sh. With no step named, all of them, in this order:
-#   diff editor guides split files search goto git sidebar window usage review ci tools spotify settings
+#   diff editor guides split files search goto git sidebar window usage review history ci tools spotify settings
 # A step sets the zoom and the panels it needs. The crop boxes in pictures.json are in these shots'
 # pixels: a step that changes a zoom, a panel's width or a pane's place moves them.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -92,7 +92,7 @@ s_files() {
   h file-editor.reveal; nap 1; draw 6
   # `at` is in window pixels: left of the file's row, as the menu opens when there is no room below.
   local file=packages/git-panel/mods/git-panel/git.js
-  req "[{\"overlay\":{\"mod\":\"file-explorer\",\"kind\":\"popup\",\"width\":236,\"height\":620,\"at\":{\"x\":1330,\"y\":215},\"props\":{\"menu\":{\"root\":\"$R\",\"on\":null,\"path\":\"$file\",\"dir\":false,\"project\":\"$R\",\"repo\":\"$R\",\"tab\":\"$T1\",\"diff\":{\"root\":\"$R\",\"path\":\"$file\",\"group\":\"unstaged\"}}}}}]" 5
+  req "[{\"overlay\":{\"mod\":\"file-explorer\",\"kind\":\"popup\",\"width\":236,\"height\":620,\"at\":{\"x\":1330,\"y\":215},\"props\":{\"menu\":{\"root\":\"$R\",\"on\":null,\"path\":\"$file\",\"dir\":false,\"project\":\"$R\",\"repo\":\"$R\",\"tab\":\"$T1\",\"diff\":{\"root\":\"$R\",\"path\":\"$file\",\"group\":\"unstaged\"},\"history\":{\"root\":\"$R\",\"path\":\"$file\"}}}}}]" 5
   shot file-actions
   h overlay.close; nap 0.8
 }
@@ -175,6 +175,16 @@ s_review() {
   h overlay.close --id "$(py -c 'import json, sys; print(json.load(open(sys.argv[1]))["stage.last"])' "$A/shared.json")"
 }
 
+# One file's commits, on a branch the terminal is not on: the list starts at the branch's last commit.
+s_history() {
+  zoom 1.45
+  local tip; tip=$(git -C "$R" rev-parse refs/heads/feat/editor-minimap)
+  req '[{"overlay":{"mod":"git-diff","kind":"window","key":"history-demo","width":1080,"height":585,"props":{"tab":"history-demo"}}}]' 3
+  req "[{\"shared\":[\"git-diff.open\",{\"tab\":\"history-demo\",\"root\":\"$R\",\"on\":null,\"source\":{\"kind\":\"history\",\"path\":\"packages/file-editor/mods/file-editor/minimap.js\",\"at\":\"$tip\"},\"at\":\"now\"}]}]" 7
+  shot file-history
+  h overlay.close --id "$(py -c 'import json, sys; print(json.load(open(sys.argv[1]))["stage.last"])' "$A/shared.json")"
+}
+
 s_ci() {
   zoom 1.8
   req "[{\"overlay\":{\"mod\":\"git-panel\",\"kind\":\"window\",\"key\":\"failed-job-demo\",\"width\":780,\"height\":460,\"props\":{\"failure\":{\"root\":\"$R\",\"on\":null,\"repo\":\"github.com/example/herdr-app\",\"run\":{\"name\":\"Test suite\",\"id\":4,\"url\":\"https://github.com/example/herdr-app/actions/runs/4\",\"state\":\"fail\"}}}}}]" 7
@@ -239,7 +249,7 @@ PY
   printf '%s\n' '{"ok":true,"running":false}' > "$A/data/spotify-demo.json"
 }
 
-steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff editor guides split files search goto git sidebar window usage review ci tools spotify settings)
+steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff editor guides split files search goto git sidebar window usage review history ci tools spotify settings)
 for s in "${steps[@]}"; do
   declare -F "s_$s" >/dev/null || { echo "shoot: no step $s"; exit 1; }
   echo "== $s"; "s_$s"

@@ -22,6 +22,11 @@
         {"src": "raw/navigation.png", "crop": [1893, 1329, 327, 81], "at": [930, 857]}
       ]
     },
+    "file-history": {
+      "cards": [
+        {"src": "raw/file-history.png", "crop": [328, 282, 1566, 848], "at": "center"}
+      ]
+    },
     "branch-review": {
       "cards": [
         {"src": "raw/branch-review.png", "crop": [328, 282, 1566, 848], "at": "center"}

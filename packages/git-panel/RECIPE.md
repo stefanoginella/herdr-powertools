@@ -18,6 +18,8 @@ Offer **Discard All…** in the Uncommitted changes row's right-click menu and i
 
 Offer **Review branch…** on a branch in Refs and on the current repository. Let the reader filter local and remote base refs and open a committed branch comparison in the tab’s Git Diff pane.
 
+Offer **Open History** in the menu of a file Git has. It lists the commits that changed the file in the tab's Git Diff pane, at the selected commit.
+
 ## Built from
 
 Offer **Go to Open Checkout** in the menu for a checked-out branch. Focus the terminal using that checkout, offering a choice if several spaces have one open. Check the repository and branch on the space’s machine before navigating.

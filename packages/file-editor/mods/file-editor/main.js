@@ -36,7 +36,7 @@
 // line-up, line-down, duplicate, next-same, next-change, prev-change, search-project.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextareaState, Textarea, TextView, v_virtual_list, VirtualListScrollHandle, Scrollbar } from "gpui-base";
-import { props, shared, setShared, readTextFile, writeTextFile, exec, theme, settings, nextCommand, notify, keys, checking, panes, focused, layout, run, openOverlay, closeOverlay, window as app } from "herdr";
+import { props, shared, setShared, readTextFile, writeTextFile, exec, theme, settings, nextCommand, notify, keys, checking, panes, focused, layout, run, openOverlay, closeOverlay, appHome, window as app } from "herdr";
 import * as edit from "./edit.js";
 import * as diff from "./diff.js";
 import * as remote from "./remote.js";
@@ -57,6 +57,8 @@ const TAB_ACTIONS = {
   "close-right": "Close to the Right",
   "close-all": "Close All",
 };
+// The diff pane (`git-diff`), which shows a file's history, and what it reads in shared state.
+const DIFF = "git-diff", DIFF_OPEN = "git-diff.open";
 // The Search panel (`project-search`), and what it reads in shared state (its header).
 const SEARCH = "project-search", ASK = "project-search.toggle-ask";
 // A request older than this was left by a window that closed before it was taken.
@@ -169,6 +171,8 @@ export default class FileEditor extends View {
     cx.spawn(async cx => {
       for (;;) { const command = await nextCommand(); this.command(command, cx); cx.notify(); }
     });
+    // Whether the diff pane is installed: a tab's menu offers a file's history only then.
+    cx.spawn(async () => { this.diffThere = await readTextFile(`${appHome()}/mods/${DIFF}/mod.json`).then(text => text != null, () => false); });
     // A file on another machine is read again when its tab is shown, not on a timer.
     previews.prune();
     cx.timer.every(LOOK_TICK, cx => this.poll(cx));
@@ -1067,6 +1071,7 @@ export default class FileEditor extends View {
     this.enter(d.side);
     if (action === "split-right" || action === "split-down") return this.send(d, action === "split-down" ? "down" : "right", cx);
     if (action === "preview-aside") return this.previewAside(d, cx);
+    if (action === "history") return this.history(d.of ?? d, cx);
     if (action === "toggle-pin") {
       if (d.of) return;
       d.temporary = false;
@@ -1271,7 +1276,7 @@ export default class FileEditor extends View {
       else if (f.open) this.closeFind();
       return;
     }
-    if (name === "toggle-pin" || Object.hasOwn(TAB_ACTIONS, name)) return this.tabAction(name, d, cx);
+    if (name === "toggle-pin" || name === "history" || Object.hasOwn(TAB_ACTIONS, name)) return this.tabAction(name, d, cx);
     if (name === "next-change") return this.change(1, null, cx);
     if (name === "prev-change") return this.change(-1, null, cx);
     if (name === "search-project") {
@@ -1422,6 +1427,29 @@ export default class FileEditor extends View {
     if (at >= 0 && o) this.show(o, cx);
   }
 
+  // The commits that changed the file, in the tab's diff pane (`git-diff`), which is split in
+  // under this one when the tab has none. The file is named as git has it: by its checkout's
+  // top folder and its path under that, read on the file's own machine.
+  history(d, cx) {
+    if (!d?.path || !this.tab) return;
+    const path = d.path, tab = this.tab;
+    cx.spawn(async cx => {
+      let top = null, prefix = "";
+      try {
+        const r = await exec("git", ["rev-parse", "--show-toplevel", "--show-prefix"], { cwd: path.slice(0, path.lastIndexOf("/")) || "/", on: d.on, timeout: 10000 });
+        const lines = r.code === 0 ? r.stdout.split(/\r?\n/) : [];
+        if (lines[0]) { top = lines[0]; prefix = lines[1] ?? ""; }
+      } catch { /* no git, or the machine is away */ }
+      if (!top) return void notify({ title: "This file is not in a Git repository", body: d.name, level: "info" });
+      const here = panes().filter(p => p.tab === tab), there = here.find(p => p.mod === DIFF), me = here.find(p => p.mod === MOD) ?? here[0];
+      if (!there && !me) return;
+      setShared(DIFF_OPEN, { tab, root: top, on: d.on ?? null, source: { kind: "history", path: prefix + d.name }, at: Date.now() });
+      if (there) run("pane.focus", { pane: there.pane });
+      else run("pane.split", { pane: me.pane, direction: "down", mod: DIFF, props: { tab } });
+      cx.notify();
+    });
+  }
+
   // The tab's menu: what closes, the pin, and the other side. With one side a tab can make a
   // second one (not the only tab: send()); with two it goes across.
   openTabMenu(d) {
@@ -1435,6 +1463,7 @@ export default class FileEditor extends View {
     const src = d.of ?? d;
     if (this.pageBeside(src)) items.push(["preview-aside", "Close Preview to the Side", true]);
     else if (src.markdown && src.state) items.push(["preview-aside", "Preview to the Side", true]);
+    if (this.diffThere && src.path) items.push(["history", "Open History", true]);
     openOverlay({ mod: MOD, kind: "popup", width: 208, height: items.length * 28 + 14,
       props: { tabMenu: { editor: this.editor, tab: d.n, items } } });
   }
