@@ -7,27 +7,35 @@
 // watches that folder, and every refresh would start the next one.
 export const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 
-// Fields end with \x1f and records with \x1e: neither is in a name or a subject.
-const FIELD = "\x1f", RECORD = "\x1e";
+// Fields end with \x1f and records with a NUL. A subject, an author's name and a stash's
+// message can hold any character but a NUL, \x1f too: so a record ends where git puts the NUL,
+// what must be exact comes before the free text, and a row is kept only when its IDs are
+// commit IDs. Records used to end with \x1e: a subject written to look like a second record
+// then made a row whose "ID" was an option, such as `--output=…`, and what the panel and the
+// diff pane ask git about a row would have written that file.
+const FIELD = "\x1f", RECORD = "\0";
+export const oid = (s) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(s || "");
 
 // The history of every branch, tag and remote branch, and of HEAD. Not `--all`: other tools
 // keep refs of their own (refs/stash, a review tool's), and their commits would show as tips
 // that belong to nothing. Before the first commit there is no HEAD to name.
 export const logArgs = (limit, head = true) => ["log", "--branches", "--tags", "--remotes", ...(head ? ["HEAD"] : []), "--date-order", `-n${limit}`,
-  "--format=%H%x1f%P%x1f%an%x1f%at%x1f%s%x1e"];
+  "-z", "--format=%H%x1f%P%x1f%at%x1f%an%x1f%s"];
 
 // [{ sha, parents, author, time (seconds), subject }], newest first.
 export function parseLog(text) {
   const out = [];
   for (const record of text.split(RECORD)) {
     const f = record.replace(/^\n/, "").split(FIELD);
-    if (f.length < 5 || !f[0]) continue;
-    out.push({ sha: f[0], parents: f[1] ? f[1].split(" ") : [], author: f[2], time: Number(f[3]) || 0, subject: f[4] });
+    if (f.length < 5) continue;
+    const parents = f[1] ? f[1].split(" ") : [];
+    if (!oid(f[0]) || !parents.every(oid)) continue;
+    out.push({ sha: f[0], parents, author: f[3], time: Number(f[2]) || 0, subject: f.slice(4).join(FIELD) });
   }
   return out;
 }
 
-export const refArgs = ["for-each-ref", "--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream:short)%1f%(upstream:track)%1f%(creatordate:unix)%1f%(upstream:remotename)%1f%(upstream:remoteref)%1f%(if)%(worktreepath)%(then)Y%(end)%1f%(subject)%1e",
+export const refArgs = ["for-each-ref", "--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream:short)%1f%(upstream:track)%1f%(creatordate:unix)%1f%(upstream:remotename)%1f%(upstream:remoteref)%1f%(if)%(worktreepath)%(then)Y%(end)%1f%(subject)%00",
   "refs/heads", "refs/remotes", "refs/tags"];
 
 // { heads, remotes, tags }. A head: { name, sha, upstream, ahead, behind, gone, time, remote,
@@ -40,6 +48,7 @@ export function parseRefs(text, remoteNames = []) {
     const f = record.replace(/^\n/, "").split(FIELD);
     if (f.length < 8) continue;
     const [ref, sha, peeled, upstream, track, time, remote, remoteRef] = f;
+    if (!oid(sha) || (peeled && !oid(peeled))) continue;
     const subject = f.slice(9).join(FIELD);
     if (ref.startsWith("refs/heads/")) {
       heads.push({
@@ -91,7 +100,7 @@ export function parseStatus(text) {
   return out;
 }
 
-export const stashArgs = ["stash", "list", "--format=%gd%x1f%H%x1f%ct%x1f%gs%x1e"];
+export const stashArgs = ["stash", "list", "-z", "--format=%gd%x1f%H%x1f%ct%x1f%gs"];
 
 // [{ index, ref ("stash@{0}"), sha, time, subject }], newest first.
 export function parseStashes(text) {
@@ -99,7 +108,10 @@ export function parseStashes(text) {
   for (const record of text.split(RECORD)) {
     const f = record.replace(/^\n/, "").split(FIELD);
     if (f.length < 4) continue;
-    out.push({ index: Number(/\{(\d+)\}/.exec(f[0])?.[1] ?? out.length), ref: f[0], sha: f[1], time: Number(f[2]) || 0, subject: f[3] });
+    // The ref is an argument of `git stash apply` and `drop`: a place in the list, nothing else.
+    const place = /^stash@\{(\d+)\}$/.exec(f[0]);
+    if (!place || !oid(f[1])) continue;
+    out.push({ index: Number(place[1]), ref: f[0], sha: f[1], time: Number(f[2]) || 0, subject: f.slice(3).join(FIELD) });
   }
   return out;
 }

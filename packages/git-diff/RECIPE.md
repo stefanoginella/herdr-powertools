@@ -20,7 +20,7 @@ Install `mods/git-diff/` alongside the **Git Panel** package, which opens this v
 
 ## Watch out
 
-Keep commit, two-commit, branch and stash comparisons read-only. Accept only two full commit IDs for a two-commit comparison and key its viewed marks by both. Check the checkout and exact patch before piping a single hunk to Git on the checkout's machine with `git apply --cached`. Keep mode changes separate from content edits. Limit the diff to 6,000 lines and bound word and syntax processing. Save the source, mode, wrap choice and non-branch viewed marks in local storage. Share branch checkpoints, viewed blob pairs and notes by machine, checkout, branch and base. Key working-tree marks to changed content so switching context display does not clear them.
+Keep commit, two-commit, branch and stash comparisons read-only. Accept only full commit IDs for a commit, a stash and a two-commit comparison, and key a comparison's viewed marks by both. Check the checkout and exact patch before piping a single hunk to Git on the checkout's machine with `git apply --cached`. Keep mode changes separate from content edits. Limit the diff to 6,000 lines and bound word and syntax processing. Save the source, mode, wrap choice and non-branch viewed marks in local storage. Share branch checkpoints, viewed blob pairs and notes by machine, checkout, branch and base. Key working-tree marks to changed content so switching context display does not clear them.
 
 ## Done when
 

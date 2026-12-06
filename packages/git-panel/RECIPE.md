@@ -26,7 +26,7 @@ Install `mods/git-panel/` and point the existing `changes` block at `git-panel` 
 
 ## Watch out
 
-Before a write, recheck HEAD and the selected reference or stash. Pull fast-forward only. Preserve staged and unstaged changes in a discarded file's stash. Treat filenames as literal Git pathspecs. Pause background reads while the panel is hidden or Herdr is inactive.
+Before a write, recheck HEAD and the selected reference or stash. Pull fast-forward only. Preserve staged and unstaged changes in a discarded file's stash. Treat filenames as literal Git pathspecs. End each record of the log, the refs and the stashes with a NUL, and keep a row only when its IDs are full commit IDs: a commit subject can hold any other separator. Pause background reads while the panel is hidden or Herdr is inactive.
 
 ## Done when
 

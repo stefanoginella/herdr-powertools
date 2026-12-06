@@ -75,6 +75,11 @@ test("two commits are compared as one change, with marks of their own and commit
   assert.deepEqual(review.sourceEnds({ kind: "commit", sha: first, parent: null }), [null, first]);
   assert.deepEqual(review.sourceEnds({ kind: "stash", sha: third }), [`${third}^1`, third]);
 
+  // A commit and a stash are read by full commit IDs too, and by nothing that could be an option.
+  for (const source of [{ kind: "commit", sha: "--output=/tmp/x", parent: second }, { kind: "commit", sha: third, parent: "--output=/tmp/x" },
+    { kind: "commit", sha: "HEAD", parent: null }, { kind: "stash", sha: "--output=/tmp/x" }, { kind: "stash" }])
+    assert.throws(() => review.sourceEnds(source), /can't be read/);
+
   // A viewed mark of the comparison is not the newer commit's own, nor another comparison's.
   const keys = [compare, { kind: "commit", sha: third, parent: second }, { kind: "compare", from: second, to: third }, { kind: "work" }].map(review.sourceKey);
   assert.equal(new Set(keys).size, keys.length);

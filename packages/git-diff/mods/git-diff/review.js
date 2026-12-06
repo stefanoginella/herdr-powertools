@@ -8,10 +8,14 @@ export const oid = (s) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(s || "");
 // share the marks of that commit against its parent.
 export const sourceKey = (s) => (s.kind === "work" ? "work" : s.kind === "compare" ? `${s.from}..${s.to}` : s.sha);
 // The two revisions a commit, a stash or a comparison is read between: [older, newer]. The
-// older one is null for a first commit. A comparison takes commit IDs only: a request comes
-// from shared state, and what it names is an argument of git.
+// older one is null for a first commit. Each is a full commit ID and nothing else: a request
+// comes from shared state, and what it names is an argument of git, where `--output=…` in the
+// place of an ID would write a file.
 export function sourceEnds(s) {
-  if (s.kind !== "compare") return [s.kind === "stash" ? `${s.sha}^1` : s.parent ?? null, s.sha];
+  if (s.kind !== "compare") {
+    if (!oid(s.sha) || (s.kind !== "stash" && s.parent != null && !oid(s.parent))) throw new Error(s.kind === "stash" ? "This stash can't be read." : "This commit can't be read.");
+    return [s.kind === "stash" ? `${s.sha}^1` : s.parent ?? null, s.sha];
+  }
   if (!oid(s.from) || !oid(s.to) || s.from === s.to) throw new Error("Choose two commits to compare.");
   return [s.from, s.to];
 }
