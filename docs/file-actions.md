@@ -30,7 +30,7 @@ Nothing is ever overwritten: a new file or folder, a rename, a move, a copy or a
 
 The panel notices changes on disk as they happen, and waits while Herdr is in the background: it catches up when you come back. In a big repository it reads git less often after a slow read.
 
-External apps and reveal work on the computer running Herdr. The Finder clipboard, **Add Files…**, desktop drops and Trash currently use the macOS file workflow. For a folder on a connected machine, the menu offers New File, New Folder, Rename and Duplicate. Drag still moves and undo reverses a move or rename.
+External apps and reveal work on the computer running Herdr. The clipboard, **Add Files…**, desktop drops and the Trash work on macOS and Windows: on Windows the menu says **Move to Recycle Bin**, the file goes to the Recycle Bin and undo (Alt+Shift+Z) brings it back, and Copy and Paste go through File Explorer's clipboard (Ctrl+V there). For a folder on a connected machine, the menu offers New File, New Folder, Rename and Duplicate. Drag still moves and undo reverses a move or rename.
 
 Undo is the command `file-explorer.undo`, bound in `keys.json` under `global` so that it works while the keyboard is in a terminal, which is where it is after a drag. It works while the Files panel is shown. Two things follow from binding it there: terminal programs no longer receive Cmd+Z, and a Cmd+Z pressed by habit within those five minutes takes back the last file action. Text fields, such as the rename dialog, keep their own undo.
 

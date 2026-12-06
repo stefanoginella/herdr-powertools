@@ -1,0 +1,6 @@
+# Shell scripts and the mods run as written on every OS: a Windows checkout with
+# core.autocrlf would give them CR LF, which sh reads as part of each command.
+* text=auto eol=lf
+*.png binary
+*.webp binary
+*.jpg binary

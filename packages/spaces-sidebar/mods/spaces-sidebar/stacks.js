@@ -11,6 +11,7 @@
 // request in shared state (as open.js does), and the sidebar takes it and runs it.
 
 import { exec, shared, setShared } from "herdr";
+import { sh } from "./sh.js";
 
 const KEY = "spaces-sidebar.stack";
 const FRESH = 10000;
@@ -228,7 +229,7 @@ export async function lists(on, publishSummary) {
 
 export async function found(folder, on) {
   try {
-    const r = await exec("sh", ["-c", FIND, "sh", folder], { on, timeout: 15000 });
+    const r = await sh(["-c", FIND, "sh", folder], { on, timeout: 15000 });
     return r.code === 0 ? readFound(r.stdout, folder.replace(/\/+$/, "")) : null;
   } catch { return null; }
 }

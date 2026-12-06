@@ -17,6 +17,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { readTextFile, exec, home, appHome, theme, settings, layout, run, checking, agents, shared, setShared, window as app } from "herdr";
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, widgetForecast, levelColor } from "./limits.js";
 import { WEEK_MS } from "./pace.js";
+import { sh } from "./sh.js";
 
 const CACHE = () => `${home()}/.claude/statusline/.usage-cache.json`;
 const COLLECT = () => `${appHome()}/mods/agent-usage/collect.mjs`;
@@ -172,7 +173,7 @@ export default class Glance {
   async readCodex() {
     let file = null, snap = shared(DASHBOARD_LIMITS)?.codex ?? null;
     try {
-      const r = await exec("sh", ["-c", CODEX_READ, "sh", CODEX_SESSIONS()], { timeout: 5000 });
+      const r = await sh(["-c", CODEX_READ, "sh", CODEX_SESSIONS()], { timeout: 5000 });
       if (r.code === 0 && r.stdout.trim()) file = codexLast(r.stdout);
     } catch {}
     if (!snap) {

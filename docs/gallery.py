@@ -94,8 +94,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="report stale gallery files without writing")
     check = parser.parse_args().check
-    keys = json.loads((ROOT / "keys.json").read_text())
-    cards = json.loads((ROOT / "docs/gallery-cards.json").read_text())
+    keys = json.loads((ROOT / "keys.json").read_text(encoding="utf-8"))
+    cards = json.loads((ROOT / "docs/gallery-cards.json").read_text(encoding="utf-8"))
     changed = []
     expected_keys = set()
 
@@ -119,7 +119,7 @@ def main():
             image.save(dest, format=format, **options)
 
     def preview(folder, card, picture=None):
-        title = (ROOT / folder / "RECIPE.md").read_text().splitlines()[0].removeprefix("# ")
+        title = (ROOT / folder / "RECIPE.md").read_text(encoding="utf-8").splitlines()[0].removeprefix("# ")
         image = gallery_card(title, card, picture)
         put_image(folder / "preview.png", image, "PNG")
         return image

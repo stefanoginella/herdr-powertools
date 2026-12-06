@@ -33,6 +33,7 @@ import * as wrap from "./wrap.js";
 import { guard } from "./git-guard.js";
 import FilePicker, { FILE_PICK } from "./file-picker.js";
 import ReviewNotes from "./notes.js";
+import { sh } from "./sh.js";
 
 const MOD = "git-diff";
 // The pane's name: a mod pane's own title is its folder's name.
@@ -392,7 +393,7 @@ export default class GitDiff extends View {
     this.gapBusy = { doc, hunk: row.hunk };
     cx.spawn(async (cx) => {
       try {
-        const result = await exec("sh", ["-c", READ_CONTEXT, "git-diff-context", doc.oldBlob, String(first), String(last)], { cwd: req.root, on: req.on });
+        const result = await sh(["-c", READ_CONTEXT, "git-diff-context", doc.oldBlob, String(first), String(last)], { cwd: req.root, on: req.on });
         const lines = result.stdout.replace(/\n$/, "").split("\n");
         if (result.code !== 0 || lines.length !== count) throw new Error("Could not read the unchanged lines from Git.");
         if (this.doc !== doc || this.req !== req) return;
@@ -424,7 +425,7 @@ export default class GitDiff extends View {
         if (why) throw new Error(why);
         const now = await git(patchArgs(staged ? ["--cached"] : [], CONTEXT, cur.path));
         if (now.code !== 0 || now.stdout !== stage.raw) throw new Error("The file changed. Review the refreshed diff and try again.");
-        const result = await exec("sh", ["-c", APPLY, "git-diff-apply", patch, ...(staged ? ["--reverse"] : [])], { cwd: req.root, on: req.on });
+        const result = await sh(["-c", APPLY, "git-diff-apply", patch, ...(staged ? ["--reverse"] : [])], { cwd: req.root, on: req.on });
         if (result.code !== 0) throw new Error(result.stderr.trim() || "Git could not apply the hunk to the index.");
         setShared(INDEX_CHANGED, { root: req.root, on: req.on, at: Date.now() });
       } catch (e) {

@@ -1,5 +1,6 @@
 // Shared with git-diff. Check the checkout and any refs a write was based on.
 import { exec } from "herdr";
+import { sh } from "./sh.js";
 
 // Start the shell on the target machine even when the checkout has disappeared.
 // Git's C-locale discovery error distinguishes a missing folder from a denied chdir.
@@ -19,7 +20,7 @@ const UNDER_WAY = { "rebase-merge": "Rebase", "rebase-apply": "Rebase", MERGE_HE
 
 export async function probe(cwd, on) {
   if (!cwd) return null;
-  const r = await exec("sh", ["-c", PROBE, "git-probe", cwd], { on });
+  const r = await sh(["-c", PROBE, "git-probe", cwd], { on });
   if (r.code !== 0) {
     const message = r.stderr.trim();
     if (r.code === 3 && (

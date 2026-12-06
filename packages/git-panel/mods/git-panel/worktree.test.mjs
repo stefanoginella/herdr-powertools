@@ -47,7 +47,8 @@ function fixture(t) {
 }
 
 function selected(root, chosen, exec) {
-  const ops = functionsFrom(source("git-guard"), { exec }, ["probe", "guard"]);
+  // sh.js's `sh`, as git-guard imports it.
+  const ops = functionsFrom(source("git-guard"), { exec, sh: (args, options) => exec("sh", args, options) }, ["probe", "guard"]);
   const panel = view(source("main"), { ops, git, exec, lanes });
   Object.assign(panel, {
     pin: { cwd: root, on: "test-machine" }, input: { value: () => "" }, drafts: new Map(),

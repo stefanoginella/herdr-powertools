@@ -66,11 +66,11 @@ function rows(m, apps, diffInstalled) {
       out.push(paste(m.dir ? m.path : ops.parent(m.path)), add(m.dir ? m.path : ops.parent(m.path)));
     }
     if (ops.canTrash(m.on)) out.push({
-      label: "Move to Trash…", icon: "trash", rule: true,
+      label: `Move to ${ops.trashName()}…`, icon: "trash", rule: true,
       act: () => openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 176, props: { confirm: {
-        title: `Move “${name}” to the Trash?`,
-        detail: m.dir ? "The folder and everything in it go to the Trash. You can put them back from there." : "You can put it back from the Trash.",
-        button: "Move to Trash",
+        title: `Move “${name}” to the ${ops.trashName()}?`,
+        detail: m.dir ? `The folder and everything in it go to the ${ops.trashName()}. You can put them back from there.` : `You can put it back from the ${ops.trashName()}.`,
+        button: `Move to ${ops.trashName()}`,
         request: { op: "trash", root: m.root, on: m.on, from: m.path },
       } } }),
     });

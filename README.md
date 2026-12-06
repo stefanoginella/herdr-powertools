@@ -238,6 +238,12 @@ Open **Packages** and choose **Update all** to update installed mods and layouts
 
 **On Windows.** These notes come from a report on Windows 11 with Herdr 0.1.20 ([#14](https://github.com/stefanoginella/herdr-powertools/issues/14)); I have no Windows machine to try them on. Run the scripts above in Git Bash, with `py -3` in place of `python3`, which on Windows is often only the Microsoft Store's alias. `jq` and ripgrep install with winget (`jqlang.jq`, `BurntSushi.ripgrep.MSVC`). The `file-explorer` package takes about ten minutes, because its roughly 1,280 files are fetched one by one. Spotify Mini works on macOS only, and the layout does without its package (see the dependencies below).
 
+**On Windows, from a clone.** Install [Git for Windows](https://git-scm.com/download/win), Node.js and ripgrep (`rg.exe` on the PATH; winget's `BurntSushi.ripgrep.MSVC`, or the zip from its releases where there is no winget), start Herdr once, then from a clone of this repository run `py -3 docs\install-windows.py`. It copies every mod but Spotify Mini into the Herdr home, adds `keys.windows.json`'s shortcuts where your `keys.json` has the key free (the old file is kept as `keys.json.bak-powertools`), checks each mod and switches to the layout. Run it again after a `git pull`. On Windows:
+
+- The mods run their file and Git scripts with Git for Windows' `sh.exe`: Herdr's own `exec` finds no `sh` on the Windows PATH (`sh.js`).
+- Move to Recycle Bin, its undo, and Copy and Paste of files go through File Explorer's Recycle Bin and clipboard.
+- The shortcuts are `keys.windows.json`: Alt+O Go to File, Alt+E Editor, Alt+G Git, Alt+Shift+F Search (F4 and Shift+F4 step through matches), Alt+Shift+U Usage, Ctrl+Shift+H hide names, Alt+Shift+Left and Right Back and Forward, Alt+Shift+Z undo in Files, Alt+Shift+1 to 9 an agent, Alt+Q Quick Actions; in the editor Ctrl+S, Ctrl+F, Ctrl+H, F3, Ctrl+D and the rest as in VS Code. Ctrl+Enter commits in the Git panel. Herdr's own Windows keys are left as they are.
+
 ### Dependencies and layout placement
 
 - The collection was built against Herdr 0.1.20. The layout needs 0.1.19 or later (its options and the program-colored tabs and pane headers).

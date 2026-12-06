@@ -37,8 +37,10 @@ const fixture = (t) => {
   git("add", ".");
   git("commit", "-m", "Initial");
   const expect = { branch: "main", refs: [["HEAD", git("rev-parse", "HEAD")]] };
-  const { guard, probe } = functionsFrom(source("git-guard"), { exec }, ["guard", "probe"]);
-  const { perform } = functionsFrom(source("ops"), { exec, READ, parseStatus, guard, probe }, ["perform"]);
+  // sh.js's `sh`, as the modules import it: here `sh` is on the PATH of the shell running the tests.
+  const sh = (args, options) => exec("sh", args, options);
+  const { guard, probe } = functionsFrom(source("git-guard"), { exec, sh }, ["guard", "probe"]);
+  const { perform } = functionsFrom(source("ops"), { exec, sh, READ, parseStatus, guard, probe }, ["perform"]);
   return {
     root, git, put,
     discard: includeUntracked => perform({ op: "discard-all", root, on: null, expect, includeUntracked }),

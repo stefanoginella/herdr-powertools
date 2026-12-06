@@ -17,8 +17,9 @@
 //   { op: "open",    app, path, on, dir, repo? }  an external-apps.js choice for an absolute path
 // `undo: true` on a request marks the reverse of an earlier one (main.js): it only changes the toast.
 
-import { exec, focused, panes, run, shared, setShared, window } from "herdr";
+import { exec, focused, panes, run, settings, shared, setShared, window } from "herdr";
 import * as external from "./external-apps.js";
+import { sh } from "./sh.js";
 
 const KEY = "file-explorer.request";
 // A request older than this was left by a window that closed before taking it.
@@ -107,9 +108,62 @@ function trashedPath(out) {
   return path.startsWith("/") ? path : null;
 }
 
-// The Trash and Finder clipboard use macOS APIs.
-export const canTrash = (on) => !on && window()?.platform === "macos";
+// Windows, outside Herdr's WSL mode (where `exec` runs in Linux and paths are Linux paths).
+const windows = () => window()?.platform === "windows" && !settings()?.wsl;
+const macos = () => window()?.platform === "macos";
+
+// The Trash and the system's file clipboard: macOS's (AppKit) and Windows' (the Recycle Bin and
+// File Explorer's clipboard, through PowerShell), for files on this computer.
+export const canTrash = (on) => !on && (macos() || windows());
 export const canShare = canTrash;
+
+// What the system calls them, for the menu and the toasts.
+export const trashName = () => (window()?.platform === "windows" ? "Recycle Bin" : "Trash");
+export const filesApp = () => (window()?.platform === "windows" ? "File Explorer" : "Finder");
+
+// An absolute path of this computer: `/x`, or on Windows `C:\x`, `C:/x` or `\\server\share`.
+const absolute = (p) => typeof p === "string" && (windows() ? /^(?:[a-z]:[\\/]|\\\\[^\\]+\\)/i.test(p) : p.startsWith("/"));
+// A Windows path as this panel writes paths: with `/` between its parts.
+const slashes = (p) => (windows() ? p.replace(/\\/g, "/") : p);
+
+// PowerShell: a literal string, and a script run with errors stopping it and UTF-8 out.
+const psQuote = (s) => `'${s.replace(/['‘’‚‛]/g, "$&$&")}'`;
+const powershell = (script) => exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+  `$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; ${script}`], { timeout: 60000 });
+
+// To the Recycle Bin, as File Explorer's Delete does, then prints where it went: the `$R…`
+// file of the item in the bin of its drive, found by the original path its `$I…` record holds
+// (format 2: the path's length at 24, the path from 28; format 1: the path from 24). Undo moves
+// that file back and removes the record (restoreRecord). Exits 18 when the file is gone.
+const RECYCLE = (path) => `Add-Type -AssemblyName Microsoft.VisualBasic
+$p = [IO.Path]::GetFullPath(${psQuote(path)})
+$since = [DateTime]::UtcNow.AddSeconds(-5)
+if (Test-Path -LiteralPath $p -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }
+elseif (Test-Path -LiteralPath $p) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }
+else { exit 18 }
+$bin = Join-Path ([IO.Path]::GetPathRoot($p)) ('$Recycle.Bin\\' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+foreach ($i in @(Get-ChildItem -LiteralPath $bin -Force -Filter '$I*' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -ge $since } | Sort-Object LastWriteTimeUtc -Descending)) {
+  $b = [IO.File]::ReadAllBytes($i.FullName)
+  if ($b.Length -lt 28) { continue }
+  if ([BitConverter]::ToInt64($b, 0) -eq 2) { $o = [Text.Encoding]::Unicode.GetString($b, 28, [Math]::Max(0, [BitConverter]::ToInt32($b, 24) * 2 - 2)) }
+  else { $o = [Text.Encoding]::Unicode.GetString($b, 24, [Math]::Min(520, $b.Length - 24)).TrimEnd([char]0) }
+  if ($o -ieq $p) { [Console]::Out.Write((Join-Path $bin ('$R' + $i.Name.Substring(2)))); exit 0 }
+}`;
+
+// The record beside a `$R…` file put back from the Recycle Bin: without it the bin would still
+// list the item.
+const recordOf = (trashed) => trashed.replace(/([\\/])\$R([^\\/]*)$/, "$1$$I$2");
+const inRecycleBin = (path) => /[\\/]\$Recycle\.Bin[\\/]/i.test(path);
+
+// Files on Windows' clipboard, as File Explorer puts them there and takes them (a file drop
+// list): `write` replaces what it holds and prints "true", `read` prints the paths as JSON.
+const WIN_CLIP_WRITE = (paths) => `Add-Type -AssemblyName System.Windows.Forms
+$c = New-Object System.Collections.Specialized.StringCollection
+${paths.map((p) => `[void]$c.Add([IO.Path]::GetFullPath(${psQuote(p)}))`).join("\n")}
+[System.Windows.Forms.Clipboard]::SetFileDropList($c)
+[Console]::Out.Write('true')`;
+const WIN_CLIP_READ = `Add-Type -AssemblyName System.Windows.Forms
+[Console]::Out.Write((ConvertTo-Json -Compress -InputObject @([System.Windows.Forms.Clipboard]::GetFileDropList())))`;
 
 // Files on the clipboard, as Finder puts them there and takes them: `write <path>…` replaces
 // what it holds, anything else prints the paths it holds as JSON. Text is not enough for this,
@@ -120,15 +174,17 @@ const CLIP = 'ObjC.import("AppKit"); function run(argv) { const pb = $.NSPastebo
   + 'const urls = pb.readObjectsForClassesOptions($.NSArray.arrayWithObject($.NSURL), $()), out = []; '
   + 'for (let i = 0; i < (urls.isNil() ? 0 : urls.count); i++) { const u = urls.objectAtIndex(i); if (u.isFileURL) out.push(ObjC.unwrap(u.path)); } '
   + 'return JSON.stringify(out); }';
-const clip = (...args) => exec("osascript", ["-l", "JavaScript", "-e", CLIP, ...args]);
+const clip = (...args) => windows()
+  ? powershell(args[0] === "write" ? WIN_CLIP_WRITE(args.slice(1)) : WIN_CLIP_READ)
+  : exec("osascript", ["-l", "JavaScript", "-e", CLIP, ...args]);
 
 // The files on the clipboard: { paths } (absolute), or { error }.
 export async function clipboardFiles() {
   try {
     const done = await clip("read");
     if (done.code !== 0) return { error: done.stderr.trim() || "The clipboard could not be read" };
-    const paths = JSON.parse(done.stdout);
-    return { paths: Array.isArray(paths) ? paths.filter((p) => typeof p === "string" && p.startsWith("/")) : [] };
+    const paths = JSON.parse(done.stdout || "[]");
+    return { paths: Array.isArray(paths) ? paths.filter(absolute) : [] };
   } catch (e) {
     return { error: String(e?.message ?? e) };
   }
@@ -145,18 +201,19 @@ export async function perform(r) {
     const taken = (path) => ({ error: `“${base(path)}” already exists in ${parent(path) || "the top folder"}` });
     if (r.op === "move") {
       const recase = r.from !== r.to && r.from.toLowerCase() === r.to.toLowerCase() && parent(r.from) === parent(r.to);
-      const done = await exec("sh", ["-c", MOVE, "file-explorer", abs(r.from), abs(r.to), recase ? "case" : "move"], { on: r.on });
+      const done = await sh(["-c", MOVE, "file-explorer", abs(r.from), abs(r.to), recase ? "case" : "move"], { on: r.on });
       if (done.code === 17) return taken(r.to);
       if (done.code === 18) return { error: `“${base(r.from)}” is no longer there` };
       return done.code === 0 ? {} : { error: done.stderr.trim() || "It could not be moved" };
     }
     if (r.op === "copy" || r.op === "add") {
       // A duplicate goes next to the original under a new name; an added file keeps its name.
-      const add = r.op === "add", from = add ? r.source : abs(r.from), name = base(from);
-      if (add && !canShare(r.on)) return { error: "Only folders on this Mac can take files from it" };
+      // A file from File Explorer has `\` between its parts: `base` looks for `/`.
+      const add = r.op === "add", from = add ? slashes(r.source) : abs(r.from), name = base(from);
+      if (add && !canShare(r.on)) return { error: "Only folders on this computer can take files from it" };
       const { stem, ext, n } = add ? { stem: name, ext: "", n: 0 } : copyName(name, r.dir);
       const into = add ? (r.to ? abs(r.to) : r.root) : parent(from);
-      const done = await exec("sh", ["-c", COPY, "file-explorer", from, into, stem, ext, String(n)], { on: r.on, timeout: COPY_TIMEOUT });
+      const done = await sh(["-c", COPY, "file-explorer", from, into, stem, ext, String(n)], { on: r.on, timeout: COPY_TIMEOUT });
       if (done.code === 17) return taken(join(r.to, name));
       if (done.code === 18) return { error: `“${name}” is no longer there` };
       if (done.code === 19) return { error: "No free name could be made for the copy" };
@@ -165,26 +222,33 @@ export async function perform(r) {
       return done.code === 0 ? { name: done.stdout } : { error: done.stderr.trim() || "It could not be copied" };
     }
     if (r.op === "make") {
-      const done = await exec("sh", ["-c", MAKE, "file-explorer", abs(r.to), parent(abs(r.to)), r.dir ? "dir" : "file"], { on: r.on });
+      const done = await sh(["-c", MAKE, "file-explorer", abs(r.to), parent(abs(r.to)), r.dir ? "dir" : "file"], { on: r.on });
       if (done.code === 17) return taken(r.to);
       if (done.code === 20) return { error: "The folder it was going to is no longer there" };
       return done.code === 0 ? {} : { error: done.stderr.trim() || "It could not be created" };
     }
     if (r.op === "clip") {
-      if (!canShare(r.on)) return { error: "Only files on this Mac can go on its clipboard" };
+      if (!canShare(r.on)) return { error: "Only files on this computer can go on its clipboard" };
       const done = await clip("write", abs(r.from));
       return done.code === 0 && done.stdout.trim() === "true" ? {} : { error: done.stderr.trim() || "The clipboard didn't take it" };
     }
     if (r.op === "trash") {
-      if (!canTrash(r.on)) return { error: "Only files on this Mac can go to the Trash" };
+      if (!canTrash(r.on)) return { error: `Only files on this computer can go to the ${trashName()}` };
+      if (windows()) {
+        const done = await powershell(RECYCLE(abs(r.from)));
+        if (done.code === 18) return { error: `“${base(r.from)}” is no longer there` };
+        return done.code === 0 ? { trashed: done.stdout.trim() || null } : { error: done.stderr.trim() || "It could not be moved to the Recycle Bin" };
+      }
       // The system's own, by its path: another `trash` on the PATH may not take `-v`, or not as this.
       const done = await exec("/usr/bin/trash", ["-v", abs(r.from)]);
       return done.code === 0 ? { trashed: trashedPath(`${done.stdout}\n${done.stderr}`) } : { error: done.stderr.trim() || "It could not be moved to the Trash" };
     }
     if (r.op === "restore") {
-      const done = await exec("sh", ["-c", MOVE, "file-explorer", r.trashed, abs(r.to), "move"], { on: r.on });
+      const done = await sh(["-c", MOVE, "file-explorer", r.trashed, abs(r.to), "move"], { on: r.on });
       if (done.code === 17) return taken(r.to);
-      if (done.code === 18) return { error: `“${base(r.to)}” is no longer in the Trash` };
+      if (done.code === 18) return { error: `“${base(r.to)}” is no longer in the ${trashName()}` };
+      // Out of the Recycle Bin: its record goes too, or the bin would still list the item.
+      if (done.code === 0 && !r.on && inRecycleBin(r.trashed)) await sh(["-c", 'rm -f -- "$1"', "file-explorer", recordOf(r.trashed)]).catch(() => null);
       return done.code === 0 ? {} : { error: done.stderr.trim() || "It could not be put back" };
     }
     return { error: `Unknown request “${r.op}”` };

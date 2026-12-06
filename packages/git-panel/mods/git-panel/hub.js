@@ -6,6 +6,7 @@
 // no marks, and nothing says so: the panel is about git first.
 
 import { exec } from "herdr";
+import { sh } from "./sh.js";
 
 const TIMEOUT = 20000;
 const MOST = 60;
@@ -64,7 +65,7 @@ const LOG = `{
 } | tail -c 32768`;
 
 export async function failedLog(id, cwd, on, repo) {
-  const result = await exec("sh", ["-c", LOG, "gh-log", String(id), repo], { cwd, on, timeout: 60000 });
+  const result = await sh(["-c", LOG, "gh-log", String(id), repo], { cwd, on, timeout: 60000 });
   const body = result.stdout || "", end = /\n(\d+)\n?$/.exec(body);
   if (result.code !== 0 || !end) throw new Error(result.stderr?.trim() || "Could not read the job log.");
   const whole = body.startsWith("BEGIN_LOG\n");

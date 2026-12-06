@@ -35,6 +35,7 @@
 import { exec, shared, setShared, home } from "herdr";
 import { READ, parseStatus } from "./git.js";
 import { guard, probe } from "./git-guard.js";
+import { sh } from "./sh.js";
 export { probe };
 
 const KEY = "git-panel.request";
@@ -72,7 +73,7 @@ const tooWide = (dir) => dir === "/" || dir === home() || /^\/(Users|home)\/[^/]
 export async function below(dir, on, depth) {
   if (tooWide(dir)) return [];
   try {
-    const r = await exec("sh", ["-c", BELOW, "git-panel", dir, String(depth)], { on, timeout: 10000 });
+    const r = await sh(["-c", BELOW, "git-panel", dir, String(depth)], { on, timeout: 10000 });
     return r.stdout.split("\n").filter((l) => l.endsWith("/.git")).map((l) => l.slice(0, -5)).filter((d) => d && d !== dir).sort();
   } catch { return []; }
 }

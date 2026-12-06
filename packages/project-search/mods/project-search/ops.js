@@ -13,6 +13,7 @@
 import { exec, shared, setShared, readTextFile, writeTextFile } from "herdr";
 import * as search from "./search.js";
 import * as remote from "./remote.js";
+import { sh } from "./sh.js";
 
 const KEY = "project-search.request";
 // A request older than this was left by a window that closed before taking it.
@@ -65,7 +66,7 @@ export const token = () => `${Date.now().toString(36)}${Math.random().toString(3
 // cancel an exec, and a search of a big project can take seconds, which the next one would
 // wait for. Never rejects. Without pkill there, the search runs to its end, as before.
 export async function stop(id, on) {
-  await exec("sh", ["-c", STOP, "project-search", id], { on, timeout: 5000 }).catch(() => null);
+  await sh(["-c", STOP, "project-search", id], { on, timeout: 5000 }).catch(() => null);
 }
 
 // Searches the folder `root` on the machine `on` for `o` (search.js). `id`: the search's token
@@ -74,7 +75,7 @@ export async function stop(id, on) {
 // is most of a search's time): { stale: true }.
 export async function find(root, on, o, stale, id) {
   let done;
-  try { done = await exec("sh", ["-c", FIND, "project-search", String(search.MOST), String(BYTES), id, KEEP, ...search.args(o)], { cwd: root, on, timeout: TIMEOUT }); }
+  try { done = await sh(["-c", FIND, "project-search", String(search.MOST), String(BYTES), id, KEEP, ...search.args(o)], { cwd: root, on, timeout: TIMEOUT }); }
   catch (e) {
     const said = String(e?.message ?? e), late = /tim(ed|e) ?out/i.test(said);
     // Herdr ends only the shell: ripgrep would go on.

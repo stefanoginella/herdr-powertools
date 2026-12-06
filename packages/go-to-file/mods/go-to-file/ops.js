@@ -2,6 +2,7 @@
 
 import { exec, shared, setShared } from "herdr";
 import * as match from "./match.js";
+import { sh } from "./sh.js";
 
 // How long a listing may take, and the most it may say, in bytes.
 const TIMEOUT = 10000, BYTES = 4000000;
@@ -29,7 +30,7 @@ narrow() { if [ $# -eq 0 ]; then cat; else p=$1; shift; rg --ignore-case --no-li
 // with { error }.
 export async function list(cwd, on, patterns = []) {
   let done;
-  try { done = await exec("sh", ["-c", LIST, "go-to-file", String(match.MOST + 1), String(BYTES), ...patterns], { cwd, on, timeout: TIMEOUT }); }
+  try { done = await sh(["-c", LIST, "go-to-file", String(match.MOST + 1), String(BYTES), ...patterns], { cwd, on, timeout: TIMEOUT }); }
   catch (e) {
     const said = String(e?.message ?? e);
     return { error: /tim(ed|e) ?out/i.test(said) ? "Listing the files took too long" : said };

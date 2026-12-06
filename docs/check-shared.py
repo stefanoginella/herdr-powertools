@@ -10,6 +10,7 @@ COPIES = {
     "external-apps.js": {"file-explorer", "project-search", "spaces-sidebar"},
     "app-config.js": {"file-explorer", "project-search", "spaces-sidebar", "powertools-settings"},
     "git-guard.js": {"git-panel", "git-diff"},
+    "sh.js": {"agent-usage", "file-explorer", "git-diff", "git-panel", "go-to-file", "project-search", "spaces-sidebar"},
     "shortcut.js": {"spaces-sidebar", "mark-agents-unread", "file-editor", "file-explorer", "spotify-mini"},
 }
 

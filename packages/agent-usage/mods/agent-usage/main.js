@@ -1612,16 +1612,22 @@ export default class Usage extends View {
         .child(div().flex_1().truncate().font_semibold().child(this.machineName(st.name)))
         .child(div().text_color(t.dim).child(st.ok ? "idle" : "unreachable")));
     }
-    // Docker or OrbStack did not answer: no dev container was read there.
+    // Docker or OrbStack did not answer: no dev container was read there. One line each, the
+    // whole error on hover: pinned under the models (three columns), a wrapped error took the
+    // column's height and left the models list none (Docker Desktop's error on Windows, which
+    // names its pipe, was five lines there).
     const docker = Object.entries(this.snap.docker ?? {}).filter(([, v]) => v !== "ok" && v !== "absent");
-    for (const [m, v] of docker) {
-      el.child(div().text_size(LABEL).text_color(t.dim).mt(2).child(`${this.machineName(m)}: ${v === "timeout" ? "Docker did not answer" : `Docker failed: ${v}`}`));
-    }
-    if (!docker.length && this.snap.blocked) el.child(div().text_size(LABEL).text_color(t.dim).mt(2).child("OrbStack did not answer"));
+    docker.forEach(([m, v], i) => {
+      const said = `${this.machineName(m)}: ${v === "timeout" ? "Docker did not answer" : `Docker failed: ${v}`}`;
+      el.child(div().id(`usage-docker-${i}`).flex_none().min_w(0).truncate().text_size(LABEL).text_color(t.dim).mt(2).tooltip(said).child(said));
+    });
+    if (!docker.length && this.snap.blocked) el.child(div().flex_none().truncate().text_size(LABEL).text_color(t.dim).mt(2).child("OrbStack did not answer"));
     if (this.hasSettings && (docker.length || this.snap.blocked)) {
-      el.child(v_flex().mt(6).gap(3).text_size(LABEL)
-        .child(div().text_color(t.muted).child("Don’t use devcontainers for Claude Code or Codex? Turn off Collect devcontainer usage in Power Tools Settings → Agent Usage."))
-        .child(div().id("usage-open-settings").self_start().text_color(t.accent).cursor_pointer()
+      el.child(h_flex().flex_none().min_w(0).mt(4).gap(6).items_center().text_size(LABEL)
+        .child(div().id("usage-devcontainers-hint").min_w(0).truncate().text_color(t.muted)
+          .tooltip("Don’t use devcontainers for Claude Code or Codex? Turn off Collect devcontainer usage in Power Tools Settings → Agent Usage.")
+          .child("No devcontainers?"))
+        .child(div().id("usage-open-settings").flex_none().text_color(t.accent).cursor_pointer()
           .hover(s => s.text_color(t.foreground))
           .on_click(() => openOverlay({ mod: SETTINGS_MOD, kind: "dialog", width: 880, props: { section: "usage" } }))
           .child("Open settings")));
