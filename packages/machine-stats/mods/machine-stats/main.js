@@ -85,8 +85,9 @@ export default class MachineStats extends View {
       }
       return;
     }
-    if (!window()?.active) return;
 
+    // Before the active check: a machine that leaves while Herdr is in the background loses its
+    // figures then, so they can't come back as current when it reconnects. Writes only on a change.
     const names = [null, ...machines().filter((m) => m.name && m.layout !== "unavailable").map((m) => m.name)];
     const live = this.live = new Set(names.map((m) => m ?? ""));
     const gone = Object.keys(this.data).filter((k) => !live.has(k));
@@ -94,6 +95,8 @@ export default class MachineStats extends View {
       for (const k of gone) { delete this.data[k]; delete this.shown[k]; }
       this.publish();
     }
+
+    if (!window()?.active) return;
 
     const now = Date.now();
     for (const m of names) {

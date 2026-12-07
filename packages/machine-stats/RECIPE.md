@@ -24,4 +24,4 @@ Every `setShared` redraws every mod: compare what is drawn, rounded, before writ
 
 ## Done when
 
-The row shows under "This computer" and under a connected machine, with figures that move with the machine's load. With Herdr in the background nothing is read. Turning Machine stats off removes the rows and stops the reads; Stats refresh changes the pace without a restart. A failed read on a connected machine dims its last figures, and they come back to full color when it answers again; disconnecting a machine removes its row, and the row comes back once it is connected and read again.
+The row shows under "This computer" and under a connected machine, with figures that move with the machine's load. With Herdr in the background nothing is read. Turning Machine stats off removes the rows and stops the reads; Stats refresh changes the pace without a restart. A failed read on a connected machine dims its last figures, and they come back to full color when it answers again; disconnecting a machine removes its row and forgets its figures, even with Herdr in the background, so when it reconnects its row comes back with its next read, not with old figures.

@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  SH, osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats, parts, shownKey,
+  SH, WIN_ONCE, osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats, parts, shownKey,
 } from "./parse.js";
 
 test("osFromUname", () => {
@@ -96,6 +96,10 @@ test("Linux CPU sums print as whole numbers past 2^31 (mawk would print 1.23457e
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("WIN_ONCE stops on a failed CIM query, so the call exits nonzero and is asked again", () => {
+  assert.match(WIN_ONCE, /Get-CimInstance Win32_ComputerSystem -ErrorAction Stop/);
 });
 
 test("parseWinOnce", () => {

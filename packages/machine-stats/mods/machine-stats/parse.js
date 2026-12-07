@@ -63,7 +63,9 @@ esac
 
 // Windows, asked once per machine: the system drive and the installed RAM (typeperf has
 // available memory but no total). The one PowerShell start of the session.
-export const WIN_ONCE = "Write-Output $env:SystemDrive; Write-Output (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory";
+// -ErrorAction Stop: without it a failed Get-CimInstance still exits 0 (tried on Windows 11),
+// and the RAM size would be kept empty; with it the exit code is 1 and the call is asked again.
+export const WIN_ONCE = "Write-Output $env:SystemDrive; Write-Output (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory";
 
 // Windows, every poll: typeperf (one sample, ~0.3 s of CPU) and nvidia-smi (~0.05 s), not
 // PowerShell (~0.75 s, whose own start shows up in the CPU load and power it reads).
