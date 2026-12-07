@@ -24,7 +24,7 @@ enable() {
     visudo -cf "$file"
     mv -f "$file" "/etc/sudoers.d/herdr-rapl-$SUDO_UID"
   ' && /usr/bin/sudo -kn /bin/cat "$sensor" >/dev/null &&
-    mkdir -p "$HOME/.config/herdr-stats" && touch "$HOME/.config/herdr-stats/rapl-enabled"
+    mkdir -p "$HOME/.config/herdr-powertools" && touch "$HOME/.config/herdr-powertools/machine-stats-rapl"
 }
 if enable; then echo "CPU power enabled."
 else echo "Could not enable CPU power. Press Enter to close."; read -r reply; exit 1

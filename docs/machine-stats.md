@@ -23,12 +23,9 @@ On a Mac, [macmon](https://github.com/vladkens/macmon) (`brew install macmon`) r
 
 ## Linux CPU power access
 
-On machines with a root-readable Intel RAPL package counter and sudo, click the **W** button in
-the machine's stats row. Herdr opens a tab on that machine for administrator authentication.
-After approval, the collector can read that single energy counter as the current account.
-The grant survives reboots. To revoke it, an administrator can remove
-`/etc/sudoers.d/herdr-rapl-<uid>`; the account can also remove its opt-in marker at
-`~/.config/herdr-stats/rapl-enabled` to stop those reads.
+Many distributions keep the CPU's energy counter (`/sys/class/powercap/intel-rapl:0/energy_uj`) to root. When it is, and the machine has `sudo`, the power figure in that machine's row becomes a **W** button. Clicking it opens a tab on that machine that asks for the administrator's password once. Nothing happens until you click.
+
+The grant lets that one account read that one counter, through `sudo -n /bin/cat`, and nothing else. It survives reboots. To revoke it, an administrator removes `/etc/sudoers.d/herdr-rapl-<uid>`. The account can also stop the reads by removing `~/.config/herdr-powertools/machine-stats-rapl`, the opt-in marker the collector looks for before it calls `sudo`.
 
 ## When it reads
 
@@ -40,7 +37,7 @@ Each machine is read on its own, so a slow one holds no other row back. A connec
 
 - Windows counters are read by their English names. On a Windows in another language, those figures stay empty.
 - Windows needs admin rights for the CPU's temperature, so the temperature there is the GPU's. The CPU's power comes from Intel's counter, which most AMD processors don't have.
-- Linux CPU power needs a readable `/sys/class/powercap/intel-rapl:0/energy_uj`, which many distributions keep to root.
+- Linux CPU power needs a readable `/sys/class/powercap/intel-rapl:0/energy_uj`, or the one-time grant above. Each read then runs `sudo -n`, which many systems log.
 - Tried on macOS with a Windows 11 machine connected, Ubuntu in WSL, and a native Ubuntu 20.04.6 remote with Intel integrated graphics. Running Herdr itself on Windows remains untested.
 
 ## In your own layout

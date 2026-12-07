@@ -13,7 +13,7 @@ It reads CPU, GPU, RAM, disk, power and temperature of this computer and of ever
 - `sh.js`, `alias.js`: the shared helpers, unchanged copies.
 - State: shared `machine-stats`, `{ machines: { "": stats, "<machine>": stats } }` (`""` is this computer). A failed read keeps the machine's last figures and adds `error`; `spaces-sidebar` draws them dimmed while the machine is connected, and no row once it isn't (decided in PR #45: the header shows the state).
 
-The Linux collector publishes `raplLocked` when the package counter needs permission. The W button opens setup on the selected machine. Its sudoers entry scopes the read to one UID and one counter, and the collector checks the account’s opt-in marker before invoking sudo. See [Linux CPU power access](../machine-stats.md#linux-cpu-power-access) for both paths.
+The Linux collector publishes `raplLocked` when the package counter needs permission. The W button opens setup on the selected machine. Its sudoers entry scopes the read to one UID and one counter, and the collector checks the account’s opt-in marker (`~/.config/herdr-powertools/machine-stats-rapl`) before invoking sudo, with `-n` so a read never waits on a password. See [Linux CPU power access](../machine-stats.md#linux-cpu-power-access) for both paths.
 
 ## Behavior to preserve
 

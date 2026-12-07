@@ -45,7 +45,7 @@ Darwin)
   rapl=/sys/class/powercap/intel-rapl:0/energy_uj
   energy() {
     if [ -r "$rapl" ]; then cat "$rapl"
-    elif [ -f "$HOME/.config/herdr-stats/rapl-enabled" ]; then /usr/bin/sudo -n /bin/cat "$rapl"
+    elif [ -f "$HOME/.config/herdr-powertools/machine-stats-rapl" ]; then /usr/bin/sudo -n /bin/cat "$rapl"
     fi
   }
   s1=$(cpu); e1=$(energy 2>/dev/null)
