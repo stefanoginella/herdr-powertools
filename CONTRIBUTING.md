@@ -48,7 +48,7 @@ The README's [How the repository works](README.md#how-the-repository-works) expl
 
 A bug fix should come with a test when the logic can run under `node`. Before a push, the `pre-push` hook runs the tests of the packages you changed. It also checks that the Herdr home holds what the checkout does (not from a linked worktree, which leaves the home alone), that the shared helpers match and that the gallery files are up to date.
 
-Every pull request also gets the tests, the shared helpers check and the gallery check from GitHub Actions. They can't run Herdr, so trying the change by hand stays with you.
+Every pull request also gets the tests, the shared helpers check and the gallery check from GitHub Actions. They can't run Herdr, so trying the change by hand stays with you. [CodeRabbit](https://coderabbit.ai) reviews it too, following `.coderabbit.yaml` and AGENTS.md. Its comments are suggestions: answer or resolve them, and write `@coderabbitai` in a reply to talk to it.
 
 ## Update the docs
 

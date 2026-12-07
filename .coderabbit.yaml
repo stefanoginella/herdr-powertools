@@ -1,0 +1,70 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit reviews every pull request. The repository is public, so it runs on CodeRabbit's
+# free open-source plan. It reads AGENTS.md and CLAUDE.md as review guidelines by itself; the
+# Herdr manual that CLAUDE.md imports lives in a Herdr home, outside the repository, so the
+# rules from it that reviews need most are repeated below.
+
+language: "en-US"
+tone_instructions: "Be concise and direct. Only raise what the author should change; skip praise and restating the diff."
+
+reviews:
+  profile: "chill"
+  high_level_summary: true
+  poem: false
+  in_progress_fortune: false
+  sequence_diagrams: false
+  suggested_reviewers: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "main"
+  path_filters:
+    # Pictures: the screenshots are retaken by scripts, the previews made by docs/gallery.py.
+    - "!docs/images/**"
+    - "!**/preview.png"
+    - "!**/*.d.ts"
+  path_instructions:
+    - path: "**"
+      instructions: |
+        This repository is public. Flag anything that should not be published: secrets, tokens,
+        keys, email addresses, personal names (except the copyright line in NOTICE), home or
+        project paths such as /Users/... or /Volumes/..., machine, host, client or project names.
+        This holds for code, notes, key bindings, JSON fixtures and commit messages.
+    - path: "packages/**/mods/**/*.js"
+      instructions: |
+        These are Herdr mods: JavaScript that describes native GPUI elements through gpui-kit and
+        the `herdr` module. There is no DOM, no HTML or CSS, no Node APIs, no setTimeout or
+        setInterval (use cx.timer), and no top-level await. Check that:
+        - A `cx` is never kept and used later: each callback and task gets its own.
+        - A task started with cx.spawn from render() that does more than read first awaits
+          cx.sleep(0) with its own cx, never `await null`.
+        - props() is read in init or render and kept, not read again after an await.
+        - Animation uses .frames, .spin, .loop or .transition, not a timer calling cx.notify().
+        - A script run on this computer goes through sh() from sh.js, never exec("sh", ...),
+          so it works on Windows. exec("sh", ...) with `on` (another machine) may stay.
+        - Top-level module code has no side effects on globalThis.
+        - The helpers kept identical in several mods (alias.js, fieldkeys.js, remote.js,
+          external-apps.js, app-config.js, shortcut.js, git-guard.js, sh.js) change in every
+          copy together; AGENTS.md lists which mods hold each one.
+        - A change to what a mod does, where its state lives, or its "Behavior to preserve"
+          comes with an update to the mod's notes in docs/agents/.
+    - path: "packages/**/*.test.mjs"
+      instructions: |
+        Tests run under `node --test` on macOS, Linux and Windows. Flag what assumes a Unix
+        machine: `#!` scripts, chmod, hard-coded `/` path separators, very long command lines.
+        A test that runs git must drop every GIT_ environment variable first.
+    - path: "layouts/herdr-powertools.json"
+      instructions: |
+        A clone of Herdr's `main` layout. Every block must name a mod of this repository. A block
+        whose mod ships in an optional package must be hideable by a layout option's `set`, or
+        Herdr leaves the layout out of the picker when that package is missing.
+    - path: "keys.windows.json"
+      instructions: |
+        Windows shortcuts. No plain Ctrl+letter in `global` (terminal programs use them) and no
+        Ctrl+Alt (it is AltGr on Windows).
+    - path: "docs/**/*.md"
+      instructions: |
+        Check that the text matches what the code in the same pull request does. Each thing is
+        said once: what holds for every feature belongs in the README's "The same everywhere".
