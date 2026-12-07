@@ -12,7 +12,7 @@ A machine that can't tell a figure leaves its column out: no GPU column without 
 
 ## How it behaves
 
-The figures come every 10 s by default, and only while Herdr is the active window. Settings > Look has two options of the Power Tools layout: **Machine stats** (on by default) and **Stats refresh** (10, 30 or 60 s). Turned off, the row goes and nothing is read. Each machine is read on its own: a slow machine holds no other row back, and one that keeps failing is asked less often, doubling up to 5 minutes, with its last figures dimmed. The rail draws no row.
+The figures come every 10 s by default, and only while Herdr is the active window. Settings > Look has two options of the Power Tools layout: **Machine stats** (on by default) and **Stats refresh** (10, 30 or 60 s). Turned off, the row goes and nothing is read. Each machine is read on its own: a slow machine holds no other row back, and a connected machine whose read keeps failing is asked less often, doubling up to 5 minutes, with its last figures dimmed. A machine that isn't connected has no row, since its header already shows its state. The rail draws no row.
 
 ## Built from
 
@@ -24,4 +24,4 @@ Every `setShared` redraws every mod: compare what is drawn, rounded, before writ
 
 ## Done when
 
-The row shows under "This computer" and under a connected machine, with figures that move with the machine's load. With Herdr in the background nothing is read. Turning Machine stats off removes the rows and stops the reads; Stats refresh changes the pace without a restart. Disconnecting a machine dims its last figures, and they come back when it answers again.
+The row shows under "This computer" and under a connected machine, with figures that move with the machine's load. With Herdr in the background nothing is read. Turning Machine stats off removes the rows and stops the reads; Stats refresh changes the pace without a restart. A failed read on a connected machine dims its last figures, and they come back to full color when it answers again; disconnecting a machine removes its row, and the row comes back once it is connected and read again.

@@ -38,6 +38,10 @@ export default class MachineStats extends View {
     this.machines = new Map(); // "" (this computer) or name -> { info, busy, next, fails }
     this.data = {};            // the same keys -> stats, as published
     this.shown = {};           // the same keys -> shownKey of what was published
+    this.live = new Set();     // the keys the last tick asked for
+    this.gen = 0;              // bumped when the switch turns off: reads begun before it are dropped
+    // props() may answer for another copy after an await: keep what it says now.
+    this.propSec = Number(props()?.interval) || 0;
     if (checking()) return;
     this.tick(cx);
     // Each second: cheap unless a machine is due. A timer's period can't change, and the
@@ -54,7 +58,7 @@ export default class MachineStats extends View {
   }
 
   intervalMs() {
-    const sec = Number(layoutOptions()?.stats_interval) || Number(props()?.interval) || DEFAULT_SEC;
+    const sec = Number(layoutOptions()?.stats_interval) || this.propSec || DEFAULT_SEC;
     return Math.max(MIN_SEC, sec) * 1000;
   }
 
@@ -62,10 +66,17 @@ export default class MachineStats extends View {
     setShared(STATS_KEY, { machines: { ...this.data } });
   }
 
+  // Reads may start: the switch is on and Herdr is the active window.
+  allowed() {
+    return this.on() && !!window()?.active;
+  }
+
   tick(cx) {
     if (collector && collector !== this) return;
     collector = this;
     if (!this.on()) {
+      this.gen += 1;
+      this.live = new Set();
       // Off: forget what was read, so turning it back on shows nothing old as current.
       if (Object.keys(this.data).length || shared(STATS_KEY) != null) {
         this.data = {};
@@ -77,7 +88,7 @@ export default class MachineStats extends View {
     if (!window()?.active) return;
 
     const names = [null, ...machines().filter((m) => m.name && m.layout !== "unavailable").map((m) => m.name)];
-    const live = new Set(names.map((m) => m ?? ""));
+    const live = this.live = new Set(names.map((m) => m ?? ""));
     const gone = Object.keys(this.data).filter((k) => !live.has(k));
     if (gone.length) {
       for (const k of gone) { delete this.data[k]; delete this.shown[k]; }
@@ -91,14 +102,21 @@ export default class MachineStats extends View {
       const st = this.machines.get(k);
       if (st.busy || now < st.next) continue;
       st.busy = true;
+      const gen = this.gen;
+      // Dropped if the switch went off meanwhile, or the machine left the list.
+      const stale = () => gen !== this.gen || !this.on() || !this.live.has(k);
       cx.spawn(async () => {
         let s;
         try {
           st.info ??= await detect(m);
+          // detect() can take a while: don't start a read that is no longer wanted.
+          if (stale() || !this.allowed()) return;
           s = await read(m, st.info);
+          if (stale()) return;
           st.fails = 0;
           st.next = Date.now() + this.intervalMs();
         } catch (e) {
+          if (stale()) return;
           st.fails += 1;
           st.next = Date.now() + Math.min(MAX_BACKOFF_MS, this.intervalMs() * 2 ** st.fails);
           // Keep the last numbers (they dim) and say why.
@@ -106,7 +124,7 @@ export default class MachineStats extends View {
         } finally {
           st.busy = false;
         }
-        if (!this.on() || !live.has(k)) return;
+        if (stale()) return;
         this.data[k] = s;
         const key = shownKey(s);
         if (key !== this.shown[k]) {

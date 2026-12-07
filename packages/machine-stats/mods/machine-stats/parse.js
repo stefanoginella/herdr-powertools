@@ -41,7 +41,7 @@ Darwin)
   ;;
 *)
   echo os=linux
-  cpu() { awk '/^cpu /{print $2+$3+$4+$5+$6+$7+$8+$9, $5+$6}' /proc/stat 2>/dev/null; }
+  cpu() { awk '/^cpu /{printf "%.0f %.0f\n", $2+$3+$4+$5+$6+$7+$8+$9, $5+$6}' /proc/stat 2>/dev/null; }
   rapl=/sys/class/powercap/intel-rapl:0/energy_uj
   s1=$(cpu); e1=$(cat "$rapl" 2>/dev/null)
   sleep 1

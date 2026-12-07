@@ -39,6 +39,8 @@ export async function detect(on) {
   if (!os) throw new Error("couldn't tell this machine's OS");
   if (os !== "windows") return { os };
   const r = await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", WIN_ONCE], on);
+  // Not kept when it failed: the caller asks again later rather than keep a null RAM size.
+  if (!ok(r)) throw new Error(`powershell: ${(r?.stderr || r?.stdout || "no answer").trim().slice(0, 150)}`);
   const once = parseWinOnce(r.stdout);
   return { os, once: { drive: once.drive ?? "C:", ramTotal: once.ramTotal } };
 }

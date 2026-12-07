@@ -20,10 +20,12 @@ const int = (v) => Math.round(v);
 
 // Load: blue, then magenta, then bright magenta. Not yellow and red, which the sidebar uses for
 // Working and Needs you. Theme colors, so light and dark both read.
+// By the figure as drawn (rounded), so "70%" is never in the under-70 color.
 function load(v, t) {
   if (v == null) return t.dim;
-  if (v >= 85) return t.ansi13;
-  if (v >= 70) return t.ansi5;
+  const n = Math.round(v);
+  if (n >= 85) return t.ansi13;
+  if (n >= 70) return t.ansi5;
   return t.ansi4;
 }
 

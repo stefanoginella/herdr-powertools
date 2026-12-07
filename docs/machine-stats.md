@@ -25,7 +25,7 @@ On a Mac, [macmon](https://github.com/vladkens/macmon) (`brew install macmon`) r
 
 Every 10 seconds, and only while Herdr is the active window. **Stats refresh** in **Settings → Look**, among the Power Tools layout's options, makes it 30 or 60 seconds. **Machine stats** there turns it off: the rows go and nothing is read.
 
-Each machine is read on its own, so a slow one holds no other row back. A machine that doesn't answer keeps its last figures, dimmed, and is asked less often until it answers again (up to every 5 minutes). Hide Names applies: a failed read's message, which can name the machine, isn't shown.
+Each machine is read on its own, so a slow one holds no other row back. A connected machine whose read fails keeps its last figures, dimmed, and is asked less often until it answers again (up to every 5 minutes). A machine that isn't connected has no row: its header already says so (asleep, for one). Hide Names applies: a failed read's message, which can name the machine, isn't shown.
 
 ## Limits
 

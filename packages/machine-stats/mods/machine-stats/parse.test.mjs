@@ -85,6 +85,19 @@ test("an empty or missing sensor file prints nothing and the script goes on", { 
   }
 });
 
+test("Linux CPU sums print as whole numbers past 2^31 (mawk would print 1.23457e+10)", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "ms-"));
+  try {
+    const stat = join(dir, "stat");
+    writeFileSync(stat, "cpu  9000000000 0 3000000000 345678912 100 0 5 0 0 0\ncpu0 1 2 3 4\n");
+    const cpu = SH.match(/^ *cpu\(\) \{.*\}$/m)[0].replaceAll("/proc/stat", '"$1"');
+    const out = execFileSync("sh", ["-c", `${cpu}\ncpu "$1"`, "sh", stat]).toString();
+    assert.equal(out, "12345679017 345679012\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("parseWinOnce", () => {
   assert.deepEqual(parseWinOnce("C:\r\n68634124288\r\n"), { drive: "C:", ramTotal: 68634124288 });
   assert.deepEqual(parseWinOnce(""), { drive: null, ramTotal: null });
