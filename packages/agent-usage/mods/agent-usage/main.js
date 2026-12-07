@@ -42,11 +42,17 @@ import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt,
 import Glance, { agentIcon, publishLimits } from "./glance.js";
 import * as alias from "./alias.js";
 import { runRemote } from "./remote-run.js";
+import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
 
 const HERE = () => `${appHome()}/mods/agent-usage`;
 const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
 const SNAPSHOT_V = 6;
 const collectDevcontainers = () => shared("agent-usage.collectDevcontainers") !== false;
+// Which models are other, and what they cost, by the person's say in Power Tools Settings
+// (model-rules.js).
+const modelRules = () => cleanRules(shared(RULES));
+const modelPrices = () => cleanPrices(shared(PRICES));
+const rulesNow = () => rulesSig(modelRules(), modelPrices());
 const SETTINGS_MOD = "powertools-settings";
 const SPINNER = "mods/workspace-chrome/spinner.svg";
 // Collected again while open, only while Herdr is the active app: every EVERY, or every
@@ -141,6 +147,8 @@ function share(f) {
 const PLANS = { prolite: "Pro Lite", pro: "Pro", plus: "Plus", team: "Team", business: "Business", enterprise: "Enterprise", edu: "Edu", free: "Free" };
 const plan = (p) => (p ? PLANS[p] ?? p[0].toUpperCase() + p.slice(1) : null);
 const AGENTS = { claude: "Claude", codex: "Codex" };
+// The Models groups: the agents', and the other models run through either (issue #38).
+const GROUPS = { ...AGENTS, other: "Other models" };
 // About how wide a text is, px, in the UI font at `size`.
 const textW = (s, size) => s.length * size * 0.56;
 // A color with its alpha multiplied: "#rrggbb" or "#rrggbbaa".
@@ -298,6 +306,8 @@ export default class Usage extends View {
       // Older snapshots include containers by default. Don't flash stale totals or warnings
       // from the other setting while the first collection runs.
       if ((s.collectDevcontainers !== false) !== collectDevcontainers()) return;
+      // Nor one whose other models were sorted or priced by other rules (none: no rules then).
+      if ((s.rules ?? "[]") !== rulesNow()) return;
       this.snap = s;
       this.version++;
       this.rising(cx);
@@ -331,6 +341,7 @@ export default class Usage extends View {
       const dir = HERE();
       const tz = this.localTz ?? null;
       const withDevcontainers = collectDevcontainers();
+      const rules = modelRules(), prices = modelPrices();
       const flags = withDevcontainers ? [] : ["--no-devcontainers"];
       const local = exec("node", [`${dir}/collect.mjs`, ...flags], { timeout: COLLECT_TIMEOUT })
         .then((r) => ({ machine: null, r }), (e) => ({ machine: null, error: String(e?.message ?? e) }));
@@ -371,7 +382,7 @@ export default class Usage extends View {
       if (failed) { this.failed = failed; return; }
       const tParse = Date.now();
       const now = Date.now();
-      const data = prepare(docs, now);
+      const data = prepare(docs, now, rules, prices);
       await cx.sleep(0);
       // One view per agent with a weekly limit; the colors are claimed by the limit most in
       // danger first, then by the others' top projects: those that ate a point or more of it
@@ -402,7 +413,7 @@ export default class Usage extends View {
       const took = { run: tRun - t0, parse: tParse - tRun, reduce: tReduce - tParse, rows: data.rows.length, render: this.drawMost };
       const lx = data.codex;
       const snap = {
-        v: SNAPSHOT_V, at: now, tz: data.tz, collectDevcontainers: withDevcontainers, weeks, claims,
+        v: SNAPSHOT_V, at: now, tz: data.tz, collectDevcontainers: withDevcontainers, rules: rulesSig(rules, prices), weeks, claims,
         codex: lx ? { at: lx.at, plan: lx.plan ?? null, primary: lx.primary ?? null, secondary: lx.secondary ?? null } : null,
         ranges, year, projects, machines: status,
         blocked: data.blocked, docker: data.docker, hasTop: data.top.length > 0, recent: burn, took, folds: this.folds,
@@ -419,6 +430,9 @@ export default class Usage extends View {
       this.rising(cx);
       this.lastCollect = Date.now();
       publishLimits(snap);
+      // The models it saw, for Power Tools Settings to list.
+      const models = seenList(data.models);
+      if (JSON.stringify(models) !== JSON.stringify(seenList(shared(SEEN)))) setShared(SEEN, models);
       took.size = JSON.stringify(snap).length;
       await this.save(snap);
     } catch (e) {
@@ -427,6 +441,16 @@ export default class Usage extends View {
       this.busy = false;
       cx.notify();
     }
+  }
+
+  // The rules or prices of Power Tools Settings changed while the dialog is open: the figures are collected
+  // again under them, once for each change (a failing collection doesn't loop). Begun in a draw:
+  // the task sleeps first, so its notify isn't refused.
+  followRules(cx) {
+    const sig = rulesNow();
+    if (!this.snap || this.busy || (this.snap.rules ?? "[]") === sig || this.rulesTried === sig) return;
+    this.rulesTried = sig;
+    cx.spawn(async (cx) => { await cx.sleep(0); await this.collect(cx); });
   }
 
   // The figures of the range shown, for the filter; worked out in a task the first time.
@@ -1426,7 +1450,7 @@ export default class Usage extends View {
         const day = d === today ? "today" : d === yesterday ? "yesterday" : now - s.last < 6 * 86_400_000 ? short(s.last) : date(s.last);
         const bits = [this.name(s.p), day];
         if (s.sub > 0.5) bits.push("mostly subagents");
-        const title = s.title ? (this.hidden() ? alias.title(s.title) : s.title) : s.agent === "codex" ? "Codex session" : "Untitled session";
+        const title = s.title ? (this.hidden() ? alias.title(s.title) : s.title) : (s.from ?? s.agent) === "codex" ? "Codex session" : "Untitled session";
         el.child(v_flex().flex_none().h(SESSION_H).when(i > 0, (d) => d.mt(SESSION_GAP))
           .child(h_flex().gap(8).items_center().text_size(BODY).line_height(1.3)
             .child(div().flex_1().min_w(0).truncate().child(title))
@@ -1538,10 +1562,15 @@ export default class Usage extends View {
     if (!rv) return el;
     // The models scroll inside what is left (three columns); every share is of all the range's tokens.
     const list = three ? v_flex().id("usage-models").flex_1().min_h(0).overflow_y_scroll().track_scroll(this.modelsScroll).pb(6) : v_flex().flex_none();
-    const top = Math.max(rv.claude[0]?.share ?? 0, rv.codex[0]?.share ?? 0) || 1;
+    // Other models (rv.other, from a snapshot before them: none): each says which agent ran it,
+    // and when the person gave it no price.
+    const other = rv.other ?? [];
+    const top = Math.max(rv.claude[0]?.share ?? 0, rv.codex[0]?.share ?? 0, other[0]?.share ?? 0) || 1;
+    let groups = 0;
     const group = (agent, g, ms) => {
       if (!ms.length) return;
-      list.child(this.groupHead(t, agent, AGENTS[agent], agent, [
+      if (groups++) list.child(div().h(4).flex_none());
+      list.child(this.groupHead(t, agent, GROUPS[agent], agent, [
         div().font_family(MONO).whitespace_nowrap().child(tokens(g.T)),
         div().w(USD_W).flex_none().text_right().font_family(MONO).text_color(t.dim).whitespace_nowrap().child(g.cost > 0 ? money(g.cost, g.est) : ""),
       ]));
@@ -1553,7 +1582,8 @@ export default class Usage extends View {
       const fold = small.length >= 2;
       for (const m of fold ? ms.filter((x, i) => i === 0 || x.share >= 0.01) : ms) {
         list.child(this.barRow(t, {
-          name: [div().min_w(0).truncate().child(m.name), ...(m.priced ? [] : [div().flex_none().text_size(LABEL).text_color(t.dim).child("no price")])],
+          name: [div().min_w(0).truncate().child(m.name), ...(agent === "other" ? [div().flex_none().text_size(LABEL).text_color(t.dim).child(`${m.from === "codex" ? "Codex" : "Claude Code"}${m.priced ? "" : ", no price"}`)]
+            : m.priced ? [] : [div().flex_none().text_size(LABEL).text_color(t.dim).child("no price")])],
           indent: CHILD, bar: m.share / top, part: m.share,
         }));
       }
@@ -1564,8 +1594,8 @@ export default class Usage extends View {
       }
     };
     group("claude", rv.cgroup, rv.claude);
-    if (rv.claude.length && rv.codex.length) list.child(div().h(4).flex_none());
     group("codex", rv.xgroup, rv.codex);
+    group("other", rv.ogroup, other);
     el.child(three ? this.contain("usage-models-wheel", list, this.modelsScroll) : list);
     if (three) el.child(this.machines(t, rv, true));
     return el;
@@ -1855,6 +1885,7 @@ export default class Usage extends View {
 
   draw(cx) {
     const t = theme();
+    this.followRules(cx);
     this.relink(cx);
     const rv = this.snap ? this.ensure(cx) : null;
     this.colors = this.palette(rv ?? this.snap?.ranges?.[this.range]);

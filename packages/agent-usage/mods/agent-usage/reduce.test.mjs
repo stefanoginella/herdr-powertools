@@ -371,6 +371,122 @@ test('recent: one entry a project and agent, merged across machines and into Oth
   assert.ok(d.recent.some((x) => x.p === SCRATCH_KEY && x.agent === 'claude' && x.tok60 === 50));
 });
 
+test('other models: tokens everywhere, no dollars without a price, out of the weekly limit and Burning now; the person\'s rules win', () => {
+  const doc = {
+    ...here,
+    other: { claude: ['qwen4:35b'], codex: [] },
+    rows: [
+      row({ d: day(0), h: 10, project: '/fixtures/u/a', cost: 3 }),
+      row({ d: day(0), h: 11, project: '/fixtures/u/a', model: 'qwen4:35b', cost: 0.11, tk: 2000 }),
+      row({ d: day(0), h: 12, project: '/fixtures/u/b', model: 'gw-model', cost: 0.5, tk: 500 }),
+      row({ d: day(-1), h: 9, agent: 'codex', model: 'gpt-oss:20b', project: '/fixtures/u/c', cost: null, tk: 70, est: true }),
+    ],
+    top: [
+      { agent: 'claude', sessionId: 'l1', project: '/fixtures/u/a', where: 'host', box: null, title: 'On Ollama', first: now - 3 * H, last: now - 2 * H, n: 4, tok: 2030, cost: 3.11, model: 'claude-opus-5-5', sub: 0, models: { 'claude-opus-5-5': [30, 3], 'qwen4:35b': [2000, 0.11] } },
+    ],
+    recent: [
+      { agent: 'claude', where: 'host', box: null, project: '/fixtures/u/a', model: 'claude-opus-5-5', cost15: 1, cost60: 3, n15: 1, n60: 1, tok60: 30, last: now - 5 * 60_000 },
+      { agent: 'claude', where: 'host', box: null, project: '/fixtures/u/a', model: 'qwen4:35b', cost15: 0.11, cost60: 0.11, n15: 2, n60: 2, tok60: 2000, last: now - 2 * 60_000 },
+      { agent: 'claude', where: 'host', box: null, project: '/fixtures/u/d', model: 'qwen4:35b', cost15: 0.1, cost60: 0.1, n15: 1, n60: 1, tok60: 900, last: now - 60_000 },
+    ],
+  };
+  const d = prepare([{ machine: null, doc }], now);
+  const rv = rangeView(d, 'week', null, now, []);
+  // Every token counts; the made-up dollars don't.
+  assert.equal(rv.T, 30 + 2000 + 500 + 70);
+  assert.equal(rv.cost, 3.5);
+  assert.deepEqual(rv.other.map((m) => [m.id, m.name, m.T, m.cost, m.priced, m.from]), [['qwen4:35b', 'qwen4:35b', 2000, 0, false, 'claude']]);
+  assert.deepEqual(rv.ogroup, { T: 2000, cost: 0, est: 0 });
+  assert.deepEqual(rv.claude.map((m) => m.id), ['gw-model', 'claude-opus-5-5']);
+  // The weekly limit is the agent's: its points are put on Claude's own rows.
+  assert.equal(weekView(d, now, 'claude').tok, 530);
+  // Burning now: Claude's lists its own models only, and a project only other models ran has none.
+  const b = burning(d.recent, 3);
+  assert.deepEqual(b.claude.rows.map((x) => [x.p, x.tok60, x.cost60]), [['\n/fixtures/u/a', 30, 3]]);
+  assert.ok(d.recent.some((x) => x.agent === 'other' && x.p === '\n/fixtures/u/d'));
+  // A session mostly on an other model is other, and its cost is what the rest cost.
+  assert.deepEqual(d.top.map((s) => [s.agent, s.from, s.cost, s.est]), [['other', 'claude', 3, 0]]);
+  // Settings: every model each agent ran, with what the collector said.
+  assert.deepEqual(d.models.map((m) => [m.agent, m.model, m.auto]), [['claude', 'qwen4:35b', true], ['claude', 'gw-model', false], ['claude', 'claude-opus-5-5', false], ['codex', 'gpt-oss:20b', false]]);
+
+  // The person's rules: a gateway's model is other, Ollama's under a pattern is its agent's; a
+  // model's own name wins over a pattern.
+  const ruled = prepare([{ machine: null, doc }], now, { 'gw-*': 'other', 'qwen*': 'agent', 'gpt-oss:20b': 'other', 'gpt-*': 'agent' });
+  const rr = rangeView(ruled, 'week', null, now, []);
+  assert.deepEqual(rr.other.map((m) => [m.id, m.from]), [['gw-model', 'claude'], ['gpt-oss:20b', 'codex']]);
+  assert.ok(rr.claude.some((m) => m.id === 'qwen4:35b' && m.cost === 0.11));
+  assert.deepEqual(ruled.top.map((s) => s.agent), ['claude']);
+});
+
+test('other models: a price puts estimated dollars on their tokens, in the totals and never in a limit', () => {
+  const M = 1_000_000;
+  const doc = {
+    ...here,
+    other: { claude: ['deepseek-chat'], codex: ['glm-5'] },
+    rows: [
+      row({ d: day(0), h: 10, project: '/fixtures/u/a', cost: 3 }),
+      // Claude Code's made-up cost, 40, is never shown.
+      row({ d: day(0), h: 11, project: '/fixtures/u/a', model: 'deepseek-chat', cost: 40, in: M, out: 0.5 * M, cw: 0.1 * M, cr: 2 * M }),
+      row({ d: day(0), h: 12, agent: 'codex', project: '/fixtures/u/a', model: 'glm-5', cost: null, est: true, in: M, out: M, cr: M }),
+    ],
+    top: [
+      { agent: 'claude', sessionId: 'd1', project: '/fixtures/u/a', where: 'host', box: null, title: 'On DeepSeek', first: now - 3 * H, last: now - 2 * H, n: 4, tok: 3.6 * M + 30, cost: 43, model: 'deepseek-chat', sub: 0,
+        models: { 'claude-opus-5-5': [30, 3, 0, 0, 0, 30], 'deepseek-chat': [3.6 * M, 40, M, 0.5 * M, 0.1 * M, 2 * M] } },
+    ],
+    recent: [],
+  };
+  const docs = [{ machine: null, doc }];
+  // Input and cache write at the input price, cache read at the cached one, output at its own.
+  // A price for a model that is not other changes nothing; glm-5 has none.
+  const prices = { 'deepseek-*': { in: 0.5, out: 2, cached: 0.05 }, 'claude-*': { in: 100, out: 100 } };
+  const d = prepare(docs, now, {}, prices);
+  const rv = rangeView(d, 'week', null, now, []);
+  assert.deepEqual([rv.cost, rv.est], [4.65, 1.65]);
+  assert.deepEqual(rv.other.map((m) => [m.id, m.cost, m.est, m.priced, m.from]), [['deepseek-chat', 1.65, 1.65, true, 'claude'], ['glm-5', 0, 0, false, 'codex']]);
+  assert.deepEqual(rv.ogroup, { T: 6.6 * M, cost: 1.65, est: 1.65 });
+  assert.deepEqual([rv.cgroup.cost, rv.cgroup.est], [3, 0]);
+  assert.equal(weekView(d, now, 'claude').tok, 30);
+  // The session: Claude Code's 40 out, the price's 1.65 in, and that part is the estimate.
+  assert.deepEqual(d.top.map((s) => [s.agent, s.cost, s.est]), [['other', 4.65, 1.65]]);
+  // Without a cached price, a cache read costs as input. A model's own name wins over a pattern.
+  const flat = prepare(docs, now, {}, { 'deepseek-*': { in: 9, out: 9 }, 'DeepSeek-Chat': { in: 0.5, out: 2 } });
+  assert.equal(rangeView(flat, 'week', null, now, []).other[0].cost, 2.55);
+  // A session of a collector that printed no kinds (the first build of this) has no dollars to add.
+  const old = { ...doc, top: [{ ...doc.top[0], models: { 'claude-opus-5-5': [30, 3], 'deepseek-chat': [3.6 * M, 40] } }] };
+  assert.deepEqual(prepare([{ machine: null, doc: old }], now, {}, prices).top.map((s) => [s.cost, s.est]), [[3, 0]]);
+  // Counted as its agent's by the person, the model keeps the collector's cost and no price applies.
+  const mine = rangeView(prepare(docs, now, { 'deepseek-chat': 'agent' }, prices), 'week', null, now, []);
+  assert.deepEqual([mine.cost, mine.other.map((m) => m.id)], [43, ['glm-5']]);
+});
+
+test('model rules and prices: a model\'s name, then the most specific pattern, in any case', async () => {
+  const { ruleFor, isOther, cleanRules, cleanPrices, priceFor, priceOf, rulesSig } = await import('./model-rules.js');
+  const rules = cleanRules({ 'Qwen*': 'other', 'qwen4*': 'agent', 'qwen4:35b': 'other', '*': 'other', ' ': 'agent', 'x': 'free', 'y': 'local', 'a.b*': 'other' });
+  assert.deepEqual(Object.keys(rules), ['Qwen*', 'qwen4*', 'qwen4:35b', 'a.b*']);
+  assert.deepEqual(ruleFor(rules, 'QWEN4:35B'), { key: 'qwen4:35b', as: 'other' });
+  assert.deepEqual(ruleFor(rules, 'qwen4:7b'), { key: 'qwen4*', as: 'agent' });
+  assert.deepEqual(ruleFor(rules, 'qwen3'), { key: 'Qwen*', as: 'other' });
+  assert.equal(ruleFor(rules, 'axb'), null); // a dot is a dot
+  assert.equal(isOther(rules, 'llama', true), true);
+  assert.equal(isOther(rules, 'qwen4:7b', true), false);
+
+  // A price needs input and output, each a number from zero up; cached is optional.
+  const prices = cleanPrices({ 'deepseek-*': { in: 0.28, out: 0.42, cached: 0.028 }, 'glm-5': { in: 1, out: 2, cached: 'x' }, 'free': { in: 0, out: 0 },
+    '*': { in: 1, out: 1 }, 'half': { in: 1 }, 'neg': { in: -1, out: 1 }, 'text': '1/2', 'nan': { in: NaN, out: 1 } });
+  assert.deepEqual(prices, { 'deepseek-*': { in: 0.28, out: 0.42, cached: 0.028 }, 'glm-5': { in: 1, out: 2 }, 'free': { in: 0, out: 0 } });
+  assert.deepEqual(priceFor(prices, 'DeepSeek-Chat'), { key: 'deepseek-*', in: 0.28, out: 0.42, cached: 0.028 });
+  assert.equal(priceFor(prices, 'qwen3'), null);
+  // [input, output, cache write, cache read], per million.
+  assert.equal(priceOf({ in: 1, out: 10, cached: 0.1 }, [1e6, 2e6, 3e6, 4e6]), 1 + 20 + 3 + 0.4);
+  assert.equal(priceOf({ in: 1, out: 10 }, [1e6, 2e6, 3e6, 4e6]), 1 + 20 + 3 + 4);
+  assert.equal(priceOf({ in: 1, out: 10 }, [1e6]), 1);
+  // What a snapshot was reduced under: neither is "[]", and a price changes it.
+  assert.equal(rulesSig({}, {}), '[]');
+  assert.equal(rulesSig({ b: 'other', a: 'agent' }), rulesSig({ a: 'agent', b: 'other' }));
+  assert.notEqual(rulesSig(rules, prices), rulesSig(rules, { ...prices, free: { in: 0, out: 1 } }));
+  assert.notEqual(rulesSig(rules, prices), rulesSig(rules));
+});
+
 test('burning: each agent its own first rows, the rest counted', () => {
   const b = burning(data.recent, 1);
   assert.deepEqual(b.claude.rows.map((x) => x.p), ['\n/fixtures/u/a']);

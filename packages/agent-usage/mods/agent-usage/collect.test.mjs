@@ -590,15 +590,78 @@ test('recent: what each project spent in the last 60 and 15 minutes, with and wi
   for (const mode of ['file', 'norg']) {
     const at = Date.parse('2026-11-24T10:16:00Z'); // m3 at 10:00 (16 min), m4 at 10:05 (11 min); m1 at 09:00 is out
     const d = run(fx.home, ['--no-state', '--now', String(at)], mode);
-    assert.equal(d.recent.length, 1, mode);
-    const r = d.recent[0];
-    assert.deepEqual([r.agent, r.where, r.box, r.project, r.n60, r.n15, r.last], ['claude', 'host', null, '/fixtures/u/proj', 2, 1, Date.parse('2026-11-24T10:05:00Z')]);
+    // One entry a model: the dialog leaves other models out of Burning now.
     const hour = pick(d.rows, { d: '2026-11-24', h: 11, agent: 'claude', project: '/fixtures/u/proj' });
-    close(r.cost60, total(hour, 'cost'), 'the hour 10:00-11:00Z is the last 60 minutes');
-    assert.ok(r.cost15 > 0 && r.cost15 < r.cost60);
+    // A model with cost and no reply (Haiku's title calls, n 0) is there too.
+    assert.deepEqual(d.recent.map((x) => x.model).sort(), [...new Set(hour.map((x) => x.model))].sort(), mode);
+    for (const x of d.recent) assert.deepEqual([x.agent, x.where, x.box, x.project], ['claude', 'host', null, '/fixtures/u/proj']);
+    assert.deepEqual([total(d.recent, 'n60'), total(d.recent, 'n15'), Math.max(...d.recent.map((x) => x.last))], [2, 1, Date.parse('2026-11-24T10:05:00Z')]);
+    close(total(d.recent, 'cost60'), total(hour, 'cost'), 'the hour 10:00-11:00Z is the last 60 minutes');
+    const c15 = total(d.recent, 'cost15');
+    assert.ok(c15 > 0 && c15 < total(d.recent, 'cost60'));
   }
   // Nothing in the last hour: no entry.
   assert.deepEqual(run(fx.home, ['--no-state', '--now', String(Date.parse('2026-11-24T13:30:00Z'))]).recent, []);
+});
+
+test('other models: flagged and never priced, not named Claude; Codex off OpenAI with no price; kept in models.json', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-other-'));
+  const P = path.join(home, '.claude', 'projects', '-fixtures-l');
+  const flagged = (s, total, startTime, models) => ({ ...costState(s, total, startTime, models), hasUnknownModelCost: true });
+  const session = (s, at, model, cost, flag = true) => {
+    const f = path.join(P, `${s}.jsonl`);
+    put(f, jl({ type: 'user', cwd: '/fixtures/l', sessionId: s, timestamp: at },
+      asst(s, `${s}-1`, at, model, { in: 10, out: 10 }, { cwd: '/fixtures/l' }),
+      (flag ? flagged : costState)(s, cost, 9000 + cost, { [model]: mu(cost, { in: 10, out: 10 }) })));
+    return f;
+  };
+  // Ollama under its own name: a made-up price, the session flagged, nowhere priced.
+  const qwen = session('l1', '2026-11-24T09:00:00Z', 'qwen4:35b', 0.11);
+  // A session flagged by an other model, then resumed on Claude: Claude stays Claude.
+  const mixed = path.join(P, 'l2.jsonl');
+  put(mixed, jl({ type: 'user', cwd: '/fixtures/l', sessionId: 'l2', timestamp: '2026-11-24T09:30:00Z' },
+    asst('l2', 'l2-1', '2026-11-24T09:30:00Z', 'qwen4:35b', { in: 5, out: 5 }, { cwd: '/fixtures/l' }),
+    asst('l2', 'l2-2', '2026-11-24T09:31:00Z', 'claude-opus-5-5', { in: 5, out: 5 }, { cwd: '/fixtures/l' }),
+    flagged('l2', 0.3, 9100, { 'qwen4:35b': mu(0.1), 'claude-opus-5-5': mu(0.2) })));
+  // A gateway's model priced in an unflagged session, and a Claude model an older Claude Code
+  // had no price for.
+  session('l3', '2026-11-24T10:00:00Z', 'gw-model', 0.2);
+  session('l4', '2026-11-24T10:10:00Z', 'gw-model', 0.2, false);
+  session('l5', '2026-11-24T10:20:00Z', 'claude-new-9', 0.4);
+  // Codex: Ollama's provider and an unpriced model; Azure's with a priced one; OpenAI's with none.
+  const C = path.join(home, '.codex', 'sessions', '2026', '11', '24');
+  const codex = (id, provider, model) => put(path.join(C, `rollout-${id}.jsonl`), jl(
+    { timestamp: '2026-11-24T09:00:00Z', type: 'session_meta', payload: { id, session_id: id, cwd: '/fixtures/l', ...(provider ? { model_provider: provider } : {}) } },
+    { timestamp: '2026-11-24T09:00:00Z', type: 'turn_context', payload: { cwd: '/fixtures/l', model } },
+    tokenCount('2026-11-24T09:01:00Z', 15, { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5, total_tokens: 15 })));
+  codex('x1', 'ollama', 'gpt-oss:20b');
+  codex('x2', 'azure', 'gpt-5.4');
+  codex('x3', 'openai', 'gpt-x');
+  codex('x4', null, 'gpt-y');
+
+  const want = { claude: ['qwen4:35b'], codex: ['gpt-oss:20b'] };
+  for (const mode of ['file', 'norg']) assert.deepEqual(run(home, ['--no-state'], mode).other, want, mode);
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-state-'));
+  const d = run(home, ['--state', state, '--now', String(Date.parse('2026-11-24T10:25:00Z'))]);
+  assert.deepEqual(d.other, want);
+  // Rows keep Claude Code's cost: the dialog takes it out. Recent and the biggest sessions say
+  // each model's part, the sessions with its tokens by kind (input, output, cache write, cache
+  // read), for the dialog to price.
+  assert.ok(total(pick(d.rows, { model: 'qwen4:35b' }), 'cost') > 0);
+  assert.ok(d.recent.some((x) => x.model === 'qwen4:35b' && x.tok60 > 0));
+  const l2 = d.top.find((x) => x.sessionId === 'l2');
+  assert.deepEqual(Object.keys(l2.models), ['claude-opus-5-5', 'qwen4:35b']);
+  assert.deepEqual(l2.models['qwen4:35b'][0], 10);
+  assert.deepEqual(l2.models['qwen4:35b'].slice(2), [5, 5, 0, 0]);
+  close(l2.models['qwen4:35b'][1], 0.1, 'its cost-state cost');
+
+  // Its transcripts gone, the model stays other by what models.json kept.
+  fs.rmSync(qwen); fs.rmSync(mixed);
+  assert.deepEqual(run(home, ['--no-state']).other.claude, []);
+  assert.deepEqual(run(home, ['--state', state]).other, want);
+  const kept = JSON.parse(fs.readFileSync(path.join(state, 'models.json'), 'utf8'));
+  assert.deepEqual(kept.claude, { flagged: ['claude-new-9', 'claude-opus-5-5', 'gw-model', 'qwen4:35b'], priced: ['gw-model'] });
+  assert.deepEqual(kept.codex, { flagged: ['gpt-5.4', 'gpt-oss:20b'], priced: ['gpt-x', 'gpt-y'] });
 });
 
 test('older days from stats-cache only before the first transcript day', () => {
@@ -669,7 +732,7 @@ test('history: runs at once leave valid files and the same rows', async () => {
   assert.equal(hist.v, 1);
   const lim = JSON.parse(fs.readFileSync(path.join(state, 'limits.json'), 'utf8'));
   assert.deepEqual(Object.values(lim.claudeWeeks), [[[1795520000000, 58]]]);
-  assert.deepEqual(fs.readdirSync(state).sort(), ['containers', 'history.json', 'limits.json']);
+  assert.deepEqual(fs.readdirSync(state).sort(), ['containers', 'history.json', 'limits.json', 'models.json']);
 });
 
 test('bad flags fail with a message on stderr', () => {

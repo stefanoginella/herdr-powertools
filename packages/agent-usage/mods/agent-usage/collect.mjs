@@ -39,8 +39,14 @@
 //             rate_limits (primary, secondary, plan) and, for its weekly window, the reading, the
 //             hourly trail, recent samples and its restarts (week: { pct, resets, trail, samples, restarts },
 //             codexTrail) and the earlier weeks' peaks (weeks)
-//   top       the TOP_MOST biggest sessions by tokens of the last TOP_DAYS, both agents, no eval run
-//   recent    what each project spent in the last 60 and 15 minutes (replies, tokens, cost)
+//   top       the TOP_MOST biggest sessions by tokens of the last TOP_DAYS, both agents, no eval run,
+//             each with its models' tokens and cost (models: { model: [tok, cost or null, input,
+//             output, cache write, cache read] })
+//   recent    what each project spent in the last 60 and 15 minutes with each model (replies,
+//             tokens, cost)
+//   other     the models each agent ran that are not its own vendor's, by this machine's own
+//             record (otherModels): { claude: [model], codex: [model] }. Their rows are as any
+//             other's, with the cost Claude Code made up for them: the dialog sorts them out
 //   older     Claude Code's own daily counts from before the first transcript
 //   punch, punchDays, took (evals: { files, runs, traces, ms } when there is an eval result file)
 
@@ -112,6 +118,34 @@ function codexCost(model, t) {
   return ((t.in || 0) * p[0] + (t.cr || 0) * p[1] + (t.out || 0) * p[2] + (t.cw || 0) * (p[3] ?? p[0])) / 1e6;
 }
 const tokSum = (t) => (t.in || 0) + (t.out || 0) + (t.cr || 0) + (t.cw || 0);
+
+// Other models (issue #38): the models that are not Anthropic's through Claude Code or OpenAI's
+// through Codex. They may run on the person's own machine (Ollama, LM Studio) or be another
+// vendor's, paid (DeepSeek, GLM, a gateway's): the transcripts don't say which, only that the agent
+// has no price for them. Claude Code run against such a model (through ANTHROPIC_BASE_URL) counts
+// it at its default model's price and sets `hasUnknownModelCost` on the session's cost-state (read
+// in Claude Code 2.1.337's own code: no price found marks the flag and takes the default model's
+// price, else a built-in one). The flag is the session's, not a model's, and it stays set: a
+// resumed or forked session inherits it, and an older Claude Code sets it for a Claude model
+// released after it. So a model is other when it ran in a flagged session and never in one without
+// the flag, and its name doesn't say Claude. Codex: a session's `model_provider` other than
+// OpenAI's (ollama, lmstudio, the older oss, a provider of the person's config), for a model never
+// run on OpenAI's and with no price in CODEX_PRICES. What each machine saw is kept in models.json,
+// so a model stays other after its transcripts are gone. Another vendor's model served under a
+// Claude name (DeepSeek and Z.ai accept Claude names and answer with their own models), and a
+// Claude or OpenAI model served under a name of its own, can't be told from this: the person says
+// so in Power Tools Settings, and the dialog applies it, with the prices they give.
+// seen: { claude: { flagged: Set, priced: Set }, codex: { ... } } → { claude: [model], codex: [model] }
+function otherModels(seen) {
+  const out = {};
+  for (const agent of ['claude', 'codex']) {
+    const s = seen[agent];
+    const paid = agent === 'claude' ? (m) => /claude/i.test(m) : (m) => Object.prototype.hasOwnProperty.call(CODEX_PRICES, m);
+    out[agent] = [...s.flagged].filter((m) => !s.priced.has(m) && !paid(m)).sort();
+  }
+  return out;
+}
+const isOpenAI = (provider) => typeof provider !== 'string' || provider === '' || provider.toLowerCase() === 'openai';
 
 const CLAUDE_NEEDLES = ['"usage":{', '"type":"cost-state"', '"type":"ai-title"'];
 const CODEX_NEEDLES = ['"type":"session_meta"', '"type":"turn_context"', '"type":"token_count"'];
@@ -1196,6 +1230,16 @@ function finish(col, sources, home, now, evals = null) {
     if (cwd && st.src.where === 'host') raws.push({ path: cwd, where: st.src.where });
   }
 
+  // --- Which models were priced, and which ran only where nothing knew a price (otherModels).
+  const seen = { claude: { flagged: new Set(), priced: new Set() }, codex: { flagged: new Set(), priced: new Set() } };
+  for (const st of col.claude.values()) for (const c of st.costs) for (const model of Object.keys(c.modelUsage)) {
+    if (model !== '<synthetic>') seen.claude[c.hasUnknownModelCost === true ? 'flagged' : 'priced'].add(model);
+  }
+  for (const st of xfiles) {
+    const kind = isOpenAI(st.meta && st.meta.model_provider) ? 'priced' : 'flagged';
+    for (const ev of st.events) { const model = ev.model || (st.meta && st.meta.model); if (model) seen.codex[kind].add(model); }
+  }
+
   const mapProject = projectMapper(raws, wt);
   // Plugin evals are run from their project: look where host sessions started, and in the
   // repository of a worktree.
@@ -1233,7 +1277,7 @@ function finish(col, sources, home, now, evals = null) {
   const sessRows = new Map();
   const punchFrom = dayShift(today, -PUNCH_DAYS);
   const punch = new Map(); // dow*24+h -> {n, cost}
-  const recent = new Map(); // agent, where, box, project -> what the last 60 and 15 minutes cost
+  const recent = new Map(); // agent, where, box, project, model -> what the last 60 and 15 minutes cost
   let firstDay = null;
   // The folders the mapper moved (a worktree), and the day rows and session rows read there, by the
   // keys they would have under the folder itself: remapHistory.
@@ -1243,9 +1287,9 @@ function finish(col, sources, home, now, evals = null) {
   const add = (base, m, cost, sessionId) => {
     const { d, h, dow } = localParts(m.ts);
     if (m.ts > now - RECENT_MS && m.ts <= now + RECENT_SHORT_MS) {
-      const k = JSON.stringify([base.agent, base.where, base.box, base.project]);
+      const k = JSON.stringify([base.agent, base.where, base.box, base.project, m.model]);
       let x = recent.get(k);
-      if (!x) { x = { agent: base.agent, where: base.where, box: base.box, project: base.project, cost15: 0, cost60: 0, n15: 0, n60: 0, tok60: 0, last: 0, ...(base.agent === 'codex' ? { est: true } : {}) }; recent.set(k, x); }
+      if (!x) { x = { agent: base.agent, where: base.where, box: base.box, project: base.project, model: m.model, cost15: 0, cost60: 0, n15: 0, n60: 0, tok60: 0, last: 0, ...(base.agent === 'codex' ? { est: true } : {}) }; recent.set(k, x); }
       const n = m.count ?? 1;
       // Codex's rows are priced when the document is printed; its recent cost is priced here.
       const rc = cost ?? (base.agent === 'codex' ? codexCost(m.model, m) : null);
@@ -1286,10 +1330,13 @@ function finish(col, sources, home, now, evals = null) {
   for (const s of sortedSessions) {
     const base = from({ agent: 'claude', where: s.src.where, box: s.src.box, project: s.project }, s.raw);
     const cs = s.own || null;
-    const t = { cost: 0, tok: 0, subTok: 0, models: new Map() };
-    const spent = (model, cost, sub, tok) => {
+    const t = { cost: 0, tok: 0, subTok: 0, models: new Map(), use: new Map() };
+    const spent = (m, cost) => {
+      const model = m.model;
+      const tok = tokSum(m);
       t.tok += tok;
-      if (sub) t.subTok += tok;
+      if (m.sub) t.subTok += tok;
+      used(t.use, m, cost);
       if (cost === null) return;
       t.cost += cost;
       t.models.set(model, (t.models.get(model) || 0) + cost);
@@ -1301,7 +1348,7 @@ function finish(col, sources, home, now, evals = null) {
       if (mu && typeof mu.costUSD === 'number' && g) cost = g.w > 0 ? (mu.costUSD * weight(m)) / g.w : mu.costUSD / g.n;
       else { const r = rate.get(m.model); if (r && r[1] > 0) cost = (weight(m) * r[0]) / r[1]; }
       add(base, m, cost, s.key);
-      spent(m.model, cost, m.sub, tokSum(m));
+      spent(m, cost);
     }
     // Cost Claude Code counted for a model with no message in the transcripts (title and summary
     // calls): a row with n 0, so the total matches its own figure.
@@ -1315,7 +1362,7 @@ function finish(col, sources, home, now, evals = null) {
           in: num(mu.inputTokens), out: num(mu.outputTokens), cr: num(mu.cacheReadInputTokens), cw: num(mu.cacheCreationInputTokens),
         };
         add(base, m, mu.costUSD, null);
-        spent(model, mu.costUSD, false, tokSum(m));
+        spent(m, mu.costUSD);
       }
     }
     if (s.msgs.length) {
@@ -1329,6 +1376,7 @@ function finish(col, sources, home, now, evals = null) {
       tops.push({
         agent: 'claude', sessionId: s.session, project: s.project, where: s.src.where, box: s.src.box, title: s.title,
         first, last, n: s.msgs.length, tok: t.tok, cost: round6(t.cost), model, sub: t.tok > 0 ? Math.round((t.subTok / t.tok) * 1e4) / 1e4 : 0,
+        models: useOut(t.use),
       });
     }
   }
@@ -1356,7 +1404,7 @@ function finish(col, sources, home, now, evals = null) {
       let x = xtops.get(sid);
       if (!x) {
         x = { agent: 'codex', sessionId: meta.session_id || meta.id || path.basename(st.file, '.jsonl'), project: base.project, where: base.where, box: base.box, title: null,
-          first: Infinity, last: -Infinity, n: 0, tok: 0, subTok: 0, cost: null, models: new Map() };
+          first: Infinity, last: -Infinity, n: 0, tok: 0, subTok: 0, cost: null, models: new Map(), use: new Map() };
         xtops.set(sid, x);
       }
       if (!sub) { x.project = base.project; x.where = base.where; x.box = base.box; }
@@ -1365,6 +1413,7 @@ function finish(col, sources, home, now, evals = null) {
       x.n++; x.tok += tok; if (sub) x.subTok += tok;
       if (c !== null) x.cost = (x.cost ?? 0) + c;
       x.models.set(m.model, (x.models.get(m.model) || 0) + tok);
+      used(x.use, m, c);
       if (m.ts < x.first) x.first = m.ts;
       if (m.ts > x.last) x.last = m.ts;
     }
@@ -1373,8 +1422,8 @@ function finish(col, sources, home, now, evals = null) {
     let model = null;
     let most = -1;
     for (const [k, v] of [...x.models].sort((a, b) => (a[0] < b[0] ? -1 : 1))) if (v > most) { most = v; model = k; }
-    const { models, subTok, ...rest } = x;
-    tops.push({ ...rest, model, cost: x.cost === null ? null : round6(x.cost), est: true, sub: x.tok > 0 ? Math.round((subTok / x.tok) * 1e4) / 1e4 : 0 });
+    const { models, subTok, use, ...rest } = x;
+    tops.push({ ...rest, model, cost: x.cost === null ? null : round6(x.cost), est: true, sub: x.tok > 0 ? Math.round((subTok / x.tok) * 1e4) / 1e4 : 0, models: useOut(use) });
   }
 
   // --- Plugin evals: a run is a session of its project, at its end, marked where 'eval'. With its
@@ -1452,11 +1501,59 @@ function finish(col, sources, home, now, evals = null) {
   const punchOut = [...punch.values()].filter((p) => p.n > 0).sort((a, b) => a.dow - b.dow || a.h - b.h).map((p) => ({ ...p, cost: round6(p.cost) }));
   let punchDays = 0;
   if (firstDay !== null) for (let d = firstDay < punchFrom ? punchFrom : firstDay; d <= today; d = dayShift(d, 1)) punchDays++;
-  // Only projects with a reply in the last hour, the costliest first.
-  const recentOut = [...recent.values()].filter((x) => x.n60 > 0)
+  // Only projects with a reply in the last hour, the costliest first; with each of their models,
+  // also one with a cost and no reply (Claude Code's title calls).
+  const live = new Set([...recent.values()].filter((x) => x.n60 > 0).map((x) => JSON.stringify([x.agent, x.where, x.box, x.project])));
+  const recentOut = [...recent.values()].filter((x) => live.has(JSON.stringify([x.agent, x.where, x.box, x.project])))
     .map((x) => ({ ...x, cost15: round6(x.cost15), cost60: round6(x.cost60) }))
-    .sort((a, b) => b.tok60 - a.tok60 || b.n60 - a.n60 || (a.project < b.project ? -1 : 1));
-  return { rows: outRows, sessions: outSess, codexLimits, codexWindows, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut, mapProject, unmapped, evals: ev ? ev.took : null };
+    .sort((a, b) => b.tok60 - a.tok60 || b.n60 - a.n60 || (a.project < b.project ? -1 : a.project > b.project ? 1 : a.model < b.model ? -1 : a.model > b.model ? 1 : 0));
+  return { rows: outRows, sessions: outSess, codexLimits, codexWindows, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut, mapProject, unmapped, evals: ev ? ev.took : null, seen };
+}
+
+// A session's models: what one reply (or a model's cost-only entry) adds to its model's
+// [tokens, cost or null, input, output, cache write, cache read].
+function used(use, m, cost) {
+  const u = use.get(m.model) || [0, null, 0, 0, 0, 0];
+  u[0] += tokSum(m);
+  if (cost !== null) u[1] = (u[1] ?? 0) + cost;
+  u[2] += m.in || 0; u[3] += m.out || 0; u[4] += m.cw || 0; u[5] += m.cr || 0;
+  use.set(m.model, u);
+}
+
+// A session's models, by name: { model: [tokens, cost or null, input, output, cache write, cache
+// read] }. The dialog prices an other model's part from the kinds.
+function useOut(use) {
+  const out = {};
+  for (const [m, [tok, cost, ...kinds]] of [...use].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) out[m] = [tok, cost === null ? null : round6(cost), ...kinds];
+  return out;
+}
+
+// models.json: every model each agent ran, flagged (its agent had no price) or priced, on this machine,
+// kept so a model's kind outlives its transcripts. → the sets, the kept ones added.
+function keepModels(stateDir, seen) {
+  fs.mkdirSync(stateDir, { recursive: true });
+  return withLock(stateDir, () => {
+    const file = path.join(stateDir, 'models.json');
+    const kept = readState(file, () => ({ v: STATE_V }));
+    let changed = !exists(file);
+    const out = {};
+    for (const agent of ['claude', 'codex']) {
+      out[agent] = {};
+      for (const kind of ['flagged', 'priced']) {
+        const old = Array.isArray(kept[agent]?.[kind]) ? kept[agent][kind].filter((m) => typeof m === 'string') : [];
+        const set = new Set(old);
+        for (const m of seen[agent][kind]) set.add(m);
+        if (set.size !== old.length) changed = true;
+        out[agent][kind] = set;
+      }
+    }
+    if (changed) {
+      const value = { v: STATE_V };
+      for (const agent of ['claude', 'codex']) value[agent] = { flagged: [...out[agent].flagged].sort(), priced: [...out[agent].priced].sort() };
+      writeAtomic(file, value);
+    }
+    return out;
+  });
 }
 
 // ---------------------------------------------------------------- limits and history
@@ -1856,9 +1953,13 @@ async function main(argv) {
   if (codex) codex.weeks = earlierCodexWeeks(Object.fromEntries(res.codexWindows.slice(-TRAIL_WEEKS).map((w) => [String(w.resets), w.trail])), codex.week ? String(res.codexWindows.find((w) => w.current).resets) : null);
   let rows = res.rows;
   let sessions = res.sessions;
+  let seen = res.seen;
   if (stateDir) {
     try { ({ rows, sessions } = history(stateDir, res, limits, codex, now)); } catch (e) {
       process.stderr.write(`collect: history not kept: ${e.message}\n`);
+    }
+    try { seen = keepModels(stateDir, res.seen); } catch (e) {
+      process.stderr.write(`collect: models not kept: ${e.message}\n`);
     }
   }
   // Hide previously collected container usage from the answer, not from the saved history.
@@ -1912,6 +2013,7 @@ async function main(argv) {
     punch: res.punch,
     punchDays: res.punchDays,
     recent: res.recent,
+    other: otherModels(seen),
   };
   process.stdout.write(JSON.stringify(doc, null, opt.pretty ? 1 : 0) + '\n');
 }
