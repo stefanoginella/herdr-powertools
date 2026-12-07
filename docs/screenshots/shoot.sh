@@ -1,7 +1,7 @@
 #!/bin/bash
 # shoot.sh [step ...]: the raw shots the pictures are made from, each the whole window as the app
 # drew it, into the sandbox's raw/. After scene.sh. With no step named, all of them, in this order:
-#   diff editor guides split files search goto git sidebar window usage review history ci tools spotify settings
+#   diff editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings
 # A step sets the zoom and the panels it needs. The crop boxes in pictures.json are in these shots'
 # pixels: a step that changes a zoom, a panel's width or a pane's place moves them.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -142,6 +142,19 @@ s_sidebar() {
   h layout.show '{"id":"spaces"}'
 }
 
+# Machine stats: the row under "This computer". The figures are the macmon stub's (build.sh); the
+# collector reads them every 10 s, since the sandbox's mods read with the window minimized.
+s_stats() {
+  h layout.show '{"id":"sidebar"}'; h layout.hide '{"id":"panel"}'; zoom 2.5
+  req "$(folders_json)" 3
+  h layout.hide '{"id":"agents"}'
+  # Folding every folder makes the list short enough to bring its scroll back to the top, where the
+  # row is: a step before at a bigger zoom can leave it scrolled.
+  h spaces-sidebar.fold-all; nap 1; draw 2; h spaces-sidebar.unfold-all; req "$(folders_json)" 3
+  nap 11; draw 4; shot machine-stats
+  h layout.show '{"id":"agents"}'
+}
+
 # The whole window, with its names shown and hidden.
 s_window() {
   zoom 1.3; h layout.show '{"id":"sidebar"}'; h layout.resize '{"id":"sidebar","px":290}'; h layout.show '{"id":"panel"}'
@@ -249,7 +262,7 @@ PY
   printf '%s\n' '{"ok":true,"running":false}' > "$A/data/spotify-demo.json"
 }
 
-steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff editor guides split files search goto git sidebar window usage review history ci tools spotify settings)
+steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings)
 for s in "${steps[@]}"; do
   declare -F "s_$s" >/dev/null || { echo "shoot: no step $s"; exit 1; }
   echo "== $s"; "s_$s"

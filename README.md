@@ -22,6 +22,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 |---|---|---|
 | [Agent Usage](docs/usage.md) | Whether the agents' limits last the week, and where the usage went | `agent-usage` |
 | [Spaces Sidebar](docs/spaces-sidebar.md) | Group spaces, see agent activity and open local DDEV services | `spaces-sidebar` |
+| [Machine Stats](docs/machine-stats.md) | CPU, GPU, RAM, disk, power and temperature of every machine, under its name in the sidebar | `machine-stats` |
 | [Mark Agents Unread](docs/unread-agents.md) | Flag idle agents to come back to later | `mark-agents-unread` |
 | [Git Panel](docs/git-panel.md) | Commit history, refs, branch review and everyday Git actions | `git-panel` |
 | [Git Diff](docs/git-diff.md) | A diff pane, side by side, with the changed words marked | `git-diff` |
@@ -62,6 +63,12 @@ See each space’s branch, agents and containers. Drag a space into a folder and
 - **The order is real:** `space.next` and `space.prev` follow what is drawn.
 
 [Everything about the Spaces sidebar](docs/spaces-sidebar.md)
+
+### Machine Stats
+
+Under each machine in the sidebar, how busy it is: CPU, GPU, RAM and disk, with power and temperature. This computer and every connected machine, macOS, Linux or Windows, read every 10 seconds while Herdr is in front, with nothing installed on the other machines. [What each figure is, and the limits](docs/machine-stats.md)
+
+![The Spaces sidebar with CPU, GPU, RAM and SSD figures, power and temperature under This computer](docs/images/machine-stats.webp)
 
 ### Mark Agents Unread
 
@@ -253,10 +260,11 @@ Open **Packages** and choose **Update all** to update installed mods and layouts
 - `project-search` and `go-to-file` need [ripgrep](https://github.com/BurntSushi/ripgrep) (`brew install ripgrep`), also on another machine whose project is searched. `agent-usage` needs `node`. The Git panel's GitHub marks need [`gh`](https://cli.github.com), and its message writer `claude` or `codex`.
 - `editor-links` is turned on by the layout's `"link_handlers": ["editor-links"]` (Herdr adds it to a layout of your own the first time it sees the mod).
 - `go-to-file` and the `agent-usage` dialog are in no layout: their keys open them.
+- `machine-stats` draws nothing itself in the layout: `spaces-sidebar` draws its rows. The layout does without it, as with Spotify Mini: its **Machine stats** switch hides the collector's block. On a Mac, temperature and power need [macmon](https://github.com/vladkens/macmon); GPU figures on Linux and Windows need `nvidia-smi`.
 - `spotify-mini` works on macOS only. The layout does without it: leave the package out and the status row has nothing in its place, with the layout's **Spotify Mini** switch in Settings → Look off. I tried that on a Mac without the package, not on Windows or Linux. On a Mac the same switch takes Spotify Mini out of the status row.
-- The four hide names mods, `spaces-sidebar`, `mark-agents-unread` and `agent-usage` share the mode: with only some of them, only those hide their names. `hide-names` holds the command that switches it.
+- The four hide names mods, `spaces-sidebar`, `mark-agents-unread`, `agent-usage` and `machine-stats` share the mode: with only some of them, only those hide their names. `hide-names` holds the command that switches it.
 
-To place an individual mod in your layout, set the `spaces` block to `{ "mod": "spaces-sidebar" }`, the `agents` block to `{ "mod": "mark-agents-unread" }`, the `files` block to `{ "mod": "file-explorer" }`, or the `changes` block to `{ "mod": "git-panel" }`. The usage widget takes a 62 px block with `{ "mod": "agent-usage", "props": { "role": "side" } }`. As shown in `herdr-powertools.json`, `project-search` needs the panel and an always-visible block with props `{ "keys": true, "show": { ... } }`. That block can be 0 px tall and handles Cmd+Shift+F. Clone a shipped layout before editing it.
+To place an individual mod in your layout, set the `spaces` block to `{ "mod": "spaces-sidebar" }`, the `agents` block to `{ "mod": "mark-agents-unread" }`, the `files` block to `{ "mod": "file-explorer" }`, or the `changes` block to `{ "mod": "git-panel" }`. The usage widget takes a 62 px block with `{ "mod": "agent-usage", "props": { "role": "side" } }`. Machine stats takes a 0 px block with `{ "mod": "machine-stats", "props": { "headless": true } }`, and `spaces-sidebar` draws the rows. As shown in `herdr-powertools.json`, `project-search` needs the panel and an always-visible block with props `{ "keys": true, "show": { ... } }`. That block can be 0 px tall and handles Cmd+Shift+F. Clone a shipped layout before editing it.
 
 ```sh
 herdr-app do layout.clone '{"name":"main","as":"my-layout"}'

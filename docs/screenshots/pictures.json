@@ -62,6 +62,11 @@
         {"src": "raw/side-folded.png", "crop": [0, 270, 725, 370], "at": [875, 340]}
       ]
     },
+    "machine-stats": {
+      "cards": [
+        {"src": "raw/machine-stats.png", "crop": [0, 275, 725, 445], "at": [477, 302]}
+      ]
+    },
     "unread-agents": {
       "cards": [
         {"src": "raw/side-agents-before.png", "crop": [0, 270, 725, 866], "at": [80, 62]},
