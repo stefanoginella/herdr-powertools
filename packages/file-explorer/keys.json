@@ -1,5 +1,9 @@
 {
   "global": {
     "cmd-z": "file-explorer.undo"
+  },
+  "mod:file-explorer": {
+    "cmd-alt-c": "file-explorer.copy-path",
+    "cmd-alt-shift-c": "file-explorer.copy-relative-path"
   }
 }

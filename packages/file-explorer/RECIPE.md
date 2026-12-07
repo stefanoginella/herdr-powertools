@@ -12,13 +12,13 @@ Fade the folder name and icon when the enclosing repository ignores a nested Git
 
 ## How it behaves
 
-Click a folder to fold it. Single-click a file to open it temporarily in **File Editor**, or double-click to keep it open. Alt-click opens it on the editor's other side. Arrow keys navigate the focused tree, Enter opens the selection and Escape returns to the pane. An explicit reveal expands the editor file’s ancestors, scrolls it into view and focuses its row. A tree drop moves the entry, a terminal drop pastes the quoted path and a Finder drop copies in the files. Offer New File, New Folder, Rename and Duplicate on local and remote projects. Show available external apps and the desktop file manager for local items on macOS, Linux and Windows. Offer the Finder clipboard and Trash on macOS. Cmd+Z reverses the last move, rename or Trash for five minutes in the same folder.
+Click a folder to fold it. Single-click a file to open it temporarily in **File Editor**, or double-click to keep it open. Alt-click opens it on the editor's other side. Arrow keys navigate the focused tree, Enter opens the selection and Escape returns to the pane. An explicit reveal expands the editor file’s ancestors, scrolls it into view and focuses its row. A tree drop moves the entry, a terminal drop pastes the quoted path and a Finder drop copies in the files. Offer New File, New Folder, Rename and Duplicate on local and remote projects. Show available external apps and the desktop file manager for local items on macOS, Linux and Windows. Offer the Finder clipboard and Trash on macOS. Offer **Copy Path** and **Copy Relative Path** (under the folder shown) everywhere, local and remote, as text on the clipboard with a toast, and the folder shown's Copy Path on blank space; Option+Cmd+C and Shift+Option+Cmd+C copy the selected entry's while the tree has the keyboard. Cmd+Z reverses the last move, rename or Trash for five minutes in the same folder.
 
 When **Git Diff** is installed, offer **Open Diff** for changed and untracked files. Open or reuse the tab’s diff pane with the selected file and its checkout. Start with unstaged changes if the file has both staged and unstaged changes. Offer **Open History** for a file Git has, changed or not, to list the commits that changed it in the same pane. Leave it out for new and ignored files.
 
 ## Built from
 
-Install `mods/file-explorer/` and merge its undo shortcut. Set the personal layout's existing `files` block to `file-explorer`. Install **File Editor** for opening files, **Git Diff** for Open Diff and Open History, and **Project Search** for the lens and Find in Folder. Use Herdr file watches, `exec` on the target machine, and Git for change marks. The bundled SVGs and their license are inside the mod. Route changes requested by short-lived menus through the visible panel.
+Install `mods/file-explorer/` and merge its shortcuts: undo in `global`, the two path copies in `mod:file-explorer`. Set the personal layout's existing `files` block to `file-explorer`. Install **File Editor** for opening files, **Git Diff** for Open Diff and Open History, and **Project Search** for the lens and Find in Folder. Use Herdr file watches, `exec` on the target machine, and Git for change marks. The bundled SVGs and their license are inside the mod. Route changes requested by short-lived menus through the visible panel.
 
 Read optional `external-apps.json` beside `keys.json`. The shared `apps` array orders presets and custom launchers. Default to available VS Code and Obsidian, plus TextEdit on macOS. Use the operating system’s default app and file manager for the standard actions. [Settings and examples](../../docs/external-apps.md)
 
@@ -28,6 +28,6 @@ Refuse a destination that already exists. Ask before moving an item to Trash. A 
 
 ## Done when
 
-Drag a file into another folder and undo it. A duplicate gets an unused copy name. Dropping a path onto a terminal leaves the file where it was. An externally edited file updates its tree markers when Herdr becomes active again.
+Drag a file into another folder and undo it. A duplicate gets an unused copy name. Dropping a path onto a terminal leaves the file where it was. An externally edited file updates its tree markers when Herdr becomes active again. Copy Relative Path on a file in a subfolder pastes as its path under the folder shown, and Copy Path as its full path.
 
 An ignored nested checkout shows a faded folder name and icon with a bright Git badge while folded. Expand it and check that its tracked files are at full brightness and its own ignored files are faded. Repeat with a linked worktree.

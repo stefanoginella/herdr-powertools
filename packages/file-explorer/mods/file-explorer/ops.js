@@ -16,8 +16,9 @@
 //   { op: "clip",    root, on, from }       onto the clipboard, as a file Finder can paste
 //   { op: "open",    app, path, on, dir, repo? }  an external-apps.js choice for an absolute path
 // `undo: true` on a request marks the reverse of an earlier one (main.js): it only changes the toast.
+// Copy Path and Copy Relative Path are no request: the clipboard takes text at once (copyPath).
 
-import { exec, focused, panes, run, settings, shared, setShared, window } from "herdr";
+import { exec, focused, notify, panes, run, settings, shared, setShared, window } from "herdr";
 import * as external from "./external-apps.js";
 import { sh } from "./sh.js";
 
@@ -31,6 +32,20 @@ export const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}$
 export const parent = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 export const base = (path) => path.slice(path.lastIndexOf("/") + 1);
 export const within = (path, dir) => path === dir || path.startsWith(`${dir}/`);
+
+// Copy Path and Copy Relative Path, from the menu and from their keys: an entry's path as text on
+// the clipboard, as Search copies a file's. Absolute, as it is on the entry's machine; or
+// `relative`, under the folder shown (`root`), with `/` between its parts. `path` "" is the
+// folder shown itself. Text needs no program, so the copy that asked writes it at once, with its
+// own `cx`, and on every system: a menu does it before it is gone.
+export function copyPath(cx, root, path, relative = false) {
+  const text = relative ? path : path ? under(root, path) : root;
+  cx.write_to_clipboard(text);
+  // The folder shown is named as the header names it: on Windows its parts are split by `\`.
+  const name = path ? base(path) : root.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || root;
+  notify({ title: `Copied the ${relative ? "relative path" : "path"} of “${name}”`, body: text });
+  return text;
+}
 
 // The editor and diff viewer each keep one pane per tab and read a request from shared state.
 export function openPane(mod, tab, request) {

@@ -58,6 +58,10 @@
     "ctrl-\\": "file-editor.split-right",
     "ctrl-shift-\\": "file-editor.other-side"
   },
+  "mod:file-explorer": {
+    "alt-shift-c": "file-explorer.copy-path",
+    "alt-shift-r": "file-explorer.copy-relative-path"
+  },
   "mod:project-search": {
     "alt-up": "project-search.older",
     "alt-down": "project-search.newer"

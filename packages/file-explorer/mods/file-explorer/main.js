@@ -10,7 +10,8 @@
 // Files dropped from Finder, pasted from the clipboard or picked (the menu's "Add Files…") are
 // copied in.
 // The header's lens, and a folder's "Find in Folder…", go to the Search panel (`project-search`).
-// The key command `file-explorer.undo` takes back the last move, rename or Trash.
+// The key command `file-explorer.undo` takes back the last move, rename or Trash;
+// `file-explorer.copy-path` and `file-explorer.copy-relative-path` copy the selected row's path.
 // Modified from Herdr's `files` mod (version 0.1.16, Apache-2.0): see NOTICE at the repository root.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
@@ -272,6 +273,7 @@ export default class Files extends View {
         if (command === "undo") this.undo(cx);
         if (command === "focus") { this.handle.focus(); cx.notify(); }
         if (command === "reveal") this.reveal(cx);
+        if (command === "copy-path" || command === "copy-relative-path") this.copySelected(cx, command === "copy-relative-path");
       }
     });
   }
@@ -532,6 +534,14 @@ export default class Files extends View {
     this.drag = null;
     this.over = null;
     this.act({ op: "add", root: this.root, on: this.on, to, sources: paths }, cx);
+  }
+
+  // The keys `file-explorer.copy-path` and `file-explorer.copy-relative-path`: the path of the row
+  // selected, as the menu's Copy Path and Copy Relative Path copy it. The selected row counts only
+  // while the tree has the keyboard: without it, nothing is copied.
+  copySelected(cx, relative) {
+    if (!this.root || !this.handle.is_focused() || !this.cursor || !this.tree.includes(this.cursor)) return;
+    ops.copyPath(cx, this.root, this.cursor, relative);
   }
 
   // Takes back the last move, rename or Trash, once.
