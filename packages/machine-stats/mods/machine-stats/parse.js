@@ -43,9 +43,17 @@ Darwin)
   echo os=linux
   cpu() { awk '/^cpu /{printf "%.0f %.0f\n", $2+$3+$4+$5+$6+$7+$8+$9, $5+$6}' /proc/stat 2>/dev/null; }
   rapl=/sys/class/powercap/intel-rapl:0/energy_uj
-  s1=$(cpu); e1=$(cat "$rapl" 2>/dev/null)
+  energy() {
+    if [ -r "$rapl" ]; then cat "$rapl"
+    elif [ -f "$HOME/.config/herdr-stats/rapl-enabled" ]; then /usr/bin/sudo -n /bin/cat "$rapl"
+    fi
+  }
+  s1=$(cpu); e1=$(energy 2>/dev/null)
+  if [ -z "$e1" ] && [ -f "$rapl" ] && [ ! -r "$rapl" ] && [ -x /usr/bin/sudo ]; then
+    echo rapl_locked=1
+  fi
   sleep 1
-  s2=$(cpu); e2=$(cat "$rapl" 2>/dev/null)
+  s2=$(cpu); e2=$(energy 2>/dev/null)
   echo "$s1 $s2" | awk 'NF==4 {dt=$3-$1; di=$4-$2; if (dt>0) printf "cpu=%.1f\n", 100*(dt-di)/dt}'
   echo "$e1 $e2" | awk 'NF==2 && $2>=$1 {printf "cpu_power=%.1f\n", ($2-$1)/1e6}'
   awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{if (t) printf "ram=%.1f\n", 100*(1-a/t)}' /proc/meminfo 2>/dev/null
@@ -113,7 +121,7 @@ export function parseSh(text) {
   }
   const out = {
     os: kv.os ?? null, cpu: clamp(num(kv.cpu)), gpu: clamp(num(kv.gpu)), ram: clamp(num(kv.ram)), disk: clamp(num(kv.disk)),
-    cpuW: num(kv.cpu_power), gpuW: num(kv.gpu_power),
+    raplLocked: kv.rapl_locked === "1", cpuW: num(kv.cpu_power), gpuW: num(kv.gpu_power),
   };
   let temp = first([num(kv.cpu_temp), "CPU"], [num(kv.zone_temp), "CPU"], [num(kv.gpu_temp), "GPU"]);
   let watts = parts(out.cpuW, out.gpuW);
@@ -202,5 +210,5 @@ export function windowsStats(perf, nvidia, once) {
 export function shownKey(s) {
   if (!s) return "";
   const r = (v) => (v == null ? "" : Math.round(v));
-  return [s.os, r(s.cpu), r(s.gpu), r(s.ram), r(s.disk), r(s.temp), s.tempFrom, r(s.watts), s.wattsFrom, r(s.cpuW), r(s.gpuW), s.error ? 1 : 0].join("|");
+  return [s.os, r(s.cpu), r(s.gpu), r(s.ram), r(s.disk), r(s.temp), s.tempFrom, r(s.watts), s.wattsFrom, r(s.cpuW), r(s.gpuW), s.raplLocked ? 1 : 0, s.error ? 1 : 0].join("|");
 }

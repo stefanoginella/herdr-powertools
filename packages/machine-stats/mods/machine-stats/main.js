@@ -150,6 +150,6 @@ export default class MachineStats extends View {
         .child(h_flex().h(22).px(8).gap(7).items_center().text_size(11).text_color(t.dim)
           .child(svg(`mods/workspace-chrome/${k ? "server" : "monitor"}.svg`).size(13).flex_none())
           .child(div().flex_1().truncate().child(k ? (hidden ? alias.machine(k) : k) : "This computer")))
-        .child(statsRow(all[k], t, { id: k || "local", compact: !!p.compact, namesHidden: hidden }))));
+        .child(statsRow(all[k], t, { machine: k || null, id: k || "local", compact: !!p.compact, namesHidden: hidden }))));
   }
 }

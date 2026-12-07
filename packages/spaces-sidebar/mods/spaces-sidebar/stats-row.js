@@ -4,8 +4,38 @@
 //   if (s) items.push(statsRow(s, theme(), { id: machine ?? "local" }));
 // The same file is in machine-stats and spaces-sidebar (a mod imports from its own folder only,
 // docs/check-shared.py): change both copies together.
+import { run, spaces } from "herdr";
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
+
+// sudo owns the password prompt in a terminal on the selected machine. Its rule
+// permits one fixed read for the invoking uid. Dotted temp files are ignored by sudo.
+const ENABLE_POWER = `sensor=/sys/class/powercap/intel-rapl:0/energy_uj
+enable() {
+  [ -f "$sensor" ] || return 1
+  echo "Enable CPU power for this account on $(hostname). Administrator approval is required once."
+  /usr/bin/sudo /bin/sh -ec '
+    PATH=/usr/sbin:/usr/bin:/sbin:/bin
+    case "$SUDO_UID" in ""|*[!0-9]*) exit 1;; esac
+    file=$(mktemp /etc/sudoers.d/.herdr-rapl.XXXXXXXX)
+    trap "rm -f -- $file" EXIT
+    printf "#%s ALL=(root) NOPASSWD: %s\\n" "$SUDO_UID" "/bin/cat /sys/class/powercap/intel-rapl\\:0/energy_uj" > "$file"
+    chmod 0440 "$file"
+    visudo -cf "$file"
+    mv -f "$file" "/etc/sudoers.d/herdr-rapl-$SUDO_UID"
+  ' && /usr/bin/sudo -kn /bin/cat "$sensor" >/dev/null &&
+    mkdir -p "$HOME/.config/herdr-stats" && touch "$HOME/.config/herdr-stats/rapl-enabled"
+}
+if enable; then echo "CPU power enabled."
+else echo "Could not enable CPU power. Press Enter to close."; read -r reply; exit 1
+fi`;
+
+function enablePower(machine) {
+  const space = spaces().find(s => (s.machine ?? null) === machine);
+  const argv = ["/bin/sh", "-c", ENABLE_POWER];
+  if (space) run("tab.new", { space: space.id, name: "Enable CPU power", argv });
+  else run("space.new", { machine: machine ?? "", name: "Enable CPU power", argv });
+}
 
 /** The shared-state key the collector publishes under: { machines: { [name, or "" here]: stats } }. */
 export const STATS_KEY = "machine-stats";
@@ -54,7 +84,7 @@ function tooltipOf(s, namesHidden) {
  * Options: `id` (unique per row), `compact` (smaller type), `px` (side padding),
  * `namesHidden` (hide names is on).
  */
-export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHidden = false } = {}) {
+export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHidden = false, machine = null } = {}) {
   const size = compact ? SIZE_COMPACT : SIZE;
   if (!s || (s.cpu == null && s.ram == null)) {
     return h_flex().id(`stats-${id}`).flex_none().px(px).pb(5).text_size(size).text_color(t.dim)
@@ -63,7 +93,8 @@ export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHid
   }
   // A failed read keeps the last numbers, dimmed.
   const c = (v) => (s.error ? t.dim : load(v, t));
-  const side = [s.watts == null ? null : `${int(s.watts)}W`, s.temp == null ? null : `${int(s.temp)}°`].filter(Boolean);
+  const canEnable = s.raplLocked && !s.error;
+  const watts = s.watts == null ? null : `${int(s.watts)}W`;
   return h_flex().id(`stats-${id}`).flex_none().px(px).pt(1).pb(5).gap(6).items_start().text_size(size)
     .tooltip(tooltipOf(s, namesHidden))
     .child(col("CPU", pct(s.cpu), c(s.cpu), t))
@@ -71,8 +102,13 @@ export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHid
     .when(s.gpu != null, (el) => el.child(col("GPU", pct(s.gpu), c(s.gpu), t)))
     .child(col("RAM", pct(s.ram), c(s.ram), t))
     .child(col("SSD", pct(s.disk), s.error ? t.dim : t.foreground, t))
-    // Power and temperature only when the machine tells them.
-    .when(side.length > 0, (el) => el.child(v_flex().flex_none().items_end().font_semibold()
+    .when(Boolean(canEnable || watts || s.temp != null), el => el.child(v_flex().flex_none().items_end().font_semibold()
       .text_color(s.error ? t.dim : t.foreground)
-      .children(side.map((text) => div().child(text)))));
+      .when(canEnable, column => column.child(div().id(`enable-power-${id}`)
+        .px(2).rounded(2).bg(t.raised).cursor_pointer().text_color(t.ansi4)
+        .hover(style => style.bg(t.hover)).tooltip("Enable CPU power readings for this account")
+        .on_click((_e, cx) => { cx.stop_propagation(); enablePower(machine); })
+        .child(watts ?? "W")))
+      .when(Boolean(!canEnable && watts), column => column.child(watts))
+      .when(s.temp != null, column => column.child(div().child(`${int(s.temp)}°`)))));
 }

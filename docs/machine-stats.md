@@ -21,6 +21,15 @@ With only this computer there is no machine header in the sidebar, so the row co
 
 On a Mac, [macmon](https://github.com/vladkens/macmon) (`brew install macmon`) reads temperature and power without `sudo`. Without it the row has CPU, GPU, RAM and disk.
 
+## Linux CPU power access
+
+On machines with a root-readable Intel RAPL package counter and sudo, click the **W** button in
+the machine's stats row. Herdr opens a tab on that machine for administrator authentication.
+After approval, the collector can read that single energy counter as the current account.
+The grant survives reboots. To revoke it, an administrator can remove
+`/etc/sudoers.d/herdr-rapl-<uid>`; the account can also remove its opt-in marker at
+`~/.config/herdr-stats/rapl-enabled` to stop those reads.
+
 ## When it reads
 
 Every 10 seconds, and only while Herdr is the active window. **Stats refresh** in **Settings → Look**, among the Power Tools layout's options, makes it 30 or 60 seconds. **Machine stats** there turns it off: the rows go and nothing is read.
@@ -31,8 +40,8 @@ Each machine is read on its own, so a slow one holds no other row back. A connec
 
 - Windows counters are read by their English names. On a Windows in another language, those figures stay empty.
 - Windows needs admin rights for the CPU's temperature, so the temperature there is the GPU's. The CPU's power comes from Intel's counter, which most AMD processors don't have.
-- Linux power needs a readable `/sys/class/powercap/intel-rapl:0/energy_uj`, which many distributions keep to root.
-- Tried on macOS with a Windows 11 machine connected, and on Linux in WSL. Not yet on a Linux machine that isn't WSL, or with Herdr itself running on Windows.
+- Linux CPU power needs a readable `/sys/class/powercap/intel-rapl:0/energy_uj`, which many distributions keep to root.
+- Tried on macOS with a Windows 11 machine connected, Ubuntu in WSL, and a native Ubuntu 20.04.6 remote with Intel integrated graphics. Running Herdr itself on Windows remains untested.
 
 ## In your own layout
 

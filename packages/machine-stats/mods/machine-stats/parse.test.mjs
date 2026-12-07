@@ -62,6 +62,16 @@ test("Linux with RAPL and an NVIDIA GPU", () => {
   assert.equal(Math.round(s.watts * 10) / 10, 41.1);
 });
 
+test("a locked Linux CPU meter offers setup even with a GPU reading", () => {
+  const sample = "os=linux\ngpu_power=20\n";
+  const locked = parseSh(sample + "rapl_locked=1\n");
+  const missing = parseSh(sample);
+  assert.equal(locked.raplLocked, true);
+  assert.equal(missing.raplLocked, false);
+  assert.deepEqual([locked.watts, locked.wattsFrom], [20, "GPU"]);
+  assert.notEqual(shownKey(locked), shownKey(missing));
+});
+
 test("Linux with nothing but /proc and df", () => {
   const s = parseSh("os=linux\ncpu=3\nram=20\ndisk=50\n");
   assert.deepEqual([s.gpu, s.temp, s.watts], [null, null, null]);

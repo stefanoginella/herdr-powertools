@@ -776,7 +776,7 @@ export default class Spaces extends View {
     const showStats = !collapsed && layoutOptions().machine_stats !== false;
     const statsFor = m => {
       const s = showStats ? shared(STATS_KEY)?.machines?.[m ?? ""] : null;
-      return s ? [statsRow(s, t, { id: m ?? "local", namesHidden: names.hidden() })] : [];
+      return s ? [statsRow(s, t, { machine: m ?? null, id: m ?? "local", namesHidden: names.hidden() })] : [];
     };
     if (!remote.length) {
       const all = this.section(top, t, collapsed);
