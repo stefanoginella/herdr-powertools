@@ -71,14 +71,21 @@ export function parseRefs(text, remoteNames = []) {
   return { heads, remotes, tags };
 }
 
-// The local branches whose commits are all in HEAD. `for-each-ref --merged`, not the newer
-// `%(ahead-behind:HEAD)`: this one is in every git the panel runs on.
-export const mergedArgs = ["for-each-ref", "--merged", "HEAD", "--format=%(refname)", "refs/heads"];
+// The local branches whose commits are all in a commit, each with its tip. The commit is the
+// one the status said HEAD is on, by its ID: by the time this is asked HEAD may be elsewhere.
+// `for-each-ref --merged`, not the newer `%(ahead-behind:…)`: it is in every git the panel
+// runs on.
+export const mergedArgs = (commit) => ["for-each-ref", "--merged", commit, "--format=%(objectname) %(refname)", "refs/heads"];
 
-// A Set of their names. A ref's name holds no line break, so a line is a name.
+// A Map of their names to their tips: a branch that moved since the refs were read is on
+// another commit than the one this speaks of. A ref's name holds no line break, so a line is
+// one branch.
 export function parseMerged(text) {
-  const out = new Set();
-  for (const line of text.split("\n")) if (line.startsWith("refs/heads/")) out.add(line.slice(11));
+  const out = new Map();
+  for (const line of text.split("\n")) {
+    const at = line.indexOf(" "), sha = line.slice(0, at), ref = line.slice(at + 1);
+    if (oid(sha) && ref.startsWith("refs/heads/")) out.set(ref.slice(11), sha);
+  }
   return out;
 }
 

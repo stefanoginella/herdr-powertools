@@ -31,14 +31,14 @@ export function isFolded(folded, name) {
 // The sections to draw, in order: the branches (the one HEAD is on first, then the newest),
 // the stashes, each remote's branches (the newest first) and the tags (the newest first).
 // `read`: { heads, remotes, remoteNames, tags, stashes, branch (HEAD's), head (its commit),
-// merged (a Set of the branches whose commits are all in HEAD) }.
+// merged (a Map of the branches whose commits are all in HEAD, each to its tip then) }.
 // `view`: { query, folded, all: { section's name: true } }.
 // A section: { name, kind, label, title?, total, count (what the filter left), open, rows,
 // more (rows held back) }. A row: { key, item (as read), … }. A section with nothing to show is
 // left out. A filter opens every section and shows up to MOST of each.
 export function sections(read, view = {}) {
   const { heads = [], remotes = [], remoteNames = [], tags = [], stashes = [], branch = null, head = null } = read;
-  const merged = read.merged ?? new Set();
+  const merged = read.merged ?? new Map();
   const ws = words(view.query), filtering = ws.length > 0;
   const recent = (a, b) => b.item.time - a.item.time || a.item.name.localeCompare(b.item.name);
   const out = [];
@@ -56,10 +56,15 @@ export function sections(read, view = {}) {
   add("heads", "heads", "Branches", heads.map((h) => {
     const current = h.name === branch;
     // A branch on HEAD's own commit has nothing of its own yet: "merged" would say too much.
-    return { key: `h-${h.name}`, item: h, find: h.name, current, merged: !current && h.sha !== head && merged.has(h.name) };
+    // And one that moved since it was read is not the commit that was found merged.
+    return { key: `h-${h.name}`, item: h, find: h.name, current, merged: !current && h.sha !== head && merged.get(h.name) === h.sha };
   }).sort((a, b) => Number(b.current) - Number(a.current) || recent(a, b)));
 
-  add("stashes", "stashes", "Stashes", stashes.map((s) => ({ key: `s-${s.sha}`, item: s, find: s.subject || s.ref, ...stashParts(s.subject) })));
+  // A stash is found by its message as git has it and as its row says it ("Work in progress").
+  add("stashes", "stashes", "Stashes", stashes.map((s) => {
+    const parts = stashParts(s.subject);
+    return { key: `s-${s.sha}`, item: s, find: [s.subject || s.ref, parts.text, parts.note].join("\n"), ...parts };
+  }));
 
   const local = new Set(heads.map((h) => h.name));
   for (const remote of remoteNames) {

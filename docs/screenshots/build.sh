@@ -320,7 +320,8 @@ printf '\n/demo-checkout/\n' >> "$R/.git/info/exclude"
 git remote remove origin
 git checkout -q -B main
 # The clone brought the branch this checkout is on: only the demo's own branches are drawn.
-git for-each-ref --format='%(refname:short)' refs/heads | while read -r b; do [ "$b" = main ] || git branch -q -D "$b"; done
+# The whole name, cut here: git's short one is `heads/main` when a tag is called `main` too.
+git for-each-ref --format='%(refname)' refs/heads | while read -r ref; do b=${ref#refs/heads/}; [ "$b" = main ] || git branch -q -D "$b"; done
 
 # Its last commits get times of minutes and hours ago, newest first, so that the graph reads like
 # a day of work whenever the pictures are taken. Their messages and authors stay.

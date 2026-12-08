@@ -280,7 +280,7 @@ export default class GitPanel extends View {
     this.context = null; this.root = null; this.on = null; this.common = null; this.state = null;
     this.status = git.parseStatus(""); this.heads = []; this.remotes = []; this.tags = []; this.stashes = []; this.remoteNames = [];
     // The branches whose commits are all in HEAD.
-    this.merged = new Set();
+    this.merged = new Map();
     this.stats = { staged: {}, unstaged: {} };
     this.commits = []; this.rows = []; this.width = 1; this.index = new Map(); this.pills = new Map();
     this.limit = PAGE; this.more = false; this.paged = null; this.stamp = null;
@@ -399,9 +399,10 @@ export default class GitPanel extends View {
     let log = null;
     let merged = null;
     if (stamp !== this.stamp || at.root !== this.root) {
-      // With the log, since both change only when a ref or HEAD moves. Before the first commit
-      // there is no HEAD to be merged into, and git says so: no branch is marked then.
-      [log, merged] = await Promise.all([ask(git.logArgs(limit, Boolean(st.oid))), st.oid ? ask(git.mergedArgs) : null]);
+      // With the log, since both change only when a ref or HEAD moves. Merged into the commit
+      // the status named, not into `HEAD`, which may have moved since. Before the first commit
+      // there is none: no branch is marked then.
+      [log, merged] = await Promise.all([ask(git.logArgs(limit, Boolean(st.oid))), git.oid(st.oid) ? ask(git.mergedArgs(st.oid)) : null]);
       if (this.key() !== context) return;
     }
     // Another repository's Refs list starts with no filter and its long sections cut. Not in
@@ -418,7 +419,7 @@ export default class GitPanel extends View {
       const r = git.parseRefs(refs.stdout, this.remoteNames);
       this.heads = r.heads; this.remotes = r.remotes; this.tags = r.tags.sort((a, b) => b.time - a.time);
       this.stashes = git.parseStashes(stashes.stdout);
-      this.merged = merged?.code === 0 ? git.parseMerged(merged.stdout) : new Set();
+      this.merged = merged?.code === 0 ? git.parseMerged(merged.stdout) : new Map();
       this.history(log.code === 0 ? git.parseLog(log.stdout) : [], dirty, limit);
       this.stamp = stamp;
     }

@@ -19,7 +19,7 @@ const read = {
   remoteNames: ["fork", "origin"],
   tags: Array.from({ length: 8 }, (_, i) => tag(`v1.${i}`, i + 1)),
   stashes: [stash(0, "On main: try wider rulers"), stash(1, "WIP on zeta: 1a2b3c4 feat: start")],
-  branch: "main", head: "main".padEnd(40, "0"), merged: new Set(["main", "done"]),
+  branch: "main", head: "main".padEnd(40, "0"), merged: new Map([["main", "main".padEnd(40, "0")], ["done", "done".padEnd(40, "0")]]),
 };
 const names = (s) => s.rows.map((r) => r.item.name ?? r.item.ref);
 const by = (list) => Object.fromEntries(list.map((s) => [s.name, s]));
@@ -59,8 +59,12 @@ test("a section with nothing in it is left out", () => {
 
 test("a branch on HEAD's own commit, and the one HEAD is on, are not called merged", () => {
   const twin = head("twin", 50, { sha: read.head });
-  const s = by(sections({ ...read, heads: [...read.heads, twin], merged: new Set(["main", "done", "twin"]) }));
+  const merged = new Map([...read.merged, ["twin", read.head]]);
+  const s = by(sections({ ...read, heads: [...read.heads, twin], merged }));
   assert.deepEqual(s.heads.rows.filter((r) => r.merged).map((r) => r.item.name), ["done"]);
+  // A branch that moved after it was found merged is on another commit: nothing is said of it.
+  const moved = by(sections({ ...read, merged: new Map([["done", "elsewhere".padEnd(40, "0")]]) }));
+  assert.deepEqual(moved.heads.rows.filter((r) => r.merged), []);
 });
 
 test("a filter keeps the rows with every word, opens every section and shows more tags", () => {
@@ -73,6 +77,9 @@ test("a filter keeps the rows with every word, opens every section and shows mor
   // A stash is found by its whole message, a remote's branch by its remote too.
   assert.deepEqual(names(s.stashes), ["stash@{0}"]);
   assert.deepEqual(names(by(sections(read, { query: "origin ze" }))["remote:origin"]), ["origin/zeta"]);
+  // A stash without a message is found by what git wrote and by what its row says.
+  assert.deepEqual(names(by(sections(read, { query: "work in progress" })).stashes), ["stash@{1}"]);
+  assert.deepEqual(names(by(sections(read, { query: "wip" })).stashes), ["stash@{1}"]);
   // More than a few tags, when they are what was asked for.
   const tags = by(sections(read, { query: "v1" })).tags;
   assert.deepEqual([tags.rows.length, tags.more], [8, 0]);
@@ -111,14 +118,16 @@ test("the merged branches are read from a real repository", (t) => {
   const commit = (text) => { writeFileSync(join(cwd, "story.txt"), `${text}\n`); ok("add", "-A"); ok("commit", "-qm", text); };
   ok("init", "-q");
   ok("symbolic-ref", "HEAD", "refs/heads/main");
-  // Before the first commit git has no HEAD to compare with: the panel does not ask then.
-  assert.notEqual(run(...git.mergedArgs).status, 0);
   commit("one");
   ok("branch", "behind");
   commit("two");
   ok("switch", "-qc", "ahead/of-main");
   commit("three");
   ok("switch", "-q", "main");
-  assert.deepEqual([...git.parseMerged(ok(...git.mergedArgs))].sort(), ["behind", "main"]);
+  const head = ok("rev-parse", "HEAD").trim(), behind = ok("rev-parse", "behind").trim();
+  // Asked of the commit, not of `HEAD`: each branch found comes with its own tip.
+  assert.deepEqual([...git.parseMerged(ok(...git.mergedArgs(head)))].sort(), [["behind", behind], ["main", head]]);
+  assert.deepEqual([...git.parseMerged(ok(...git.mergedArgs(behind)))], [["behind", behind]]);
   assert.deepEqual([...git.parseMerged("")], []);
+  assert.deepEqual([...git.parseMerged("not-an-id refs/heads/x\n")], []);
 });
