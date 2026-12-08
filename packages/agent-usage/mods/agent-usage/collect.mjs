@@ -383,6 +383,71 @@ function findSources(home) {
   return src;
 }
 
+// Session stores for tools that do not expose a weekly account limit. Their rows are included
+// as Other models so they appear in ranges and history without being mistaken for Claude/Codex
+// subscription usage.
+function externalRows(home, now) {
+  const out = [];
+  const add = (model, ts, project, t, count = 1) => {
+    if (!Number.isFinite(ts) || !model || !t) return;
+    const p = project || home;
+    const q = localParts(ts);
+    out.push({ d: q.d, h: q.d >= dayShift(localParts(now).d, -(HOURLY_DAYS - 1)) ? q.h : null,
+      agent: 'claude', where: 'host', box: null, project: p, model, sub: false, n: count,
+      in: Math.max(0, Number(t.in) || 0), out: Math.max(0, Number(t.out) || 0),
+      cr: Math.max(0, Number(t.cr) || 0), cw: Math.max(0, Number(t.cw) || 0),
+      cost: typeof t.cost === 'number' && Number.isFinite(t.cost) ? t.cost : null });
+  };
+  const geminiRoot = path.join(home, '.gemini', 'tmp');
+  const geminiFiles = [];
+  walkAny(geminiRoot, (p) => /\/chats\/.*\.jsonl?$/.test(p) && geminiFiles.push(p));
+  for (const file of geminiFiles) {
+    const project = projectRoot(path.dirname(path.dirname(file))) || home;
+    let records = [];
+    try {
+      const text = fs.readFileSync(file, 'utf8');
+      const whole = JSON.parse(text);
+      records = Array.isArray(whole.messages) ? whole.messages : [];
+    } catch {
+      try { records = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).map((x) => JSON.parse(x)); } catch { continue; }
+    }
+    const seen = new Map();
+    for (const r of records) {
+      if (r?.type !== 'gemini' || !r.tokens || !r.timestamp) continue;
+      const cached = Math.max(0, Number(r.tokens.cached) || 0);
+      const input = Math.max(0, Number(r.tokens.input) || 0);
+      const key = r.id || `${r.timestamp}:${r.model || 'gemini'}`;
+      seen.set(key, { r, t: { in: Math.max(0, input - cached) + (Number(r.tokens.tool) || 0), out: (Number(r.tokens.output) || 0) + (Number(r.tokens.thoughts) || 0), cr: cached } });
+    }
+    for (const { r, t } of seen.values()) add(r.model || 'gemini', Date.parse(r.timestamp), project, t);
+  }
+  const copilotRoot = path.join(home, '.copilot', 'session-state');
+  const copilotFiles = [];
+  walkAny(copilotRoot, (p) => /\/events\.jsonl$/.test(p) && copilotFiles.push(p));
+  for (const file of copilotFiles) {
+    let lines;
+    try { lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).map((x) => JSON.parse(x)); } catch { continue; }
+    const start = lines.find((x) => x.type === 'session.start');
+    const project = start?.data?.context?.cwd || home;
+    for (const e of lines) {
+      if (e?.type !== 'session.usage_record' || !e.data?.usage) continue;
+      const u = e.data.usage;
+      add(u.model || 'copilot', Date.parse(e.timestamp || ''), project, {
+        in: u.inputTokens, out: (u.outputTokens || 0) + (u.reasoningTokens || 0),
+        cr: u.cacheReadTokens, cw: u.cacheWriteTokens, cost: u.cost,
+      });
+    }
+  }
+  return out;
+}
+function walkAny(root, visit) {
+  let ents; try { ents = fs.readdirSync(root, { withFileTypes: true }); } catch { return; }
+  for (const e of ents) { const p = path.join(root, e.name); if (e.isDirectory()) walkAny(p, visit); else if (e.isFile()) visit(p); }
+}
+function projectRoot(dir) {
+  try { const p = fs.readFileSync(path.join(dir, '.project_root'), 'utf8').trim(); return p || null; } catch { return null; }
+}
+
 // ---------------------------------------------------------------- dev containers, through docker
 //
 // Dev containers are found by the label devcontainer.local_folder, running or not. Their transcripts
@@ -1948,6 +2013,10 @@ async function main(argv) {
   }
 
   const res = finish(col, sources, home, now, (folders) => readEvals(folders, stateDir));
+  for (const row of externalRows(home, now)) {
+    res.rows.push(row);
+    res.seen.claude.flagged.add(row.model);
+  }
   const limits = claudeLimits(home);
   const codex = res.codexLimits;
   if (codex) codex.weeks = earlierCodexWeeks(Object.fromEntries(res.codexWindows.slice(-TRAIL_WEEKS).map((w) => [String(w.resets), w.trail])), codex.week ? String(res.codexWindows.find((w) => w.current).resets) : null);
