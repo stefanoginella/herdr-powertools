@@ -71,7 +71,18 @@ export function parseRefs(text, remoteNames = []) {
   return { heads, remotes, tags };
 }
 
-export const statusArgs = ["status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all"];
+// The local branches whose commits are all in HEAD. `for-each-ref --merged`, not the newer
+// `%(ahead-behind:HEAD)`: this one is in every git the panel runs on.
+export const mergedArgs = ["for-each-ref", "--merged", "HEAD", "--format=%(refname)", "refs/heads"];
+
+// A Set of their names. A ref's name holds no line break, so a line is a name.
+export function parseMerged(text) {
+  const out = new Set();
+  for (const line of text.split("\n")) if (line.startsWith("refs/heads/")) out.add(line.slice(11));
+  return out;
+}
+
+export const statusArgs =["status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all"];
 
 // { branch (null: detached), oid (null: no commit yet), upstream, ahead, behind, staged,
 // unstaged }. A file: { path, mark }, where the mark is M, A or D, U for one git doesn't have

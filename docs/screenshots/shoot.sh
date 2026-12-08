@@ -120,7 +120,8 @@ s_git() {
   h layout.select '{"stack":"panel-body","child":"changes"}'; h layout.resize '{"id":"panel","px":430}'
   nap 2; draw 6; nap 3; draw 4
   shot git-graph
-  req "[{\"overlay\":{\"mod\":\"git-panel\",\"kind\":\"window\",\"key\":\"refs\",\"width\":430,\"height\":794,\"at\":{\"x\":120,\"y\":70},\"props\":{\"root\":\"$R\",\"view\":\"refs\"}}}]" 6
+  # `hot` draws a row as under the pointer, with its buttons: a hover can't be staged.
+  req "[{\"overlay\":{\"mod\":\"git-panel\",\"kind\":\"window\",\"key\":\"refs\",\"width\":430,\"height\":794,\"at\":{\"x\":120,\"y\":70},\"props\":{\"root\":\"$R\",\"view\":\"refs\",\"hot\":\"git-h-feat/editor-minimap\"}}}]" 6
   # The pull request and the releases are read from `gh` a moment after the window opens.
   nap 6; draw 6; nap 6; draw 4
   shot git-refs
