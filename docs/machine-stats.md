@@ -23,7 +23,7 @@ On a Mac, [macmon](https://github.com/vladkens/macmon) (`brew install macmon`) r
 
 ## Linux CPU power access
 
-Many distributions keep the CPU's energy counter (`/sys/class/powercap/intel-rapl:0/energy_uj`) to root. When it is, and the machine has `sudo`, the power figure in that machine's row becomes a **W** button. Clicking it opens a tab on that machine that asks for the administrator's password once. Nothing happens until you click.
+Many distributions keep the CPU's energy counter (`/sys/class/powercap/intel-rapl:0/energy_uj`) to root. When it is, and the machine has `/usr/bin/sudo`, the power figure in that machine's row becomes a button: `W`, or the GPU's watts (`20W`, say) with an NVIDIA GPU. Without `sudo` there is no button. Clicking it opens a tab on that machine that asks for the administrator's password once. Nothing happens until you click.
 
 The grant lets that one account read that one counter, through `sudo -n /bin/cat`, and nothing else. It survives reboots. To revoke it, an administrator removes `/etc/sudoers.d/herdr-rapl-<uid>`. The account can also stop the reads by removing `~/.config/herdr-powertools/machine-stats-rapl`, the opt-in marker the collector looks for before it calls `sudo`.
 

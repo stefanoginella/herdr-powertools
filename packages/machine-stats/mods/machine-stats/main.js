@@ -35,7 +35,7 @@ const namesHidden = () => shared("names.hidden") === true;
 
 export default class MachineStats extends View {
   init(_p, cx) {
-    this.machines = new Map(); // "" (this computer) or name -> { info, busy, next, fails }
+    this.machines = new Map(); // "" (this computer) or name -> { info, busy, next, fails, epoch }
     this.data = {};            // the same keys -> stats, as published
     this.shown = {};           // the same keys -> shownKey of what was published
     this.live = new Set();     // the keys the last tick asked for
@@ -90,6 +90,9 @@ export default class MachineStats extends View {
     // figures then, so they can't come back as current when it reconnects. Writes only on a change.
     const names = [null, ...machines().filter((m) => m.name && m.layout !== "unavailable").map((m) => m.name)];
     const live = this.live = new Set(names.map((m) => m ?? ""));
+    // A read still running for a machine that left belongs to before it left: drop it even if
+    // the machine comes back (its first read included, before it had figures).
+    for (const [k, st] of this.machines) if (!live.has(k)) st.epoch += 1;
     const gone = Object.keys(this.data).filter((k) => !live.has(k));
     if (gone.length) {
       for (const k of gone) { delete this.data[k]; delete this.shown[k]; }
@@ -101,13 +104,13 @@ export default class MachineStats extends View {
     const now = Date.now();
     for (const m of names) {
       const k = m ?? "";
-      if (!this.machines.has(k)) this.machines.set(k, { info: null, busy: false, next: 0, fails: 0 });
+      if (!this.machines.has(k)) this.machines.set(k, { info: null, busy: false, next: 0, fails: 0, epoch: 0 });
       const st = this.machines.get(k);
       if (st.busy || now < st.next) continue;
       st.busy = true;
-      const gen = this.gen;
-      // Dropped if the switch went off meanwhile, or the machine left the list.
-      const stale = () => gen !== this.gen || !this.on() || !this.live.has(k);
+      const gen = this.gen, epoch = st.epoch;
+      // Dropped if the switch went off meanwhile, or the machine left the list (even if it is back).
+      const stale = () => gen !== this.gen || epoch !== st.epoch || !this.on() || !this.live.has(k);
       cx.spawn(async () => {
         let s;
         try {
