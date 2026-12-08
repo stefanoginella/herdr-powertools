@@ -15,7 +15,7 @@ How busy each machine is, right under its name in the Spaces sidebar: CPU, GPU, 
 | Power | macmon: the whole system | CPU package (RAPL) + NVIDIA GPU | CPU package (Intel RAPL) + NVIDIA GPU |
 | Temperature | macmon: CPU | the CPU's sensor, else the GPU's | the NVIDIA GPU's |
 
-Figures go blue under 70%, magenta from 70% and bright magenta from 85%. A machine that can't tell a figure leaves its column out: no GPU column without an NVIDIA GPU on Linux or Windows, and no power or temperature on a Mac without macmon. Hover the row for the exact figures, where the temperature comes from and the power split into CPU and GPU. CPU+GPU power is not what the machine draws from the wall: the board, memory, drives, fans and the power supply's loss come on top.
+Figures go blue under 70%, magenta from 70% and bright magenta from 85%. A CPU, RAM or SSD figure a machine can't read shows as `–`, and its column stays. The GPU column is left out without an NVIDIA GPU on Linux or Windows, and power and temperature are left out when the machine can't tell them, as on a Mac without macmon. Hover the row for the exact figures, where the temperature comes from and the power split into CPU and GPU. CPU+GPU power is not what the machine draws from the wall: the board, memory, drives, fans and the power supply's loss come on top.
 
 With only this computer there is no machine header in the sidebar, so the row comes under a "This computer" label of its own.
 
