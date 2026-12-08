@@ -44,6 +44,10 @@ export const STATS_KEY = "machine-stats";
 // column's two lines (power, temperature) sit on the same rows.
 const SIZE = 11;
 const SIZE_COMPACT = 10;
+// The power and temperature column's width, room for "105W" (and the button's padding): fixed, so
+// the four columns don't shift sideways each time the watts gain or lose a digit.
+const SIDE_W = 34;
+const SIDE_W_COMPACT = 31;
 
 const pct = (v) => (v == null ? "–" : `${Math.round(v)}%`);
 const int = (v) => Math.round(v);
@@ -102,7 +106,7 @@ export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHid
     .when(s.gpu != null, (el) => el.child(col("GPU", pct(s.gpu), c(s.gpu), t)))
     .child(col("RAM", pct(s.ram), c(s.ram), t))
     .child(col("SSD", pct(s.disk), s.error ? t.dim : t.foreground, t))
-    .when(Boolean(canEnable || watts || s.temp != null), el => el.child(v_flex().flex_none().items_end().font_semibold()
+    .when(Boolean(canEnable || watts || s.temp != null), el => el.child(v_flex().flex_none().w(compact ? SIDE_W_COMPACT : SIDE_W).items_end().font_semibold()
       .text_color(s.error ? t.dim : t.foreground)
       .when(canEnable, column => column.child(div().id(`enable-power-${id}`)
         .px(2).rounded(2).bg(t.raised).cursor_pointer().text_color(t.ansi4)
