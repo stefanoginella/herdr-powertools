@@ -10,7 +10,8 @@
 //   { "<model or pattern>": "other" | "agent" }
 // "agent" counts the model as its agent's: its cost and its weekly limit. A pattern has `*` for
 // any run of characters (qwen*). Names compare in any case. A model's own name wins over a
-// pattern; of patterns, the one with the most characters other than `*`, then the first written.
+// pattern; of patterns, the one with the most characters other than `*`, then the first in
+// code-point order, so the order they were written in never matters (rulesSig() sorts them).
 //
 // An other model has no dollars unless the person gives its price, as shared PRICES, matched the
 // same way:
@@ -55,7 +56,7 @@ function match(map, model) {
   for (const [key, value] of Object.entries(map)) {
     if (!pattern(key)) { if (key.toLowerCase() === m) return [key, value]; continue; }
     const n = key.replace(/\*/g, "").length;
-    if (n > size && regex(key).test(model)) { best = [key, value]; size = n; }
+    if ((n > size || (n === size && key < best[0])) && regex(key).test(model)) { best = [key, value]; size = n; }
   }
   return best;
 }

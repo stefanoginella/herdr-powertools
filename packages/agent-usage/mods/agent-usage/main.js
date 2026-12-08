@@ -448,6 +448,8 @@ export default class Usage extends View {
   // the task sleeps first, so its notify isn't refused.
   followRules(cx) {
     const sig = rulesNow();
+    // A failed collection isn't tried again for the same rules, but a later change to them is.
+    if (sig !== this.rulesSeen) { this.rulesSeen = sig; this.rulesTried = null; }
     if (!this.snap || this.busy || (this.snap.rules ?? "[]") === sig || this.rulesTried === sig) return;
     this.rulesTried = sig;
     cx.spawn(async (cx) => { await cx.sleep(0); await this.collect(cx); });

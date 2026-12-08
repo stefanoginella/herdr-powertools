@@ -31,7 +31,9 @@ export default class PowerToolsSettings extends View {
     this.timeout.on("submit", (_e, cx) => this.saveTimeout(cx));
     this.pattern = InputState.new({ value: "", placeholder: "qwen* or a model's name" });
     this.pattern.on("submit", (_e, cx) => this.addPattern("other", cx));
-    // The price fields of the one row being priced (`pricing`: its model's name, or its pattern).
+    // The price fields of the one row being priced (`pricing`: { row, key }, the row's id and the
+    // name or pattern its price is saved under). A name two agents ran is two rows, so the row is
+    // the agent and the name.
     this.price = { in: InputState.new({ value: "", placeholder: "Input" }), cached: InputState.new({ value: "", placeholder: "Cached" }), out: InputState.new({ value: "", placeholder: "Output" }) };
     for (const s of Object.values(this.price)) s.on("submit", (_e, cx) => this.savePrice(cx));
     this.doc = apps.readApps(null);
@@ -227,28 +229,30 @@ export default class PowerToolsSettings extends View {
     cx.notify();
   }
 
-  // Price… beside the pattern field: what it holds becomes a row with its price fields open.
+  // Price… beside the pattern field: what it holds becomes a row of Patterns with its price
+  // fields open.
   pricePattern(prices, cx) {
     const key = this.typed();
-    if (key) { this.pattern.set_value(""); this.startPrice(key, prices, cx); } else cx.notify();
+    if (key) { this.pattern.set_value(""); this.startPrice(`pattern-${key.toLowerCase()}`, key, prices, cx); } else cx.notify();
   }
 
   // The price fields saved for the row being priced, or what is wrong with them, in red.
   savePrice(cx) {
     if (!this.pricing) return;
+    const key = this.pricing.key;
     const read = s => { const v = s.value().trim().replace(/^\$/, "").replace(",", "."); return v === "" ? null : Number(v); };
     const ok = x => x !== null && Number.isFinite(x) && x >= 0;
     const price = { in: read(this.price.in), out: read(this.price.out) }, cached = read(this.price.cached);
     if (!ok(price.in) || !ok(price.out)) this.usageError = "Enter the input and the output price, in USD per million tokens.";
     else if (cached !== null && !ok(cached)) this.usageError = "Leave the cached price empty, or enter it in USD per million tokens.";
-    else { this.setPrice(this.pricing, cached === null ? price : { ...price, cached }); this.pricing = null; this.usageError = ""; }
+    else { this.setPrice(key, cached === null ? price : { ...price, cached }); this.pricing = null; this.usageError = ""; }
     cx.notify();
   }
 
   // A row turns into its price fields, filled with the price under its own name or pattern.
-  startPrice(key, prices, cx) {
+  startPrice(row, key, prices, cx) {
     const own = Object.entries(prices).find(([k]) => sameKey(k, key))?.[1];
-    this.pricing = key;
+    this.pricing = { row, key };
     this.price.in.set_value(own ? String(own.in) : "");
     this.price.cached.set_value(own?.cached === undefined ? "" : String(own.cached));
     this.price.out.set_value(own ? String(own.out) : "");
@@ -263,7 +267,7 @@ export default class PowerToolsSettings extends View {
     const prices = cleanPrices(shared(PRICES));
     const models = seenList(shared(SEEN));
     const ownPrice = key => Object.entries(prices).find(([k]) => sameKey(k, key))?.[1];
-    const pricing = key => Boolean(this.pricing) && sameKey(this.pricing, key);
+    const pricing = row => this.pricing?.row === row;
     const stop = cx => { this.pricing = null; this.usageError = ""; cx.notify(); };
     // A row's control while it is being priced: the three fields, Save, Remove price when it has
     // one of its own, Cancel.
@@ -285,15 +289,15 @@ export default class PowerToolsSettings extends View {
       const cost = m.other ? (price ? priceText(price) : "no price") : own ? `${priceText(own)}, not used while counted as ${m.mine}` : "";
       const detail = `${m.agent === "codex" ? "Codex" : "Claude Code"} · ${how}${cost ? ` · ${cost}` : ""}`;
       const id = `model-${m.agent}-${m.model}`;
-      if (pricing(m.model)) return row(t, m.model, detail, editor(id, m.model));
+      if (pricing(id)) return row(t, m.model, detail, editor(id, m.model));
       return row(t, m.model, detail, h_flex().gap(6).items_center()
-        .when(m.other || Boolean(own), el => el.child(button(t, `${id}-price`, "Price…", cx => this.startPrice(m.model, prices, cx))))
+        .when(m.other || Boolean(own), el => el.child(button(t, `${id}-price`, "Price…", cx => this.startPrice(id, m.model, prices, cx))))
         .child(segmented(t, id, [["auto", "Auto"], ["other", "Other"], ["agent", m.mine]], m.own ? rules[m.own] : "auto",
           (v, cx) => { this.setRule(m.model, v === "auto" ? null : v); cx.notify(); })));
     };
     // Shown: the models where something is in play (judged other, under a rule, with a price of
     // their own). The rest, an agent's own models, wait behind one row.
-    const shown = this.allModels ? judged : judged.filter(m => m.auto || m.rule || ownPrice(m.model) || pricing(m.model));
+    const shown = this.allModels ? judged : judged.filter(m => m.auto || m.rule || ownPrice(m.model) || pricing(`model-${m.agent}-${m.model}`));
     const rest = judged.length - shown.length;
     const modelRows = shown.map(modelRow);
     if (!judged.length) modelRows.push(row(t, "No models yet", "Open Agent Usage: the models it finds are listed here.", div()));
@@ -302,20 +306,20 @@ export default class PowerToolsSettings extends View {
       this.allModels ? "" : `${shown.length ? "Counted" : `${rest} ${rest === 1 ? "model" : "models"}, counted`} as Claude's or Codex's.`,
       button(t, "models-all", this.allModels ? "Show fewer" : "Show all", cx => { this.allModels = !this.allModels; cx.notify(); })));
     // Patterns: every rule and price no seen model has by its own name (a pattern, or a name not
-    // seen yet), one row a key in any case, and the key being priced before it has a price.
+    // seen yet), one row a key in any case, and what the field's Price… opened before it has a price.
     const listed = new Set(models.map(m => m.model.toLowerCase()));
     const entries = new Map();
     const entry = k => { const id = k.toLowerCase(); if (!entries.has(id)) entries.set(id, { key: k }); return entries.get(id); };
     const mine = k => k.includes("*") || !listed.has(k.toLowerCase());
     for (const [k, as] of Object.entries(rules)) if (mine(k)) entry(k).as = as;
     for (const [k, p] of Object.entries(prices)) if (mine(k)) entry(k).price = p;
-    if (this.pricing && mine(this.pricing)) entry(this.pricing);
+    if (this.pricing?.row.startsWith("pattern-")) entry(this.pricing.key);
     const patternRow = e => {
-      const id = `pattern-${e.key}`;
+      const id = `pattern-${e.key.toLowerCase()}`;
       const detail = `${e.as === "other" ? "Other" : e.as === "agent" ? "Counted as Claude or Codex" : "Auto"} · ${!e.price ? "no price" : `${priceText(e.price)}${e.as === "agent" ? ", not used" : ""}`}`;
-      if (pricing(e.key)) return row(t, e.key, detail, editor(id, e.key));
+      if (pricing(id)) return row(t, e.key, detail, editor(id, e.key));
       return row(t, e.key, detail, h_flex().gap(6).items_center().flex_wrap()
-        .child(button(t, `${id}-price`, "Price…", cx => this.startPrice(e.key, prices, cx)))
+        .child(button(t, `${id}-price`, "Price…", cx => this.startPrice(id, e.key, prices, cx)))
         .child(segmented(t, id, [["auto", "Auto"], ["other", "Other"], ["agent", "Claude or Codex"]], e.as ?? "auto",
           (v, cx) => { this.setRule(e.key, v === "auto" ? null : v); cx.notify(); }))
         .child(button(t, `${id}-remove`, `Remove ${e.key}`, cx => { this.setRule(e.key, null); this.setPrice(e.key, null); cx.notify(); }, "x")));

@@ -394,7 +394,7 @@ function findSources(home) {
 //   - without state, everything is copied on every run.
 // Every docker child has a timeout and is killed after it.
 
-const CACHE_FMT = 1; // bump when what is kept per file changes
+const CACHE_FMT = 2; // bump when what is kept per file changes (2: session_meta keeps model_provider)
 const AIC = '/home/vscode/.aic-sessions/tool-homes';
 
 // The program that is docker and its first arguments: HERDR_USAGE_DOCKER (see the header), else `docker`.
@@ -533,7 +533,7 @@ function slim(agent, text) {
   }
   if (o.type === 'session_meta' && p) {
     const keep = {};
-    for (const k of ['id', 'session_id', 'cwd', 'source', 'thread_source', 'forked_from_id', 'model']) if (k in p) keep[k] = p[k];
+    for (const k of ['id', 'session_id', 'cwd', 'source', 'thread_source', 'forked_from_id', 'model', 'model_provider']) if (k in p) keep[k] = p[k];
     return JSON.stringify({ timestamp: o.timestamp, type: o.type, payload: keep });
   }
   if (o.type === 'turn_context' && p) return JSON.stringify({ timestamp: o.timestamp, type: o.type, payload: { model: p.model } });

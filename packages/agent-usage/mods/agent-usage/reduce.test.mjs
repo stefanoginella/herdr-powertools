@@ -414,6 +414,11 @@ test('other models: tokens everywhere, no dollars without a price, out of the we
   const ruled = prepare([{ machine: null, doc }], now, { 'gw-*': 'other', 'qwen*': 'agent', 'gpt-oss:20b': 'other', 'gpt-*': 'agent' });
   const rr = rangeView(ruled, 'week', null, now, []);
   assert.deepEqual(rr.other.map((m) => [m.id, m.from]), [['gw-model', 'claude'], ['gpt-oss:20b', 'codex']]);
+  // One name, other through both agents: a row for each, each with its own tokens.
+  const both = { ...doc, other: { claude: ['qwen4:35b'], codex: ['qwen4:35b'] }, rows: [...doc.rows, row({ d: day(0), h: 9, agent: 'codex', model: 'qwen4:35b', project: '/fixtures/u/c', cost: null, tk: 300, est: true })] };
+  const rb = rangeView(prepare([{ machine: null, doc: both }], now), 'week', null, now, []);
+  assert.deepEqual(rb.other.map((m) => [m.id, m.from, m.T]), [['qwen4:35b', 'claude', 2000], ['qwen4:35b', 'codex', 300]]);
+  assert.equal(rb.ogroup.T, 2300);
   assert.ok(rr.claude.some((m) => m.id === 'qwen4:35b' && m.cost === 0.11));
   assert.deepEqual(ruled.top.map((s) => s.agent), ['claude']);
 });
@@ -467,6 +472,11 @@ test('model rules and prices: a model\'s name, then the most specific pattern, i
   assert.deepEqual(ruleFor(rules, 'qwen4:7b'), { key: 'qwen4*', as: 'agent' });
   assert.deepEqual(ruleFor(rules, 'qwen3'), { key: 'Qwen*', as: 'other' });
   assert.equal(ruleFor(rules, 'axb'), null); // a dot is a dot
+  // Two patterns of one length match: the first in code-point order wins, however they were
+  // written, so the signature (sorted) says which.
+  const tie = (o) => ruleFor(cleanRules(o), 'qwen-chat');
+  assert.deepEqual(tie({ 'qwen*': 'other', '*chat': 'agent' }), { key: '*chat', as: 'agent' });
+  assert.deepEqual(tie({ '*chat': 'agent', 'qwen*': 'other' }), { key: '*chat', as: 'agent' });
   assert.equal(isOther(rules, 'llama', true), true);
   assert.equal(isOther(rules, 'qwen4:7b', true), false);
 

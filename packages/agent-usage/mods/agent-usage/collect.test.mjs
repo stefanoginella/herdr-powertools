@@ -280,7 +280,7 @@ function makeHome() {
     asst(S7, 'm10', '2026-11-24T08:00:00Z', 'claude-opus-5-5', M.m10, { cwd: '/workspace' }),
   ));
   put(path.join(D, cid(1), 'fs', 'home/vscode/.aic-sessions/tool-homes/codex/sessions/2026/11/24/rollout-x.jsonl'), jl(
-    { timestamp: '2026-11-24T08:00:00Z', type: 'session_meta', payload: { id: 'X', cwd: '/workspace', source: 'vscode', base_instructions: { text: 'long' } } },
+    { timestamp: '2026-11-24T08:00:00Z', type: 'session_meta', payload: { id: 'X', cwd: '/workspace', source: 'vscode', model_provider: 'ollama', base_instructions: { text: 'long' } } },
     { timestamp: '2026-11-24T08:00:00Z', type: 'turn_context', payload: { cwd: '/workspace', model: 'gpt-z', instructions: 'long' } },
     tokenCount('2026-11-24T08:01:00Z', 15, { input_tokens: 10, cached_input_tokens: 4, output_tokens: 5, total_tokens: 15 }),
   ));
@@ -906,6 +906,8 @@ test('containers: an exited one is read once, a running one only for what change
   assert.ok(!l2.some((a) => a[0] === 'exec' && a.includes('tar')));
   assert.deepEqual(two.rows, one.rows);
   assert.deepEqual(pick(two.took.sources, { box: 'boxproj' }).map((x) => x.via), ['cache', 'cache']);
+  // A container's Codex session keeps its provider, read and from the cache: its model is other.
+  assert.deepEqual([base.other.codex, one.other.codex, two.other.codex], [['gpt-z'], ['gpt-z'], ['gpt-z']]);
 
   fs.appendFileSync(h.f9, jl(asst('aaaaaaaa-0000-0000-0000-000000000009', 'm14', '2026-11-24T07:30:00Z', 'claude-opus-5-5', { in: 1, out: 1 })));
   fs.utimesSync(h.f9, new Date(1795600000000), new Date(1795600000000));

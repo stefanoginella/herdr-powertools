@@ -644,12 +644,15 @@ export function rangeView(data, id, filter, now, claims) {
     const g = groups[r.a === "codex" || r.a === "other" ? r.a : "claude"];
     g.T += r.T; g.cost += r.cost; g.est += r.est;
     if (r.sub) subT += r.T;
-    const m = g.models.get(r.model) ?? { T: 0, cost: 0, est: 0, priced: false, from: r.from === "codex" ? "codex" : "claude" };
+    // An other model ran through Claude Code and through Codex is a row for each.
+    const from = r.from === "codex" ? "codex" : "claude";
+    const k = g === groups.other ? `${from}\n${r.model}` : r.model;
+    const m = g.models.get(k) ?? { id: r.model, T: 0, cost: 0, est: 0, priced: false, from };
     m.T += r.T; m.cost += r.cost; m.est += r.est; if (r.priced) m.priced = true;
-    g.models.set(r.model, m);
+    g.models.set(k, m);
   }
-  const list = (g) => [...g.models].filter(([, m]) => m.T > 0).sort((a, b) => b[1].T - a[1].T)
-    .map(([mid, m]) => ({ id: mid, name: g === groups.other ? mid : modelName(mid), T: m.T, cost: round2(m.cost), est: round2(m.est), priced: m.priced, share: T > 0 ? m.T / T : 0, from: m.from }));
+  const list = (g) => [...g.models.values()].filter((m) => m.T > 0).sort((a, b) => b.T - a.T)
+    .map((m) => ({ id: m.id, name: g === groups.other ? m.id : modelName(m.id), T: m.T, cost: round2(m.cost), est: round2(m.est), priced: m.priced, share: T > 0 ? m.T / T : 0, from: m.from }));
   const total = (g) => ({ T: g.T, cost: round2(g.cost), est: round2(g.est) });
 
   // Before the first transcript: only Claude Code's own daily counts.
