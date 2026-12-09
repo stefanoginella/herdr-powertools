@@ -84,6 +84,12 @@
         {"src": "raw/diff.png", "crop": [319, 51, 1525, 1328], "at": [77, 70], "radius": 12}
       ]
     },
+    "image-diff": {
+      "canvas": [1550, 820],
+      "cards": [
+        {"src": "raw/image-diff.png", "crop": [408, 367, 1404, 676], "at": "center", "radius": 13}
+      ]
+    },
     "editor-guides": {
       "canvas": [1220, 585],
       "cards": [

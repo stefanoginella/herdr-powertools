@@ -47,7 +47,7 @@ A file editor and viewer beside the terminals. Press **Cmd+Shift+E** or click **
 
 ![Two rules.js tabs and three indent guides continuing across a wrapped line in the patched native editor](images/editor-guides.webp)
 
-*The tab labels come from File Editor. The aligned guides shown here use the [native renderer patch for Herdr 0.1.19](native/README.md). Stock 0.1.19 and 0.1.20 can misalign guides on literal tabs and leave gaps on wrapped lines.*
+*The tab labels come from File Editor. The aligned guides shown here use the [native renderer patch for Herdr 0.1.19](native/README.md). Stock 0.1.19 to 0.1.21 can misalign guides on literal tabs and leave gaps on wrapped lines.*
 
 Undo, redo, indenting, bracket pairs and folding are Herdr's own editor. Files too large to edit open read-only.
 

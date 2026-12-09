@@ -1,4 +1,5 @@
-// collect.mjs: token usage of Claude Code and Codex on this machine, as one JSON document.
+// collect.mjs: token usage of Claude Code, Codex and GitHub Copilot CLI on this machine, as one
+// JSON document.
 //
 //   node collect.mjs [flags]
 //   node --input-type=module -e "$(cat collect.mjs)" -- [flags]
@@ -10,12 +11,20 @@
 //   --no-rg         don't use ripgrep even when it is on PATH
 //   --now <ms>      the time to count days from (tests)
 //   --no-devcontainers  skip Docker and show only host usage, without removing container history
+//   --no-claude, --no-codex, --no-copilot  don't read that agent's files, and leave its history,
+//                   limits and models out of the answer (kept on disk)
 //   --docker-timeout <ms>  how long docker may take to answer (default 3000; a copy gets 10 times that)
 //   --pretty        indent the JSON
-//   --limits        only Claude's limits (the statusline's file and limits.json): the sidebar
-//                   widget's poll, which must cost no more than that
+//   --limits        only Claude's limits (the statusline's file and limits.json) and Copilot's
+//                   (its user cache): the sidebar widget's poll, which must cost no more than that
 //
 // Environment:
+//   COPILOT_HOME        where Copilot CLI keeps its files (default <home>/.copilot), when --home
+//                       is not given
+//   COPILOT_CACHE_HOME  where Copilot CLI keeps its cache, with copilot-user-cache.json (default the
+//                       platform's cache folder: %LOCALAPPDATA%\copilot, ~/Library/Caches/copilot,
+//                       $XDG_CACHE_HOME/copilot), when --home is not given; LOCALAPPDATA and
+//                       XDG_CACHE_HOME too
 //   HERDR_USAGE_DOCKER  the command run in place of `docker`, as a JSON array whose first item is the
 //                       program and the rest its first arguments: ["node","/tmp/fake-docker.js"].
 //                       For the tests, whose stand-in for docker is a script: Windows starts no
@@ -39,10 +48,23 @@
 //             rate_limits (primary, secondary, plan) and, for its weekly window, the reading, the
 //             hourly trail, recent samples and its restarts (week: { pct, resets, trail, samples, restarts },
 //             codexTrail) and the earlier weeks' peaks (weeks)
-//   top       the TOP_MOST biggest sessions by tokens of the last TOP_DAYS, both agents, no eval run
-//   recent    what each project spent in the last 60 and 15 minutes (replies, tokens, cost)
+//   top       the TOP_MOST biggest sessions by tokens of the last TOP_DAYS, both agents, no eval run,
+//             each with its models' tokens and cost (models: { model: [tok, cost or null, input,
+//             output, cache write, cache read] })
+//   recent    what each project spent in the last 60 and 15 minutes with each model (replies,
+//             tokens, cost)
+//   other     the models each agent ran that are not its own vendor's, by this machine's own
+//             record (otherModels): { claude: [model], codex: [model] }. Their rows are as any
+//             other's, with the cost Claude Code made up for them: the dialog sorts them out
 //   older     Claude Code's own daily counts from before the first transcript
 //   punch, punchDays, took (evals: { files, runs, traces, ms } when there is an eval result file)
+//   off       the agents left out by a --no-<agent> flag
+//
+// Copilot (copilotLine): its rows carry `pr`, the premium requests its calls cost (the record's
+// `cost`, a multiplier, not dollars), and `byok: true` for a call on the person's own key (0
+// requests, out of the quota). Its cost is null. limits.copilot is the newest premium_interactions
+// quota snapshot: { at, entitlement, unlimited, month: { pct, resets, trail, samples, restarts } }
+// and the earlier months' peaks (months), kept in copilot.json.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -65,6 +87,7 @@ const RECENT_SHORT_MS = 15 * 60000;
 const HOURLY_DAYS = 8; // the days (today included) whose rows keep their hour
 const SETTLED_DAYS = 2; // a day at least this old is merged into history
 const TRAIL_WEEKS = 12; // weekly-limit trails kept
+const TRAIL_MONTHS = 13; // Copilot's monthly ones, the current month and 12 earlier
 // A weekly reading this many points under the believed one can be a reset of the limit, not
 // noise (two servers a tick apart). Claude's (claudeStep) and Codex's (codexTrail) are believed
 // once a second reading at least CONFIRM_MS later says it too (Claude's at once when its
@@ -113,13 +136,44 @@ function codexCost(model, t) {
 }
 const tokSum = (t) => (t.in || 0) + (t.out || 0) + (t.cr || 0) + (t.cw || 0);
 
+// Other models (issue #38): the models that are not Anthropic's through Claude Code or OpenAI's
+// through Codex. They may run on the person's own machine (Ollama, LM Studio) or be another
+// vendor's, paid (DeepSeek, GLM, a gateway's): the transcripts don't say which, only that the agent
+// has no price for them. Claude Code run against such a model (through ANTHROPIC_BASE_URL) counts
+// it at its default model's price and sets `hasUnknownModelCost` on the session's cost-state (read
+// in Claude Code 2.1.337's own code: no price found marks the flag and takes the default model's
+// price, else a built-in one). The flag is the session's, not a model's, and it stays set: a
+// resumed or forked session inherits it, and an older Claude Code sets it for a Claude model
+// released after it. So a model is other when it ran in a flagged session and never in one without
+// the flag, and its name doesn't say Claude. Codex: a session's `model_provider` other than
+// OpenAI's (ollama, lmstudio, the older oss, a provider of the person's config), for a model never
+// run on OpenAI's and with no price in CODEX_PRICES. What each machine saw is kept in models.json,
+// so a model stays other after its transcripts are gone. Another vendor's model served under a
+// Claude name (DeepSeek and Z.ai accept Claude names and answer with their own models), and a
+// Claude or OpenAI model served under a name of its own, can't be told from this: the person says
+// so in Power Tools Settings, and the dialog applies it, with the prices they give.
+// seen: { claude: { flagged: Set, priced: Set }, codex: { ... } } → { claude: [model], codex: [model] }
+function otherModels(seen) {
+  const out = {};
+  for (const agent of ['claude', 'codex']) {
+    const s = seen[agent];
+    const paid = agent === 'claude' ? (m) => /claude/i.test(m) : (m) => Object.prototype.hasOwnProperty.call(CODEX_PRICES, m);
+    out[agent] = [...s.flagged].filter((m) => !s.priced.has(m) && !paid(m)).sort();
+  }
+  return out;
+}
+const isOpenAI = (provider) => typeof provider !== 'string' || provider === '' || provider.toLowerCase() === 'openai';
+
 const CLAUDE_NEEDLES = ['"usage":{', '"type":"cost-state"', '"type":"ai-title"'];
 const CODEX_NEEDLES = ['"type":"session_meta"', '"type":"turn_context"', '"type":"token_count"'];
+const COPILOT_NEEDLES = ['"type":"session.start"', '"type":"session.resume"', '"type":"session.usage_record"', '"premium_interactions":{'];
+const NEEDLES = { claude: CLAUDE_NEEDLES, codex: CODEX_NEEDLES, copilot: COPILOT_NEEDLES };
+const AGENTS = Object.keys(NEEDLES);
 
 // ---------------------------------------------------------------- arguments
 
 function parseArgs(argv) {
-  const o = { home: null, state: undefined, rg: true, now: null, pretty: false, help: false, limits: false, devcontainers: true, dockerTimeout: 3000 };
+  const o = { home: null, state: undefined, rg: true, now: null, pretty: false, help: false, limits: false, devcontainers: true, dockerTimeout: 3000, off: [] };
   for (let i = 0; i < argv.length; i++) {
     let a = argv[i];
     let inline = null;
@@ -136,6 +190,7 @@ function parseArgs(argv) {
     else if (a === '--no-rg') o.rg = false;
     else if (a === '--now') { o.now = Number(val()); if (!Number.isFinite(o.now)) throw new Error('--now needs a number of ms'); }
     else if (a === '--no-devcontainers') o.devcontainers = false;
+    else if (/^--no-/.test(a) && AGENTS.includes(a.slice(5))) { if (!o.off.includes(a.slice(5))) o.off.push(a.slice(5)); }
     else if (a === '--docker-timeout') { o.dockerTimeout = Number(val()); if (!Number.isFinite(o.dockerTimeout) || o.dockerTimeout <= 0) throw new Error('--docker-timeout needs a number of ms'); }
     else if (a === '--pretty') o.pretty = true;
     else if (a === '--limits') o.limits = true;
@@ -333,14 +388,16 @@ function expandHome(p, home) {
   return path.resolve(p);
 }
 
-function findSources(home) {
+// copilotHome: Copilot CLI's folder (COPILOT_HOME, else <home>/.copilot). off: agents not read.
+function findSources(home, copilotHome = path.join(home, '.copilot'), off = []) {
   const src = [];
   const add = (agent, roots) => {
-    const r = roots.filter(isDir);
+    const r = off.includes(agent) ? [] : roots.filter(isDir);
     if (r.length) src.push({ id: src.length, agent, where: 'host', box: null, project: null, roots: r, files: [], bytes: 0 });
   };
   add('claude', [path.join(home, '.claude', 'projects')]);
   add('codex', [path.join(home, '.codex', 'sessions'), path.join(home, '.codex', 'archived_sessions')]);
+  add('copilot', [path.join(copilotHome, 'session-state')]);
   for (const s of src) {
     for (const r of s.roots) walk(r, s.files);
     s.files.sort();
@@ -360,7 +417,7 @@ function findSources(home) {
 //   - without state, everything is copied on every run.
 // Every docker child has a timeout and is killed after it.
 
-const CACHE_FMT = 1; // bump when what is kept per file changes
+const CACHE_FMT = 2; // bump when what is kept per file changes (2: session_meta keeps model_provider)
 const AIC = '/home/vscode/.aic-sessions/tool-homes';
 
 // The program that is docker and its first arguments: HERDR_USAGE_DOCKER (see the header), else `docker`.
@@ -499,7 +556,7 @@ function slim(agent, text) {
   }
   if (o.type === 'session_meta' && p) {
     const keep = {};
-    for (const k of ['id', 'session_id', 'cwd', 'source', 'thread_source', 'forked_from_id', 'model']) if (k in p) keep[k] = p[k];
+    for (const k of ['id', 'session_id', 'cwd', 'source', 'thread_source', 'forked_from_id', 'model', 'model_provider']) if (k in p) keep[k] = p[k];
     return JSON.stringify({ timestamp: o.timestamp, type: o.type, payload: keep });
   }
   if (o.type === 'turn_context' && p) return JSON.stringify({ timestamp: o.timestamp, type: o.type, payload: { model: p.model } });
@@ -580,7 +637,7 @@ function candidates(info) {
   };
 }
 
-async function readContainer(info, stateDir, timeout) {
+async function readContainer(info, stateDir, timeout, agents = ['claude', 'codex']) {
   const id = info.Id;
   const st = info.State || {};
   const running = !!st.Running;
@@ -591,16 +648,24 @@ async function readContainer(info, stateDir, timeout) {
   if (!cache || cache.fmt !== CACHE_FMT || cache.id !== id) cache = null;
   const longer = timeout * 10;
   const out = { roots: {}, files: {}, via: null };
+  // The agents whose files the cache holds, up to date (a cache from before the switches holds
+  // both): one read while an agent was off has nothing of it, and an off agent's files stay fresh
+  // only while the container has not run since, so neither stands in for it once it is on.
+  const held = cache ? (Array.isArray(cache.read) ? cache.read : ['claude', 'codex']) : [];
+  const same = cache && !running && !cache.running && cache.finished === finished;
+  out.read = [...new Set([...agents, ...held.filter(() => same)])].sort();
 
-  if (cache && !running && cache.finished === finished && !cache.running) {
+  if (cache && !running && cache.finished === finished && !cache.running && agents.every((a) => held.includes(a))) {
     out.roots = cache.roots; out.files = cache.files; out.via = 'cache';
     return { out, cfile, write: false };
   }
 
   let listed = null;
-  if (running && cache) listed = await listFolders(id, [...cands.claude, ...cands.codex], timeout);
+  if (running && cache) listed = await listFolders(id, agents.flatMap((a) => cands[a]), timeout);
   for (const agent of ['claude', 'codex']) {
     const old = cache && cache.files[agent] ? cache.files[agent] : null;
+    // An agent turned off: nothing of the container is read; what the cache holds stays for later.
+    if (!agents.includes(agent)) { out.roots[agent] = cache ? cache.roots[agent] ?? null : null; out.files[agent] = old ?? {}; continue; }
     if (listed) {
       const dir = cands[agent].find((d) => listed.has(d)) || null;
       out.roots[agent] = dir;
@@ -643,7 +708,8 @@ async function readContainer(info, stateDir, timeout) {
 }
 
 // → { status, sources: [...], entries: [...] }
-async function readContainers(stateDir, timeout) {
+// agents: those whose files are read (the switches); the others' cached files stay unread.
+async function readContainers(stateDir, timeout, agents = ['claude', 'codex']) {
   const t0 = Date.now();
   const ps = await dockerRun(['ps', '-a', '--no-trunc', '-q', '--filter', 'label=devcontainer.local_folder'], timeout);
   if (ps.fail) return { status: ps.fail, sources: [], entries: [], ms: Date.now() - t0 };
@@ -660,7 +726,7 @@ async function readContainers(stateDir, timeout) {
   const results = await Promise.all(infos.map(async (info) => {
     const folder = ((info.Config && info.Config.Labels) || {})['devcontainer.local_folder'];
     const box = folder ? baseName(folder) : String(info.Name || info.Id).replace(/^\//, '');
-    try { return { info, folder, box, ...(await readContainer(info, stateDir, timeout)) }; } catch (e) {
+    try { return { info, folder, box, ...(await readContainer(info, stateDir, timeout, agents)) }; } catch (e) {
       return { info, folder, box, error: firstLine(e.message) };
     }
   }));
@@ -669,7 +735,7 @@ async function readContainers(stateDir, timeout) {
   for (const r of results) {
     if (r.error) { entries.push({ where: 'container', box: r.box, error: r.error }); continue; }
     const id12 = r.info.Id.slice(0, 12);
-    for (const agent of ['claude', 'codex']) {
+    for (const agent of agents) {
       const files = r.out.files[agent] || {};
       const rels = Object.keys(files).sort();
       const root = `/docker/${id12}/${agent}`;
@@ -680,7 +746,7 @@ async function readContainers(stateDir, timeout) {
     if (r.write) {
       try {
         fs.mkdirSync(path.dirname(r.cfile), { recursive: true });
-        writeAtomic(r.cfile, { fmt: CACHE_FMT, id: r.info.Id, finished: r.finished, running: r.running, roots: r.out.roots, files: r.out.files });
+        writeAtomic(r.cfile, { fmt: CACHE_FMT, id: r.info.Id, finished: r.finished, running: r.running, roots: r.out.roots, files: r.out.files, read: r.out.read });
       } catch (e) { process.stderr.write(`collect: container cache not kept: ${e.message}\n`); }
     }
   }
@@ -891,15 +957,20 @@ class Collector {
     this.lines = 0;
     this.claude = new Map(); // file -> state
     this.codex = new Map();
+    this.copilot = new Map();
     this.heads = new Map(); // file -> its first cwd, for files that are not on this disk
   }
 
   line(src, file, s) {
     this.lines++;
+    // A Copilot line with a quota snapshot holds the whole request (about 100 KB): only the
+    // snapshot and the line's own time are read from it.
+    if (src.agent === 'copilot' && s.length > 32768) { this.copilotQuota(this.copilotFile(src, file), s); return; }
     let o;
     try { o = JSON.parse(s); } catch { this.bad++; return; }
     if (!o || typeof o !== 'object') { this.bad++; return; }
     if (src.agent === 'claude') this.claudeLine(src, file, o);
+    else if (src.agent === 'copilot') this.copilotLine(src, file, o);
     else this.codexLine(src, file, o);
   }
 
@@ -971,6 +1042,61 @@ class Collector {
     if (total !== undefined) st.prevTotal = total;
     st.events.push({ ts, fp: JSON.stringify([info.total_token_usage ?? null, last]), model: st.model, u: last });
   }
+
+  copilotFile(src, file) {
+    let st = this.copilot.get(file);
+    if (!st) { st = { src, file, cwd: null, first: null, recs: [], quota: [] }; this.copilot.set(file, st); }
+    return st;
+  }
+
+  // <session-state>/<session>/events.jsonl, in order: a session.start or session.resume gives the
+  // folder the calls after it ran in; a usage record is one model call.
+  copilotLine(src, file, o) {
+    const st = this.copilotFile(src, file);
+    const d = o.data;
+    if (!d || typeof d !== 'object') return;
+    const q = d.quotaSnapshots && d.quotaSnapshots.premium_interactions;
+    if (q) this.copilotPoint(st, Date.parse(o.timestamp), q);
+    if (o.type === 'session.start' || o.type === 'session.resume') {
+      const cwd = d.context && d.context.cwd;
+      if (typeof cwd === 'string' && cwd) { st.cwd = cwd; if (st.first === null) st.first = cwd; }
+      return;
+    }
+    const u = d.usage;
+    if (o.type !== 'session.usage_record' || !u || typeof u !== 'object') return;
+    const ts = Date.parse(o.timestamp);
+    if (!Number.isFinite(ts)) { this.bad++; return; }
+    const num = (x) => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? x : 0);
+    const id = (u.accounting && u.accounting.usageId) || o.id;
+    if (!id) return;
+    // inputTokens counts the cache's reads and writes; outputTokens the reasoning.
+    const cr = num(u.cacheReadTokens), cw = num(u.cacheWriteTokens);
+    const byok = u.isByok === true;
+    st.recs.push({
+      id, ts, cwd: st.cwd, model: typeof u.model === 'string' && u.model ? u.model : 'unknown', sub: false, byok,
+      in: Math.max(0, num(u.inputTokens) - cr - cw), out: num(u.outputTokens), cr, cw, pr: byok ? 0 : num(u.cost),
+    });
+  }
+
+  copilotQuota(st, s) {
+    const m = /"premium_interactions":(\{[^{}]*\})/.exec(s);
+    const t = s.lastIndexOf('"timestamp":"');
+    if (!m || t < 0) return;
+    let q;
+    try { q = JSON.parse(m[1]); } catch { this.bad++; return; }
+    this.copilotPoint(st, Date.parse(s.slice(t + 13, s.indexOf('"', t + 13))), q);
+  }
+
+  copilotPoint(st, ts, q) {
+    if (!Number.isFinite(ts) || !q || typeof q !== 'object') return;
+    const resets = Date.parse(q.resetDate);
+    const unlimited = q.isUnlimitedEntitlement === true;
+    const left = q.remainingPercentage;
+    if (!unlimited && (typeof left !== 'number' || !Number.isFinite(resets))) return;
+    st.quota.push({ ts, unlimited, resets: Number.isFinite(resets) ? resets : null,
+      pct: unlimited ? null : Math.round(Math.min(100, Math.max(0, 100 - left)) * 10) / 10,
+      entitlement: typeof q.entitlementRequests === 'number' && q.entitlementRequests > 0 ? q.entitlementRequests : null });
+  }
 }
 
 // ---------------------------------------------------------------- projects
@@ -1032,7 +1158,7 @@ function projectMapper(raws, wt) {
 // ---------------------------------------------------------------- aggregation
 
 const SEP = '\u0001';
-const rowKey = (r, withHour) => [r.d, withHour ? r.h : null, r.agent, r.where, r.box, r.project, r.model, r.sub].join(SEP);
+const rowKey = (r, withHour) => [r.d, withHour ? r.h : null, r.agent, r.where, r.box, r.project, r.model, r.sub].join(SEP) + (r.byok ? SEP + 'byok' : '');
 const sessKey = (r) => [r.d, r.agent, r.where, r.box, r.project].join(SEP);
 const weight = (m) => m.in + 5 * m.out + 0.1 * m.cr + 1.25 * m.cw5 + 2 * m.cw1h;
 const round6 = (x) => Math.round(x * 1e6) / 1e6;
@@ -1081,6 +1207,14 @@ function codexTrail(points, now = Infinity) {
   return { trail, restarts, samples, pct: trail.length ? trail[trail.length - 1][1] : null };
 }
 
+// Copilot's month: it starts a calendar month before its reset, at the same time of day (UTC, as
+// GitHub gives the reset).
+function monthBefore(resets) {
+  const t = new Date(resets);
+  t.setUTCMonth(t.getUTCMonth() - 1);
+  return t.getTime();
+}
+
 // A Codex reading of a model's own limit (Spark's: a limit_name, a limit_id other than codex),
 // not the account's.
 const codexOwnLimit = (rl) => (typeof rl.limit_name === 'string' && rl.limit_name !== '') || (typeof rl.limit_id === 'string' && rl.limit_id !== 'codex');
@@ -1107,7 +1241,62 @@ function earlierCodexWeeks(weeks, current) {
 }
 
 // evals: (the folders host sessions started in) → readEvals()'s answer, or null for none.
-function finish(col, sources, home, now, evals = null) {
+// ---------------------------------------------------------------- Copilot's quota cache
+//
+// Copilot CLI keeps the account's last answer about its plan in copilot-user-cache.json: two `//`
+// lines, then { copilotUserCache: { <login>: { retrievedAt, response } } }, a response with
+// quota_snapshots.premium_interactions (percent_remaining, entitlement, unlimited, timestamp_utc)
+// and quota_reset_date_utc. It counts every Copilot client's use up to its time. The CLI stopped
+// writing the snapshot into its session files after 1.0.108 (issue #42): this is the month's
+// reading now, those a fallback. No network: only what Copilot wrote.
+
+function copilotCacheFile(home, env) {
+  if (env && process.env.COPILOT_CACHE_HOME) return path.join(path.resolve(process.env.COPILOT_CACHE_HOME), 'copilot-user-cache.json');
+  const dir = process.platform === 'win32' ? path.join(env && process.env.LOCALAPPDATA ? process.env.LOCALAPPDATA : path.join(home, 'AppData', 'Local'), 'copilot')
+    : process.platform === 'darwin' ? path.join(home, 'Library', 'Caches', 'copilot')
+    : path.join(env && process.env.XDG_CACHE_HOME ? process.env.XDG_CACHE_HOME : path.join(home, '.cache'), 'copilot');
+  return path.join(dir, 'copilot-user-cache.json');
+}
+
+// Each login's reading, as copilotPoint() keeps a session file's: { ts, unlimited, resets, pct, entitlement }.
+function readCopilotCache(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
+  let doc;
+  try { doc = JSON.parse(text.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n')); } catch { return []; }
+  const out = [];
+  for (const e of Object.values(doc?.copilotUserCache ?? {})) {
+    const r = e?.response, q = r?.quota_snapshots?.premium_interactions;
+    if (!q || typeof q !== 'object') continue;
+    const ts = Date.parse(q.timestamp_utc) || Date.parse(e.retrievedAt);
+    const resets = Date.parse(r.quota_reset_date_utc);
+    const unlimited = q.unlimited === true;
+    const left = q.percent_remaining;
+    if (!Number.isFinite(ts) || (!unlimited && (typeof left !== 'number' || !Number.isFinite(resets)))) continue;
+    out.push({ ts, unlimited, resets: Number.isFinite(resets) ? resets : null,
+      pct: unlimited ? null : Math.round(Math.min(100, Math.max(0, 100 - left)) * 10) / 10,
+      entitlement: typeof q.entitlement === 'number' && q.entitlement > 0 ? q.entitlement : null });
+  }
+  return out;
+}
+
+// The widget's reading: the newest of the cache, if its month has not ended, its percentage as a
+// collection believes it (codexTrail over the month's trail kept in copilot.json and the cache's
+// readings), so the widget says what the dialog says. Reads copilot.json, never writes it.
+function copilotReading(points, now, stateDir = null) {
+  const q = points.reduce((a, b) => (!a || b.ts > a.ts ? b : a), null);
+  if (!q || (q.resets !== null && q.resets <= now)) return null;
+  let pct = q.pct;
+  if (!q.unlimited && q.resets !== null) {
+    const kept = stateDir ? readJson(path.join(stateDir, 'copilot.json')) : null;
+    const same = points.filter((p) => p.resets === q.resets && p.pct !== null).map((p) => [p.ts, p.pct]);
+    const win = codexTrail([...pairs(kept?.months?.[String(q.resets)]), ...same], now);
+    if (win.pct != null) pct = win.pct;
+  }
+  return { at: q.ts, unlimited: q.unlimited, resets: q.resets, start: q.resets === null ? null : monthBefore(q.resets), pct, entitlement: q.entitlement };
+}
+
+function finish(col, sources, home, now, evals = null, cpCache = []) {
   const today = localParts(now).d;
   const hourlyFrom = dayShift(today, -(HOURLY_DAYS - 1));
   const wt = herdrWorktrees(home);
@@ -1196,6 +1385,23 @@ function finish(col, sources, home, now, evals = null) {
     if (cwd && st.src.where === 'host') raws.push({ path: cwd, where: st.src.where });
   }
 
+  // --- Copilot: one copy of each call (by its usage id), in the folder its session was in then.
+  const pfiles = [...col.copilot.values()].sort((a, b) => (a.file < b.file ? -1 : 1));
+  for (const st of pfiles) for (const r of st.recs) {
+    r.cwd = r.cwd || st.first || '/';
+    if (st.src.where === 'host') raws.push({ path: r.cwd, where: st.src.where });
+  }
+
+  // --- Which models were priced, and which ran only where nothing knew a price (otherModels).
+  const seen = { claude: { flagged: new Set(), priced: new Set() }, codex: { flagged: new Set(), priced: new Set() } };
+  for (const st of col.claude.values()) for (const c of st.costs) for (const model of Object.keys(c.modelUsage)) {
+    if (model !== '<synthetic>') seen.claude[c.hasUnknownModelCost === true ? 'flagged' : 'priced'].add(model);
+  }
+  for (const st of xfiles) {
+    const kind = isOpenAI(st.meta && st.meta.model_provider) ? 'priced' : 'flagged';
+    for (const ev of st.events) { const model = ev.model || (st.meta && st.meta.model); if (model) seen.codex[kind].add(model); }
+  }
+
   const mapProject = projectMapper(raws, wt);
   // Plugin evals are run from their project: look where host sessions started, and in the
   // repository of a worktree.
@@ -1233,7 +1439,7 @@ function finish(col, sources, home, now, evals = null) {
   const sessRows = new Map();
   const punchFrom = dayShift(today, -PUNCH_DAYS);
   const punch = new Map(); // dow*24+h -> {n, cost}
-  const recent = new Map(); // agent, where, box, project -> what the last 60 and 15 minutes cost
+  const recent = new Map(); // agent, where, box, project, model -> what the last 60 and 15 minutes cost
   let firstDay = null;
   // The folders the mapper moved (a worktree), and the day rows and session rows read there, by the
   // keys they would have under the folder itself: remapHistory.
@@ -1243,14 +1449,15 @@ function finish(col, sources, home, now, evals = null) {
   const add = (base, m, cost, sessionId) => {
     const { d, h, dow } = localParts(m.ts);
     if (m.ts > now - RECENT_MS && m.ts <= now + RECENT_SHORT_MS) {
-      const k = JSON.stringify([base.agent, base.where, base.box, base.project]);
+      const k = JSON.stringify([base.agent, base.where, base.box, base.project, m.model, !!base.byok]);
       let x = recent.get(k);
-      if (!x) { x = { agent: base.agent, where: base.where, box: base.box, project: base.project, cost15: 0, cost60: 0, n15: 0, n60: 0, tok60: 0, last: 0, ...(base.agent === 'codex' ? { est: true } : {}) }; recent.set(k, x); }
+      if (!x) { x = { agent: base.agent, where: base.where, box: base.box, project: base.project, model: m.model, cost15: 0, cost60: 0, n15: 0, n60: 0, tok60: 0, last: 0, ...(base.agent === 'codex' ? { est: true } : {}), ...(m.pr != null ? { pr15: 0, pr60: 0 } : {}), ...(base.byok ? { byok: true } : {}) }; recent.set(k, x); }
       const n = m.count ?? 1;
       // Codex's rows are priced when the document is printed; its recent cost is priced here.
       const rc = cost ?? (base.agent === 'codex' ? codexCost(m.model, m) : null);
       x.n60 += n; x.tok60 += tokSum(m); if (rc !== null) x.cost60 += rc;
-      if (m.ts > now - RECENT_SHORT_MS) { x.n15 += n; if (rc !== null) x.cost15 += rc; }
+      if (m.pr != null) x.pr60 += m.pr;
+      if (m.ts > now - RECENT_SHORT_MS) { x.n15 += n; if (rc !== null) x.cost15 += rc; if (m.pr != null) x.pr15 += m.pr; }
       if (n > 0 && m.ts > x.last) x.last = m.ts;
     }
     if (firstDay === null || d < firstDay) firstDay = d; // the days before it have no record at all
@@ -1273,6 +1480,7 @@ function finish(col, sources, home, now, evals = null) {
     row.n += m.count ?? 1;
     row.in += m.in; row.out += m.out; row.cr += m.cr; row.cw += m.cw;
     if (cost !== null) row.cost = (row.cost ?? 0) + cost;
+    if (m.pr != null) row.pr = (row.pr ?? 0) + m.pr;
     if (sessionId !== null) {
       const sk = sessKey(r);
       let sr = sessRows.get(sk);
@@ -1286,10 +1494,13 @@ function finish(col, sources, home, now, evals = null) {
   for (const s of sortedSessions) {
     const base = from({ agent: 'claude', where: s.src.where, box: s.src.box, project: s.project }, s.raw);
     const cs = s.own || null;
-    const t = { cost: 0, tok: 0, subTok: 0, models: new Map() };
-    const spent = (model, cost, sub, tok) => {
+    const t = { cost: 0, tok: 0, subTok: 0, models: new Map(), use: new Map() };
+    const spent = (m, cost) => {
+      const model = m.model;
+      const tok = tokSum(m);
       t.tok += tok;
-      if (sub) t.subTok += tok;
+      if (m.sub) t.subTok += tok;
+      used(t.use, m, cost);
       if (cost === null) return;
       t.cost += cost;
       t.models.set(model, (t.models.get(model) || 0) + cost);
@@ -1301,7 +1512,7 @@ function finish(col, sources, home, now, evals = null) {
       if (mu && typeof mu.costUSD === 'number' && g) cost = g.w > 0 ? (mu.costUSD * weight(m)) / g.w : mu.costUSD / g.n;
       else { const r = rate.get(m.model); if (r && r[1] > 0) cost = (weight(m) * r[0]) / r[1]; }
       add(base, m, cost, s.key);
-      spent(m.model, cost, m.sub, tokSum(m));
+      spent(m, cost);
     }
     // Cost Claude Code counted for a model with no message in the transcripts (title and summary
     // calls): a row with n 0, so the total matches its own figure.
@@ -1315,7 +1526,7 @@ function finish(col, sources, home, now, evals = null) {
           in: num(mu.inputTokens), out: num(mu.outputTokens), cr: num(mu.cacheReadInputTokens), cw: num(mu.cacheCreationInputTokens),
         };
         add(base, m, mu.costUSD, null);
-        spent(model, mu.costUSD, false, tokSum(m));
+        spent(m, mu.costUSD);
       }
     }
     if (s.msgs.length) {
@@ -1329,6 +1540,7 @@ function finish(col, sources, home, now, evals = null) {
       tops.push({
         agent: 'claude', sessionId: s.session, project: s.project, where: s.src.where, box: s.src.box, title: s.title,
         first, last, n: s.msgs.length, tok: t.tok, cost: round6(t.cost), model, sub: t.tok > 0 ? Math.round((t.subTok / t.tok) * 1e4) / 1e4 : 0,
+        models: useOut(t.use),
       });
     }
   }
@@ -1356,7 +1568,7 @@ function finish(col, sources, home, now, evals = null) {
       let x = xtops.get(sid);
       if (!x) {
         x = { agent: 'codex', sessionId: meta.session_id || meta.id || path.basename(st.file, '.jsonl'), project: base.project, where: base.where, box: base.box, title: null,
-          first: Infinity, last: -Infinity, n: 0, tok: 0, subTok: 0, cost: null, models: new Map() };
+          first: Infinity, last: -Infinity, n: 0, tok: 0, subTok: 0, cost: null, models: new Map(), use: new Map() };
         xtops.set(sid, x);
       }
       if (!sub) { x.project = base.project; x.where = base.where; x.box = base.box; }
@@ -1365,6 +1577,7 @@ function finish(col, sources, home, now, evals = null) {
       x.n++; x.tok += tok; if (sub) x.subTok += tok;
       if (c !== null) x.cost = (x.cost ?? 0) + c;
       x.models.set(m.model, (x.models.get(m.model) || 0) + tok);
+      used(x.use, m, c);
       if (m.ts < x.first) x.first = m.ts;
       if (m.ts > x.last) x.last = m.ts;
     }
@@ -1373,8 +1586,39 @@ function finish(col, sources, home, now, evals = null) {
     let model = null;
     let most = -1;
     for (const [k, v] of [...x.models].sort((a, b) => (a[0] < b[0] ? -1 : 1))) if (v > most) { most = v; model = k; }
-    const { models, subTok, ...rest } = x;
-    tops.push({ ...rest, model, cost: x.cost === null ? null : round6(x.cost), est: true, sub: x.tok > 0 ? Math.round((subTok / x.tok) * 1e4) / 1e4 : 0 });
+    const { models, subTok, use, ...rest } = x;
+    tops.push({ ...rest, model, cost: x.cost === null ? null : round6(x.cost), est: true, sub: x.tok > 0 ? Math.round((subTok / x.tok) * 1e4) / 1e4 : 0, models: useOut(use) });
+  }
+
+  // A Copilot session is its folder under session-state. A call on the person's own key (BYOK)
+  // is a row of its own, marked byok.
+  const pseen = new Set();
+  for (const st of pfiles) {
+    const session = path.basename(path.dirname(st.file));
+    const bases = new Map();
+    let x = null;
+    for (const r of st.recs) {
+      if (pseen.has(r.id)) continue;
+      pseen.add(r.id);
+      const bk = r.cwd + SEP + r.byok;
+      if (!bases.has(bk)) bases.set(bk, from({ agent: 'copilot', where: st.src.where, box: st.src.box, project: st.src.project || mapProject(r.cwd), ...(r.byok ? { byok: true } : {}) }, r.cwd));
+      const base = bases.get(bk);
+      add(base, r, null, `${st.src.id}:${session}`);
+      if (!x) x = { agent: 'copilot', sessionId: session, project: base.project, where: base.where, box: base.box, title: null, first: Infinity, last: -Infinity, n: 0, tok: 0, cost: null, pr: 0, byokTok: 0, models: new Map(), use: new Map() };
+      const tok = tokSum(r);
+      x.n++; x.tok += tok; x.pr += r.pr;
+      if (r.byok) x.byokTok += tok;
+      x.models.set(r.model, (x.models.get(r.model) || 0) + tok);
+      used(x.use, r, null);
+      if (r.ts < x.first) x.first = r.ts;
+      if (r.ts > x.last) { x.last = r.ts; x.project = base.project; }
+    }
+    if (!x) continue;
+    let model = null, most = -1;
+    for (const [k, v] of [...x.models].sort((a, b) => (a[0] < b[0] ? -1 : 1))) if (v > most) { most = v; model = k; }
+    // byokTok: its tokens on the person's own key, an other model's (prepare() weighs them).
+    const { models, use, byokTok, ...rest } = x;
+    tops.push({ ...rest, model, pr: round6(x.pr), sub: 0, models: useOut(use), ...(byokTok ? { byokTok } : {}) });
   }
 
   // --- Plugin evals: a run is a session of its project, at its end, marked where 'eval'. With its
@@ -1445,18 +1689,96 @@ function finish(col, sources, home, now, evals = null) {
     }
   }
 
-  const outRows = [...rows.values()].map((r) => ({ ...r, cost: r.cost === null ? null : round6(r.cost) }));
+  // --- Copilot's limit: the premium_interactions readings of its user cache and session files, by
+  // the month they reset at, each month's trail as Codex's week's (codexTrail). The newest says the
+  // plan's entitlement.
+  let copilotLimits = null;
+  const copilotWindows = [];
+  {
+    const once = new Set();
+    let newest = null;
+    for (const q of [...cpCache, ...pfiles.flatMap((st) => st.quota)]) {
+      const k = q.ts + SEP + q.pct + SEP + q.resets;
+      if (once.has(k)) continue;
+      once.add(k);
+      if (!newest || q.ts > newest.ts) newest = q;
+      if (q.pct === null) continue;
+      let win = copilotWindows.find((w) => w.resets === q.resets);
+      if (!win) { win = { resets: q.resets, points: [] }; copilotWindows.push(win); }
+      win.points.push([q.ts, q.pct]);
+    }
+    copilotWindows.sort((a, b) => a.resets - b.resets);
+    for (const win of copilotWindows) Object.assign(win, codexTrail(win.points, now));
+    if (newest) {
+      copilotLimits = { at: newest.ts, entitlement: newest.entitlement, unlimited: newest.unlimited, month: null, months: [] };
+      const win = newest.unlimited ? null : copilotWindows.find((w) => w.resets === newest.resets);
+      if (win) {
+        copilotLimits.month = { pct: win.pct, resets: win.resets, start: monthBefore(win.resets), trail: win.trail, restarts: win.restarts, samples: win.samples };
+        win.current = true;
+      }
+    }
+  }
+
+  const outRows = [...rows.values()].map((r) => ({ ...r, cost: r.cost === null ? null : round6(r.cost), ...(r.pr != null ? { pr: round6(r.pr) } : {}) }));
   const outSess = [...sessRows.values()].map(({ ids, ...r }) => ({ ...r, n: ids.size }));
   const topFrom = now - TOP_DAYS * 86400000;
   const top = tops.filter((x) => x.last >= topFrom).sort((a, b) => b.tok - a.tok || (a.sessionId < b.sessionId ? -1 : 1)).slice(0, TOP_MOST);
   const punchOut = [...punch.values()].filter((p) => p.n > 0).sort((a, b) => a.dow - b.dow || a.h - b.h).map((p) => ({ ...p, cost: round6(p.cost) }));
   let punchDays = 0;
   if (firstDay !== null) for (let d = firstDay < punchFrom ? punchFrom : firstDay; d <= today; d = dayShift(d, 1)) punchDays++;
-  // Only projects with a reply in the last hour, the costliest first.
-  const recentOut = [...recent.values()].filter((x) => x.n60 > 0)
+  // Only projects with a reply in the last hour, the costliest first; with each of their models,
+  // also one with a cost and no reply (Claude Code's title calls).
+  const live = new Set([...recent.values()].filter((x) => x.n60 > 0).map((x) => JSON.stringify([x.agent, x.where, x.box, x.project])));
+  const recentOut = [...recent.values()].filter((x) => live.has(JSON.stringify([x.agent, x.where, x.box, x.project])))
     .map((x) => ({ ...x, cost15: round6(x.cost15), cost60: round6(x.cost60) }))
-    .sort((a, b) => b.tok60 - a.tok60 || b.n60 - a.n60 || (a.project < b.project ? -1 : 1));
-  return { rows: outRows, sessions: outSess, codexLimits, codexWindows, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut, mapProject, unmapped, evals: ev ? ev.took : null };
+    .sort((a, b) => b.tok60 - a.tok60 || b.n60 - a.n60 || (a.project < b.project ? -1 : a.project > b.project ? 1 : a.model < b.model ? -1 : a.model > b.model ? 1 : 0));
+  return { rows: outRows, sessions: outSess, codexLimits, codexWindows, copilotLimits, copilotWindows, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut, mapProject, unmapped, evals: ev ? ev.took : null, seen };
+}
+
+// A session's models: what one reply (or a model's cost-only entry) adds to its model's
+// [tokens, cost or null, input, output, cache write, cache read].
+function used(use, m, cost) {
+  const u = use.get(m.model) || [0, null, 0, 0, 0, 0];
+  u[0] += tokSum(m);
+  if (cost !== null) u[1] = (u[1] ?? 0) + cost;
+  u[2] += m.in || 0; u[3] += m.out || 0; u[4] += m.cw || 0; u[5] += m.cr || 0;
+  use.set(m.model, u);
+}
+
+// A session's models, by name: { model: [tokens, cost or null, input, output, cache write, cache
+// read] }. The dialog prices an other model's part from the kinds.
+function useOut(use) {
+  const out = {};
+  for (const [m, [tok, cost, ...kinds]] of [...use].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) out[m] = [tok, cost === null ? null : round6(cost), ...kinds];
+  return out;
+}
+
+// models.json: every model each agent ran, flagged (its agent had no price) or priced, on this machine,
+// kept so a model's kind outlives its transcripts. → the sets, the kept ones added.
+function keepModels(stateDir, seen) {
+  fs.mkdirSync(stateDir, { recursive: true });
+  return withLock(stateDir, () => {
+    const file = path.join(stateDir, 'models.json');
+    const kept = readState(file, () => ({ v: STATE_V }));
+    let changed = !exists(file);
+    const out = {};
+    for (const agent of ['claude', 'codex']) {
+      out[agent] = {};
+      for (const kind of ['flagged', 'priced']) {
+        const old = Array.isArray(kept[agent]?.[kind]) ? kept[agent][kind].filter((m) => typeof m === 'string') : [];
+        const set = new Set(old);
+        for (const m of seen[agent][kind]) set.add(m);
+        if (set.size !== old.length) changed = true;
+        out[agent][kind] = set;
+      }
+    }
+    if (changed) {
+      const value = { v: STATE_V };
+      for (const agent of ['claude', 'codex']) value[agent] = { flagged: [...out[agent].flagged].sort(), priced: [...out[agent].priced].sort() };
+      writeAtomic(file, value);
+    }
+    return out;
+  });
 }
 
 // ---------------------------------------------------------------- limits and history
@@ -1698,6 +2020,7 @@ function remapHistory(h, res) {
   h.rows = move(lists[0], (r) => rowKey(r, false), res.unmapped.rows, bigger, (o, r) => {
     for (const f of ['n', 'in', 'out', 'cr', 'cw']) o[f] += r[f];
     if (r.cost !== null) o.cost = round6((o.cost ?? 0) + r.cost);
+    if (r.pr != null) o.pr = round6((o.pr ?? 0) + r.pr);
   });
   h.sessions = move(lists[1], sessKey, res.unmapped.sessions, (a, b) => a.n > b.n, (o, r) => { o.n += r.n; });
   return true;
@@ -1706,16 +2029,17 @@ function remapHistory(h, res) {
 const bigger = (a, b) => a.n > b.n || (a.n === b.n && a.in + a.out + a.cr + a.cw > b.in + b.out + b.cr + b.cw);
 
 // Merges settled days into history and returns rows and sessions to show.
-function history(stateDir, res, limits, codex, now) {
+function history(stateDir, res, limits, codex, now, copilot = null) {
   const settled = dayShift(res.today, -SETTLED_DAYS);
   const daily = new Map();
   for (const r of res.rows) {
     if (r.d > settled) continue;
     const k = rowKey(r, false);
     let d = daily.get(k);
-    if (!d) { d = { ...r, h: null, n: 0, in: 0, out: 0, cr: 0, cw: 0, cost: null }; daily.set(k, d); }
+    if (!d) { d = { ...r, h: null, n: 0, in: 0, out: 0, cr: 0, cw: 0, cost: null, ...(r.pr != null ? { pr: 0 } : {}) }; daily.set(k, d); }
     d.n += r.n; d.in += r.in; d.out += r.out; d.cr += r.cr; d.cw += r.cw;
     if (r.cost !== null) d.cost = round6((d.cost ?? 0) + r.cost);
+    if (r.pr != null) d.pr = round6(d.pr + r.pr);
   }
   const sess = res.sessions.filter((s) => s.d <= settled);
 
@@ -1770,6 +2094,26 @@ function history(stateDir, res, limits, codex, now) {
     }
     l.codexWeeks = xweeks;
     if (lchanged || ((key !== null || xkey !== null) && !exists(lfile))) writeAtomic(lfile, limitsState(l));
+
+    // Copilot: each month's trail, by its reset, in copilot.json.
+    // Read whenever Copilot is on: a month with no finite reading (an unlimited plan) still shows
+    // the earlier ones. Written only when there is something to keep.
+    if (copilot || (res.copilotWindows && res.copilotWindows.length)) {
+      const pfile = path.join(stateDir, 'copilot.json');
+      const p = readState(pfile, () => ({ v: STATE_V, months: {} }));
+      const months = p.months && typeof p.months === 'object' ? p.months : {};
+      let pchanged = !exists(pfile) && res.copilotWindows.length > 0, pkey = null;
+      for (const win of res.copilotWindows) {
+        const k = String(win.resets);
+        const merged = win.current ? codexTrail([...pairs(months[k]), ...win.points], now) : codexTrail([...pairs(months[k]), ...win.trail]);
+        if (JSON.stringify(merged.trail) !== JSON.stringify(months[k])) { months[k] = merged.trail; pchanged = true; }
+        if (win.current) { pkey = k; if (copilot?.month) Object.assign(copilot.month, merged); }
+      }
+      const keys = Object.keys(months).sort((a, b) => Number(a) - Number(b));
+      while (keys.length > TRAIL_MONTHS) { delete months[keys.shift()]; pchanged = true; }
+      if (copilot) copilot.months = earlierWeeks(months, pkey);
+      if (pchanged) writeAtomic(pfile, { v: STATE_V, months });
+    }
   });
   return { rows: rowsOut, sessions: sessOut };
 }
@@ -1783,7 +2127,7 @@ function cmp(a, b) {
   return 0;
 }
 
-const HELP = `usage: node collect.mjs [--home <dir>] [--state <dir> | --no-state] [--no-rg] [--now <ms>] [--no-devcontainers] [--docker-timeout <ms>] [--pretty] [--limits]\n`;
+const HELP = `usage: node collect.mjs [--home <dir>] [--state <dir> | --no-state] [--no-rg] [--now <ms>] [--no-devcontainers] [--no-claude] [--no-codex] [--no-copilot] [--docker-timeout <ms>] [--pretty] [--limits]\n`;
 
 async function main(argv) {
   const t0 = Date.now();
@@ -1795,8 +2139,9 @@ async function main(argv) {
 
   // The sidebar widget's poll: Claude's reading by the same rule as a collection's, from the
   // statusline's file and limits.json alone.
+  const on = (agent) => !opt.off.includes(agent);
   if (opt.limits) {
-    const limits = claudeLimits(home);
+    const limits = on('claude') ? claudeLimits(home) : null;
     if (limits && stateDir) {
       try {
         fs.mkdirSync(stateDir, { recursive: true });
@@ -1811,14 +2156,16 @@ async function main(argv) {
       }
     }
     if (limits) delete limits.obs;
-    process.stdout.write(JSON.stringify({ v: V, at: now, limits: { claude: limits } }, null, opt.pretty ? 1 : 0) + '\n');
+    const copilot = on('copilot') ? copilotReading(readCopilotCache(copilotCacheFile(home, !opt.home)), now, stateDir) : null;
+    process.stdout.write(JSON.stringify({ v: V, at: now, limits: { claude: limits, copilot } }, null, opt.pretty ? 1 : 0) + '\n');
     return;
   }
 
-  const sources = findSources(home);
+  const sources = findSources(home, !opt.home && process.env.COPILOT_HOME ? path.resolve(process.env.COPILOT_HOME) : path.join(home, '.copilot'), opt.off);
   const col = new Collector();
   const useRg = opt.rg && hasRg();
-  const containers = opt.devcontainers ? readContainers(stateDir, opt.dockerTimeout) : null; // runs while the host is scanned
+  const boxAgents = ['claude', 'codex'].filter(on);
+  const containers = opt.devcontainers && boxAgents.length ? readContainers(stateDir, opt.dockerTimeout, boxAgents) : null; // runs while the host is scanned
   if (useRg) {
     const owner = (file) => sources.find((s) => s.roots.some((r) => file.startsWith(r + path.sep)));
     const run = (agent, needles) => {
@@ -1831,16 +2178,17 @@ async function main(argv) {
         if (lastSrc) col.line(lastSrc, file, line);
       });
     };
-    await Promise.all([run('claude', CLAUDE_NEEDLES), run('codex', CODEX_NEEDLES)]);
+    await Promise.all(AGENTS.map((a) => run(a, NEEDLES[a])));
   } else {
     await containers; // the scan below blocks: docker's timeouts would fire late, and wrongly
     for (const s of sources) {
-      const needles = (s.agent === 'claude' ? CLAUDE_NEEDLES : CODEX_NEEDLES).map((n) => Buffer.from(n));
+      const needles = NEEDLES[s.agent].map((n) => Buffer.from(n));
       for (const f of s.files) scanFile(f, needles, (line) => col.line(s, f, line));
     }
   }
   const dk = await containers;
   for (const s of dk?.sources ?? []) {
+    if (!on(s.agent)) continue;
     s.id = sources.length;
     sources.push(s);
     for (const f of s.files) {
@@ -1850,22 +2198,32 @@ async function main(argv) {
     }
   }
 
-  const res = finish(col, sources, home, now, (folders) => readEvals(folders, stateDir));
-  const limits = claudeLimits(home);
+  const res = finish(col, sources, home, now, on('claude') ? (folders) => readEvals(folders, stateDir) : null,
+    on('copilot') ? readCopilotCache(copilotCacheFile(home, !opt.home)) : []);
+  const limits = on('claude') ? claudeLimits(home) : null;
   const codex = res.codexLimits;
   if (codex) codex.weeks = earlierCodexWeeks(Object.fromEntries(res.codexWindows.slice(-TRAIL_WEEKS).map((w) => [String(w.resets), w.trail])), codex.week ? String(res.codexWindows.find((w) => w.current).resets) : null);
+  // Copilot on with no reading at all: an empty one, so history() still gives its earlier months;
+  // left out again when there are none.
+  let copilot = res.copilotLimits ?? (on('copilot') && stateDir ? { at: null, entitlement: null, unlimited: false, month: null, months: [] } : null);
+  if (res.copilotLimits) copilot.months = earlierWeeks(Object.fromEntries(res.copilotWindows.slice(-TRAIL_MONTHS).map((w) => [String(w.resets), w.trail])), copilot.month ? String(copilot.month.resets) : null);
   let rows = res.rows;
   let sessions = res.sessions;
+  let seen = res.seen;
   if (stateDir) {
-    try { ({ rows, sessions } = history(stateDir, res, limits, codex, now)); } catch (e) {
+    try { ({ rows, sessions } = history(stateDir, res, limits, codex, now, copilot)); } catch (e) {
       process.stderr.write(`collect: history not kept: ${e.message}\n`);
     }
+    if (copilot && copilot.at === null && !copilot.months.length) copilot = null;
+    try { seen = keepModels(stateDir, res.seen); } catch (e) {
+      process.stderr.write(`collect: models not kept: ${e.message}\n`);
+    }
   }
-  // Hide previously collected container usage from the answer, not from the saved history.
-  if (!opt.devcontainers) {
-    rows = rows.filter((r) => r.where !== 'container');
-    sessions = sessions.filter((s) => s.where !== 'container');
-  }
+  // Hide previously collected container usage, and an agent turned off, from the answer, not
+  // from the saved history.
+  const shown = (r) => (opt.devcontainers || r.where !== 'container') && on(r.agent);
+  rows = rows.filter(shown);
+  sessions = sessions.filter(shown);
   if (limits) delete limits.obs;
   // Codex's estimates, from history's rows too, never kept there.
   rows = rows.map((r) => {
@@ -1878,7 +2236,7 @@ async function main(argv) {
 
   // Eval results are no transcripts: a run before the first transcript leaves Claude Code's own counts.
   const firstClaude = rows.reduce((m, r) => (r.agent === 'claude' && r.where !== 'eval' && (m === null || r.d < m) ? r.d : m), null);
-  const stats = readJson(path.join(home, '.claude', 'stats-cache.json'));
+  const stats = on('claude') ? readJson(path.join(home, '.claude', 'stats-cache.json')) : null;
   const before = (x) => x && typeof x.date === 'string' && (firstClaude === null || x.date < firstClaude);
   const older = {
     activity: stats && Array.isArray(stats.dailyActivity) ? stats.dailyActivity.filter(before) : [],
@@ -1904,7 +2262,7 @@ async function main(argv) {
       ...(dk ? { docker: dk.status, dockerMs: dk.ms } : {}),
       ...(res.evals ? { evals: res.evals } : {}),
     },
-    limits: { claude: limits, codex },
+    limits: { claude: limits, codex, ...(copilot ? { copilot } : {}) },
     rows,
     sessions,
     older,
@@ -1912,6 +2270,8 @@ async function main(argv) {
     punch: res.punch,
     punchDays: res.punchDays,
     recent: res.recent,
+    other: Object.fromEntries(Object.entries(otherModels(seen)).map(([a, m]) => [a, on(a) ? m : []])),
+    ...(opt.off.length ? { off: opt.off } : {}),
   };
   process.stdout.write(JSON.stringify(doc, null, opt.pretty ? 1 : 0) + '\n');
 }

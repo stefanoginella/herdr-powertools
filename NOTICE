@@ -5,19 +5,19 @@ This repository includes files derived from Herdr (https://herdr.dev), which is
 licensed under the Apache License, Version 2.0:
 
 - packages/spaces-sidebar/mods/spaces-sidebar/main.js is a modified copy of Herdr's `spaces` mod
-  (version 0.1.20), with parts of its successor `sheet-side` (version 0.1.20). It adds folders to the sidebar.
+  (version 0.1.21), with parts of its successor `sheet-side` (version 0.1.21). It adds folders to the sidebar.
 - packages/mark-agents-unread/mods/mark-agents-unread/main.js is a modified copy of Herdr's `agents` mod
-  (version 0.1.20), with parts of its successor `sheet-side` (version 0.1.20). It lets an idle agent be marked unread.
-  The `shortcut.js` in both of these mods is copied from `sheet-side` (version 0.1.20).
+  (version 0.1.21), with parts of its successor `sheet-side` (version 0.1.21). It lets an idle agent be marked unread.
+  The `shortcut.js` in both of these mods is copied from `sheet-side` (version 0.1.21).
 - packages/file-explorer/mods/file-explorer/main.js is a modified copy of Herdr's `files` mod
-  (version 0.1.20). It adds file type icons, a right-click menu and drag to move.
-- packages/hide-names/mods/tabs-names/ is a modified copy of Herdr's `sheet-tabs` mod (version 0.1.20),
-  packages/hide-names/mods/pane-names/ of `sheet-pane` (version 0.1.20), packages/hide-names/mods/side-names/
-  of `sheet-side` (version 0.1.20), packages/hide-names/mods/hide-names/ of `workspace-status` (version 0.1.20)
-  and packages/hide-names/mods/toast-names/ of `toast` (version 0.1.20). They draw made-up names while names
+  (version 0.1.21). It adds file type icons, a right-click menu and drag to move.
+- packages/hide-names/mods/tabs-names/ is a modified copy of Herdr's `sheet-tabs` mod (version 0.1.21),
+  packages/hide-names/mods/pane-names/ of `sheet-pane` (version 0.1.21), packages/hide-names/mods/side-names/
+  of `sheet-side` (version 0.1.21), packages/hide-names/mods/hide-names/ of `workspace-status` (version 0.1.21)
+  and packages/hide-names/mods/toast-names/ of `toast` (version 0.1.21). They draw made-up names while names
   are hidden. Their icons, and tabs-names' `sidebar.js`, are unmodified copies of those mods' files.
 - layouts/herdr-powertools.json is a modified copy of Herdr's `main` layout
-  (version 0.1.20). Its Spaces block shows `spaces-sidebar` and its Agents
+  (version 0.1.21). Its Spaces block shows `spaces-sidebar` and its Agents
   block `mark-agents-unread`, in place of `sheet-side`; its Files block shows
   `file-explorer` instead of `files`, and its Changes block `git-panel`
   instead of `changes`. It also has two blocks of its own for

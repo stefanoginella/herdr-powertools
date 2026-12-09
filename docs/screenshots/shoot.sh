@@ -1,7 +1,7 @@
 #!/bin/bash
 # shoot.sh [step ...]: the raw shots the pictures are made from, each the whole window as the app
 # drew it, into the sandbox's raw/. After scene.sh. With no step named, all of them, in this order:
-#   diff editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings
+#   diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings
 # A step sets the zoom and the panels it needs. The crop boxes in pictures.json are in these shots'
 # pixels: a step that changes a zoom, a panel's width or a pane's place moves them.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -21,6 +21,40 @@ s_diff() {
   h git-diff.viewed; nap 1; draw 5
   shot diff
   h pane.close "{\"pane\":\"$pane\"}"; nap 1.5
+}
+
+# Two versions of a landscape illustration in the working tree and index.
+s_images() {
+  local project="$DEMO/landscapes"
+  mkdir -p "$project"
+  git -C "$project" init -q
+  py - "$project" <<'P'
+from pathlib import Path
+from PIL import Image, ImageDraw
+import subprocess, sys
+root = Path(sys.argv[1])
+for night in (False, True):
+    sky, sun, ridge, valley = (("#283857", "#eee6bf", "#495980", "#202944") if night else
+                               ("#f2b68d", "#fff1bd", "#af7881", "#684f70"))
+    im = Image.new("RGB", (380, 240), sky)
+    d = ImageDraw.Draw(im)
+    d.ellipse((250, 28, 306, 84), fill=sun)
+    if night:
+        d.ellipse((237, 18, 293, 74), fill=sky)
+        for x, y in [(38, 40), (107, 58), (175, 27), (197, 80), (326, 38)]:
+            d.ellipse((x, y, x + 2, y + 2), fill=sun)
+    d.polygon([(0, 157), (83, 67), (149, 129), (204, 91), (380, 197), (380, 240), (0, 240)], fill=ridge)
+    d.polygon([(0, 171), (100, 203), (210, 149), (287, 174), (380, 124), (380, 240), (0, 240)], fill=valley)
+    im.save(root / "mountains.png")
+    if not night:
+        subprocess.run(["git", "add", "mountains.png"], cwd=root, check=True)
+P
+  zoom 1.3
+  req '[{"overlay":{"mod":"git-diff","kind":"window","key":"image-demo","width":1080,"height":520,"props":{"tab":"image-demo"}}}]' 3
+  req "[{\"shared\":[\"git-diff.open\",{\"tab\":\"image-demo\",\"root\":\"$project\",\"source\":{\"kind\":\"work\"},\"path\":\"mountains.png\",\"group\":\"unstaged\",\"at\":\"now\"}]}]" 6
+  h git-diff.slider
+  shot image-diff
+  h overlay.close --id "$(py -c 'import json, sys; print(json.load(open(sys.argv[1]))["stage.last"])' "$A/shared.json")"
 }
 
 # The editor: a Markdown note, as text and as its preview.
@@ -120,7 +154,8 @@ s_git() {
   h layout.select '{"stack":"panel-body","child":"changes"}'; h layout.resize '{"id":"panel","px":430}'
   nap 2; draw 6; nap 3; draw 4
   shot git-graph
-  req "[{\"overlay\":{\"mod\":\"git-panel\",\"kind\":\"window\",\"key\":\"refs\",\"width\":430,\"height\":794,\"at\":{\"x\":120,\"y\":70},\"props\":{\"root\":\"$R\",\"view\":\"refs\"}}}]" 6
+  # `hot` draws a row as under the pointer, with its buttons: a hover can't be staged.
+  req "[{\"overlay\":{\"mod\":\"git-panel\",\"kind\":\"window\",\"key\":\"refs\",\"width\":430,\"height\":794,\"at\":{\"x\":120,\"y\":70},\"props\":{\"root\":\"$R\",\"view\":\"refs\",\"hot\":\"git-h-feat/editor-minimap\"}}}]" 6
   # The pull request and the releases are read from `gh` a moment after the window opens.
   nap 6; draw 6; nap 6; draw 4
   shot git-refs
@@ -262,7 +297,7 @@ PY
   printf '%s\n' '{"ok":true,"running":false}' > "$A/data/spotify-demo.json"
 }
 
-steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings)
+steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings)
 for s in "${steps[@]}"; do
   declare -F "s_$s" >/dev/null || { echo "shoot: no step $s"; exit 1; }
   echo "== $s"; "s_$s"

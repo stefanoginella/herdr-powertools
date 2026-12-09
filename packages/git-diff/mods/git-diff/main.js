@@ -28,11 +28,12 @@
 // waits in the job queue every mod shares and can run under another mod, which would then own
 // what it makes (key bindings, a localStorage write) and release it when it reloads.
 
-import { View, div, svg } from "gpui-kit";
+import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, props, openOverlay, run, shared, setShared, nextCommand, checking, appHome, window as app } from "herdr";
 import { mkdir, unlink, writeFile } from "fs/promises";
 import * as diff from "./diff.js";
+import * as images from "./images.js";
 import * as history from "./history.js";
 import * as review from "./review.js";
 import * as syntax from "./syntax.js";
@@ -126,6 +127,7 @@ export default class GitDiff extends View {
     this.hist = null; this.stepId = null; this.before = null;
     this.seen = 0; this.req = null; this.groups = []; this.cur = null; this.doc = null; this.whole = false;
     this.mode = ["split", "unified"].includes(localStorage.getItem("mode")) ? localStorage.getItem("mode") : "auto";
+    this.imageSlider = localStorage.getItem("imageSlider") === "true";
     this.wrap = localStorage.getItem("wrap") !== "false";
     try { this.viewed = JSON.parse(localStorage.getItem("viewed") ?? "{}") ?? {}; } catch { this.viewed = {}; }
     if (checking()) return;
@@ -156,6 +158,8 @@ export default class GitDiff extends View {
 
   async close() {
     this.watched?.cancel?.();
+    this.opening = (this.opening ?? 0) + 1;
+    if (this.imageCache) await images.discard(this.imageCache);
   }
 
   // Whether this pane's tab is the one on screen.
@@ -490,9 +494,16 @@ export default class GitDiff extends View {
     const turn = this.opening = (this.opening ?? 0) + 1;
     const whole = this.whole, expect = this.workHead;
     const editable = s.kind === "work" && !whole && f.mark !== "U" && f.mark !== "!";
-    let parsed, raw;
+    let parsed, raw, pictures;
+    const previous = this.imageCache ?? [];
     try {
-      if (s.kind === "work" && f.mark === "U") {
+      if (f.mark !== "!" && /\.(png|jpe?g|gif|webp)$/i.test(f.path)) {
+        const sides = images.sides(s, f, cur.group, this.range, this.step());
+        pictures = await Promise.all(sides.map(side => images.load(req, f.path, side,
+          previous.find(p => p.path === f.path && p.label === side.label))));
+        raw = JSON.stringify(pictures.map(p => [p.label, p.id, p.error]));
+        parsed = { binary: true, hunks: [] };
+      } else if (s.kind === "work" && f.mark === "U") {
         raw = await readTextFile(`${req.root}/${f.path}`, { on: req.on });
         parsed = raw === null ? { note: "This file can't be shown (too large, or gone)" } : raw.includes("\0") ? { binary: true, hunks: [] } : diff.added(raw);
       } else if (cur.group === "untracked") {
@@ -519,19 +530,28 @@ export default class GitDiff extends View {
     } catch (e) {
       parsed = { note: `This diff can't be shown: ${String(e?.message ?? e)}` };
     }
-    if (this.req !== req || this.cur !== cur || this.opening !== turn || this.whole !== whole) return;
+    if (this.req !== req || this.cur !== cur || this.opening !== turn || this.whole !== whole) {
+      if (pictures) await images.discard(pictures.filter(p => !previous.includes(p)));
+      return;
+    }
+    if (previous.length) {
+      // Only this read owns the new thumbnails. Concurrent reads can reuse the old ones.
+      const retired = previous.filter(p => !pictures?.includes(p));
+      if (retired.length) void images.discard(retired);
+    }
+    this.imageCache = pictures;
     // `sum` is of what changed, the same with three lines around it or the whole file: a
     // tick is kept with it. `raw` is of everything read: the rows are made again when it moves.
-    const sum = diff.changes(parsed), text = diff.hash(raw ?? "");
+    const text = diff.hash(raw ?? ""), sum = pictures ? text : diff.changes(parsed);
     // A row of a history has no list to say how much it changed: the diff says.
     if (s.kind === "history" && this.groups[0]?.files[0]) Object.assign(this.groups[0].files[0], diff.counts(parsed));
     // A file marked as viewed that changed since is to be looked at again.
     const key = this.key(f), seen = this.viewed[key];
     if (seen && s.kind === "work" && seen.h !== sum) { delete this.viewed[key]; this.keep(); }
     const state = JSON.stringify(expect);
-    if (this.doc && !fresh && this.doc.text === text && this.doc.whole === whole && this.doc.state === state) return;
+    if (!pictures && this.doc && !fresh && this.doc.text === text && this.doc.whole === whole && this.doc.state === state) return;
     const hunks = parsed.hunks ?? [];
-    const doc = { sum, text, whole, state, binary: Boolean(parsed.binary), cut: Boolean(parsed.cut), note: parsed.note ?? null,
+    const doc = { sum, text, whole, state, pictures, binary: Boolean(parsed.binary), cut: Boolean(parsed.cut), note: parsed.note ?? null,
       hunks, oldBlob: parsed.oldBlob, expanded: new Map(), baseWidth: diff.widest({ hunks }), styles: new Map(),
       oneSided: f.mark === "A" || f.mark === "D" || f.mark === "U",
       grammar: syntax.language(f.path), colorLeft: COLOR_CHARS };
@@ -544,6 +564,8 @@ export default class GitDiff extends View {
     if (s.kind === "branch") doc.anchors = review.anchors({ hunks });
     this.doc = doc;
     if (fresh) {
+      this.reveal = 0.5;
+      this.dragImage = null;
       this.scrollGoal = this.wrap ? { doc, index: 0 } : null;
       this.scroll.scroll_to_item(0, "top");
     }
@@ -772,8 +794,14 @@ export default class GitDiff extends View {
 
   // ---- commands
 
+  canSlide() {
+    const pictures = this.doc?.pictures;
+    return pictures?.length === 2 && pictures.every(p => p.asset);
+  }
+
   // Side by side when the pane is wide and the longest line fits in half of it, unless told.
   layout() {
+    if (this.imageSlider && this.canSlide()) return "slider";
     if (this.mode !== "auto") return this.mode;
     const room = this.width() - (this.narrow() ? 0 : LIST);
     return room >= WIDE && this.doc && !this.doc.oneSided && (this.doc.widest + 1) * CHAR + NUMBER + 12 <= room / 2 ? "split" : "unified";
@@ -807,11 +835,24 @@ export default class GitDiff extends View {
         this.scrollGoal = null;
         if (drawn?.plan) this.reflow(drawn.rows, null);
       } else if (ready && ready.rows === drawn?.rows) this.reflow(ready.rows, ready.plan);
-    } else if (["mode", "unified", "split", "auto"].includes(name)) {
-      this.mode = name === "mode" ? (this.layout() === "split" ? "unified" : "split") : name;
-      this.remember("mode", this.mode);
+    } else if (["mode", "unified", "split", "slider", "auto"].includes(name)) {
+      const pair = this.canSlide();
+      if (name === "slider" && !pair) return;
+      if (name === "mode") {
+        const choices = pair ? ["unified", "split", "slider"] : ["unified", "split"];
+        name = choices[(choices.indexOf(this.layout()) + 1) % choices.length];
+      }
+      if (pair) {
+        this.imageSlider = name === "slider";
+        this.remember("imageSlider", String(this.imageSlider));
+        this.dragImage = null;
+      }
+      if (name !== "slider") {
+        this.mode = name;
+        this.remember("mode", name);
+      }
     } else if (name === "whole") {
-      if (!this.cur) return;
+      if (!this.cur || this.doc?.pictures) return;
       this.whole = !this.whole;
       cx.spawn(async (cx) => { await this.open(cx, false); cx.notify(); });
     } else if (name === "edit") this.edit();
@@ -911,7 +952,7 @@ export default class GitDiff extends View {
     const past = s?.kind === "history", h = past ? this.hist : null, dir = past ? parent(String(s.path)) : "";
     const title = !s ? "Diff" : past ? base(String(s.path)) : s.kind === "work" ? "Uncommitted changes" : s.kind === "branch" ? review.branchName(s.branch) : s.title || (s.kind === "compare" ? `${String(s.from).slice(0, 7)} → ${String(s.to).slice(0, 7)}` : s.sha.slice(0, 7));
     const sub = !s ? "" : past ? `History${dir ? ` · ${dir}` : ""}` : s.kind === "work" ? base(this.req.root) : s.kind === "branch" ? "against " + review.branchName(s.base) : s.sub ?? "";
-    const side = this.layout() === "split", compact = this.width() < 490;
+    const mode = this.layout(), compact = this.width() < 490;
     // A history counts its commits where the other views count the files viewed.
     const count = h ? `${h.steps.length}${h.more || h.full ? "+" : ""} ${h.steps.length === 1 ? "commit" : "commits"}` : `${seen} / ${all.length} viewed`;
     return h_flex().flex_none().h(40).px(12).gap(8).items_center().border_b(1).border_color(t.border)
@@ -921,12 +962,13 @@ export default class GitDiff extends View {
       .when(all.length > 0, (e) => e
         .when(!compact, (x) => x.child(div().flex_none().text_size(11).text_color(!h && seen === all.length ? t.ansi2 : t.dim).child(count)))
         .child(compact
-          ? this.button(t, "gd-mode", ICON(side ? "split" : "unified"), "Switch diff layout (S)", "mode", { label: side ? "Split" : "Unified", on: true })
+          ? this.button(t, "gd-mode", mode === "slider" ? null : ICON(mode), "Switch diff layout (S)", "mode", { label: mode === "split" ? "Split" : mode === "slider" ? "Slider" : "Unified", on: true })
           : h_flex().flex_none().rounded(7).gap(1).p(2).bg(t.raised)
-            .child(this.button(t, "gd-unified", ICON("unified"), "Show one column (S)", "unified", { label: "Unified", on: !side }))
-            .child(this.button(t, "gd-split", ICON("split"), "Show side by side (S)", "split", { label: "Split", on: side }))
-            .when(this.mode !== "auto", (x) => x.child(this.button(t, "gd-auto", null, "Choose the layout to fit the pane", "auto", { label: "Auto" }))))
-        .child(this.button(t, "gd-whole", compact ? null : ICON("whole"), this.whole ? "Show changes only (W)" : "Show the whole file (W)", "whole", { label: "Whole file", on: this.whole })));
+            .child(this.button(t, "gd-unified", ICON("unified"), "Show one column (S)", "unified", { label: "Unified", on: mode === "unified" }))
+            .child(this.button(t, "gd-split", ICON("split"), "Show side by side (S)", "split", { label: "Split", on: mode === "split" }))
+            .when(this.canSlide(), (x) => x.child(this.button(t, "gd-slider", null, "Drag to compare the images (S)", "slider", { label: "Slider", on: mode === "slider" })))
+            .when(this.mode !== "auto" || mode === "slider", (x) => x.child(this.button(t, "gd-auto", null, "Choose the layout to fit the pane", "auto", { label: "Auto" }))))
+        .when(!this.doc?.pictures, (x) => x.child(this.button(t, "gd-whole", compact ? null : ICON("whole"), this.whole ? "Show changes only (W)" : "Show the whole file (W)", "whole", { label: "Whole file", on: this.whole }))));
   }
 
   reviewBar(t) {
@@ -1178,12 +1220,62 @@ export default class GitDiff extends View {
     return this.wrapReady?.rows === rows ? this.wrapReady.plan : null;
   }
 
+  slider(t, pictures, roomWidth, roomHeight) {
+    const [before, after] = pictures;
+    const naturalWidth = Math.max(before.width, after.width), naturalHeight = Math.max(before.height, after.height);
+    const scale = Math.min(1, roomWidth / naturalWidth, roomHeight / naturalHeight);
+    const width = naturalWidth * scale, height = naturalHeight * scale;
+    const cut = width * (this.reveal ?? 0.5);
+    // Both layers occupy the full canvas. Only the mask changes as the divider moves.
+    const layer = p => div().absolute().left(0).top(0).w(width).h(height).bg(t.background)
+      .flex().items_center().justify_center().child(image(p.asset).w(p.width * scale).h(p.height * scale));
+    const move = (e, cx) => {
+      if (!e.local_position || !e.bounds?.width) return;
+      this.reveal = Math.max(0, Math.min(1, e.local_position.x / e.bounds.width));
+      cx.notify();
+    };
+    return v_flex().size_full().items_center().justify_center().gap(6)
+      .child(h_flex().w(width).justify_between().text_size(11).text_color(t.muted)
+        .children(pictures.map(p => div().truncate().child(`${p.label} · ${p.width} × ${p.height}`))))
+      .child(div().id("gd-image-slider").relative().flex_none().w(width).h(height).overflow_hidden().cursor_col_resize()
+        .child(layer(after))
+        .child(div().absolute().left(0).top(0).w(cut).h(height).overflow_hidden().child(layer(before)))
+        .child(div().absolute().top(0).bottom(0).left(Math.min(cut, Math.max(0, width - 2))).w(2).bg(t.foreground))
+        .child(div().absolute().left(Math.max(0, Math.min(width - 26, cut - 13))).top(Math.max(0, height / 2 - 11))
+          .w(26).h(22).rounded(6).bg(t.foreground).text_color(t.background).flex().items_center().justify_center().child("↔"))
+        .on_mouse_down("left", (e, cx) => {
+          cx.stop_propagation();
+          this.dragImage = this.cur;
+          move(e, cx);
+        })
+        .on_window_mouse_move((e, cx) => {
+          if (!this.dragImage || this.dragImage !== this.cur) return;
+          if (e.pressed_button === "left") move(e, cx);
+          else this.dragImage = null;
+        })
+        .on_window_mouse_up("left", () => { this.dragImage = null; }));
+  }
+
   table(t, cx) {
     const doc = this.doc, f = this.file();
     const say = (text) => div().p(16).text_color(t.dim).child(text);
     if (!doc) return say(this.error ?? (!this.req ? "Click a file in the Git panel to see its diff here" : this.cur || !this.loaded ? "Reading…"
       : this.req.source.kind === "history" ? "No commit changed this file: Git doesn't have it yet, or it is not in this repository" : "Nothing changed here"));
     if (doc.note) return say(doc.note);
+    if (doc.pictures) {
+      const mode = this.layout(), split = mode === "split";
+      const available = this.width() - (this.narrow() ? 0 : LIST);
+      const availableHeight = (this.size?.height ?? 400) / (settings()?.zoom || 1) - (this.reviewKey ? 150 : 100);
+      if (mode === "slider") return this.slider(t, doc.pictures, Math.max(1, available - 24), Math.max(1, availableHeight - 36));
+      const width = Math.max(1, available / (split ? doc.pictures.length : 1) - 24);
+      const height = Math.max(1, availableHeight / (split ? 1 : doc.pictures.length) - 36);
+      return (split ? h_flex() : v_flex()).size_full().p(8).gap(8).children(doc.pictures.map(p => {
+        const scale = Math.min(1, width / p.width, height / p.height);
+        return v_flex().flex_1().min_w(0).min_h(0).overflow_hidden().items_center().justify_center().gap(6)
+          .child(div().text_size(11).text_color(t.muted).child(p.error ? p.label : `${p.label} · ${p.width} × ${p.height}`))
+          .child(p.error ? say(p.error) : image(p.asset).w(Math.max(1, p.width * scale)).h(Math.max(1, p.height * scale)));
+      }));
+    }
     if (doc.binary) return say("A binary file: there are no lines to compare");
     const side = this.layout() === "split", rows = side ? doc.split : doc.unified;
     if (!rows.length) return say(f?.mark === "D" ? "The file was deleted, and it was empty" : f?.from ? `Renamed from ${f.from}, with no line changed` : "No lines changed (only the file's mode, or it is empty)");

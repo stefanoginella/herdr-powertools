@@ -71,7 +71,25 @@ export function parseRefs(text, remoteNames = []) {
   return { heads, remotes, tags };
 }
 
-export const statusArgs = ["status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all"];
+// The local branches whose commits are all in a commit, each with its tip. The commit is the
+// one the status said HEAD is on, by its ID: by the time this is asked HEAD may be elsewhere.
+// `for-each-ref --merged`, not the newer `%(ahead-behind:…)`: it is in every git the panel
+// runs on.
+export const mergedArgs = (commit) => ["for-each-ref", "--merged", commit, "--format=%(objectname) %(refname)", "refs/heads"];
+
+// A Map of their names to their tips: a branch that moved since the refs were read is on
+// another commit than the one this speaks of. A ref's name holds no line break, so a line is
+// one branch.
+export function parseMerged(text) {
+  const out = new Map();
+  for (const line of text.split("\n")) {
+    const at = line.indexOf(" "), sha = line.slice(0, at), ref = line.slice(at + 1);
+    if (oid(sha) && ref.startsWith("refs/heads/")) out.set(ref.slice(11), sha);
+  }
+  return out;
+}
+
+export const statusArgs =["status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all"];
 
 // { branch (null: detached), oid (null: no commit yet), upstream, ahead, behind, staged,
 // unstaged }. A file: { path, mark }, where the mark is M, A or D, U for one git doesn't have

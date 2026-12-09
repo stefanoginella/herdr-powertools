@@ -2,7 +2,7 @@
 
 Notes for agents on the mod in `packages/spaces-sidebar/mods/spaces-sidebar/`. The index and what holds for every mod are in `AGENTS.md`.
 
-A clone of Herdr’s `spaces` sidebar (from version 0.1.20) with folders, agent counts, container controls and local DDEV service links. Since 0.1.19 it is drawn as Herdr's `sheet-side` spaces list (`mods/sheet-side/spaces.js` and `main.js`), the list of Herdr's `main`, and reads that layout's options.
+A clone of Herdr’s `spaces` sidebar (from version 0.1.21) with folders, agent counts, container controls and local DDEV service links. Since 0.1.19 it is drawn as Herdr's `sheet-side` spaces list (`mods/sheet-side/spaces.js` and `main.js`), the list of Herdr's `main`, and reads that layout's options.
 
 ## What is where
 

@@ -2,6 +2,18 @@
 
 Newest first. Each entry is written by the `herdr-update` skill (see its step 8 for the format).
 
+## 2026-12-08: 0.1.20 → 0.1.21, core 0.1.23 → 0.1.23
+
+Open:
+- None.
+
+Settled:
+- 1. tabs-names: port sheet-tabs' hidden-tab counts (a count on each side opening a popup of the hidden tabs, edge fades, no horizontal scrollbar), keeping drag feedback, the panel buttons and aliases in the popup — made: seen in a screenshot sandbox with sixteen tabs (both counts, the popup with names hidden); a click on a count, the popup's keys and a drag along an overflowing row not tried by hand
+- 2. side-names: show the Settings dot for an available app update too (`updates().app.available`, not while Automatic is downloading) — made
+- 3. File Editor native patch: say in `docs/native/README.md` that it applies to v0.1.21 (no patched file changed) — made
+- 4. Screenshot sandbox: turn off self-updates for the sandbox app (`"updates": "off"` in the fixture or `HERDR_APP_NO_UPDATE=1`), owner's decision — declined
+- 5. After 1 and 2: move the clone baseline to 0.1.21 — made (AGENTS.md, the clones' notes, README, NOTICE)
+
 ## 2026-12-03: 0.1.19 → 0.1.20, core 0.1.23 → 0.1.23
 
 Open:
