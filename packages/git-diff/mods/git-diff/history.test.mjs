@@ -83,6 +83,7 @@ const fixture = (t, { page = history.PAGE, find = history.FIND } = {}) => {
     whole: false, wrap: true, mode: "auto",
     handle: { focus() {} },
     scroll: { scroll_to_item() {} },
+    splitScroll: { scroll_to_item() {} },
     stepScroll: { scroll_to_item: (i) => scrolled.push(i) },
     // Read the lists at once, with no watch of the folder.
     watch() {},
@@ -91,7 +92,7 @@ const fixture = (t, { page = history.PAGE, find = history.FIND } = {}) => {
   const restart = async (last) => {
     const handle = { new: () => ({ scroll_to_item() {} }) };
     const next = make({
-      props: () => ({ tab: "tab" }), checking: () => false, VirtualListScrollHandle: handle,
+      props: () => ({ tab: "tab" }), checking: () => false, ScrollHandle: handle, VirtualListScrollHandle: handle,
       localStorage: { getItem: (name) => (name === "last" ? last : null), setItem() {} },
       // No command ever comes: the loop that waits for one ends at once, and is not waited for.
       nextCommand: () => Promise.reject(new Error("no commands in a test")),

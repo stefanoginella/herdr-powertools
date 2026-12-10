@@ -4,6 +4,8 @@
 // Nothing here touches the app, so it runs under `node`: test a change to it there, against
 // what a real `git diff` prints.
 
+import { widen } from "./wrap.js";
+
 // The most lines of one file's diff that are kept, and the longest line.
 export const MOST = 6000, LONG = 2000;
 
@@ -161,10 +163,10 @@ export function split(d, expanded) {
   return rows;
 }
 
-// The longest line, in characters: how wide the rows must be.
+// The longest displayed line, in monospace cells.
 export function widest(d) {
   let n = 0;
-  for (const h of d.hunks) for (const l of h.lines) if (l.text.length > n) n = l.text.length;
+  for (const h of d.hunks) for (const l of h.lines) n = widen(n, l.text);
   return n;
 }
 
