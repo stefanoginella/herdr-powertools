@@ -135,7 +135,15 @@ test('each widget row speaks for its own most urgent window', () => {
   assert.ok(!mixed[1].old);
   assert.deepEqual(L.widgetRows(null, { week: week(20) }, now).map((r) => r.agent), ['codex']);
   assert.deepEqual(L.widgetRows(week(20), null, now).map((r) => r.agent), ['claude']);
-  assert.deepEqual(L.widgetRows(null, { week: { pct: 70, resets: now } }, now), []);
+  const expired = { pct: 70, resets: now };
+  const waiting = L.widgetRows(expired, { week: expired }, now, { ...expired, start: now - 30 * DAY });
+  assert.deepEqual(waiting.map((r) => [r.label, r.words, r.pct]), ['Claude', 'Codex', 'Copilot'].map((name) => [name, 'Awaiting reading', null]));
+  assert.equal(L.widgetForecast(waiting, null).words, 'Awaiting reading');
+  const next = L.widgetRows(expired, { week: week(0) }, now);
+  assert.equal(L.widgetForecast(next, null).agent, 'codex');
+  assert.equal(next[1].pct, 0);
+  assert.equal(L.widgetRows(null, { week: expired, short: five }, now)[0].pct, five.pct);
+  assert.deepEqual(L.widgetRows(null, null, now, { ...expired, unlimited: true }), []);
 });
 
 test('the shared widget note previews either agent and restores its default on exit', () => {

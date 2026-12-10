@@ -322,8 +322,9 @@ test('Copilot\'s user cache: unreadable, unlimited, or off', () => {
   const home = cacheHome([entry(iso(NOW - MIN), 70, RESETS)]);
   assert.equal(run(home, ['--no-state', '--no-devcontainers', '--no-copilot']).limits.copilot, undefined);
   assert.equal(limitsStep(home, ['--no-copilot']).copilot, null);
-  // The limits step leaves out a reading of a month that has ended.
-  assert.equal(limitsStep(cacheHome([entry(iso(OLD_RESETS - DAY), 70, OLD_RESETS)])).copilot, null);
+  // An ended month can identify a reset, but has no current percentage.
+  assert.deepEqual(limitsStep(cacheHome([entry(iso(OLD_RESETS - DAY), 70, OLD_RESETS)])).copilot,
+    { at: OLD_RESETS - DAY, resets: OLD_RESETS, pct: null });
 });
 
 test('Copilot\'s user cache without --home: COPILOT_CACHE_HOME, else the platform\'s cache folder', () => {

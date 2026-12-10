@@ -1280,12 +1280,13 @@ function readCopilotCache(file) {
   return out;
 }
 
-// The widget's reading: the newest of the cache, if its month has not ended, its percentage as a
+// The widget's reading: the newest of the cache, its percentage as a
 // collection believes it (codexTrail over the month's trail kept in copilot.json and the cache's
 // readings), so the widget says what the dialog says. Reads copilot.json, never writes it.
 function copilotReading(points, now, stateDir = null) {
   const q = points.reduce((a, b) => (!a || b.ts > a.ts ? b : a), null);
-  if (!q || (q.resets !== null && q.resets <= now)) return null;
+  if (!q) return null;
+  if (!q.unlimited && q.resets !== null && q.resets <= now) return { at: q.ts, resets: q.resets, pct: null };
   let pct = q.pct;
   if (!q.unlimited && q.resets !== null) {
     const kept = stateDir ? readJson(path.join(stateDir, 'copilot.json')) : null;

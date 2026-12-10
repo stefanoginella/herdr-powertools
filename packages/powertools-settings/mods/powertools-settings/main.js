@@ -335,7 +335,7 @@ export default class PowerToolsSettings extends View {
     return v_flex().w_full().gap(26)
       .child(v_flex().w_full().child(heading(t, "Agents"))
         .child(card(t, agentRows))
-        .child(caption(t, "Agent Usage reads an agent when its folder is there, on this computer and connected machines. Turned off, its files aren't read and the widget stops reading its limit; its kept history stays on disk. Changes apply on the next Agent Usage refresh.")))
+        .child(caption(t, "The widget and open Usage panel follow these switches immediately. Turning an agent off skips its files on every machine and keeps its history for when you turn it back on.")))
       .child(card(t, [row(t, "Collect devcontainer usage",
         "Use Docker to find Claude Code and Codex sessions on this computer and connected machines. Changes apply on the next Agent Usage refresh.",
         toggle(t, "collect-devcontainers", on ? "Turn off devcontainer usage collection" : "Turn on devcontainer usage collection", on,

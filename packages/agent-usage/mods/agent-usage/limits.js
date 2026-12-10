@@ -10,6 +10,7 @@
 //   short()      the sidebar widget's few words
 
 import { pace, verdict as gauge, burn, BURN_KEEP_MS, usableMsBetween, formatBudget, formatRate, WEEK_MS, HOUR_MS, USABLE_DAY_MS, localMidnight, MONTH_MAX_DAYS } from "./pace.js";
+import { AGENTS } from "./usage-agents.js";
 
 const DAY_MS = 86_400_000;
 // A window longer than a week is Copilot's month: pace.js counts its days as far as it goes.
@@ -253,20 +254,28 @@ export function short(b, now) {
 export function widgetRows(claude, codex, now, copilot = null) {
   const old = (x) => x?.at != null && now - x.at > 6 * HOUR_MS;
   const blocks = [];
+  const expired = new Map();
   const add = (agent, label, x, windowMs) => {
     const b = x ? limitBlock(x.pct, x.resets, windowMs, now) : null;
     if (b) blocks.push({ agent, label, weekly: windowMs === WEEK_MS, b });
+    else if (x?.resets > 0 && x.resets <= now) expired.set(agent, Math.max(x.resets, expired.get(agent) ?? 0));
   };
   add("claude", "Claude", claude, WEEK_MS);
   add("claude", "Claude 5h", claude?.fiveHour, 5 * HOUR_MS);
   add("codex", "Codex", codex?.week, WEEK_MS);
   if (codex?.short) add("codex", `Codex ${dur(codex.short.windowMs)}`, codex.short, codex.short.windowMs);
-  if (copilot?.resets && copilot.start) add("copilot", "Copilot", copilot, copilot.resets - copilot.start);
+  if (!copilot?.unlimited && copilot?.resets && (copilot.start || copilot.resets <= now)) {
+    add("copilot", "Copilot", copilot, copilot.resets - copilot.start);
+  }
   const ranked = byDanger(blocks, (x) => x.b);
   const rows = [];
-  for (const agent of ["claude", "codex", "copilot"]) {
+  for (const { id: agent, name } of AGENTS) {
     const worst = ranked.find((x) => x.agent === agent);
-    if (!worst) continue;
+    if (!worst) {
+      if (expired.has(agent)) rows.push({ agent, label: name,
+        reset: expired.get(agent), pct: null, level: "none", words: "Awaiting reading" });
+      continue;
+    }
     const { label, weekly, b } = worst;
     const reading = agent === "claude" ? claude : agent === "copilot" ? copilot : codex?.week;
     const stale = agent !== "codex" && old(reading);
@@ -285,7 +294,7 @@ export function widgetForecast(rows, hoveredAgent) {
   if (rows.length >= 2 && rows.every((r) => !r.old && r.level === "ok" && !r.rate)) {
     return { agent: null, level: "ok", words: rows.length === 2 ? "both will last" : "all will last" };
   }
-  return rows.find((r) => r.primary);
+  return rows.find((r) => r.primary) ?? rows[0];
 }
 
 // Theme color of a level.
