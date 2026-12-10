@@ -9,7 +9,7 @@ const source = name => new URL(`./${name}.js`, import.meta.url);
 function setup({ share = true } = {}) {
   const clipboard = [], toasts = [];
   const host = { notify: toast => toasts.push(toast), window: () => ({ platform: "macos" }), settings: () => ({}) };
-  const ops = functionsFrom(source("ops"), host, ["copyPath", "under", "base", "parent", "within", "trashName", "filesApp"]);
+  const ops = functionsFrom(source("ops"), host, ["copyPath", "copyPaths", "under", "base", "parent", "within", "trashName", "filesApp"]);
   Object.assign(ops, { canShare: () => share, canTrash: () => share, request() {}, openPane() {} });
   const { rows } = functionsFrom(source("menu"), { ops, external: { choices: () => [], isReveal: () => false } }, ["rows"]);
   const cx = { write_to_clipboard: text => clipboard.push(text) };
@@ -23,7 +23,7 @@ test("a file's menu copies its path, absolute and under the folder shown, apart 
   const menu = { root: "/work/demo", path: "src/app.js", dir: false };
   const all = labels(menu);
   // Their own group, after the file clipboard's and before the Trash.
-  assert.deepEqual(all.slice(all.indexOf("Copy")), ["Copy", "Paste in “src”", "Add Files…", "Copy Path", "Copy Relative Path", "Move to Trash…"]);
+  assert.deepEqual(all.slice(all.indexOf("Copy")), ["Copy", "Paste in “src”", "Add Files…", "Copy Path", "Copy Relative Path", "Move to Trash"]);
   assert.equal(rows(menu).find(row => row.label === "Copy Path").rule, true);
   choose(menu, "Copy Path");
   choose(menu, "Copy Relative Path");
@@ -39,7 +39,7 @@ test("a folder on a connected machine copies its path as it is there, with no fi
   const menu = { root: "/srv/app", on: "vps", path: "lib/util", dir: true };
   const all = labels(menu);
   assert.ok(!all.includes("Copy"));
-  assert.deepEqual(all.slice(all.indexOf("Duplicate")), ["Duplicate", "Copy Path", "Copy Relative Path"]);
+  assert.deepEqual(all.slice(all.indexOf("Duplicate")), ["Duplicate", "Copy Path", "Copy Relative Path", "Delete Permanently…"]);
   choose(menu, "Copy Path");
   choose(menu, "Copy Relative Path");
   assert.deepEqual(clipboard, ["/srv/app/lib/util", "lib/util"]);

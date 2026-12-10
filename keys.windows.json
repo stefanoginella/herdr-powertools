@@ -60,7 +60,8 @@
   },
   "mod:file-explorer": {
     "alt-shift-c": "file-explorer.copy-path",
-    "alt-shift-r": "file-explorer.copy-relative-path"
+    "alt-shift-r": "file-explorer.copy-relative-path",
+    "delete": "file-explorer.delete"
   },
   "mod:project-search": {
     "alt-up": "project-search.older",

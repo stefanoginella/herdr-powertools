@@ -11,8 +11,8 @@
 // publishes its limits to the widget. Its refresh button reads every agent immediately using the
 // same light poll. An agent turned off in Power Tools Settings (usage-agents.js) is not read.
 //
-// Each agent has a row for its most urgent window. Hovering previews its forecast in the shared
-// footer. The rail keeps every icon and percentage, with the full reading on hover. With three
+// Each agent has a row for its most urgent window. Hovering any row previews its reading in the
+// shared footer. The rail keeps every icon and percentage, with the full reading on hover. With three
 // rows, the layout's `usage-side` block grows from SIDE_H to SIDE_H3 (and back), and only from
 // those heights: a block of another height is the person's, and keeps it.
 
@@ -20,7 +20,7 @@ import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { readTextFile, exec, home, appHome, theme, settings, layout, run, checking, agents, shared, setShared, window as app } from "herdr";
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, widgetForecast, levelColor } from "./limits.js";
-import { AGENTS, agentOn } from "./usage-agents.js";
+import { AGENTS, agentsOn } from "./usage-agents.js";
 import { WEEK_MS } from "./pace.js";
 import { sh } from "./sh.js";
 
@@ -31,7 +31,7 @@ const LIMITS_TIMEOUT = 20_000;
 const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
 const CODEX_SESSIONS = () => `${home()}/.codex/sessions`;
 const SIDE_ID = "usage-side", SIDE_H = 62, SIDE_H3 = 84;
-const DASHBOARD_LIMITS = "agent-usage.limits";
+export const DASHBOARD_LIMITS = "agent-usage.limits";
 const TICK = 60_000;
 const CODEX_EVERY = 5 * 60_000;
 // The newest Codex session file of the last two day folders (<year>/<month>/<day>), and the last
@@ -68,7 +68,7 @@ function snapshotCodex(s) {
   const sh = [lx?.primary, lx?.secondary].find((x) => x && x.pct != null && x.resets && x.windowMinutes && x.windowMinutes < 1440);
   return {
     at: lx?.at ?? null,
-    week: w && !w.none ? { pct: w.pct, resets: w.end, windowMs: WEEK_MS, samples: w.samples ?? [], at: w.at } : null,
+    week: w?.end || w?.stale ? { pct: w.pct ?? null, resets: w.end ?? w.stale, windowMs: WEEK_MS, samples: w.samples ?? [], at: w.at } : null,
     short: sh ? { pct: sh.pct, resets: sh.resets, windowMs: sh.windowMinutes * 60_000 } : null,
   };
 }
@@ -78,16 +78,24 @@ function snapshotCodex(s) {
 function snapshotCopilot(s) {
   const w = s?.weeks?.copilot;
   if (!w || w.at == null) return null;
-  if (w.unlimited || w.none && (w.free || w.entitlement === 0)) return { at: w.at, pct: null, resets: null, start: null, entitlement: w.entitlement, unlimited: w.unlimited, ...(w.free && { free: w.free }) };
-  if (w.none) return null;
-  return { at: w.at, pct: w.pct, resets: w.end, start: w.start, entitlement: w.entitlement ?? null, unlimited: false, ...(w.free && { free: w.free }) };
+  if (w.none && !w.stale && !w.free && !w.unlimited && w.entitlement !== 0) return null;
+  return { at: w.at, pct: w.pct ?? null, resets: w.end ?? w.stale ?? null, start: w.start ?? null,
+    entitlement: w.entitlement ?? null, unlimited: w.unlimited === true, ...(w.free && { free: w.free }) };
+}
+
+function snapshotLimits(s) {
+  const w = s.weeks.claude;
+  const claude = w?.at != null ? { at: w.at, pct: w.pct ?? null, resets: w.end ?? w.stale ?? null, samples: w.samples ?? [], fiveHour: w.fiveHour ?? null } : null;
+  return { at: s.at, agents: s.agents, claude, codex: snapshotCodex(s), copilot: snapshotCopilot(s) };
 }
 
 export function publishLimits(s) {
-  if ((shared(DASHBOARD_LIMITS)?.at ?? 0) >= s.at) return;
-  const w = s.weeks.claude;
-  const claude = w?.at != null ? { at: w.at, pct: w.pct ?? null, resets: w.end ?? null, samples: w.samples ?? [], fiveHour: w.fiveHour ?? null } : null;
-  setShared(DASHBOARD_LIMITS, { at: s.at, claude, codex: snapshotCodex(s), copilot: snapshotCopilot(s) });
+  const previous = shared(DASHBOARD_LIMITS);
+  if ((previous?.at ?? 0) >= s.at) return;
+  const limits = snapshotLimits(s);
+  // Keep the last reading across off/on, including limits collected on other machines.
+  for (const { id } of AGENTS) if (!s.agents.includes(id)) limits[id] = previous?.[id] ?? null;
+  setShared(DASHBOARD_LIMITS, limits);
 }
 
 export default class Glance {
@@ -99,6 +107,7 @@ export default class Glance {
     this.codexAt = 0;
     this.copilot = null;   // its month: the limits step's or the snapshot's, the newer
     this.dashboardAt = 0;
+    this.enabled = agentsOn(shared);
     this.pollId = 0;
     this.refreshing = false;
     this.sig = null;
@@ -107,7 +116,7 @@ export default class Glance {
     if (checking()) return;
     cx.spawn(async (cx) => { await this.look(cx, true); });
     cx.timer.every(TICK, (cx) => {
-      if (app()?.active === false) return;
+      if (app()?.active === false || this.refreshing) return;
       cx.spawn(async (cx) => this.look(cx, false));
     });
   }
@@ -116,15 +125,16 @@ export default class Glance {
     const update = shared(DASHBOARD_LIMITS);
     if (!update || update.at <= this.dashboardAt) return false;
     this.dashboardAt = update.at;
-    this.reading = update.claude;
-    this.codex = update.codex;
-    this.codexAt = update.at;
+    if (!this.reading || !update.agents || update.agents.includes("claude")) this.reading = update.claude;
+    if (!this.codex || !update.agents || update.agents.includes("codex")) {
+      this.codex = update.codex;
+      this.codexAt = update.at;
+    }
     if (update.copilot && (update.copilot.at ?? 0) >= (this.copilot?.at ?? 0)) this.copilot = update.copilot;
     return this.updateShown(now);
   }
 
   async look(cx, forceCodex, manual = false) {
-    if (this.refreshing) return;
     const id = ++this.pollId;
     if (manual) {
       this.refreshing = true;
@@ -135,11 +145,12 @@ export default class Glance {
     const dashboardAt = this.dashboardAt;
     try {
       const checkCodex = forceCodex || now - this.codexAt >= CODEX_EVERY;
-      const on = (id) => agentOn(shared, id);
+      const enabled = this.enabled;
+      const on = (id) => enabled.includes(id);
       const step = on("claude") || on("copilot") ? this.readLimits(on) : Promise.resolve(undefined);
       const [local, codex, copilot] = await Promise.all([
         on("claude") ? step.then((l) => this.readClaude(l)) : null,
-        !on("codex") ? null : checkCodex ? this.readCodex() : this.codex,
+        !on("codex") ? null : checkCodex ? this.readCodex(id) : this.codex,
         on("copilot") ? step.then((l) => this.readCopilot(l)) : null,
       ]);
       if (this.syncDashboard(Date.now())) cx.notify();
@@ -148,17 +159,19 @@ export default class Glance {
       const collected = shared(DASHBOARD_LIMITS)?.claude;
       // The limits step's reading is the newest of the collector's rule: it stands. Read from the
       // file alone, the local stat only has whole seconds: keep the collected peak for the same week.
-      if (local?.checked) this.reading = local;
-      else if (local && (local.at == null || local.at + 999 >= (collected?.at ?? 0))) {
-        if (local.resets === collected?.resets) local.pct = Math.max(local.pct, collected.pct);
-        this.reading = local;
-      } else this.reading = collected ?? null;
-      if (!on("claude")) this.reading = null;
-      this.codex = codex;
-      this.copilot = copilot;
-      if (checkCodex) this.codexAt = now;
+      if (on("claude")) {
+        if (local?.checked) this.reading = local;
+        else if (local && (local.at == null || local.at + 999 >= (collected?.at ?? 0))) {
+          if (local.resets && local.resets === collected?.resets) local.pct = Math.max(local.pct, collected.pct);
+          this.reading = local;
+        } else this.reading = collected ?? null;
+      }
+      if (on("codex")) {
+        this.codex = codex;
+        if (checkCodex) this.codexAt = now;
+      }
+      if (on("copilot")) this.copilot = copilot;
       if (this.updateShown(Date.now())) cx.notify();
-      await this.fitBlock(cx, this.shown?.length ?? 0);
     } finally {
       if (manual) {
         this.refreshing = false;
@@ -168,7 +181,7 @@ export default class Glance {
   }
 
   updateShown(now) {
-    const on = (id) => agentOn(shared, id);
+    const on = (id) => this.enabled.includes(id);
     const shown = widgetRows(on("claude") ? this.reading : null, on("codex") ? this.codex : null, now, on("copilot") ? this.copilot : null);
     const sig = JSON.stringify(shown);
     if (sig === this.sig) return false;
@@ -197,7 +210,7 @@ export default class Glance {
       if (c === null) return null;
       if (c && typeof c === "object") {
         const w = c.week;
-        return w && w.pct != null ? { pct: w.pct, resets: w.resets, samples: w.samples ?? [], fiveHour: c.fiveHour ?? null, at: c.at ?? null, checked: true } : null;
+        return w || c.fiveHour ? { pct: w?.pct ?? null, resets: w?.resets ?? null, samples: w?.samples ?? [], fiveHour: c.fiveHour ?? null, at: c.at ?? null, checked: true } : null;
       }
     } catch {}
     let reading, at = null;
@@ -213,7 +226,7 @@ export default class Glance {
   }
 
   // Codex's reading: the newest session file's or the snapshot's, per window kind (codexPick).
-  async readCodex() {
+  async readCodex(id) {
     let file = null, snap = shared(DASHBOARD_LIMITS)?.codex ?? null;
     try {
       const r = await sh(["-c", CODEX_READ, "sh", CODEX_SESSIONS()], { timeout: 5000 });
@@ -222,11 +235,12 @@ export default class Glance {
     if (!snap) {
       try { snap = snapshotCodex(JSON.parse(await readTextFile(SNAPSHOT()) ?? "null")); } catch {}
     }
-    if (!file && !snap) return null;
+    if (id !== this.pollId) return null;
+    if (!file?.week && !file?.short && (!snap?.at || this.codex?.week?.at > snap.at)) return this.codex;
     const pick = (k) => {
       const x = codexPick(file && { at: file.at, r: file[k] }, snap && { at: snap.at, r: snap[k] }, this.codexKeep[k]);
       this.codexKeep[k] = x.keep;
-      if (k !== "week" || !x.r) return x.r;
+      if (k !== "week" || x.r?.pct == null) return x.r;
       const at = x.r === file?.week ? file.at : snap?.at;
       return sampledCodexWeek(x.r, at, [snap?.week, this.codex?.week], x.keep?.cut);
     };
@@ -242,18 +256,32 @@ export default class Glance {
 
   // The layout's widget block, 62 px, grows to 84 while it shows three rows, and back. Never a
   // block of another height: its height is the person's. Run in a task, never in a draw.
-  async fitBlock(cx, rows) {
+  fitBlock(rows) {
     const block = find(layout(), SIDE_ID);
     const px = block?.size?.px;
     const want = rows >= 3 ? SIDE_H3 : SIDE_H;
     if (!block || px === want || (px !== SIDE_H && px !== SIDE_H3)) return;
-    await cx.sleep(0);
     try { run("layout.resize", { id: SIDE_ID, px: want }); } catch {}
   }
 
-  render(_cx) {
-    this.syncDashboard(Date.now());
+  render(cx) {
+    const now = Date.now();
+    this.syncDashboard(now);
+    const enabled = agentsOn(shared);
+    if (this.enabled.join() !== enabled.join()) {
+      this.enabled = enabled;
+      this.updateShown(now);
+      const id = ++this.pollId;
+      cx.spawn(async (cx) => {
+        await cx.sleep(0);
+        if (id === this.pollId) await this.look(cx, true);
+      });
+    }
     const rows = this.shown ?? [];
+    if (this.rowCount !== rows.length && !checking()) {
+      this.rowCount = rows.length;
+      cx.spawn(async (cx) => { await cx.sleep(0); this.fitBlock(this.rowCount); });
+    }
     const t = theme(), width = sidebarWidth();
     return width < 160
       ? v_flex().size_full().items_center().pb(2).child(this.rail(t, rows)).child(this.refreshButton(t))
@@ -281,7 +309,9 @@ export default class Glance {
   }
 
   tip(x) {
-    return `${x.label}${x.weekly ? " week" : x.month ? " month" : ""} · ${x.pct}% used · ${x.words}${x.rate ? ` · last hour ${x.rate}` : ""}`;
+    if (x.reset) return `${x.label} · Awaiting reading since the reset`;
+    const reading = x.old && x.level !== "out" ? x.words : `${x.pct}% used · ${x.words}`;
+    return `${x.label}${x.weekly ? " week" : x.month ? " month" : ""} · ${reading}${x.rate ? ` · last hour ${x.rate}` : ""}`;
   }
 
   side(t, rows, width) {
@@ -292,39 +322,47 @@ export default class Glance {
       .child(this.refreshButton(t)));
 
     const mono = MONO();
+    const preview = (row, x) => row.id(`usage-row-${x.agent}`)
+      .when(width < 250, (d) => d.tooltip(this.tip(x)))
+      .on_hover((over, cx) => {
+        if (!over && this.hoverAgent !== x.agent) return;
+        this.hoverAgent = over ? x.agent : null;
+        cx.notify();
+      });
     if (rows.length === 1) {
       const x = rows[0];
-      el.child(h_flex().gap(5).items_center()
+      const row = preview(v_flex().gap(4), x);
+      row.child(h_flex().gap(5).items_center()
         .child(agentIcon(x.agent, 12))
         .child(div().flex_1().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.weekly ? `${x.label} week` : x.month ? `${x.label} month` : x.label))
-        .child(div().font_family(mono).text_size(13).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`)));
-      el.child(this.track(t, x, 4, 8));
+        .when(!x.reset, (d) => d.child(div().font_family(mono).text_size(13).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`))));
+      if (!x.reset) row.child(this.track(t, x, 4, 8));
+      el.child(row);
     } else {
       el.gap(5);
       for (const x of rows) {
-        const row = h_flex().id(`usage-row-${x.agent}`).h(13).gap(width < 210 ? 4 : 8).items_center()
-          .when(width < 250, (d) => d.tooltip(this.tip(x)))
-          .on_hover((over, cx) => {
-            if (!over && this.hoverAgent !== x.agent) return;
-            this.hoverAgent = over ? x.agent : null;
-            cx.notify();
-          });
+        const row = preview(h_flex().h(13).gap(width < 210 ? 4 : 8).items_center(), x);
         row.child(h_flex().w(width < 210 ? 62 : 74).flex_none().gap(5).items_center()
           .child(agentIcon(x.agent, 12))
           .child(div().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.label)))
-          .child(div().flex_1().min_w(0).child(this.track(t, x, 4, 8)))
-          .child(div().w(32).flex_none().text_right().font_family(mono).text_size(12).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`));
+          .when(Boolean(x.reset), (d) => d.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(x.words)))
+          .when(!x.reset, (d) => d.child(div().flex_1().min_w(0).child(this.track(t, x, 4, 8)))
+            .child(div().w(32).flex_none().text_right().font_family(mono).text_size(12).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`)));
         el.child(row);
       }
     }
 
     const x = widgetForecast(rows, this.hoverAgent);
-    const color = x.old ? t.dim : x.level === "ok" ? t.muted : levelColor(x.level, t);
-    const footer = h_flex().id("usage-forecast").gap(6).items_center().text_size(11.5)
-      .tooltip(x.agent ? this.tip(x) : rows.map((r) => this.tip(r)).join("\n"))
-      .when(Boolean(x.agent), (d) => d.child(agentIcon(x.agent, 12)))
-      .child(div().flex_1().min_w(0).truncate().text_color(color).child(x.words));
-    if (x.rate && width >= 250) footer.child(div().flex_none().font_family(mono).text_size(11).text_color(t.muted).child(x.rate));
+    const footer = h_flex().id("usage-forecast").gap(6).items_center().text_size(11.5);
+    if (x) {
+      const color = x.old ? t.dim : x.level === "ok" ? t.muted : levelColor(x.level, t);
+      footer.tooltip(x.agent ? this.tip(x) : rows.map((r) => this.tip(r)).join("\n"));
+      if (x.agent) footer.child(agentIcon(x.agent, 12));
+      footer.child(div().flex_1().min_w(0).truncate().text_color(color).child(x.words));
+      if (x.rate && width >= 250) footer.child(div().flex_none().font_family(mono).text_size(11).text_color(t.muted).child(x.rate));
+    } else {
+      footer.child(div().flex_1());
+    }
     const working = agents().filter((a) => a.status === "working").length;
     if (working) footer.child(div().size(5).rounded(2.5).flex_none().bg(t.working).loop("opacity", { from: 0.25, to: 1, period: 1600 }))
       .child(div().flex_none().text_color(t.muted).child(String(working)));
@@ -339,8 +377,8 @@ export default class Glance {
       el.child(v_flex().id(`usage-rail-${x.agent}`).items_center().tooltip(this.tip(x))
         .child(h_flex().gap(2).items_center().h(14)
           .child(agentIcon(x.agent, 10))
-          .child(div().font_family(MONO()).text_size(10.5).font_semibold().text_color(x.old ? t.dim : levelColor(x.level, t)).child(`${x.pct}%`)))
-        .child(div().w(28).child(this.track(t, x, 2, 0))));
+          .child(div().font_family(MONO()).text_size(10.5).font_semibold().text_color(x.old ? t.dim : levelColor(x.level, t)).child(x.reset ? "—" : `${x.pct}%`)))
+        .when(!x.reset, (d) => d.child(div().w(28).child(this.track(t, x, 2, 0)))));
     }
     return el;
   }

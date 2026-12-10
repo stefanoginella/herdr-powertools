@@ -129,29 +129,64 @@ test('each widget row speaks for its own most urgent window', () => {
   ]);
   const five = { pct: 100, resets: now + 2 * H, windowMs: 5 * H };
   const mixed = L.widgetRows({ ...week(20), at: now - 7 * H }, { week: week(20), short: five }, now);
-  assert.match(mixed[0].words, /^as of /);
+  assert.match(mixed[0].words, /^20% used as of /);
   assert.equal(mixed[1].label, 'Codex 5h');
   assert.equal(mixed[1].words, 'dry until today 13:00');
   assert.ok(!mixed[1].old);
   assert.deepEqual(L.widgetRows(null, { week: week(20) }, now).map((r) => r.agent), ['codex']);
   assert.deepEqual(L.widgetRows(week(20), null, now).map((r) => r.agent), ['claude']);
-  assert.deepEqual(L.widgetRows(null, { week: { pct: 70, resets: now } }, now), []);
+  const expired = { pct: 70, resets: now };
+  const waiting = L.widgetRows(expired, { week: expired }, now, { ...expired, start: now - 30 * DAY });
+  assert.deepEqual(waiting.map((r) => [r.label, r.words, r.pct]), ['Claude', 'Codex', 'Copilot'].map((name) => [name, 'Awaiting reading', null]));
+  assert.equal(L.widgetForecast(waiting, null).words, 'Awaiting reading');
+  const next = L.widgetRows(expired, { week: week(0) }, now);
+  assert.equal(L.widgetForecast(next, null).agent, 'codex');
+  assert.equal(next[1].pct, 0);
+  assert.equal(L.widgetRows(null, { week: expired, short: five }, now)[0].pct, five.pct);
+  assert.deepEqual(L.widgetRows(null, null, now, { ...expired, unlimited: true }), []);
 });
 
-test('the shared widget note previews either agent and restores its default on exit', () => {
+test('the shared widget note skips dry rows by default and previews them on hover', () => {
   const week = (pct) => ({ pct, resets, at: now });
   const dry = L.widgetRows(week(100), { week: week(20) }, now);
-  assert.equal(L.widgetForecast(dry, null), dry[0]);
+  assert.equal(L.widgetForecast(dry, null), dry[1]);
   assert.equal(L.widgetForecast(dry, 'codex'), dry[1]);
   assert.equal(L.widgetForecast(dry, 'claude'), dry[0]);
+  assert.equal(L.widgetForecast(dry, null), dry[1]);
   const reversed = L.widgetRows(week(20), { week: week(100) }, now);
-  assert.equal(L.widgetForecast(reversed, null), reversed[1]);
+  assert.equal(L.widgetForecast(reversed, null), reversed[0]);
   const calm = L.widgetRows(week(20), { week: week(5) }, now);
   assert.equal(L.widgetForecast(calm, null).words, 'both will last');
   assert.equal(L.widgetForecast(calm, 'codex'), calm[1]);
   assert.equal(L.widgetForecast(calm, null).words, 'both will last');
   const single = L.widgetRows(null, { week: week(100) }, now);
-  assert.equal(L.widgetForecast(single, 'claude'), single[0]);
+  assert.equal(L.widgetForecast(single, 'codex'), single[0]);
+  assert.equal(L.widgetForecast(single, null), null);
+  assert.equal(L.widgetForecast(L.widgetRows(week(100), { week: week(100) }, now), null), null);
+});
+
+test('a stale, exhausted Copilot month leaves the footer to the next forecast', () => {
+  const copilot = { at: now - 7 * H, pct: 100, start: resets - 30 * DAY, resets };
+  const claude = { pct: 69, resets, at: now };
+  const rows = L.widgetRows(claude, { week: { pct: 2, resets } }, now, copilot);
+  assert.equal(rows[2].words, 'dry as of Wednesday 04:00');
+  assert.equal(L.widgetForecast(rows, 'copilot'), rows[2]);
+  assert.equal(L.widgetForecast(rows, null), rows[0]);
+  assert.equal(L.widgetForecast(rows, 'codex'), rows[1]);
+  assert.equal(L.widgetForecast(rows, null), rows[0]);
+});
+
+test('the widget uses the earliest run-out across agents and within one agent', () => {
+  const week = { pct: 90, resets, at: now };
+  const five = { pct: 60, resets: now + 3 * H, windowMs: 5 * H };
+  const weekly = L.limitBlock(week.pct, resets, WEEK_MS, now);
+  const short = L.limitBlock(five.pct, five.resets, five.windowMs, now);
+  assert.ok(weekly.pace.projected > short.pace.projected);
+  assert.ok(short.pace.runsOutAt < weekly.pace.runsOutAt);
+  const rows = L.widgetRows(week, { week, short: five }, now);
+  assert.equal(rows[1].label, 'Codex 5h');
+  assert.equal(L.widgetForecast(rows, null), rows[1]);
+  assert.equal(L.widgetForecast(rows, 'claude'), rows[0]);
 });
 
 test('the widget builds a Codex burst from accepted replies and forgets earlier windows and restarts', () => {

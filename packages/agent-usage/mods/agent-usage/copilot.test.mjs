@@ -466,7 +466,9 @@ test('Copilot Free publishes Chat and Completions independently of the premium r
   quotas.chat.remaining = 200;
   put(cacheFile(home), cacheText([cached]));
   assert.equal(widgetRows(null, null, NOW, limitsStep(home).copilot)[0].pct, 0);
-  assert.deepEqual(widgetRows(null, null, RESETS, limitsStep(home).copilot), []);
+  const [reset] = widgetRows(null, null, RESETS, limitsStep(home).copilot);
+  assert.equal(reset.words, 'Awaiting reading');
+  assert.equal(reset.pct, null);
 });
 
 test('the Free balance is as new as the cache, not as the last reply, and is read exactly', () => {
@@ -533,8 +535,9 @@ test('Copilot\'s user cache: unreadable, unlimited, or off', () => {
   const home = cacheHome([entry(iso(NOW - MIN), 70, RESETS)]);
   assert.equal(run(home, ['--no-state', '--no-devcontainers', '--no-copilot']).limits.copilot, undefined);
   assert.equal(limitsStep(home, ['--no-copilot']).copilot, null);
-  // The limits step leaves out a reading of a month that has ended.
-  assert.equal(limitsStep(cacheHome([entry(iso(OLD_RESETS - DAY), 70, OLD_RESETS)])).copilot, null);
+  // An ended month can identify a reset, but has no current percentage.
+  assert.deepEqual(limitsStep(cacheHome([entry(iso(OLD_RESETS - DAY), 70, OLD_RESETS)])).copilot,
+    { at: OLD_RESETS - DAY, resets: OLD_RESETS, pct: null });
 });
 
 test('Copilot\'s user cache without --home: COPILOT_CACHE_HOME, else the platform\'s cache folder', () => {
@@ -786,7 +789,7 @@ test('the widget: Copilot\'s reading from the limits step, its row, old after 6 
   assert.equal(widgetForecast(rows.slice(0, 2), null).words, 'both will last');
   const old = widgetRows(null, null, NOW + 7 * H, r)[0];
   assert.equal(old.old, true);
-  assert.match(old.words, /^as of /);
+  assert.match(old.words, /^45% used as of /);
   // Without Copilot, the rows are the two of before.
   assert.deepEqual(widgetRows(claude, codex, NOW), widgetRows(claude, codex, NOW, null));
 });

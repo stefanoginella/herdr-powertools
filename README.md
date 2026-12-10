@@ -95,7 +95,7 @@ See each space’s branch, agents and containers. Drag a space into a folder and
 
 ### File Editor
 
-**An editor beside the terminals.** Single-click files in the Files panel to browse them in one italicized tab. Double-click a file or start editing it to keep its tab open. <kbd>Cmd</kbd>+<kbd>S</kbd> saves, nothing is saved by itself, and unsaved text survives a restart.
+**An editor beside the terminals.** Single-click files in the Files panel to browse them in one italicized tab. Press Enter in Files or start editing to keep its tab open. Double-click also keeps it open by default. <kbd>Cmd</kbd>+<kbd>S</kbd> saves, nothing is saved by itself, and unsaved text survives a restart.
 
 ![A Markdown file in the editor, and its rendered preview](docs/images/file-editor.webp)
 
@@ -177,7 +177,7 @@ All in `keys.json`. A feature's page says what each key does; this is what to co
 | For | Copy |
 |---|---|
 | Undo in the Files panel | `"cmd-z": "file-explorer.undo"` in `global` |
-| Copy Path and Copy Relative Path in the Files panel | the section `mod:file-explorer` |
+| Copy Path, Copy Relative Path and Move to Trash in the Files panel | the section `mod:file-explorer` |
 | The editor | the sections `mod:file-editor` and `mod:file-editor > Input`, plus `cmd-shift-e` from `global` to toggle its pane with the Power Tools tab bar |
 | Git Panel | `ctrl-cmd-g` from `global` to toggle Git with the Power Tools tab bar |
 | Project Search | the sections `mod:project-search` and `mod:project-search > Input`, and `cmd-shift-f`, `f4`, `shift-f4` from `global` |
@@ -243,7 +243,7 @@ Open **Packages** and choose **Update all** to update installed mods and layouts
 
 - The mods run their file and Git scripts with Git for Windows' `sh.exe`: Herdr's own `exec` finds no `sh` on the Windows PATH (`sh.js`).
 - Move to Recycle Bin, its undo, and Copy and Paste of files go through File Explorer's Recycle Bin and clipboard. On a drive with no Recycle Bin (a network drive, a USB stick) Move to Recycle Bin refuses, rather than have Windows delete the file for good, and a file too big for the bin gets Windows' own question, as in File Explorer.
-- The shortcuts are `keys.windows.json`: Alt+O Go to File, Alt+E Editor, Alt+G Git, Alt+Shift+F Search (F4 and Shift+F4 step through matches), Alt+Shift+U Usage, Ctrl+Shift+H hide names, Alt+Shift+Left and Right Back and Forward, Alt+Shift+Z undo in Files, Alt+Shift+C and Alt+Shift+R Copy Path and Copy Relative Path in Files, Alt+Shift+1 to 9 an agent, Alt+Q Quick Actions; in the editor Ctrl+S, Ctrl+F, Ctrl+H, F3, Ctrl+D and the rest as in VS Code. Ctrl+Enter commits in the Git panel. Herdr's own Windows keys are left as they are.
+- The shortcuts are `keys.windows.json`: Alt+O Go to File, Alt+E Editor, Alt+G Git, Alt+Shift+F Search (F4 and Shift+F4 step through matches), Alt+Shift+U Usage, Ctrl+Shift+H hide names, Alt+Shift+Left and Right Back and Forward, Alt+Shift+Z undo in Files, Alt+Shift+C and Alt+Shift+R Copy Path and Copy Relative Path in Files, Delete to move the selected entries to the Recycle Bin in Files, Alt+Shift+1 to 9 an agent, Alt+Q Quick Actions; in the editor Ctrl+S, Ctrl+F, Ctrl+H, F3, Ctrl+D and the rest as in VS Code. Ctrl+Enter commits in the Git panel. Herdr's own Windows keys are left as they are.
 - Not on Windows yet: the editor's image and PDF previews and the pictures in Markdown previews (they run `mktemp`, `rm`, `find` and `sh` directly), and Hide Names showing names again when Herdr starts (its check uses `ps`): names hidden when Herdr closed stay hidden until you switch them back.
 
 ### Dependencies and layout placement

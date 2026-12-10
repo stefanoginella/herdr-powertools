@@ -10,6 +10,7 @@
 //   short()      the sidebar widget's few words
 
 import { pace, verdict as gauge, burn, BURN_KEEP_MS, usableMsBetween, formatBudget, formatRate, WEEK_MS, HOUR_MS, USABLE_DAY_MS, localMidnight, MONTH_MAX_DAYS } from "./pace.js";
+import { AGENTS } from "./usage-agents.js";
 
 const DAY_MS = 86_400_000;
 // A window longer than a week is Copilot's month: pace.js counts its days as far as it goes.
@@ -253,41 +254,58 @@ export function short(b, now) {
 export function widgetRows(claude, codex, now, copilot = null) {
   const old = (x) => x?.at != null && now - x.at > 6 * HOUR_MS;
   const blocks = [];
+  const expired = new Map();
   const add = (agent, label, x, windowMs) => {
     const b = x ? limitBlock(x.pct, x.resets, windowMs, now) : null;
-    if (b) blocks.push({ agent, label, weekly: windowMs === WEEK_MS, b });
+    if (!b) {
+      if (x?.resets > 0 && x.resets <= now) expired.set(agent, Math.max(x.resets, expired.get(agent) ?? 0));
+      return;
+    }
+    const [rank, projection] = danger(b);
+    // Among windows that will run out, the first run-out matters most in the sidebar.
+    const priority = b.pace?.runsOutAt ? -b.pace.runsOutAt : projection;
+    blocks.push({ agent, label, weekly: windowMs === WEEK_MS, b, rank, priority });
   };
   add("claude", "Claude", claude, WEEK_MS);
   add("claude", "Claude 5h", claude?.fiveHour, 5 * HOUR_MS);
   add("codex", "Codex", codex?.week, WEEK_MS);
   if (codex?.short) add("codex", `Codex ${dur(codex.short.windowMs)}`, codex.short, codex.short.windowMs);
   const chat = copilot?.free?.chat;
-  if (chat) add("copilot", "Copilot Chat", chat, chat.resets - chat.start);
-  else if (copilot?.resets && copilot.start) add("copilot", "Copilot", copilot, copilot.resets - copilot.start);
-  const ranked = byDanger(blocks, (x) => x.b);
+  const quota = chat && (chat.resets > now || copilot.pct == null) ? chat : copilot;
+  if (quota?.resets && !quota.unlimited && (quota.pct != null || !quota.start)) {
+    add("copilot", quota === chat ? "Copilot Chat" : "Copilot", quota, quota.resets - quota.start);
+  }
+  const ranked = blocks.sort((a, b) => b.rank - a.rank || b.priority - a.priority);
   const rows = [];
-  for (const agent of ["claude", "codex", "copilot"]) {
+  for (const { id: agent, name } of AGENTS) {
     const worst = ranked.find((x) => x.agent === agent);
-    if (!worst) continue;
+    if (!worst) {
+      if (expired.has(agent)) rows.push({ agent, label: name,
+        reset: expired.get(agent), pct: null, level: "none", words: "Awaiting reading" });
+      continue;
+    }
     const { label, weekly, b } = worst;
-    const reading = agent === "claude" ? claude : agent === "copilot" ? chat ?? copilot : codex?.week;
+    const reading = agent === "claude" ? claude : agent === "copilot" ? quota : codex?.week;
     const stale = agent !== "codex" && old(reading);
     const bu = weekly && !stale ? burn(reading, reading.at ?? now, now) : null;
-    const words = stale ? `as of ${WEEKDAYS[new Date(reading.at).getDay()]} ${clock(reading.at)}` : short(b, now);
-    rows.push({ agent, label, weekly, ...(agent === "copilot" ? { month: true } : {}), primary: worst === ranked[0], pct: Math.round(b.pct), even: Math.round(b.even * 2) / 2,
+    const pct = Math.round(b.pct);
+    const words = stale ? `${b.level === "out" ? "dry" : pct + "% used"} as of ${WEEKDAYS[new Date(reading.at).getDay()]} ${clock(reading.at)}` : short(b, now);
+    rows.push({ agent, label, weekly, ...(agent === "copilot" ? { month: true } : {}), order: ranked.indexOf(worst), pct, even: Math.round(b.even * 2) / 2,
       level: b.level, old: stale, words, rate: bu ? `${formatRate(bu.perHour)}%/h` : null });
   }
   return rows;
 }
 
-// The footer previews the pointed-at row and returns to the account summary on pointer exit.
+// Hover previews any row. The default forecast only considers rows with quota left.
 export function widgetForecast(rows, hoveredAgent) {
   const hovered = rows.find((r) => r.agent === hoveredAgent);
   if (hovered) return hovered;
   if (rows.length >= 2 && rows.every((r) => !r.old && r.level === "ok" && !r.rate)) {
     return { agent: null, level: "ok", words: rows.length === 2 ? "both will last" : "all will last" };
   }
-  return rows.find((r) => r.primary);
+  const remaining = rows.filter((r) => !r.reset && r.level !== "out");
+  return remaining.sort((a, b) => Number(a.old) - Number(b.old) || a.order - b.order)[0]
+    ?? rows.find((r) => r.reset) ?? null;
 }
 
 // Theme color of a level.

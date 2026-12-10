@@ -75,3 +75,35 @@ test("timeout changes use the runner's key and reject stale or invalid input", (
   assert.equal(input, "12");
   assert.equal(state.get("quick-actions.timeoutMin"), 12);
 });
+
+test("double-click extensions can be applied, corrected and cleared", () => {
+  const state = new Map(), key = "file-explorer.externalExtensions";
+  const mod = view(new URL("./main.js", import.meta.url), {
+    shared: k => state.get(k), setShared: (k, v) => state.set(k, Array.from(v)),
+  });
+  const { cx } = events();
+  let value = "PDF, .png .PDF, tar.gz";
+  mod.extensionsBase = "";
+  mod.extensions = { value: () => value, set_value: v => { value = v; } };
+  mod.saveExtensions(cx);
+  assert.deepEqual(state.get(key), [".pdf", ".png", ".tar.gz"]);
+  assert.equal(value, ".pdf, .png, .tar.gz");
+  for (const invalid of ["*.png", "docs/.pdf", ".", ".\u0307"]) {
+    value = invalid; mod.saveExtensions(cx);
+    assert.match(mod.extensionsError, /Enter file extensions/);
+    assert.equal(state.get(key).length, 3);
+  }
+  value = "PDF, İ"; mod.saveExtensions(cx);
+  assert.equal(value, ".pdf, .i\u0307");
+  mod.saveExtensions(cx);
+  assert.equal(mod.extensionsError, "");
+  value += ", png"; mod.saveExtensions(cx);
+  assert.deepEqual(state.get(key), [".pdf", ".i\u0307", ".png"]);
+  state.set(key, [".svg"]);
+  value = ""; mod.saveExtensions(cx);
+  assert.equal(value, ".svg");
+  assert.match(mod.extensionsError, /changed elsewhere/);
+  value = ""; mod.saveExtensions(cx);
+  assert.deepEqual(state.get(key), []);
+  assert.equal(mod.extensionsError, "");
+});

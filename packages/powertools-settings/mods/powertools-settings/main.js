@@ -7,6 +7,11 @@ import { RULES, PRICES, SEEN, cleanRules, cleanPrices, ruleFor, priceFor, seen a
 import { AGENTS, agentKey, agentOn } from "./usage-agents.js";
 
 const FILE = "external-apps.json";
+const EXTERNAL_EXTENSIONS = "file-explorer.externalExtensions";
+const savedExtensions = () => {
+  const extensions = shared(EXTERNAL_EXTENSIONS);
+  return Array.isArray(extensions) ? extensions.join(", ") : "";
+};
 const DIR = "quick-actions.scriptDir", TIMEOUT = "quick-actions.timeoutMin";
 const COLLECT_DEVCONTAINERS = "agent-usage.collectDevcontainers";
 const DEFAULT_DIR = "~/.config/herdr-app/data/quick-actions/scripts";
@@ -27,6 +32,9 @@ export default class PowerToolsSettings extends View {
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.platform = window()?.platform ?? "macos";
+    this.extensionsBase = savedExtensions();
+    this.extensions = InputState.new({ value: this.extensionsBase, placeholder: ".pdf, .png, .jpg" });
+    this.extensions.on("submit", (_e, cx) => this.saveExtensions(cx));
     this.timeout = InputState.new({ value: String(effectiveTimeout()) });
     this.timeoutBase = shared(TIMEOUT);
     this.timeout.on("submit", (_e, cx) => this.saveTimeout(cx));
@@ -162,6 +170,35 @@ export default class PowerToolsSettings extends View {
         .when(this.reset, el => el.child(card(t, [row(t, "Restore the three built-in apps?", "This removes custom launchers from this configuration.",
           h_flex().gap(5).child(button(t, "reset-confirm", "Restore", act(cx => this.save(cx, { ...this.doc, apps: [...apps.presetIds], disabledApps: [] }))))
             .child(button(t, "reset-cancel", "Cancel", act(cx => { this.reset = false; cx.notify(); }))))]))));
+  }
+
+  saveExtensions(cx) {
+    const tokens = this.extensions.value().trim().split(/[,\s]+/).filter(Boolean);
+    const current = savedExtensions();
+    const validPart = part => /^[\p{L}\p{N}_+-][\p{L}\p{N}\p{M}_+-]*$/u.test(part);
+    if (tokens.some(ext => !ext.replace(/^\./, "").split(".").every(validPart))) {
+      this.extensionsError = "Enter file extensions such as .pdf or .png, separated by commas.";
+    } else if (current !== this.extensionsBase) {
+      this.extensionsBase = current;
+      this.extensions.set_value(current);
+      this.extensionsError = "The extensions changed elsewhere. The current list is shown.";
+    } else {
+      const extensions = [...new Set(tokens.map(ext => "." + ext.replace(/^\./, "").toLowerCase()))];
+      setShared(EXTERNAL_EXTENSIONS, extensions);
+      this.extensionsBase = extensions.join(", ");
+      this.extensions.set_value(this.extensionsBase);
+      this.extensionsError = "";
+    }
+    cx.notify();
+  }
+
+  fileDoubleClick(t) {
+    return v_flex().w_full().child(heading(t, "File Explorer"))
+      .child(card(t, [row(t, "Open in default app on double-click",
+        "Enter the local file extensions to open externally. Single-click still previews them in File Editor.",
+        h_flex().gap(6).items_center().child(div().w(155).child(input(t, this.extensions)))
+          .child(button(t, "save-extensions", "Apply", cx => this.saveExtensions(cx))))]))
+      .when(Boolean(this.extensionsError), el => el.child(caption(t, this.extensionsError, t.blocked)));
   }
 
   saveTimeout(cx) {
@@ -335,7 +372,7 @@ export default class PowerToolsSettings extends View {
     return v_flex().w_full().gap(26)
       .child(v_flex().w_full().child(heading(t, "Agents"))
         .child(card(t, agentRows))
-        .child(caption(t, "Agent Usage reads an agent when its folder is there, on this computer and connected machines. Turned off, its files aren't read and the widget stops reading its limit; its kept history stays on disk. Changes apply on the next Agent Usage refresh.")))
+        .child(caption(t, "The widget and open Usage panel follow these switches immediately. Turning an agent off skips its files on every machine and keeps its history for when you turn it back on.")))
       .child(card(t, [row(t, "Collect devcontainer usage",
         "Use Docker to find Claude Code and Codex sessions on this computer and connected machines. Changes apply on the next Agent Usage refresh.",
         toggle(t, "collect-devcontainers", on ? "Turn off devcontainer usage collection" : "Turn on devcontainer usage collection", on,
@@ -382,6 +419,7 @@ export default class PowerToolsSettings extends View {
       if (this.error) body.child(card(t, [row(t, "External apps could not be saved or loaded", this.error,
         button(t, "reload-apps", "Reload", cx => this.load(cx)))]));
       body.child(this.external(t));
+      if (!this.form) body.child(this.fileDoubleClick(t));
     }
     return h_flex().id("powertools-settings").w_full().h(Math.max(1, Math.min(620, viewport.height * 0.85 / zoom - 2))).min_h(0)
       .bg(t.popover).text_color(t.foreground).track_focus(this.handle)

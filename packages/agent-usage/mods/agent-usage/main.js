@@ -41,8 +41,8 @@ import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { exec, readTextFile, writeTextFile, home, appHome, checking, machines, spaces, panes, agents, theme, settings, shared, setShared, run, props, nextCommand, openOverlay, closeOverlay, window as app } from "herdr";
 import { prepare, weekView, rangeView, yearView, burning, tokens, weekSpan, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
 import { HOUR_MS, localMidnight, nextLocalMidnight, usableStart, WEEK_MS, evenAt, MONTH_MAX_DAYS } from "./pace.js";
-import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, shortWhen as whenShort } from "./limits.js";
-import Glance, { agentIcon, publishLimits } from "./glance.js";
+import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, widgetRows, shortWhen as whenShort } from "./limits.js";
+import Glance, { agentIcon, publishLimits, DASHBOARD_LIMITS } from "./glance.js";
 import * as alias from "./alias.js";
 import { runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
@@ -275,6 +275,7 @@ export default class Usage extends View {
     this.linkSig = null;
     this.paint = null;      // palette(): { key, colors }
     this.busy = false;
+    this.triedAgents = agentsOn(shared).join();
     this.failed = null;
     this.hoverAt = null;    // a time on a chart, of hoverAgent's
     this.hoverAgent = null;
@@ -367,12 +368,13 @@ export default class Usage extends View {
     this.failed = null;
     cx.notify();
     const t0 = Date.now();
+    const on = agentsOn(shared);
+    this.triedAgents = on.join();
     try {
       const dir = HERE();
       const tz = this.localTz ?? null;
       const withDevcontainers = collectDevcontainers();
       const rules = modelRules(), prices = modelPrices();
-      const on = agentsOn(shared);
       const flags = [...(withDevcontainers ? [] : ["--no-devcontainers"]), ...AGENT_IDS.filter((a) => !on.includes(a)).map((a) => `--no-${a}`)];
       const local = exec("node", [`${dir}/collect.mjs`, ...flags], { timeout: COLLECT_TIMEOUT })
         .then((r) => ({ machine: null, r }), (e) => ({ machine: null, error: String(e?.message ?? e) }));
@@ -397,6 +399,7 @@ export default class Usage extends View {
         } catch (e) { return { machine: m.name, error: String(e?.message ?? e) }; }
       });
       const answers = await Promise.all([local, ...remote]);
+      if (on.join() !== agentsOn(shared).join()) return;
       const tRun = Date.now();
       const docs = [];
       const status = [];
@@ -453,6 +456,7 @@ export default class Usage extends View {
         ranges, year, projects, machines: status,
         blocked: data.blocked, docker: data.docker, hasTop: data.top.length > 0, recent: burn, took, folds: this.folds,
       };
+      if (on.join() !== agentsOn(shared).join()) return;
       this.data = data;
       this.localTz = data.tz;
       this.cache = new Map(RANGES.map((r) => [`${r.id}|`, ranges[r.id]]));
@@ -478,14 +482,16 @@ export default class Usage extends View {
     }
   }
 
-  // The rules or prices of Power Tools Settings changed while the dialog is open: the figures are collected
-  // again under them, once for each change (a failing collection doesn't loop). Begun in a draw:
+  // An agent switch, rule or price changed while the dialog was open. Collect under the new
+  // settings once (a failing collection doesn't loop). Begun in a draw:
   // the task sleeps first, so its notify isn't refused.
-  followRules(cx) {
+  followSettings(cx, enabled) {
     const sig = rulesNow();
     // A failed collection isn't tried again for the same rules, but a later change to them is.
     if (sig !== this.rulesSeen) { this.rulesSeen = sig; this.rulesTried = null; }
-    if (!this.snap || this.busy || (this.snap.rules ?? "[]") === sig || this.rulesTried === sig) return;
+    const retryRules = this.snap && (this.snap.rules ?? "[]") !== sig && this.rulesTried !== sig;
+    if (this.busy || (!retryRules && this.triedAgents === enabled.join())) return;
+    this.triedAgents = enabled.join();
     this.rulesTried = sig;
     cx.spawn(async (cx) => { await cx.sleep(0); await this.collect(cx); });
   }
@@ -691,16 +697,27 @@ export default class Usage extends View {
   // that moment too, so all say the same until the next collection.
   reading() {
     const key = `${this.version}`;
-    if (this.memo?.key === key) return this.memo;
+    const wallTime = Date.now();
+    if (this.memo?.key === key && wallTime < this.memo.expires) return this.memo;
     const s = this.snap;
     const now = s?.at ?? Date.now();
     const weeks = s?.weeks ?? {};
     const lx = s?.codex;
     const verdicts = [];
     const rulers = [];
+    const resets = new Map();
+    let expires = Infinity;
+    // Keep forecasts at collection time, but retire a quota at its actual reset.
+    const current = (agent, reset) => {
+      if (!(reset > 0)) return false;
+      resets.set(agent, Math.max(reset, resets.get(agent) ?? 0));
+      if (reset <= wallTime) return false;
+      expires = Math.min(expires, reset);
+      return true;
+    };
     for (const agent of AGENT_IDS) {
       const w = weeks[agent];
-      if (!w || w.none) continue;
+      if (!w || !current(agent, w.end ?? w.stale) || w.none) continue;
       const b = limitBlock(w.pct, w.end, windowOf(w), now);
       if (!b) continue;
       verdicts.push({ agent, level: b.level, ...verdict(AGENTS[agent], b, w.burst, now) });
@@ -710,7 +727,7 @@ export default class Usage extends View {
     // Free balances describe account usage across clients, independently of CLI session costs.
     for (const [kind, label] of [["chat", "Copilot Chat"], ["completions", "Copilot Completions"]]) {
       const balance = weeks.copilot?.free?.[kind];
-      if (!balance) continue;
+      if (!balance || !current("copilot", balance.resets)) continue;
       const b = limitBlock(balance.pct, balance.resets, balance.resets - balance.start, now);
       if (!b) continue;
       const plan = `${amount(balance.remaining)} of ${commas(balance.entitlement)} remaining`;
@@ -719,18 +736,19 @@ export default class Usage extends View {
     }
     // The shorter windows, when there is a reading of one.
     const fh = weeks.claude?.fiveHour;
-    if (fh && fh.pct != null && fh.resets) {
+    if (fh && fh.pct != null && current("claude", fh.resets)) {
       const b = limitBlock(fh.pct, fh.resets, 5 * HOUR_MS, now);
       if (b) rulers.push({ id: "claude-5h", agent: "claude", week: false, name: "Claude 5 hours", plan: null, block: b, windowMs: 5 * HOUR_MS });
     }
     for (const x of [lx?.primary, lx?.secondary]) {
-      if (!x || x.pct == null || !x.resets || !x.windowMinutes || x.windowMinutes >= 10080) continue;
+      if (!x || x.pct == null || !x.windowMinutes || x.windowMinutes >= 10080 || !current("codex", x.resets)) continue;
       const b = limitBlock(x.pct, x.resets, x.windowMinutes * 60_000, now);
       if (b) rulers.push({ id: `codex-${x.windowMinutes}`, agent: "codex", week: false, name: x.windowMinutes === 300 ? "Codex 5 hours" : `Codex ${dur(x.windowMinutes * 60_000)}`, plan: null, block: b, windowMs: x.windowMinutes * 60_000 });
     }
     const weekly = rulers.filter((r) => r.week);
     const worst = byDanger(weekly)[0]?.agent ?? Object.keys(weeks)[0] ?? "claude";
-    this.memo = { key, verdicts, rulers, worst };
+    const waiting = AGENT_IDS.filter((a) => resets.get(a) <= wallTime);
+    this.memo = { key, expires, verdicts, rulers, waiting, worst };
     return this.memo;
   }
 
@@ -811,14 +829,20 @@ export default class Usage extends View {
         if (Math.abs((this.rulerW ?? 0) - w) > 1) { this.rulerW = w; cx.notify(); }
       });
     if (!this.snap) return el;
-    const { rulers } = this.reading();
-    if (!rulers.length) {
+    const { rulers, waiting } = this.reading();
+    if (!rulers.length && !waiting.length) {
       const w = this.snap.weeks?.claude;
       return el.child(div().h(NAME_H).text_size(BODY).text_color(t.muted)
         .child(w?.stale ? `No reading since the reset ${when(w.stale, Date.now())}.` : "No limit reading yet."));
     }
     rulers.forEach((r, i) => el.child(this.ruler(t, r).when(i > 0, (d) => d.mt(RULER_GAP))));
+    for (const agent of waiting) el.child(this.quotaRow(t, agent, "Awaiting reading"));
     return el;
+  }
+
+  quotaRow(t, agent, text) {
+    return h_flex().h(NAME_H).flex_none().gap(7).items_center().text_size(BODY)
+      .child(agentIcon(agent, 15)).child(AGENTS[agent]).child(div().text_color(t.muted).child(text));
   }
 
   // One limit: its name and where it stands; the bar (what each project ate, what this pace will
@@ -1052,8 +1076,7 @@ export default class Usage extends View {
 
   // The limits with a reading, Claude first, then Codex, then Copilot's month.
   weekly() {
-    const w = this.snap?.weeks ?? {};
-    return AGENT_IDS.filter((a) => w[a] && !w[a].none);
+    return this.reading().rulers.filter((r) => r.week).map((r) => r.agent);
   }
 
   // The switch of the weekly limits, when the charts take turns (narrow).
@@ -1928,7 +1951,8 @@ export default class Usage extends View {
     const W = this.dims?.width ?? 1280, H = this.dims?.height ?? 1040;
     const clamp = (v, a, b) => Math.max(a, Math.min(b, Math.round(v)));
     const n = this.snap ? this.reading().rulers.length : 2;
-    const rulersH = n ? n * RULER_H + (n - 1) * RULER_GAP : NAME_H;
+    const waitingH = this.reading().waiting.length * NAME_H;
+    const rulersH = n ? n * RULER_H + (n - 1) * RULER_GAP + waitingH : waitingH || NAME_H;
     const earlier = this.earlierGroups().length + this.earlierMonths().length > 0;
     const yearOne = W >= YEAR_ONE_ROW;
     const inner = W - 2 * PAD;
@@ -1979,12 +2003,8 @@ export default class Usage extends View {
 
   draw(cx) {
     const t = theme();
-    this.followRules(cx);
-    this.relink(cx);
-    const rv = this.snap ? this.ensure(cx) : null;
-    this.colors = this.palette(rv ?? this.snap?.ranges?.[this.range]);
-    const range = RANGES.find((r) => r.id === this.range);
-    const lay = this.fit();
+    const enabled = agentsOn(shared);
+    this.followSettings(cx, enabled);
     const root = v_flex().id("usage").size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(BODY)
       .track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))
@@ -2003,6 +2023,24 @@ export default class Usage extends View {
           .on_click((_e, cx) => cx.spawn(async (cx) => this.collect(cx)))
           .child("Try again")));
     }
+    // Totals combine agents. While their selection changes, show just the individual
+    // readings we already have until the collector returns that selection's totals.
+    const matching = this.snap && (this.snap.agents ?? AGENT_IDS).join() === enabled.join();
+    if (!matching && (this.snap || shared(DASHBOARD_LIMITS))) {
+      const limits = shared(DASHBOARD_LIMITS) ?? {};
+      const rows = widgetRows(limits.claude, limits.codex, Date.now(), limits.copilot);
+      const list = v_flex().px(PAD).py(10);
+      for (const row of rows) if (enabled.includes(row.agent)) {
+        list.child(this.quotaRow(t, row.agent, row.reset ? row.words : `${row.pct}%`));
+      }
+      if (!this.failed) list.child(div().text_size(BODY).text_color(t.muted).child("Updating usage…"));
+      return root.child(body.child(list));
+    }
+    this.relink(cx);
+    const rv = this.snap ? this.ensure(cx) : null;
+    this.colors = this.palette(rv ?? this.snap?.ranges?.[this.range]);
+    const range = RANGES.find((r) => r.id === this.range);
+    const lay = this.fit();
     // Zone one: will it last.
     body.child(this.headline(t, lay));
     body.child(this.rulers(t));

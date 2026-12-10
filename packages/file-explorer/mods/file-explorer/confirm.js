@@ -1,12 +1,40 @@
-// Asks before a file goes to the Trash. Opened as a dialog with props { confirm: { title, detail,
-// button, request } }: Enter confirms (leaves `request` for the panel, see ops.js), Esc cancels.
+// Asks before entries are deleted for good, where there is no Trash (`askToDelete()`). Opened as a
+// dialog with props { confirm: { title, detail, button, request, danger } }: Enter confirms
+// (leaves `request` for the panel, see ops.js), Esc cancels. `danger`: the button is red.
 // Drawn like Herdr's own confirm, which can only run an app command.
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, theme, window } from "herdr";
+import { props, closeOverlay, openOverlay, theme, window } from "herdr";
 import * as ops from "./ops.js";
+import { names } from "./selection.js";
 import { formatShortcut } from "./shortcut.js";
+
+const MOD = "file-explorer";
+
+// The question before a permanent delete of `items` ({ path, dir }, under `root`): from the menu
+// and from the delete key, where `ops.canTrash()` says there is no Trash. Nothing is deleted
+// until the person says yes, and nothing can be put back after.
+export function deleteQuestion(root, on, items) {
+  const paths = items.map(i => i.path), one = paths.length === 1;
+  const folders = items.some(i => i.dir);
+  return {
+    title: one ? `Delete “${ops.base(paths[0])}” permanently?` : `Delete ${paths.length} items permanently?`,
+    detail: [
+      one ? null : `${names(paths)}.`,
+      folders ? (one && items[0].dir ? "The folder and everything in it are deleted." : "Folders are deleted with everything in them.") : null,
+      "There is no Trash here: this can't be undone.",
+    ].filter(Boolean).join(" "),
+    button: "Delete Permanently",
+    danger: true,
+    request: { op: "delete", root, on, paths },
+  };
+}
+
+export function askToDelete(root, on, items) {
+  if (!items.length) return;
+  openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 196, props: { confirm: deleteQuestion(root, on, items) } });
+}
 
 export default class Confirm {
   init(cx) {
@@ -50,7 +78,11 @@ export default class Confirm {
           .gap(8)
           .text_size(12)
           .child(button("no", "Cancel", t.raised, t.foreground, () => closeOverlay(p.overlay)))
-          .child(button("yes", c.button ?? "Confirm", t.solid, t.solid_foreground, () => this.yes())),
+          // Red for what can't be undone, with the terminal's background as its text: light on
+          // red in a light theme, dark on red in a dark one.
+          .child(c.danger
+            ? button("yes", c.button ?? "Delete", t.ansi1, t.background, () => this.yes())
+            : button("yes", c.button ?? "Confirm", t.solid, t.solid_foreground, () => this.yes())),
       );
   }
 }

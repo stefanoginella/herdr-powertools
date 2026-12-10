@@ -7,14 +7,20 @@
 //   { op: "copy",    root, on, from, dir }  a duplicate next to the original, named as Finder names it
 //   { op: "make",    root, on, to, dir }    a new, empty file at `to`, or (dir) a new folder
 //   { op: "trash",   root, on, from }
+//   { op: "delete",  root, on, paths }      deleted for good, where there is no Trash: one script
+//                                           for all of them, after the person said yes
 //   { op: "restore", root, on, trashed, to }   out of the Trash again; trashed is absolute
 //   { op: "add",     root, on, to, sources }   copies of files from elsewhere on this Mac (absolute
 //                                              paths) into the folder `to`: a drop from Finder
 //   { op: "paste",   root, on, to }         the same, for the files on the clipboard
 //   { op: "pick",    root, on, to }         the same, for files the person picks: the panel opens
 //                                           the system's file picker when it takes this
-//   { op: "clip",    root, on, from }       onto the clipboard, as a file Finder can paste
+//   { op: "clip",    root, on, from }       onto the clipboard, as a file Finder can paste; or
+//                                           `paths` (several) for all of them at once
 //   { op: "open",    app, path, on, dir, repo? }  an external-apps.js choice for an absolute path
+// The panel also takes, for several rows selected, a move with `moves: [{ from, to }]`, a trash
+// with `paths`, and `{ op: "batch", steps }` (what undo takes back after one): it runs them one
+// item at a time (selection.js `steps()`), so perform() only ever sees one.
 // `undo: true` on a request marks the reverse of an earlier one (main.js): it only changes the toast.
 // Copy Path and Copy Relative Path are no request: the clipboard takes text at once (copyPath).
 
@@ -44,6 +50,15 @@ export function copyPath(cx, root, path, relative = false) {
   // The folder shown is named as the header names it: on Windows its parts are split by `\`.
   const name = path ? base(path) : root.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || root;
   notify({ title: `Copied the ${relative ? "relative path" : "path"} of “${name}”`, body: text });
+  return text;
+}
+
+// The same for several entries (a selection): one path a line, in the order given.
+export function copyPaths(cx, root, paths, relative = false) {
+  if (paths.length === 1) return copyPath(cx, root, paths[0], relative);
+  const text = paths.map(p => (relative ? p : under(root, p))).join("\n");
+  cx.write_to_clipboard(text);
+  notify({ title: `Copied the ${relative ? "relative paths" : "paths"} of ${paths.length} items`, body: text });
   return text;
 }
 
@@ -105,6 +120,16 @@ const COPY = 'src=$1; dir=$2; stem=$3; ext=$4; n=$5; '
   + 'if folder; then cp -pPR "$src/." "$t"; else cp -pPR "$src" "$t"; fi || { rm -rf "$t"; exit 21; }; printf %s "$name"';
 // A big folder takes a while to copy; this is the most `exec` allows.
 const COPY_TIMEOUT = 600000;
+
+// Deletes each argument for good, a folder with everything in it: only where there is no Trash
+// (Linux, WSL, another machine), and only after the person said yes. The paths are arguments,
+// never part of the script. One already gone is skipped; an empty one or `/` stops it all before
+// anything is deleted (2). Goes on after one it can't delete, and fails at the end (1).
+const ERASE = 'for p do case $p in ""|/) exit 2;; esac; done; failed=0; '
+  + 'for p do if [ -e "$p" ] || [ -L "$p" ]; then rm -rf -- "$p" || failed=1; fi; done; exit $failed';
+
+// A path under the folder shown that names an entry: not empty, and no `.` or `..` part.
+const plainPath = (p) => typeof p === "string" && p.length > 0 && p.split("/").every((s) => s && s !== "." && s !== "..");
 
 // How a duplicate of `name` is named: { stem, ext, n }, for COPY. "a.txt" gives "a copy.txt",
 // and "a copy.txt" gives "a copy 2.txt". A folder, like a dotfile, is all name.
@@ -237,7 +262,15 @@ export async function clipboardFiles() {
 // are the panel's to turn into that (main.js).
 export async function perform(r) {
   try {
-    if (r.op === "open") return await external.open(r.app, r);
+    if (r.op === "open") {
+      if (r.app === "default" && !r.on && window()?.platform === "windows" && settings()?.wsl) {
+        const host = await exec("wslpath", ["-w", r.path]);
+        const path = host.stdout.replace(/\r?\n$/, "");
+        if (host.code !== 0 || !path) return { title: "Couldn't open it", error: host.stderr.trim() || "Could not resolve the Windows path" };
+        return await external.open(r.app, { ...r, path });
+      }
+      return await external.open(r.app, r);
+    }
     const abs = (path) => under(r.root, path);
     const taken = (path) => ({ error: `“${base(path)}” already exists in ${parent(path) || "the top folder"}` });
     if (r.op === "move") {
@@ -270,7 +303,8 @@ export async function perform(r) {
     }
     if (r.op === "clip") {
       if (!canShare(r.on)) return { error: "Only files on this computer can go on its clipboard" };
-      const done = await clip("write", abs(r.from));
+      // Several at once: Finder's and File Explorer's clipboards both hold a list of files.
+      const done = await clip("write", ...(Array.isArray(r.paths) ? r.paths : [r.from]).map(abs));
       return done.code === 0 && done.stdout.trim() === "true" ? {} : { error: done.stderr.trim() || "The clipboard didn't take it" };
     }
     if (r.op === "trash") {
@@ -286,6 +320,12 @@ export async function perform(r) {
       const done = await exec("/usr/bin/trash", ["-v", abs(r.from)]);
       return done.code === 0 ? { trashed: trashedPath(`${done.stdout}\n${done.stderr}`) } : { error: done.stderr.trim() || "It could not be moved to the Trash" };
     }
+    if (r.op === "delete") {
+      const paths = Array.isArray(r.paths) ? r.paths : [];
+      if (!paths.length || !paths.every(plainPath)) return { error: "Nothing to delete" };
+      const done = await sh(["-c", ERASE, "file-explorer", ...paths.map(abs)], { on: r.on, timeout: COPY_TIMEOUT });
+      return done.code === 0 ? {} : { error: done.stderr.trim() || "It could not be deleted" };
+    }
     if (r.op === "restore") {
       const done = await sh(["-c", MOVE, "file-explorer", r.trashed, abs(r.to), "move"], { on: r.on });
       if (done.code === 17) return taken(r.to);
@@ -296,6 +336,7 @@ export async function perform(r) {
     }
     return { error: `Unknown request “${r.op}”` };
   } catch (e) {
-    return { error: String(e?.message ?? e) };
+    const error = String(e?.message ?? e);
+    return r.op === "open" ? { title: "Couldn't open it", error } : { error };
   }
 }

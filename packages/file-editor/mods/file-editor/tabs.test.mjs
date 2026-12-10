@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { tabLabels } from "./edit.js";
+import { tabLabels, tabGap, tabEdge, tabSlot, moveTab } from "./edit.js";
 import { events, view } from "../../../../docs/tests/mod-view.mjs";
 
 test("tab labels add just enough of each path, including the machine for identical paths", () => {
@@ -15,13 +15,15 @@ test("tab labels add just enough of each path, including the machine for identic
 function editorTabs(host = {}) {
   const storage = new Map(), notes = [], left = [];
   const editor = view(new URL("./main.js", import.meta.url), {
-    ...host,
     localStorage: { setItem: (k, v) => storage.set(k, v), getItem: k => storage.get(k) },
     previews: { format: path => (path.endsWith(".md") ? "markdown" : null), binary: () => false, discard() {} },
     InputState: { new: () => ({ on() {}, release() {}, value: () => "" }) },
-    edit: { markdownLinks: () => null },
+    // A strip's row of tabs, not scrolled, before its first frame.
+    ScrollHandle: { new: () => ({ offset: () => ({ x: 0, y: 0 }), viewport_size: () => ({ width: 0, height: 0 }), release() {} }) },
+    edit: { markdownLinks: () => null, tabGap, tabEdge, tabSlot, moveTab },
     settings: () => ({ zoom: 1 }),
     notify: note => notes.push(note.title),
+    ...host,
   });
   const cx = { notify() {}, spawn() {}, timer: { after() {} } };
   Object.assign(editor, { docs: [], serial: 0, closing: null, split: null, look() {}, head() {}, focus() {}, leave() { left.push(true); } });
@@ -226,6 +228,89 @@ test("a Markdown file's page opens beside its text, follows it and goes with it"
   assert.equal(other.side, editor.sides[0]);
 });
 
+test("a file asked for with keep is shown without taking the keyboard, even when its pane is focused", () => {
+  const { editor, cx } = editorTabs({ panes: () => [{ mod: "file-editor", tab: "t", focused: true }] });
+  let focuses = 0;
+  const timers = [];
+  editor.focus = () => { focuses++; };
+  const timed = { ...cx, timer: { after: (_ms, f) => timers.push(f) } };
+  // A new file, then the same one again.
+  editor.load({ path: "kept", temporary: true, keep: true }, timed);
+  editor.load({ path: "kept", temporary: true, keep: true }, timed);
+  timers.forEach(f => f(timed));
+  assert.equal(focuses, 0);
+  assert.equal(editor.doc().path, "kept");
+  // The pane becoming the focused one for it doesn't take the keyboard either.
+  Object.assign(editor, { tab: "t", wasFocused: false });
+  timers.length = 0;
+  editor.arrived(timed);
+  timers.forEach(f => f(timed));
+  assert.equal(focuses, 0);
+  // A request without keep (a double click) takes it at once, and arriving takes it again.
+  editor.load({ path: "kept" }, timed);
+  assert.equal(focuses, 1);
+  editor.wasFocused = false;
+  editor.arrived(timed);
+  timers.at(-1)(timed);
+  assert.ok(focuses >= 2);
+});
+
+test("only the last request says where the keyboard goes: a timer or a read begun earlier follows it", async () => {
+  let read;
+  const logs = [];
+  const { editor, cx } = editorTabs({
+    readTextFile: () => new Promise(resolve => { read = resolve; }),
+    EditorState: { new: () => ({ on() {}, release() {} }) },
+    theme: () => ({}), edit: { markdownLinks: () => null, tabGap, tabEdge, tabSlot, moveTab, indent: () => ({ size: 2, hard: false }) },
+    console: { log: m => logs.push(m) },
+  });
+  let focuses = 0;
+  const timers = [], jobs = [];
+  Object.assign(editor, { focus() { focuses++; }, measure() {}, textStats() {}, refreshMarkdown() {} });
+  const timed = { ...cx, spawn: f => jobs.push(f(timed)), timer: { after: (_ms, f) => timers.push(f) } };
+  // A double click's two requests, then a single click on the same file before its timer.
+  editor.load({ path: "slow" }, timed);
+  focuses = 0;
+  editor.load({ path: "slow", temporary: true, keep: true }, timed);
+  timers.forEach(f => f(timed));
+  assert.equal(focuses, 0);
+  // The text read after: still the single click's wish, so no keyboard.
+  read("text");
+  await Promise.all(jobs);
+  assert.equal(focuses, 0);
+  // The other way round: a single click, then a double click, before the read ends.
+  editor.load({ path: "slower", temporary: true, keep: true }, timed);
+  editor.load({ path: "slower" }, timed);
+  focuses = 0;
+  read("more");
+  await Promise.all(jobs);
+  assert.equal(focuses, 1);
+  // Both texts were read and made editable: the checks above were of the reads' focus.
+  assert.deepEqual(logs, []);
+  assert.ok(editor.docs.every(d => d.state && !d.error));
+});
+
+test("every move of a batch from Files renames the open files it reaches", () => {
+  const board = new Map();
+  const { editor, cx, open, strips } = editorTabs({ shared: k => board.get(k) ?? null, setShared: (k, v) => board.set(k, v) });
+  editor.seen = { open: null, moved: 0 };
+  open("/p/a"); open("/p/b"); open("/p/c/x"); open("/p/keep");
+  // A file and a folder dropped into d together: the file in the folder goes with it.
+  board.set("file-editor.moved", { from: "/p/a", to: "/p/d/a", on: null, at: 1, moves: [
+    { from: "/p/a", to: "/p/d/a" }, { from: "/p/c", to: "/p/d/c" }] });
+  editor.requests(cx);
+  assert.deepEqual(editor.docs.map(d => d.path), ["/p/d/a", "/p/b", "/p/d/c/x", "/p/keep"]);
+  assert.deepEqual(strips(), ["a b x [keep]"]);
+  // A move of another machine's files leaves these alone.
+  board.set("file-editor.moved", { from: "/p/b", to: "/p/d/b", on: "vps", at: 2, moves: [{ from: "/p/b", to: "/p/d/b" }] });
+  editor.requests(cx);
+  assert.equal(editor.docs[1].path, "/p/b");
+  // The old record, one move with no list, still works.
+  board.set("file-editor.moved", { from: "/p/keep", to: "/p/kept", on: null, at: 3 });
+  editor.requests(cx);
+  assert.equal(editor.docs[3].path, "/p/kept");
+});
+
 test("a dragged tab lands on the other side, or on a new one at the edge it is near", () => {
   const { editor, cx, open, strips } = editorTabs();
   const a = open("a"), box = { width: 1000, height: 800 };
@@ -246,6 +331,136 @@ test("a dragged tab lands on the other side, or on a new one at the edge it is n
   editor.drag = { doc: a, moving: true, zone: editor.zone(a, { x: 100, y: 400 }, box), at: { x: 100, y: 400 } };
   editor.released(cx);
   assert.deepEqual(strips(), ["b [a]"]);
+});
+
+test("a strip's gap is found from its tabs' widths, and pinned tabs stay first", () => {
+  // Tabs 100, 50 and 80 wide, 2 apart: a gap is before the first tab whose middle is past x.
+  const widths = [100, 50, 80];
+  assert.deepEqual([-5, 49, 50, 126, 127, 500].map(x => tabGap(x, widths, 2)), [0, 0, 1, 1, 2, 3]);
+  assert.deepEqual([0, 1, 3].map(gap => tabEdge(gap, widths, 2)), [0, 102, 236]);
+  const [p, q, a, b, c] = ["p", "q", "a", "b", "c"].map(name => ({ name, pinned: name === "p" || name === "q" }));
+  const strip = [p, q, a, b, c];
+  // Its own place, before or after itself, moves nothing.
+  assert.equal(tabSlot(strip, a, 2), null);
+  assert.equal(tabSlot(strip, a, 3), null);
+  // One not pinned stops after the last pinned one.
+  assert.deepEqual(tabSlot(strip, a, 0), null);
+  assert.deepEqual(tabSlot(strip, c, 0), { at: 2, gap: 2 });
+  assert.deepEqual(tabSlot(strip, a, 5), { at: 4, gap: 5 });
+  assert.deepEqual(tabSlot(strip, a, 4), { at: 3, gap: 4 });
+  // A pinned one stays among the pinned.
+  assert.deepEqual(tabSlot(strip, p, 5), { at: 1, gap: 2 });
+  assert.deepEqual(tabSlot(strip, q, 0), { at: 0, gap: 0 });
+  // A tab from another strip: there is no own place, and the same rules hold.
+  const x = { name: "x" }, y = { name: "y", pinned: true };
+  assert.deepEqual(tabSlot(strip, x, 0), { at: 2, gap: 2 });
+  assert.deepEqual(tabSlot(strip, y, 4), { at: 2, gap: 2 });
+  assert.deepEqual(tabSlot([], x, 3), { at: 0, gap: 0 });
+  // The list keeps the other side's tabs where they are.
+  const o = { name: "o" }, docs = [p, q, a, o, b, c], rest = [p, q, b, c];
+  assert.deepEqual(moveTab(docs, a, rest, 3).map(d => d.name), ["p", "q", "o", "b", "a", "c"]);
+  assert.deepEqual(moveTab(docs, a, rest, 4).map(d => d.name), ["p", "q", "o", "b", "c", "a"]);
+  assert.deepEqual(moveTab(docs, x, rest, 0).map(d => d.name), ["x", "p", "q", "a", "o", "b", "c"]);
+});
+
+test("a tab dragged along its strip goes to the place aimed at, and to that place of the other side's", () => {
+  const { editor, cx, open, storage, strips } = editorTabs();
+  const box = { width: 1000, height: 800 };
+  // Every tab 100 wide: the tab at i spans 6 + 102 i to 106 + 102 i of its side's strip.
+  const measure = () => editor.docs.forEach(d => { d.tabWidth = 100; });
+  const zone = (d, x, y = 10) => editor.zone(d, { x, y }, box);
+  const drop = (d, x, y = 10) => { editor.drag = { doc: d, moving: true, zone: zone(d, x, y), at: { x, y } }; editor.released(cx); };
+  // A zone as plain values (it comes from the module's own realm).
+  const plain = z => z && { key: z.key, gap: z.gap, at: z.at, mark: { x: z.mark.x, y: z.mark.y } };
+  const a = open("a"), b = open("b"), c = open("c");
+  // Not measured yet: nowhere, and the strip never makes a side.
+  assert.equal(zone(c, 10), null);
+  assert.equal(zone(c, 990, 20), null);
+  measure();
+  // Before the first tab: the line is in the strip's padding, before it.
+  assert.equal(zone(c, 10).side, editor.sides[0]);
+  assert.deepEqual(plain(zone(c, 10)), { key: "tab-1-0", gap: 0, at: 0, mark: { x: 4, y: 0 } });
+  // A's own place, on either half of it or of the gap after it: nowhere.
+  assert.deepEqual([zone(a, 10), zone(a, 100), zone(a, 150)], [null, null, null]);
+  assert.equal(zone(a, 990, 20).key, "tab-1-2");
+  // A press that never became a drag changes nothing; a drag does, keeping the tab shown.
+  editor.drag = { doc: c, x: 0, y: 0, moving: false, zone: null, at: null };
+  editor.released(cx);
+  assert.deepEqual(strips(), ["a b [c]"]);
+  drop(c, 10);
+  assert.deepEqual(strips(), ["[c] a b"]);
+  assert.equal(editor.drag, null);
+  // The open files are kept in strip order.
+  assert.deepEqual(JSON.parse(storage.get("state")).open.map(o => o.path), ["c", "a", "b"]);
+  // Below the strip, the edges still make a side.
+  assert.equal(zone(c, 990, 400).key, "right");
+
+  // Pinned: b goes first, a tab not pinned stops after it, and b stays among the pinned.
+  editor.tabAction("toggle-pin", b, cx);
+  assert.deepEqual(strips(), ["b [c] a"]);
+  drop(a, 10);
+  assert.deepEqual(strips(), ["b a [c]"]);
+  assert.equal(zone(b, 990), null);
+  assert.equal(b.pinned, true);
+
+  // A strip scrolled 204 px, 300 wide: the pointer 4 px into it is past the middles of b and a,
+  // 54 px into it past c's too, and the line is drawn where c's end is now.
+  const row = editor.sides[0].scroll;
+  editor.sides[0].scroll = { ...row, offset: () => ({ x: 204, y: 0 }), viewport_size: () => ({ width: 300, height: 26 }) };
+  assert.equal(zone(c, 10), null);
+  assert.deepEqual(plain(zone(a, 60)), { key: "tab-1-2", gap: 3, at: 2, mark: { x: 106, y: 0 } });
+  assert.deepEqual(plain(zone(a, 900)), plain(zone(a, 60)));
+  editor.sides[0].scroll = row;
+  assert.equal(zone(a, 60), null);
+
+  // Two sides: over the other side's strip, the tab lands at that place there.
+  const d = open("d");
+  editor.tabAction("split-right", d, cx);
+  open("e");
+  measure();
+  assert.deepEqual(strips(), ["b a [c]", "d [e]"]);
+  const second = editor.sides[1];
+  assert.equal(zone(a, 520).key, `tab-${second.k}-0`);
+  assert.equal(zone(a, 520).mark.x, 504);
+  drop(a, 610);
+  assert.deepEqual(strips(), ["b [c]", "d [a] e"]);
+  assert.equal(editor.cur, second);
+  // A pinned tab sent across lands among the pinned ones there; elsewhere on that side, after them.
+  drop(b, 990);
+  assert.deepEqual(strips(), ["[c]", "[b] d a e"]);
+  drop(c, 700, 400);
+  assert.deepEqual(strips(), ["b d a e [c]"]);
+});
+
+test("a page beside moves along its own strip only, and a text dropped across with its page lands where aimed", () => {
+  const { editor, cx, open, strips } = editorTabs();
+  const box = { width: 1000, height: 800 };
+  const measure = () => editor.docs.forEach(d => { d.tabWidth = 100; });
+  const zone = (d, x, y = 10) => editor.zone(d, { x, y }, box);
+  const drop = (d, x, y = 10) => { editor.drag = { doc: d, moving: true, zone: zone(d, x, y), at: { x, y } }; editor.released(cx); };
+  const note = open("note.md"), x = open("x");
+  note.state = { release() {} };
+  editor.previewAside(note, cx);
+  editor.tabAction("split-right", x, cx);
+  measure();
+  const page = editor.pageBeside(note);
+  assert.deepEqual(strips(), ["[note.md]", "page:note.md [x]"]);
+  // Its text's side takes no page; its own strip does.
+  assert.equal(zone(page, 10), null);
+  drop(page, 990);
+  assert.deepEqual(strips(), ["[note.md]", "[x] page:note.md"]);
+  // The text dropped between x and its page goes there, and the page to the text's old side.
+  drop(note, 620);
+  assert.deepEqual(strips(), ["page:[note.md]", "x [note.md]"]);
+  editor.tabAction("split-right", note, cx);
+  open("y");
+  measure();
+  drop(editor.pageBeside(note), 510);
+  assert.deepEqual(strips(), ["note.md [y]", "page:[note.md] x"]);
+  // Dropped between its page and x: the page counted in the gap aimed at has left, so the text
+  // is before x, not after it.
+  drop(note, 606);
+  assert.deepEqual(strips(), ["y page:[note.md]", "[note.md] x"]);
 });
 
 test("a close that waits goes back to a file that is still there, and Escape cancels it from either side", () => {
