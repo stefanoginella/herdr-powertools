@@ -145,21 +145,68 @@ test("a press on one of several selected drags them all, a folder's contents wit
   assert.equal(p.selection.size, 0);
 });
 
-test("a drop of several moves them all in one request, or refuses all of them", () => {
-  const { p, cx, acted, toasts } = panel();
-  p.drag = { path: "c.txt", items: [{ path: "a", name: "a", dir: true }, { path: "c.txt", name: "c.txt", dir: false }] };
+test("a drop of several moves them all in one request, or refuses all of them, by the folder as it is on disk", async () => {
+  const { p, acted, toasts } = panel();
+  const { cx, settle } = events();
+  // What b holds on disk: the tree has no listing of it (folded), and one could be cut short.
+  let disk = [{ name: "other" }];
+  const listed = [];
+  p.listFolder = async (path, on) => { listed.push([path, on]); if (!disk) throw new Error("gone"); return disk; };
+  const two = () => ({ path: "c.txt", items: [{ path: "a", name: "a", dir: true }, { path: "c.txt", name: "c.txt", dir: false }] });
+  p.drag = two();
   p.aim("a/y", cx);
   assert.equal(p.over, null);
-  p.entries.set("b", [{ name: "other" }]);
   p.aim("b", cx);
   p.release(cx, "b", 1);
+  await settle();
+  assert.deepEqual(listed, [["/p/b", null]]);
   assert.deepEqual(plain(acted), [{ op: "move", root: "/p", on: null, moves: [{ from: "a", to: "b/a" }, { from: "c.txt", to: "b/c.txt" }], dropped: true }]);
-  p.entries.set("b", [{ name: "C.TXT" }]);
-  p.drag = { path: "c.txt", items: [{ path: "a", name: "a", dir: true }, { path: "c.txt", name: "c.txt", dir: false }] };
+  disk = [{ name: "C.TXT" }];
+  p.drag = two();
   p.aim("b", cx);
   p.release(cx, "b", 1);
+  await settle();
   assert.equal(acted.length, 1);
   assert.deepEqual(plain(toasts.at(-1)), { title: "Couldn't move 2 items", body: "“C.TXT” already exists in b", level: "error" });
+  // A folder that can't be read takes nothing.
+  disk = null;
+  p.drag = two();
+  p.aim("b", cx);
+  p.release(cx, "b", 1);
+  await settle();
+  assert.equal(acted.length, 1);
+  assert.equal(toasts.at(-1).title, "Couldn't move 2 items");
+});
+
+test("one change at a time: another, and an undo, wait for the one that runs", async () => {
+  const { p, performed, toasts } = acting();
+  const { cx, settle } = events();
+  p.last = { op: "move", root: "/p", on: null, from: "x", to: "y", undo: true };
+  p.lastAt = Date.now();
+  p.changing = true;
+  p.act({ op: "move", root: "/p", on: null, from: "a", to: "d/a" }, cx);
+  p.undo(cx);
+  await settle();
+  assert.deepEqual(performed, []);
+  assert.deepEqual(toasts.map(t => t.title), ["Still busy", "Still busy"]);
+  // The undo record waits for later.
+  assert.equal(p.last.from, "x");
+  p.changing = false;
+  p.act({ op: "move", root: "/p", on: null, from: "a", to: "d/a" }, cx);
+  await settle();
+  assert.equal(performed.length, 1);
+  assert.equal(p.changing, false);
+});
+
+test("a permanent delete that failed partway doesn't bring back the record before it", async () => {
+  const { p } = acting({ b: { error: "It could not be deleted" } });
+  const { cx, settle } = events();
+  p.act({ op: "trash", root: "/p", on: null, from: "a" }, cx);
+  await settle();
+  assert.equal(p.last.op, "restore");
+  p.act({ op: "delete", root: "/p", on: "vps", paths: ["b", "d"] }, cx);
+  await settle();
+  assert.equal(p.last, null);
 });
 
 test("Shift+↑/↓ extend the selection from the keyboard's row; a plain arrow leaves that row alone", () => {
@@ -216,7 +263,7 @@ function acting(answers = {}) {
     formatShortcut: () => "⌘Z", notify: t => toasts.push(t), setShared: (key, value) => moved.push([key, value]),
     ops: {
       ...PATHS, trashName: () => "Trash",
-      perform: async r => { performed.push(r); return answers[r.from] ?? (r.op === "trash" ? { trashed: `/Trash/${PATHS.base(r.from)}` } : {}); },
+      perform: async r => { performed.push(r); return answers[r.from ?? r.paths?.[0]] ?? (r.op === "trash" ? { trashed: `/Trash/${PATHS.base(r.from)}` } : {}); },
     },
   };
   const p = view(source("main"), host);

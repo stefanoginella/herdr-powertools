@@ -361,6 +361,11 @@ export default class Files extends View {
     if (entries.length > PER_FOLDER || used + entries.length > TOTAL) this.limited = true;
   }
 
+  // A folder's entries as they are on disk, uncut (drop()).
+  listFolder(path, on) {
+    return directory(path, on);
+  }
+
   entry(path) {
     const name = ops.base(path);
     return this.entries.get(ops.parent(path))?.find(entry => entry.name === name);
@@ -483,52 +488,64 @@ export default class Files extends View {
     if (r.op === "add" || r.op === "paste" || r.op === "pick") return this.bring(r, cx);
     // These change no file: the tree, and what undo takes back, stay as they are.
     const quiet = r.op === "open" || r.op === "clip";
+    // One change at a time: one begun while another runs could act on a name the first is
+    // about to change, and the editor would hear of the two out of order (tellEditor() tells it
+    // of a batch's moves once they are all done).
+    if (!quiet && this.changing) return notify({ title: "Still busy", body: "Wait for the last change in Files to finish" });
     // While a change runs there is nothing to take back: not the one before it either, which
     // is no longer the last. If it fails, and nothing else began meanwhile, that one is again.
     const before = this.last, turn = quiet ? this.turn : ++this.turn;
-    if (!quiet) this.last = null;
+    if (!quiet) { this.last = null; this.changing = true; }
     const list = steps(r);
     cx.spawn(async cx => {
-      const done = [], missed = [];
-      for (const step of list) {
-        const result = await ops.perform(step);
-        if (result.error) { missed.push({ step, result }); continue; }
-        done.push({ step, result });
-        if (quiet) continue;
-        if (step.root === this.root && (step.on ?? null) === (this.on ?? null)) {
-          if (step.op === "move") this.moved(step.from, step.to); else if (step.op === "trash") this.gone(step.from);
-          else if (step.op === "delete") for (const path of step.paths) this.gone(path);
-          else if (step.op === "make") this.made(step.to, Boolean(step.dir));
-        }
-        if (list.length > 1) cx.notify();
-      }
-      // The editor goes on with a file it has open under its new name.
-      this.tellEditor(done.map(d => d.step).filter(s => s.op === "move"));
-      if (missed.length) {
-        const { step, result } = missed[0];
-        if (list.length === 1) notify({ title: result.title ?? failed(step), body: result.error, level: "error" });
-        else notify({ title: failedMany(step, missed.length, list.length), body: `“${ops.base(step.from ?? step.to ?? "")}”: ${result.error}`, level: "error" });
-      }
-      if (quiet) {
-        if (done.length && r.op === "clip") notify(r.paths?.length > 1
-          ? { title: `Copied ${r.paths.length} items`, body: `Paste them in ${ops.filesApp()}, or in a folder here` }
-          : { title: `Copied “${ops.base(r.from ?? r.paths?.[0] ?? "")}”`, body: `Paste it in ${ops.filesApp()}, or in a folder here` });
-        return cx.notify();
-      }
-      // Only the last thing done can be taken back: after a duplicate, nothing can.
-      if (turn === this.turn) {
-        if (done.length) { this.last = undoOf(done, reverse); this.lastAt = Date.now(); }
-        else if (!r.undo) this.last = before;
-      }
-      if (done.length) {
-        const first = done[0].step;
-        // A new file is made to be written: it opens in the editor.
-        if (first.op === "make" && !first.dir && first.root === this.root && (first.on ?? null) === (this.on ?? null)) this.open(first.to);
-        this.report(done.map(d => d.step), turn === this.turn && Boolean(this.last));
-      }
-      this.refresh(cx, true);
-      cx.notify();
+      try { await this.runSteps(r, list, quiet, before, turn, cx); }
+      finally { if (!quiet) this.changing = false; }
     });
+  }
+
+  // act()'s work, one step after another.
+  async runSteps(r, list, quiet, before, turn, cx) {
+    const done = [], missed = [];
+    for (const step of list) {
+      const result = await ops.perform(step);
+      if (result.error) { missed.push({ step, result }); continue; }
+      done.push({ step, result });
+      if (quiet) continue;
+      if (step.root === this.root && (step.on ?? null) === (this.on ?? null)) {
+        if (step.op === "move") this.moved(step.from, step.to); else if (step.op === "trash") this.gone(step.from);
+        else if (step.op === "delete") for (const path of step.paths) this.gone(path);
+        else if (step.op === "make") this.made(step.to, Boolean(step.dir));
+      }
+      if (list.length > 1) cx.notify();
+    }
+    // The editor goes on with a file it has open under its new name.
+    this.tellEditor(done.map(d => d.step).filter(s => s.op === "move"));
+    if (missed.length) {
+      const { step, result } = missed[0];
+      if (list.length === 1) notify({ title: result.title ?? failed(step), body: result.error, level: "error" });
+      else notify({ title: failedMany(step, missed.length, list.length), body: `“${ops.base(step.from ?? step.to ?? "")}”: ${result.error}`, level: "error" });
+    }
+    if (quiet) {
+      if (done.length && r.op === "clip") notify(r.paths?.length > 1
+        ? { title: `Copied ${r.paths.length} items`, body: `Paste them in ${ops.filesApp()}, or in a folder here` }
+        : { title: `Copied “${ops.base(r.from ?? r.paths?.[0] ?? "")}”`, body: `Paste it in ${ops.filesApp()}, or in a folder here` });
+      return cx.notify();
+    }
+    // Only the last thing done can be taken back: after a duplicate, nothing can.
+    if (turn === this.turn) {
+      if (done.length) { this.last = undoOf(done, reverse); this.lastAt = Date.now(); }
+      // A permanent delete that failed may still have deleted some of its paths: the files
+      // changed since the record before it, so that record is not brought back.
+      else if (!r.undo && r.op !== "delete") this.last = before;
+    }
+    if (done.length) {
+      const first = done[0].step;
+      // A new file is made to be written: it opens in the editor.
+      if (first.op === "make" && !first.dir && first.root === this.root && (first.on ?? null) === (this.on ?? null)) this.open(first.to);
+      this.report(done.map(d => d.step), turn === this.turn && Boolean(this.last));
+    }
+    this.refresh(cx, true);
+    cx.notify();
   }
 
   // Says what a change did (`done`: the steps that worked, all of one kind). A drop and the Trash
@@ -647,6 +664,8 @@ export default class Files extends View {
 
   // Takes back the last move, rename or Trash, once.
   undo(cx) {
+    // Kept for later while a change runs, which act() refuses to start beside it.
+    if (this.changing) return notify({ title: "Still busy", body: "Wait for the last change in Files to finish" });
     const r = this.last;
     this.last = null;
     if (r && Date.now() - this.lastAt < UNDO_FOR) this.act(r, cx);
@@ -770,13 +789,28 @@ export default class Files extends View {
   // What was dragged lands in `dir`, every entry through MOVE, one at a time. Checked first, all
   // of them (selection.js `plan()`): a name taken, two of one name, a folder into itself refuse
   // the whole drop, so it never stops halfway for a reason seen before it began.
+  // Several are checked against the folder as it is on disk, listed again: the tree has no
+  // listing of a folded folder, and one cut short at PER_FOLDER. One alone is checked by MOVE.
   drop(d, dir, cx) {
     const items = d.items ?? [{ path: d.path, name: d.name, dir: d.dir }];
     const folds = !this.on && ["macos", "windows"].includes(window()?.platform);
-    const p = plan(items, dir, this.entries.get(dir), folds);
-    if (p.error) return notify({ title: items.length === 1 ? "Couldn't move it" : `Couldn't move ${items.length} items`, body: p.error, level: "error" });
-    if (p.moves.length === 1) this.act({ op: "move", root: this.root, on: this.on, from: p.moves[0].from, to: p.moves[0].to, dropped: true }, cx);
-    else if (p.moves.length) this.act({ op: "move", root: this.root, on: this.on, moves: p.moves, dropped: true }, cx);
+    const { root, on, context } = this;
+    const go = (listing, cx) => {
+      const p = plan(items, dir, listing, folds);
+      if (p.error) return notify({ title: items.length === 1 ? "Couldn't move it" : `Couldn't move ${items.length} items`, body: p.error, level: "error" });
+      if (p.moves.length === 1) this.act({ op: "move", root, on, from: p.moves[0].from, to: p.moves[0].to, dropped: true }, cx);
+      else if (p.moves.length) this.act({ op: "move", root, on, moves: p.moves, dropped: true }, cx);
+    };
+    if (items.length === 1) return go(this.entries.get(dir), cx);
+    cx.spawn(async cx => {
+      let listing;
+      try { listing = await this.listFolder(dir ? ops.under(root, dir) : root, on); }
+      catch (e) { return notify({ title: `Couldn't move ${items.length} items`, body: `${dir || "The top folder"} could not be read: ${e}`, level: "error" }); }
+      // The panel went on to another folder meanwhile: the drop was for the one it showed.
+      if (this.context !== context) return;
+      go(listing, cx);
+      cx.notify();
+    });
   }
 
   toggle(path, cx) {
@@ -878,6 +912,8 @@ export default class Files extends View {
     if (Object.values(m).some(Boolean)) return;
     let next = path;
     if (e.key === "escape") {
+      // The keyboard goes to the pane: a single click's taking it back (holdKeys()) is over.
+      this.opens = (this.opens ?? 0) + 1;
       const pane = focused()?.pane;
       if (pane) {
         run("pane.focus", { pane });

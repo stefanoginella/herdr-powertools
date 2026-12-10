@@ -42,6 +42,15 @@ test("a file row requests a preview on one click and a permanent tab on double-c
   focusedPane = "pane";
   timers[1](cx);
   assert.equal(held, true);
+  // Escape gives the keyboard to the pane: a click's taking it back is over.
+  timers.length = 0;
+  panel.drag = { path: "file" };
+  panel.release(cx, "file", 1);
+  panel.tree = ["file"];
+  panel.treeKey({ key: "escape", modifiers: {} }, { ...cx, stop_propagation() {} });
+  held = false;
+  timers.forEach(f => f(cx));
+  assert.equal(held, false);
 });
 
 // A panel on /project/src, a folder of the checkout /project, with a checkout of its own in

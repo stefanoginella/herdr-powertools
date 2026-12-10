@@ -48,7 +48,7 @@ quit_sandbox            # close the window and stop its core
 | `frame.py` | Draws them: the backdrop, each part as a card with rounded corners, a hairline and a shadow |
 | `make.sh` | Runs `frame.py`, then saves each picture as lossless WebP in `docs/images/` |
 | `lines.py` | Prints a shot's long one-pixel lines, which are the borders of its panes and panels: for reading a crop box |
-| `gen-usage.mjs` | A year of fake Claude, Codex and Copilot sessions for the Usage pictures, made relative to now |
+| `gen-usage.mjs` | Fake usage for the Usage pictures, made relative to now: a year of Claude and Codex sessions, this month's Copilot sessions and one live one, and a year of Copilot's monthly quota readings |
 | `stage/` | A mod put in the sandbox only: it sets shared state, opens overlays and runs commands, as told in a JSON file |
 | `split/` | The two files of the editor's two-sides picture, a rate limiter and its test: copied into the sandbox for the `split` step and taken away after it |
 | `agents/` | The stand-in agents: a screen each, printed by `run.sh`, which also reports the agent's status |

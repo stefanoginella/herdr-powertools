@@ -324,10 +324,14 @@ export default class FileEditor extends View {
     // `keep`: the keyboard stays where it is (a single click in Files, which keeps it), and the
     // pane, made the focused one for it, doesn't take it either (arrived()) for KEEP_FOR.
     const grab = show && o.keep !== true;
-    if (show) this.keptAt = grab ? 0 : Date.now();
+    // What the last request wants (`want`): the delayed focus below and the one when the text is
+    // read follow it, not the request that began them, which may have been overtaken.
+    if (show) { this.keptAt = grab ? 0 : Date.now(); this.want = { id, grab }; }
+    const want = this.want;
     // Herdr focuses the pane after the click that asked for the file, which can take the
     // keyboard from the text again: so it is taken once more, a moment later.
     if (grab) cx.timer.after(REFOCUS, () => {
+      if (this.want !== want) return;
       const d = this.docs.find(d => d.id === id);
       if (d && this.shown(d) && d.side === this.cur && !d.side.find.focused) this.focus();
     });
@@ -426,7 +430,7 @@ export default class FileEditor extends View {
           this.look(d, cx); this.head(d, cx);
         });
         if (this.shown(d)) this.found(d.side);
-        if (grab && this.shown(d) && d.side === this.cur) this.focus();
+        if (show && this.want?.id === id && this.want.grab && this.shown(d) && d.side === this.cur) this.focus();
         reveal(d);
         this.head(d, cx);
         if (d.preview && this.shown(d)) this.refreshPreview(d, cx);

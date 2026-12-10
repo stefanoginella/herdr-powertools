@@ -15,7 +15,6 @@ test("tab labels add just enough of each path, including the machine for identic
 function editorTabs(host = {}) {
   const storage = new Map(), notes = [], left = [];
   const editor = view(new URL("./main.js", import.meta.url), {
-    ...host,
     localStorage: { setItem: (k, v) => storage.set(k, v), getItem: k => storage.get(k) },
     previews: { format: path => (path.endsWith(".md") ? "markdown" : null), binary: () => false, discard() {} },
     InputState: { new: () => ({ on() {}, release() {}, value: () => "" }) },
@@ -24,6 +23,7 @@ function editorTabs(host = {}) {
     edit: { markdownLinks: () => null, tabGap, tabEdge, tabSlot, moveTab },
     settings: () => ({ zoom: 1 }),
     notify: note => notes.push(note.title),
+    ...host,
   });
   const cx = { notify() {}, spawn() {}, timer: { after() {} } };
   Object.assign(editor, { docs: [], serial: 0, closing: null, split: null, look() {}, head() {}, focus() {}, leave() { left.push(true); } });
@@ -253,6 +253,41 @@ test("a file asked for with keep is shown without taking the keyboard, even when
   editor.arrived(timed);
   timers.at(-1)(timed);
   assert.ok(focuses >= 2);
+});
+
+test("only the last request says where the keyboard goes: a timer or a read begun earlier follows it", async () => {
+  let read;
+  const logs = [];
+  const { editor, cx } = editorTabs({
+    readTextFile: () => new Promise(resolve => { read = resolve; }),
+    EditorState: { new: () => ({ on() {}, release() {} }) },
+    theme: () => ({}), edit: { markdownLinks: () => null, tabGap, tabEdge, tabSlot, moveTab, indent: () => ({ size: 2, hard: false }) },
+    console: { log: m => logs.push(m) },
+  });
+  let focuses = 0;
+  const timers = [], jobs = [];
+  Object.assign(editor, { focus() { focuses++; }, measure() {}, textStats() {}, refreshMarkdown() {} });
+  const timed = { ...cx, spawn: f => jobs.push(f(timed)), timer: { after: (_ms, f) => timers.push(f) } };
+  // A double click's two requests, then a single click on the same file before its timer.
+  editor.load({ path: "slow" }, timed);
+  focuses = 0;
+  editor.load({ path: "slow", temporary: true, keep: true }, timed);
+  timers.forEach(f => f(timed));
+  assert.equal(focuses, 0);
+  // The text read after: still the single click's wish, so no keyboard.
+  read("text");
+  await Promise.all(jobs);
+  assert.equal(focuses, 0);
+  // The other way round: a single click, then a double click, before the read ends.
+  editor.load({ path: "slower", temporary: true, keep: true }, timed);
+  editor.load({ path: "slower" }, timed);
+  focuses = 0;
+  read("more");
+  await Promise.all(jobs);
+  assert.equal(focuses, 1);
+  // Both texts were read and made editable: the checks above were of the reads' focus.
+  assert.deepEqual(logs, []);
+  assert.ok(editor.docs.every(d => d.state && !d.error));
 });
 
 test("every move of a batch from Files renames the open files it reaches", () => {
