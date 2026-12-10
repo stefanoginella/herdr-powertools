@@ -14,8 +14,10 @@ const savedExtensions = () => {
 };
 const DIR = "quick-actions.scriptDir", TIMEOUT = "quick-actions.timeoutMin";
 const COLLECT_DEVCONTAINERS = "agent-usage.collectDevcontainers";
+// Whether tabs-names labels its Editor, Files, Search and Git buttons: off unless true.
+const TOOLBAR_LABELS = "tabs-names.toolbarLabels";
 const DEFAULT_DIR = "~/.config/herdr-app/data/quick-actions/scripts";
-const sections = { apps: ["External Apps", "layers"], quick: ["Quick Actions", "terminal"], usage: ["Agent Usage", "usage"] };
+const sections = { apps: ["External Apps", "layers"], quick: ["Quick Actions", "terminal"], usage: ["Agent Usage", "usage"], tabs: ["Tab Bar", "square"] };
 const osNames = { macos: "macOS", linux: "Linux", windows: "Windows" };
 const message = err => String(err?.message ?? err);
 const effectiveTimeout = () => Number(shared(TIMEOUT)) > 0 ? Number(shared(TIMEOUT)) : 30;
@@ -393,6 +395,14 @@ export default class PowerToolsSettings extends View {
         .when(Boolean(this.usageError), el => el.child(caption(t, this.usageError, t.blocked))));
   }
 
+  // The tab bar's toolbar: names beside its buttons, or icons only (tabs-names reads the key on its next draw).
+  tabBar(t) {
+    const on = shared(TOOLBAR_LABELS) === true;
+    return v_flex().w_full().child(card(t, [row(t, "Toolbar labels",
+      "Names beside the Editor, Files, Search and Git buttons. Off, they are icons, each named in its tooltip. A window too narrow for the names shows the icons either way.",
+      toggle(t, "toolbar-labels", on ? "Show the toolbar as icons" : "Show the toolbar's labels", on, () => setShared(TOOLBAR_LABELS, !on)))]));
+  }
+
   render() {
     const t = theme();
     // Herdr 0.1.19's Settings: as tall as 620 px or 85% of the window, and a
@@ -415,6 +425,7 @@ export default class PowerToolsSettings extends View {
         .child(button(t, "close-settings", "Close settings", () => closeOverlay(this.overlay), "x")));
     if (this.section === "quick") body.child(this.quick(t));
     else if (this.section === "usage") body.child(this.usage(t));
+    else if (this.section === "tabs") body.child(this.tabBar(t));
     else {
       if (this.error) body.child(card(t, [row(t, "External apps could not be saved or loaded", this.error,
         button(t, "reload-apps", "Reload", cx => this.load(cx)))]));

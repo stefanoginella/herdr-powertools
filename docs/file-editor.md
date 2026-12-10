@@ -1,6 +1,6 @@
 # File Editor
 
-A file editor and viewer beside the terminals. Press **Cmd+Shift+E** or click **Editor**, just left of **Files** on the Power Tools tab bar, to toggle the current Herdr tab’s editor pane. Closing it keeps the open files and unsaved drafts. Reopening it restores the last active file beside the focused pane. On first use it opens empty. If the editor is the tab’s only pane, it stays open. The side panel can also show Git or Search while you edit.
+A file editor and viewer beside the terminals. Press **Cmd+Shift+E** or click **Editor** (the pencil), just left of **Files** on the Power Tools tab bar, to toggle the current Herdr tab’s editor pane. Closing it keeps the open files and unsaved drafts. Reopening it restores the last active file beside the focused pane. On first use it opens empty. If the editor is the tab’s only pane, it stays open. The side panel can also show Git or Search while you edit.
 
 ![A Markdown file in source and preview, with file size and text counts in the footer](images/file-editor.webp)
 
