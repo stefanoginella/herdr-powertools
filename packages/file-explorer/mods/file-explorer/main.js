@@ -49,6 +49,18 @@ const UNDO_FOR = 5 * 60000;
 const KEEP_AFTER = [50, 250];
 const NONE = new Set();
 
+// Herdr 0.1.21 uses AppKit and the Windows system setting for click counts.
+// Both its Linux backends use 400 ms. The mod API exposes the count alone.
+async function doubleClickMs(platform) {
+  if (platform === "linux") return 400;
+  const result = await (platform === "macos"
+    ? exec("/usr/bin/osascript", ["-l", "JavaScript", "-e", 'ObjC.import("AppKit"); Math.ceil($.NSEvent.doubleClickInterval * 1000)'], { timeout: 2000 })
+    : exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SystemInformation]::DoubleClickTime"], { timeout: 2000 })
+  ).catch(() => null);
+  const ms = Number(result?.stdout);
+  return result?.code === 0 && Number.isFinite(ms) && ms > 0 ? ms : 1000;
+}
+
 // Whether this mod's block in the layout is inside the `sheet`, where Herdr 0.1.19 draws its own
 // Files bare (`props: { bare: true }`). This one takes no new props: views with the same props
 // share `localStorage`. One walk of the layout a draw, and only from `render()`.
@@ -469,6 +481,7 @@ export default class Files extends View {
 
   // The menu is this mod again, as a popup (menu.js). No entry means the project alone.
   menu(entry) {
+    this.pendingPreview = null;
     if (!this.root) return;
     const project = this.top ?? this.root;
     const m = {
@@ -654,6 +667,7 @@ export default class Files extends View {
   // machine) they are deleted for good, after a question. Only while the tree has the keyboard.
   removeSelected(cx) {
     if (!this.root || !this.handle.is_focused()) return;
+    this.pendingPreview = null;
     const paths = this.chosen(true);
     if (!paths.length) return;
     if (ops.canTrash(this.on)) this.act(paths.length === 1
@@ -735,6 +749,7 @@ export default class Files extends View {
   // several selected it keeps them, for a drag of all of them, and the release of a click (no
   // drag) leaves that row alone. Either way the press begins a drag (see `release()`).
   press(e, path, entry, cx) {
+    this.pendingPreview = null; // A held second press must cancel before its release.
     const m = e.modifiers ?? {}, flip = secondary(m), extend = Boolean(m.shift) && !flip;
     const sel = this.selection ?? NONE;
     this.scrollTo = null;
@@ -778,13 +793,14 @@ export default class Files extends View {
       this.selection = new Set();
       if (d.dir) this.toggle(path, cx);
       else if (alt) this.open(path, false, true);
-      else if (clickCount === 1) this.open(path, true, false, cx);
       else if (this.usesDefaultApp(path)) {
-        if (clickCount === 2) {
-          this.opens = (this.opens ?? 0) + 1; // End the preview's pending focus callbacks.
+        if (clickCount === 1) this.waitToPreview(path, cx);
+        else if (clickCount === 2) {
+          this.opens = (this.opens ?? 0) + 1; // Cancel focus callbacks from any earlier editor open.
           this.act({ op: "open", app: "default", path: ops.under(this.root, path), dir: false }, cx);
         }
-      } else this.open(path);
+      } else if (clickCount === 1) this.open(path, true, false, cx);
+      else this.open(path);
     }
     cx.notify();
   }
@@ -795,6 +811,23 @@ export default class Files extends View {
     if (!Array.isArray(extensions) || !extensions.length) return false;
     const name = ops.base(path).toLowerCase();
     return extensions.some(ext => typeof ext === "string" && ext.startsWith(".") && name.length > ext.length && name.endsWith(ext));
+  }
+
+  waitToPreview(path, cx) {
+    const click = this.pendingPreview = { tab: focused()?.tab, context: this.context };
+    const start = Date.now();
+    if (!this.clickTiming || start >= this.clickTiming.until) {
+      this.clickTiming = { ms: doubleClickMs(window()?.platform), until: start + 30000 };
+    }
+    cx.spawn(async cx => {
+      const interval = await this.clickTiming.ms;
+      if (this.pendingPreview !== click) return;
+      await cx.sleep(Math.max(0, start + interval - Date.now()));
+      if (this.pendingPreview !== click) return;
+      this.pendingPreview = null;
+      if (focused()?.tab === click.tab && this.current(click.context) && this.handle.is_focused()
+          && window()?.active !== false && this.cursor === path && this.tree.includes(path)) this.open(path, true, false, cx);
+    });
   }
 
   // What was dragged lands in `dir`, every entry through MOVE, one at a time. Checked first, all
@@ -905,6 +938,7 @@ export default class Files extends View {
 
   treeKey(e, cx) {
     if (!this.handle.is_focused()) return;
+    this.pendingPreview = null;
     const m = e.modifiers ?? {};
     const at = this.tree.indexOf(this.cursor), path = this.tree[at];
     // Shift+↑/↓: the selection grows or shrinks from the anchor to the row the keyboard moves to.
@@ -1024,7 +1058,7 @@ export default class Files extends View {
   tail() {
     return div().id("files-tail").flex_1().min_h(24)
       // A press here drags nothing: it also ends a drag whose release was never seen.
-      .on_mouse_down("left", () => { this.drag = null; this.over = null; })
+      .on_mouse_down("left", () => { this.pendingPreview = null; this.drag = null; this.over = null; })
       .on_mouse_move((e, cx) => { if (this.drag) { this.stir(e, cx); this.aim("", cx); } })
       .on_mouse_up("left", (_e, cx) => { this.aim("", cx); this.release(cx); })
       // Taken here, not left to the list around it: a drop from Finder is a release too, and this
@@ -1123,7 +1157,7 @@ export default class Files extends View {
       // in the window. A window can be pressed with no move seen before it (back from another
       // Space), so this stays beside follow()'s.
       .on_mouse_down("left", (e, cx) => { const d = this.drag; if (d && (d.x !== e.position.x || d.y !== e.position.y)) this.still(cx); })
-      .on_mouse_down_out((_e, cx) => this.still(cx))
+      .on_mouse_down_out((_e, cx) => { this.pendingPreview = null; this.still(cx); })
       .child(h_flex().id("files-head").h(bare ? BARE_HEAD : 42).flex_none().px(14).gap(8).items_center()
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))

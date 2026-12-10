@@ -81,7 +81,7 @@ test("a request for several is run one item at a time, and taken back as one bat
 function panel({ platform = "macos", trash = true, tree = ["a", "a/x", "a/y", "b", "c.txt"], dirs = ["a"] } = {}) {
   const acted = [], opened = [], asked = [], toasts = [], toggled = [];
   const host = {
-    ...sel, window: () => ({ platform }), notify: t => toasts.push(t), askToDelete: (...args) => asked.push(args),
+    ...sel, shared: () => null, window: () => ({ platform }), notify: t => toasts.push(t), askToDelete: (...args) => asked.push(args),
     ops: { ...PATHS, canTrash: () => trash, trashName: () => "Trash" },
   };
   const p = view(source("main"), host);
