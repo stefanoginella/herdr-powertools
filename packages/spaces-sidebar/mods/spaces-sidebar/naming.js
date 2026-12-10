@@ -32,12 +32,13 @@ export default class Naming {
     if (n.folder) model.renameFolder(m, n.folder, name);
     else {
       // Around a space: the folder appears where that space was, inside the folder holding it. With a
-      // parent: that folder's last subfolder.
+      // parent: that folder's last subfolder, the parent unfolded so it shows.
       const from = n.around ? model.folderOf(m, n.around) : null;
       const on = n.around ? model.machineOf(n.around) : n.on ?? null;
       const parent = n.parent ?? from?.id ?? null;
       const dest = parent ? {} : n.around ? { before: n.around } : { start: true };
       const id = model.addFolder(m, name, dest, on, parent);
+      if (parent) model.setFolded(m, parent, false);
       if (n.around) model.file(m, n.around, { folder: id }, { kids: n.kids ?? [], keys: n.keys ?? {} });
     }
     model.save(m);
