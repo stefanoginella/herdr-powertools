@@ -336,6 +336,7 @@ export async function perform(r) {
     }
     return { error: `Unknown request “${r.op}”` };
   } catch (e) {
-    return { error: String(e?.message ?? e) };
+    const error = String(e?.message ?? e);
+    return r.op === "open" ? { title: "Couldn't open it", error } : { error };
   }
 }

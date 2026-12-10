@@ -175,7 +175,8 @@ export default class PowerToolsSettings extends View {
   saveExtensions(cx) {
     const tokens = this.extensions.value().trim().split(/[,\s]+/).filter(Boolean);
     const current = savedExtensions();
-    if (tokens.some(ext => !/^\.?[\p{L}\p{N}_+-]+(?:\.[\p{L}\p{N}_+-]+)*$/u.test(ext))) {
+    const validPart = part => /^[\p{L}\p{N}_+-][\p{L}\p{N}\p{M}_+-]*$/u.test(part);
+    if (tokens.some(ext => !ext.replace(/^\./, "").split(".").every(validPart))) {
       this.extensionsError = "Enter file extensions such as .pdf or .png, separated by commas.";
     } else if (current !== this.extensionsBase) {
       this.extensionsBase = current;

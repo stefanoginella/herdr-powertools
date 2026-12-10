@@ -98,6 +98,10 @@ test("only a plain double-click on a matching local file uses its default app", 
   await finishTimers();
   assert.deepEqual(opened, [[panel.cursor, true, false, cx]]);
   assert.equal(external.length, 1);
+  press(); click(1);
+  panel.panelPress({ position: { x: 10, y: 1 } }, cx); // Header or padding, no row handler.
+  await finishTimers();
+  assert.equal(opened.length, 1);
   press(); click(1); tab = "two";
   await finishTimers();
   assert.equal(opened.length, 1);
@@ -135,12 +139,13 @@ test("the preview waits for Herdr's Linux interval or the Windows mouse setting"
 test("the local WSL default-app action gives the desktop a Windows path", async () => {
   const file = "/mnt/c/My Files/it's a drawing.png", hostPath = "C:\\My Files\\it's a drawing.png";
   const opened = [];
-  let code = 0;
+  let code = 0, launchError;
   const { perform } = functionsFrom(source("ops"), {
     window: () => ({ platform: "windows" }), settings: () => ({ wsl: true }),
     exec: async (cmd, args) => {
       assert.equal(cmd, "wslpath");
       assert.deepEqual(Array.from(args), ["-w", file]);
+      if (launchError) throw launchError;
       return { code, stdout: hostPath + "\n", stderr: "" };
     },
     external: { open: (_id, target) => opened.push(target.path) },
@@ -148,7 +153,9 @@ test("the local WSL default-app action gives the desktop a Windows path", async 
   const request = { op: "open", app: "default", path: file, dir: false };
   await perform(request);
   code = 1;
-  assert.match((await perform(request)).error, /Windows path/);
+  assert.deepEqual({ ...await perform(request) }, { title: "Couldn't open it", error: "Could not resolve the Windows path" });
+  launchError = new Error("Cannot start wslpath");
+  assert.deepEqual({ ...await perform(request) }, { title: "Couldn't open it", error: launchError.message });
   assert.deepEqual(opened, [hostPath]);
 });
 

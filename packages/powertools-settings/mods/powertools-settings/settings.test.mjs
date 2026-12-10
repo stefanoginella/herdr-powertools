@@ -88,11 +88,17 @@ test("double-click extensions can be applied, corrected and cleared", () => {
   mod.saveExtensions(cx);
   assert.deepEqual(state.get(key), [".pdf", ".png", ".tar.gz"]);
   assert.equal(value, ".pdf, .png, .tar.gz");
-  for (const invalid of ["*.png", "docs/.pdf", "."]) {
+  for (const invalid of ["*.png", "docs/.pdf", ".", ".\u0307"]) {
     value = invalid; mod.saveExtensions(cx);
     assert.match(mod.extensionsError, /Enter file extensions/);
     assert.equal(state.get(key).length, 3);
   }
+  value = "PDF, İ"; mod.saveExtensions(cx);
+  assert.equal(value, ".pdf, .i\u0307");
+  mod.saveExtensions(cx);
+  assert.equal(mod.extensionsError, "");
+  value += ", png"; mod.saveExtensions(cx);
+  assert.deepEqual(state.get(key), [".pdf", ".i\u0307", ".png"]);
   state.set(key, [".svg"]);
   value = ""; mod.saveExtensions(cx);
   assert.equal(value, ".svg");

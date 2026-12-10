@@ -771,6 +771,14 @@ export default class Files extends View {
     cx.notify();
   }
 
+  // Every left press bubbles here, including on the header and tree padding. A row
+  // already started its own drag on this press. A drag from an earlier press is stale.
+  panelPress(e, cx) {
+    this.pendingPreview = null;
+    const d = this.drag;
+    if (d && (d.x !== e.position.x || d.y !== e.position.y)) this.still(cx);
+  }
+
   // A drag is over `dir`. It can land there unless it is where every entry dragged already is,
   // or inside one of them.
   aim(dir, cx) {
@@ -1156,7 +1164,7 @@ export default class Files extends View {
       // it too: here (a row's own press comes first, and is this very event), and anywhere else
       // in the window. A window can be pressed with no move seen before it (back from another
       // Space), so this stays beside follow()'s.
-      .on_mouse_down("left", (e, cx) => { const d = this.drag; if (d && (d.x !== e.position.x || d.y !== e.position.y)) this.still(cx); })
+      .on_mouse_down("left", (e, cx) => this.panelPress(e, cx))
       .on_mouse_down_out((_e, cx) => { this.pendingPreview = null; this.still(cx); })
       .child(h_flex().id("files-head").h(bare ? BARE_HEAD : 42).flex_none().px(14).gap(8).items_center()
         .when(bare, el => el.text_size(12.5))
