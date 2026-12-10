@@ -345,7 +345,8 @@ test("the permanent delete passes every path as an argument, and refuses one tha
 
 test("the permanent delete's script deletes what it is given, folders and links included, and nothing else", { skip: process.platform === "win32" && "a Unix shell" }, t => {
   const source = readFileSync(new URL("./ops.js", import.meta.url), "utf8");
-  const m = /const ERASE = ((?:'[^']*'|\s*\+\s*)+);/.exec(source);
+  // Quoted pieces joined by `+`: each repetition holds one piece, so there is one way to match.
+  const m = /const ERASE = ('[^']*'(?:\s*\+\s*'[^']*')*);/.exec(source);
   assert.ok(m, "ERASE");
   const ERASE = (0, eval)(m[1]);
   const dir = mkdtempSync(join(tmpdir(), "erase "));
