@@ -1,6 +1,6 @@
 # File Explorer
 
-Browse and manage project files in the Files panel. The tree shows file-type icons and Git change indicators. Single-click a file to preview it in the editor; the keyboard stays in Files, as in VS Code's Explorer, so the arrow keys and Cmd+Backspace still act on the tree. Double-click the file or press Enter to keep it open and start typing in it. Alt-click it to open it on the editor's other side, beside the file shown. [File Editor](file-editor.md)
+Browse and manage project files in the Files panel. The tree shows file-type icons and Git change indicators. Single-click a file to preview it in the editor; the keyboard stays in Files, as in VS Code's Explorer, so the arrow keys and Cmd+Backspace still act on the tree. Press Enter to keep the file open and start typing in it. Double-click does the same by default. Alt-click it to open it on the editor's other side, beside the file shown. [File Editor](file-editor.md)
 
 ![The Files panel with file type icons, a nested checkout's Git badge, change marks and a right-click menu](images/file-actions.webp)
 
@@ -11,7 +11,7 @@ Browse and manage project files in the Files panel. The tree shows file-type ico
 - **Changes in folders.** A folder shows a dot for modified, added or removed files in its repository. Expand a nested checkout to see its own change marks. The dot is green when everything inside is new, red when everything is removed or something is in conflict, and otherwise the color of a modified file.
 - **Open Diff.** Right-click a changed file to open it in the tab’s [Git Diff viewer](git-diff.md). If the file has both staged and unstaged changes, it opens at the unstaged changes. This also works for new untracked files and changed files in nested checkouts.
 - **Open History.** Right-click a file Git has to see the commits that changed it, newest first, in the tab’s [Git Diff viewer](git-diff.md#a-files-history). It is there for changed and unchanged files, also in nested checkouts, and not for new or ignored files, which no commit changed.
-- **Open elsewhere.** Right-click a local file or folder to open it in an available external app or show it in your desktop’s file manager. A file can also open in its default app. Set which named apps appear in [External apps](external-apps.md).
+- **Open elsewhere.** Right-click a local file or folder to open it in an available external app or show it in your desktop’s file manager. For types you open externally often, go to **Power Tools Settings… → External Apps → File Explorer**, enter extensions such as `.pdf, .png`, and choose **Apply**. Double-clicking a matching local file now opens its system default app. Single-click still previews it, and Enter keeps it in File Editor. Clear the field and apply to restore the default for all files. [External apps](external-apps.md)
 - **Open the project:** the same menu ends with the project, and right-clicking the header or the room under the list shows the project and what the folder shown takes: a new file, a new folder, a paste.
 - **New file or folder:** right-click, New File or New Folder, and name it. It is made in the folder you clicked, next to the file you clicked, or in the top folder when you clicked the header or the room under the list. A new file opens in the editor.
 - **Rename:** right-click, Rename. The name is selected without its extension.

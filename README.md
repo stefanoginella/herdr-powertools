@@ -95,7 +95,7 @@ See each space’s branch, agents and containers. Drag a space into a folder and
 
 ### File Editor
 
-**An editor beside the terminals.** Single-click files in the Files panel to browse them in one italicized tab. Double-click a file or start editing it to keep its tab open. <kbd>Cmd</kbd>+<kbd>S</kbd> saves, nothing is saved by itself, and unsaved text survives a restart.
+**An editor beside the terminals.** Single-click files in the Files panel to browse them in one italicized tab. Press Enter in Files or start editing to keep its tab open. Double-click also keeps it open by default. <kbd>Cmd</kbd>+<kbd>S</kbd> saves, nothing is saved by itself, and unsaved text survives a restart.
 
 ![A Markdown file in the editor, and its rendered preview](docs/images/file-editor.webp)
 

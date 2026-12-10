@@ -777,13 +777,24 @@ export default class Files extends View {
     else if (d && !d.moving && d.path === path && !d.select) {
       this.selection = new Set();
       if (d.dir) this.toggle(path, cx);
-      // A single click shows it in a temporary tab and keeps the keyboard here, as VS Code's
-      // Explorer does; a double click keeps the tab and takes the keyboard to the text. With Alt
-      // the file opens on the editor's other side, to stay.
-      else if (clickCount === 1 && !alt) this.open(path, true, false, cx);
-      else this.open(path, false, alt);
+      else if (alt) this.open(path, false, true);
+      else if (clickCount === 1) this.open(path, true, false, cx);
+      else if (this.usesDefaultApp(path)) {
+        if (clickCount === 2) {
+          this.opens = (this.opens ?? 0) + 1; // End the preview's pending focus callbacks.
+          this.act({ op: "open", app: "default", path: ops.under(this.root, path), dir: false }, cx);
+        }
+      } else this.open(path);
     }
     cx.notify();
+  }
+
+  usesDefaultApp(path) {
+    if (!this.root || this.on) return false;
+    const extensions = shared("file-explorer.externalExtensions");
+    if (!Array.isArray(extensions) || !extensions.length) return false;
+    const name = ops.base(path).toLowerCase();
+    return extensions.some(ext => typeof ext === "string" && ext.startsWith(".") && name.length > ext.length && name.endsWith(ext));
   }
 
   // What was dragged lands in `dir`, every entry through MOVE, one at a time. Checked first, all

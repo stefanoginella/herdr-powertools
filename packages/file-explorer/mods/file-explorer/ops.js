@@ -262,7 +262,15 @@ export async function clipboardFiles() {
 // are the panel's to turn into that (main.js).
 export async function perform(r) {
   try {
-    if (r.op === "open") return await external.open(r.app, r);
+    if (r.op === "open") {
+      if (r.app === "default" && !r.on && window()?.platform === "windows" && settings()?.wsl) {
+        const host = await exec("wslpath", ["-w", r.path]);
+        const path = host.stdout.replace(/\r?\n$/, "");
+        if (host.code !== 0 || !path) return { title: "Couldn't open it", error: host.stderr.trim() || "Could not resolve the Windows path" };
+        return await external.open(r.app, { ...r, path });
+      }
+      return await external.open(r.app, r);
+    }
     const abs = (path) => under(r.root, path);
     const taken = (path) => ({ error: `“${base(path)}” already exists in ${parent(path) || "the top folder"}` });
     if (r.op === "move") {

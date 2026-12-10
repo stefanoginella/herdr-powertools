@@ -6,6 +6,8 @@ Open **Power Tools Settings…** from the command palette. Choose a section on t
 
 **External Apps** controls the local **Open in** menus in File Explorer, Project Search, and Spaces Sidebar. Enable a launcher with its switch. The up and down arrows change the order of enabled apps. Use the pencil to edit a custom launcher. The changes appear the next time you open a menu.
 
+Under **File Explorer**, enter the extensions to open in their system default app on double-click, then choose **Apply** or press Enter. For example, `.pdf, .png` opens local PDFs and PNG images externally. Matching ignores case and accepts compound extensions such as `.tar.gz`. The list starts empty. [File Explorer](file-actions.md)
+
 **Add launcher…** accepts a menu name, a unique ID, and the file or folder targets. For a command, enter each argument on its own line. You can also configure file extensions, search-match arguments, or a macOS bundle identifier. Editing a launcher here keeps its definitions for other operating systems. **Restore defaults…** asks before replacing the list with the built-in presets. [External app file format](external-apps.md)
 
 **Quick Actions** lets you choose where agents save new scripts and how long a new background job can run. **Reset** restores the default script directory. Enter the timeout in minutes and click **Apply** or press Enter. The initial timeout is 30 minutes. The gear in the Quick Actions picker opens this section directly. [Quick Actions](quick-actions.md)
