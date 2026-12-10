@@ -8,6 +8,20 @@ const CLUSTER = /(?:\p{Regional_Indicator}{2}|[^\u200d][\p{Grapheme_Extend}\p{Em
 
 const cells = glyph => WIDE.test(glyph) ? 2 : EXTEND.test(glyph[0]) || glyph === "\u200d" ? 0 : 1;
 
+// A style change inside one glyph would make the renderer shape its pieces separately.
+export function alignStyleCuts(text, cuts) {
+  if (cuts.size <= 2 || ASCII.test(text)) return;
+  for (const match of text.matchAll(CLUSTER)) {
+    const start = match.index, end = start + match[0].length;
+    for (let i = start + 1; i < end; i++) {
+      if (cuts.delete(i)) {
+        cuts.add(start);
+        cuts.add(end);
+      }
+    }
+  }
+}
+
 // The widest displayed line determines how far both code columns can scroll.
 export function widen(widest, text) {
   if (text.length * 2 <= widest) return widest;

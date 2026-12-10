@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { appendRow, clipPieces, logicalRow, wrapEnds } from "./wrap.js";
-import { showLine, widest } from "./diff.js";
+import { showLine, widest, words } from "./diff.js";
+import { colorPieces, language, spans } from "./syntax.js";
 import { view } from "../../../../docs/tests/mod-view.mjs";
 
 function parts(text, columns) {
@@ -27,6 +28,21 @@ test("the horizontal extent includes full-width text and expanded tabs, and coun
   assert.equal(width("12345", "你好世界"), 8);
   assert.equal(width("e\u0301👩🏽‍💻", "\t!"), 5);
   assert.equal(width("👩🏽‍💻"), 2);
+});
+
+test("word and syntax highlights keep the same glyphs and width as the unstyled diff", () => {
+  const before = "👩‍💻".repeat(30), after = "👨‍💻".repeat(30);
+  for (const [line, other] of [[before, after], [after, before]]) {
+    const pieces = colorPieces(line, words(line, other), []);
+    assert.equal(pieces.map(p => p.text).join(""), line);
+    assert.ok(pieces.every(p => p.marked));
+    const width = text => widest({ hunks: [{ lines: [{ text }] }] });
+    assert.equal(pieces.reduce((sum, p) => sum + width(p.text), 0), width(line));
+  }
+  // The accent changes and the keyword's color ends between the base and its accent.
+  const line = "const\u0301 = 1";
+  const pieces = colorPieces(line, words(line, "const\u0300 = 1"), spans(line, language("sample.js")));
+  assert.deepEqual(pieces.filter(p => p.marked), [{ text: "t\u0301", tone: "keyword", marked: true }]);
 });
 
 test("the remembered list choice gives its width back to Auto and survives a narrow pane and file history", () => {
