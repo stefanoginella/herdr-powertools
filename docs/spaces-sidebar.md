@@ -1,6 +1,6 @@
 # Spaces Sidebar
 
-See each space’s branch, agents and containers, open local project tools, and group spaces into folders. Folders are one level deep. Spaces can also stay at the root.
+See each space’s branch, agents and containers, open local project tools, and group spaces into folders. A folder can hold folders of its own, drawn indented under it before its spaces. Spaces can also stay at the root.
 
 ![The Spaces sidebar with three folders, a space's branch, its containers and its agents, and the same folders folded](images/spaces-sidebar.webp)
 
@@ -8,12 +8,12 @@ See each space’s branch, agents and containers, open local project tools, and 
 
 Each machine has folders of its own, drawn under its header, and a folder holds only that machine's spaces.
 
-- **Add a folder:** the folder button next to `+` in the Spaces header, or right-click the header or the empty area under the list: the folder goes on the machine of the space shown. Right-click a machine's header for a folder on that machine.
+- **Add a folder:** the folder button next to `+` in the Spaces header, or right-click the header or the empty area under the list: the folder goes on the machine of the space shown. Right-click a machine's header for a folder on that machine. For a folder inside another, right-click that folder: **New subfolder…**.
 - **Move a space:** drag it onto a folder to put it in, onto a row to place it before or after that row, or under the list to take it out of every folder. Or right-click it: Move to, Out of folder, New folder.
-- **Move a folder:** drag its header.
+- **Move a folder:** drag its header. Drop it on another folder's header to put it inside, or on that header's top edge to place it before. Or right-click it: **Move to** lists the folders it can go into, and **Top level** takes it out of every folder. A folder never goes into itself or a folder inside it.
 - **New space in a folder:** the `+` on a folder's header, shown while the pointer is on it, makes a space in that machine's home folder and files it there. The folder menu’s **New space here** uses the same action. Both file the specific space they create.
-- **Rename or remove a folder:** right-click it. Removing a folder leaves its spaces at the root. Nothing is closed.
-- **Fold:** click the header. A folded folder shows how many spaces it holds, and a dot when one of them needs you.
+- **Rename or remove a folder:** right-click it. Removing a folder hands its spaces and folders to the folder that held it, or leaves them at the root. Nothing is closed.
+- **Fold:** click the header. A folded folder shows how many spaces it holds, its folders' included, and a dot when one of them needs you.
 
 A space's row also says what runs in it:
 

@@ -1,11 +1,16 @@
-// Folders for the spaces sidebar: one level deep, kept in shared "space.folders":
+// Folders for the spaces sidebar, kept in shared "space.folders":
 //
-//   { root:     [ spaceId | { id, name, folded, on, spaces: [spaceId] } ],   the sidebar, top to bottom
+//   { root:     [ spaceId | { id, name, folded, on, spaces: [spaceId] } ],   every folder, in order
 //     projects: { projectKey: folderId } }  where a project was filed, for the next space opened on it
 //
+// Folders nest: shared "space.folders.parents" is { folderId: parentFolderId }. A folder with no parent is
+// at the top; a folder's subfolders are the root's folders with it as their parent, in root order, and
+// are drawn before its spaces. The nesting is a key of its own, so a sidebar that knows only one level
+// (an older copy of this one) still reads and writes "space.folders" as it is, and shows every folder.
+//
 // A folder belongs to one machine (`on`: its name, null for this computer) and holds only that
-// machine's spaces, so each machine has folders of its own. The root list holds every machine's
-// entries; the sidebar draws each machine's part under its header.
+// machine's spaces, so each machine has folders of its own; a subfolder is on its parent's machine.
+// The root list holds every machine's entries; the sidebar draws each machine's part under its header.
 //
 // The sidebar, its menu and its naming dialog all change it through these functions:
 // load(), change the copy, save().
@@ -13,6 +18,7 @@
 import { shared, setShared } from "herdr";
 
 export const KEY = "space.folders";
+export const PARENTS = "space.folders.parents";
 export const CREATE = "spaces-sidebar.create";
 
 const isFolder = (e) => e !== null && typeof e === "object";
@@ -67,8 +73,30 @@ export function load() {
     const there = f.on === on ? f : byId.get(`${v}~${on ?? "local"}`);
     if (there) projects[k] = there.id;
   }
-  return { root, projects };
+  return { root, projects, parents: tree(root, shared(PARENTS)) };
 }
+
+// The parent links that hold: both folders there, on one machine, and no folder its own ancestor (a
+// loop loses the link that closes it).
+function tree(root, raw) {
+  const byId = new Map(root.filter(isFolder).map((f) => [f.id, f]));
+  const out = {};
+  if (isFolder(raw)) for (const [id, p] of Object.entries(raw)) {
+    const f = byId.get(id), up = byId.get(p);
+    if (f && up && f !== up && f.on === up.on) out[id] = p;
+  }
+  for (const id of Object.keys(out)) {
+    const seen = new Set([id]);
+    for (let at = out[id]; at !== undefined; at = out[at]) {
+      if (at === id) { delete out[id]; break; }
+      if (seen.has(at)) break;
+      seen.add(at);
+    }
+  }
+  return out;
+}
+
+const canonParents = (parents) => JSON.stringify(Object.entries(parents ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 
 // The same text for the same model, however the store orders an object's keys.
 export function canon(m) {
@@ -82,8 +110,13 @@ export function canon(m) {
 // so the machines worked out for its folders stay theirs.
 export function save(m) {
   const old = (shared(KEY)?.root ?? []).some((e) => isFolder(e) && !("on" in e));
-  if (!old && canon(m) === canon(load())) return false;
-  setShared(KEY, m);
+  const { parents = {}, ...rest } = m;
+  const was = load();
+  const folding = old || canon(rest) !== canon(was);
+  const nesting = canonParents(tree(rest.root, parents)) !== canonParents(was.parents);
+  if (!folding && !nesting) return false;
+  if (folding) setShared(KEY, rest);
+  if (nesting) setShared(PARENTS, tree(rest.root, parents));
   return true;
 }
 
@@ -93,6 +126,20 @@ export const foldersOn = (m, on) => folders(m).filter((f) => f.on === (on ?? nul
 export const folder = (m, id) => m.root.find((e) => isFolder(e) && e.id === id) ?? null;
 export const folderOf = (m, space) => m.root.find((e) => isFolder(e) && e.spaces.includes(space)) ?? null;
 export const has = (m, space) => m.root.includes(space) || Boolean(folderOf(m, space));
+// The folder holding a folder (null: at the top), and the folders right inside one (null: the top's).
+export const parentOf = (m, id) => m.parents?.[id] ?? null;
+export const subfolders = (m, id) => folders(m).filter((f) => parentOf(m, f.id) === (id ?? null));
+// Whether folder `id` is `ancestor` or inside it, however deep.
+export function within(m, id, ancestor) {
+  for (let at = id, n = 0; at && n <= m.root.length; at = parentOf(m, at), n++) if (at === ancestor) return true;
+  return false;
+}
+// "Outer / Inner": a folder's name with its ancestors'. `label` names one folder.
+export function path(m, id, label = (f) => f.name) {
+  const names = [];
+  for (let f = folder(m, id), n = 0; f && n <= m.root.length; f = folder(m, parentOf(m, f.id)), n++) names.unshift(label(f));
+  return names.join(" / ");
+}
 
 function take(m, space) {
   for (const list of [m.root, ...folders(m).map((f) => f.spaces)]) {
@@ -163,10 +210,12 @@ export function prune(m, gone) {
   for (const f of folders(m)) f.spaces = f.spaces.filter((s) => !gone(s));
 }
 
-// A new folder on machine `on` (null: this computer).
-export function addFolder(m, name, dest = { start: true }, on = null) {
-  const f = { id: `fd${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, name: clean(name) || "Folder", folded: false, on: machineName(on), spaces: [] };
+// A new folder on machine `on` (null: this computer), inside folder `parent` when given (on its machine).
+export function addFolder(m, name, dest = { start: true }, on = null, parent = null) {
+  const up = parent ? folder(m, parent) : null;
+  const f = { id: `fd${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, name: clean(name) || "Folder", folded: false, on: up ? up.on : machineName(on), spaces: [] };
   m.root.splice(slot(m.root, dest), 0, f);
+  if (up) (m.parents ??= {})[f.id] = up.id;
   return f.id;
 }
 
@@ -177,21 +226,53 @@ export function renameFolder(m, id, name) {
   return true;
 }
 
-// Moves a folder among the root's entries: { start | before | after }, the end otherwise.
+// Moves a folder: { into: folderId } makes it that folder's last subfolder; { start | before | after }
+// puts it beside an entry, in the folder that entry is in; otherwise last at the top. A folder of another
+// machine, the folder itself or one inside it is refused.
 export function moveFolder(m, id, dest = {}) {
   const i = m.root.findIndex((e) => isFolder(e) && e.id === id);
   if (i === -1 || dest.before === id || dest.after === id) return false;
+  const near = dest.before ?? dest.after;
+  let parent = null;
+  if (dest.into !== undefined) parent = dest.into;
+  else if (near !== undefined) parent = folder(m, near) ? parentOf(m, near) : folderOf(m, near)?.id ?? null;
+  if (parent !== null) {
+    const up = folder(m, parent);
+    if (!up || up.on !== m.root[i].on || within(m, parent, id)) return false;
+  }
   const [f] = m.root.splice(i, 1);
-  m.root.splice(slot(m.root, dest), 0, f);
+  m.root.splice(dest.into !== undefined ? m.root.length : slot(m.root, dest), 0, f);
+  m.parents ??= {};
+  if (parent === null) delete m.parents[id];
+  else m.parents[id] = parent;
   return true;
 }
 
-// Removes a folder; its spaces take its place in the root. Nothing is closed.
+// Removes a folder; what it held takes its place: its spaces and subfolders go to its parent (in the
+// root, where it was). Nothing is closed.
 export function removeFolder(m, id) {
   const i = m.root.findIndex((e) => isFolder(e) && e.id === id);
   if (i === -1) return false;
-  m.root.splice(i, 1, ...m.root[i].spaces);
-  for (const [k, v] of Object.entries(m.projects)) if (v === id) delete m.projects[k];
+  m.parents ??= {};
+  const gone = m.root[i];
+  const up = folder(m, parentOf(m, id));
+  const kids = subfolders(m, id);
+  for (const k of kids) {
+    if (up) m.parents[k.id] = up.id;
+    else delete m.parents[k.id];
+  }
+  delete m.parents[id];
+  if (up) {
+    m.root.splice(i, 1);
+    up.spaces.push(...gone.spaces);
+  } else {
+    m.root = m.root.filter((e) => !kids.includes(e));
+    m.root.splice(m.root.indexOf(gone), 1, ...kids, ...gone.spaces);
+  }
+  for (const [k, v] of Object.entries(m.projects)) if (v === id) {
+    if (up) m.projects[k] = up.id;
+    else delete m.projects[k];
+  }
   return true;
 }
 

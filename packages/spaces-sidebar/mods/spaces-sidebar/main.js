@@ -4,8 +4,9 @@
 // switch, right-click for its menu, drag to reorder.
 //
 // Modified from Herdr's `spaces` mod (version 0.1.16, Apache-2.0): see NOTICE at the repository root.
-// A clone of Herdr's `spaces` with folders: one level of named, foldable groups of spaces
-// (model.js). Drag a space onto a folder or out of it, drag a folder to reorder it, or use the
+// A clone of Herdr's `spaces` with folders: named, foldable groups of spaces, which can hold folders
+// of their own (model.js). Drag a space onto a folder or out of it, drag a folder to reorder it or onto
+// another folder to put it inside, or use the
 // right-click menus (menu.js) and the naming dialog (naming.js): this mod opens itself for both.
 // The real space order follows the sidebar, so space.next and space.select:N do too.
 // Keys can run `spaces-sidebar.new-folder`, `spaces-sidebar.fold-all` and `spaces-sidebar.unfold-all`.
@@ -629,12 +630,16 @@ export default class Spaces extends View {
       }
       return { r, kids };
     };
+    this.tree = m;
+    // A folder's subfolders come before its spaces, as they are drawn (worktrees go under the first of
+    // their repo's spaces drawn).
+    const build = (f) => ({ f, subs: model.subfolders(m, f.id).map(build), members: f.spaces.map(node).filter(Boolean) });
     const top = [];
     for (const e of m.root) {
       if (typeof e === "string") {
         const n = node(e);
         if (n) top.push(n);
-      } else top.push({ f: e, members: e.spaces.map(node).filter(Boolean) });
+      } else if (model.parentOf(m, e.id) === null) top.push(build(e));
     }
     // Still waiting for their git: last meanwhile.
     for (const r of list) {
@@ -655,8 +660,8 @@ export default class Spaces extends View {
     // the whole block is written. A move refused because that machine's layout was not ready is
     // retried once after 1 s; a write that later loses a sync conflict is not retried (the other
     // screen's layout wins).
-    const flat = [];
-    for (const e of top) for (const n of e.f ? e.members : [e]) flat.push(n.r, ...n.kids);
+    const spread = (e) => (e.f ? [...e.subs.flatMap(spread), ...e.members.flatMap(spread)] : [e.r, ...e.kids]);
+    const flat = top.flatMap(spread);
     const emitted = new Set(flat.map((r) => r.w.id));
     for (const r of list) if (!emitted.has(r.w.id)) flat.push(r);
     this.targets ??= new Map();
@@ -720,35 +725,43 @@ export default class Spaces extends View {
   }
 
   // One machine's part of the sidebar (`only`; all of it when there is one machine): its loose
-  // spaces, and its own folders. With one machine, that is this computer's folders.
+  // spaces, and its own folders, each folder's subfolders indented under it before its spaces.
+  // With one machine, that is this computer's folders.
   // Returns [{ el, reveal }]: `reveal` marks what to bring into view for the active space.
   section(top, t, collapsed, only) {
     const mine = (n) => this.shown.has(n.r.w.id) && (only === undefined || (n.r.w.machine ?? null) === only);
     const out = [];
-    const block = (n, f, closes) => {
+    // `closes`: the folders whose last row this block's last row is.
+    const block = (n, f, depth, closes) => {
       const kids = n.kids.filter((k) => this.shown.has(k.w.id));
       const rows = [{ ...n.r, tree: null }, ...kids.map((k, j) => ({ ...k, tree: j === kids.length - 1 ? "└─" : "├─" }))];
       rows.forEach((r, j) => {
         const last = j === rows.length - 1;
-        const at = { node: n.r.w.id, kids: n.kids.map((k) => k.w.id), folder: f?.id ?? null, first: j === 0, last, closes: closes && last };
+        const at = { node: n.r.w.id, kids: n.kids.map((k) => k.w.id), folder: f?.id ?? null, depth, first: j === 0, last, closes: last ? closes : [] };
         out.push({ el: collapsed ? this.compact(r, t) : this.row(r, t, at), reveal: r.w.active });
       });
     };
+    // Every space a folder holds, its subfolders' too: what a folded folder speaks for.
+    const inside = (e) => [...e.subs.flatMap(inside), ...e.members.filter(mine).flatMap((n) => [n.r.w, ...n.kids.map((k) => k.w)])];
+    const folder = (e, depth, closes) => {
+      const members = e.members.filter(mine);
+      const all = inside(e);
+      out.push({ el: this.folderRow(e.f, all, t, collapsed, depth), reveal: e.f.folded && all.some((w) => w.active) });
+      if (e.f.folded) return;
+      if (!members.length && !e.subs.length) {
+        if (!collapsed) out.push({ el: this.emptyRow(e.f, t, depth), reveal: false });
+        return;
+      }
+      const shut = [e.f.id, ...closes];
+      e.subs.forEach((s, j) => folder(s, depth + 1, !members.length && j === e.subs.length - 1 ? shut : []));
+      members.forEach((n, j) => block(n, e.f, depth + 1, j === members.length - 1 ? shut : []));
+    };
     for (const e of top) {
       if (!e.f) {
-        if (mine(e)) block(e, null, false);
+        if (mine(e)) block(e, null, 0, []);
         continue;
       }
-      if (e.f.on !== (only ?? null)) continue;
-      const members = e.members.filter(mine);
-      const inside = members.flatMap((n) => [n.r.w, ...n.kids.map((k) => k.w)]);
-      out.push({ el: this.folderRow(e.f, inside, t, collapsed), reveal: e.f.folded && inside.some((w) => w.active) });
-      if (e.f.folded) continue;
-      if (!members.length) {
-        if (!collapsed) out.push({ el: this.emptyRow(e.f, t), reveal: false });
-        continue;
-      }
-      members.forEach((n, j) => block(n, e.f, j === members.length - 1));
+      if (e.f.on === (only ?? null)) folder(e, 0, []);
     }
     return out;
   }
@@ -757,7 +770,8 @@ export default class Spaces extends View {
   grouped(t, collapsed) {
     const top = this.arrange();
     // Hide names: the folders' made-up names, distinct among them (names.js).
-    this.fakeFolders = names.hidden() ? names.folderNames(top.filter((e) => e.f).map((e) => e.f)) : null;
+    const every = (e) => (e.f ? [e.f, ...e.subs.flatMap(every)] : []);
+    this.fakeFolders = names.hidden() ? names.folderNames(top.flatMap(every)) : null;
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
@@ -904,7 +918,7 @@ export default class Spaces extends View {
 
   drop(d, o) {
     this.change((m) => {
-      if (d.kind === "folder") model.moveFolder(m, d.id, o.on === "end" ? {} : { [o.pos]: o.id });
+      if (d.kind === "folder") model.moveFolder(m, d.id, o.on === "end" ? {} : o.pos === "into" ? { into: o.id } : { [o.pos]: o.id });
       else {
         const dest = o.on === "end" ? { folder: null }
           : o.on === "space" ? { folder: o.folder, [o.pos]: o.id }
@@ -941,10 +955,12 @@ export default class Spaces extends View {
     });
   }
 
-  // A folder's header: click folds, drag reorders it, a space dropped on it goes in (on its top
-  // edge: before it). Folded, it speaks for its spaces: how many, and a dot when one needs you.
-  // Hovered (and nothing dragged), a + makes a new space in it.
-  folderRow(f, inside, t, collapsed) {
+  // A folder's header: click folds, drag reorders it, a space dropped on it goes in (on a top-level
+  // folder's top edge: before it), and so does a folder dropped on its lower part. Folded, it speaks
+  // for its spaces and its subfolders': how many, and a dot when one needs you.
+  // Hovered (and nothing dragged), a + makes a new space in it. `depth`: 0 at the top.
+  folderRow(f, inside, t, collapsed, depth = 0) {
+    const indent = INDENT * depth;
     const d = this.drag, o = this.over;
     const aimed = o?.on === "folder" && o.id === f.id;
     const into = aimed && o.pos === "into";
@@ -974,7 +990,8 @@ export default class Spaces extends View {
       .id(`folder-${f.id}`)
       .h(28)
       .flex_none()
-      .px(8)
+      .pl(8 + indent)
+      .pr(8)
       .gap(9)
       .items_center()
       .rounded(7)
@@ -982,8 +999,8 @@ export default class Spaces extends View {
       .when(into, (el) => el.bg(t.selected))
       .when(!into, (el) => el.hover((s) => s.bg(t.hover)))
       .when(Boolean(o) && d?.kind === "folder" && d.id === f.id, (el) => el.opacity(0.5))
-      .when(aimed && o.pos === "before", (el) => el.child(this.line(t, "top", 0)))
-      .when(aimed && o.pos === "after" && f.folded, (el) => el.child(this.line(t, "bottom", 0)))
+      .when(aimed && o.pos === "before", (el) => el.child(this.line(t, "top", indent)))
+      .when(aimed && o.pos === "after" && f.folded, (el) => el.child(this.line(t, "bottom", indent)))
       .on_mouse_down("left", () => {
         this.drag = { kind: "folder", id: f.id, on: f.on };
         this.over = null;
@@ -993,11 +1010,12 @@ export default class Spaces extends View {
         if (!d) return;
         const y = e.local_position?.y ?? 0, h = e.bounds?.height ?? 0;
         let next = null;
-        // Only among one machine's folders, and only that machine's spaces go in.
+        // Only among one machine's folders, and only that machine's spaces go in. A folder never goes
+        // into itself or a folder inside it.
         if (d.on !== f.on) next = null;
         else if (d.kind === "folder") {
-          if (d.id !== f.id) next = { on: "folder", id: f.id, pos: y < h / 2 ? "before" : "after" };
-        } else if (!d.fixed) next = { on: "folder", id: f.id, pos: y < BEFORE_ZONE ? "before" : "into" };
+          if (!model.within(this.tree, f.id, d.id)) next = { on: "folder", id: f.id, pos: y < h * 0.3 ? "before" : y > h * 0.7 && f.folded ? "after" : "into" };
+        } else if (!d.fixed) next = { on: "folder", id: f.id, pos: y < BEFORE_ZONE && model.parentOf(this.tree, f.id) === null ? "before" : "into" };
         this.aim(next, cx);
       })
       .on_mouse_up("left", (_e, cx) => this.release(cx, (d) => { if (d.kind === "folder" && d.id === f.id) toggle(); }))
@@ -1030,7 +1048,7 @@ export default class Spaces extends View {
   }
 
   // An open folder with nothing in it: somewhere to drop the first space.
-  emptyRow(f, t) {
+  emptyRow(f, t, depth = 0) {
     const o = this.over;
     const aimed = o?.on === "folder" && o.id === f.id;
     return h_flex()
@@ -1038,7 +1056,7 @@ export default class Spaces extends View {
       .id(`folder-empty-${f.id}`)
       .h(24)
       .flex_none()
-      .pl(8 + INDENT + 27)
+      .pl(8 + INDENT * (depth + 1) + 27)
       .pr(8)
       .items_center()
       .rounded(7)
@@ -1050,7 +1068,7 @@ export default class Spaces extends View {
         const d = this.drag;
         if (!d) return;
         if (d.on !== f.on) this.aim(null, cx);
-        else if (d.kind === "folder") this.aim(d.id === f.id ? null : { on: "folder", id: f.id, pos: "after" }, cx);
+        else if (d.kind === "folder") this.aim(model.within(this.tree, f.id, d.id) ? null : { on: "folder", id: f.id, pos: "into" }, cx);
         else this.aim(d.fixed ? null : { on: "folder", id: f.id, pos: "into" }, cx);
       })
       .on_mouse_up("left", (_e, cx) => this.release(cx))
@@ -1081,7 +1099,7 @@ export default class Spaces extends View {
     const on = w.active;
     const d = this.drag, o = this.over;
     const aimed = o?.on === "space" && o.id === at.node;
-    const inset = at.folder ? INDENT : 0;
+    const inset = INDENT * (at.depth ?? 0);
     const letters = lettersOn();
     const fill = markFill(t, (shared("space.colors") ?? {})[w.id], letters);
     const own = this.stackMap[w.id] ?? [];
@@ -1108,7 +1126,7 @@ export default class Spaces extends View {
       .when(Boolean(o) && d?.kind === "space" && d.id === at.node, (el) => el.opacity(0.5))
       .when(aimed && o.pos === "before" && at.first, (el) => el.child(this.line(t, "top", inset)))
       .when(aimed && o.pos === "after" && at.last, (el) => el.child(this.line(t, "bottom", inset)))
-      .when(o?.on === "folder" && o.pos === "after" && at.closes && o.id === at.folder, (el) => el.child(this.line(t, "bottom", 0)))
+      .when(o?.on === "folder" && o.pos === "after" && at.closes.includes(o.id), (el) => el.child(this.line(t, "bottom", 0)))
       .on_mouse_down("left", () => {
         // A worktree row stays under its repo's space: it's clicked, never dragged.
         this.drag = { kind: "space", id: at.node, kids: at.kids, fixed: Boolean(tree), row: w.id, on: w.machine ?? null };
@@ -1123,9 +1141,10 @@ export default class Spaces extends View {
         // Only within the machine's own part of the sidebar.
         if (d.on !== (w.machine ?? null)) next = null;
         else if (d.kind === "folder") {
-          // Over a loose space: beside it. Over another folder's spaces: after that folder.
+          // Over a loose space: beside it. Over another folder's spaces: after that folder (never after
+          // the dragged folder or one inside it).
           if (!at.folder) next = { on: "space", id: at.node, folder: null, pos };
-          else if (at.folder !== d.id) next = { on: "folder", id: at.folder, pos: "after" };
+          else if (!model.within(this.tree, at.folder, d.id)) next = { on: "folder", id: at.folder, pos: "after" };
         } else if (!d.fixed && d.id !== at.node) next = { on: "space", id: at.node, folder: at.folder, pos };
         this.aim(next, cx);
       })
