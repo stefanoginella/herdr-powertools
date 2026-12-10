@@ -15,13 +15,17 @@
 // - Each machine has its own schedule: a slow or unreachable one holds no other row back, and one
 //   that keeps failing is asked less often (doubling, up to 5 minutes).
 // - A machine's OS is decided once; then it's asked with that OS's commands only (collect.js).
-// - Shared state is written only when a number as drawn changes: every write redraws every mod.
+// - Shared state is written only when a number as drawn changes (every write redraws every mod),
+//   and once a minute besides: each machine's figures carry when they were published, and a row
+//   drops figures older than three minutes (stats-row.js, currentStats). Shared state is saved with
+//   Herdr's, so without that an old sample would show as current after the collector is gone.
+//   The collector also clears its figures when it starts and when it closes.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { machines, shared, setShared, theme, props, window, checking, layoutOptions } from "herdr";
 import { detect, read } from "./collect.js";
 import { shownKey } from "./parse.js";
-import { statsRow, STATS_KEY } from "./stats-row.js";
+import { statsRow, currentStats, STATS_KEY, HEARTBEAT_MS } from "./stats-row.js";
 import * as alias from "./alias.js";
 
 const DEFAULT_SEC = 10;
@@ -40,6 +44,7 @@ export default class MachineStats extends View {
     this.shown = {};           // the same keys -> shownKey of what was published
     this.live = new Set();     // the keys the last tick asked for
     this.gen = 0;              // bumped when the switch turns off: reads begun before it are dropped
+    this.publishedAt = 0;      // when the figures were last written
     // props() may answer for another copy after an await: keep what it says now.
     this.propSec = Number(props()?.interval) || 0;
     if (checking()) return;
@@ -50,7 +55,11 @@ export default class MachineStats extends View {
   }
 
   async close() {
-    if (collector === this) collector = null;
+    if (collector !== this) return;
+    collector = null;
+    // Removed or quitting: no figures left behind to show as current. (Best-effort on quit; the
+    // stamp covers the rest.)
+    setShared(STATS_KEY, null);
   }
 
   on() {
@@ -63,7 +72,10 @@ export default class MachineStats extends View {
   }
 
   publish() {
-    setShared(STATS_KEY, { machines: { ...this.data } });
+    const at = this.publishedAt = Date.now();
+    const machines = {};
+    for (const [k, s] of Object.entries(this.data)) machines[k] = { ...s, at };
+    setShared(STATS_KEY, { machines });
   }
 
   // Reads may start: the switch is on and Herdr is the active window.
@@ -73,7 +85,12 @@ export default class MachineStats extends View {
 
   tick(cx) {
     if (collector && collector !== this) return;
-    collector = this;
+    if (!collector) {
+      collector = this;
+      // What's there is from before this collector (a sample saved before Herdr restarted):
+      // nothing shows until its own first read.
+      if (shared(STATS_KEY) != null) setShared(STATS_KEY, null);
+    }
     if (!this.on()) {
       this.gen += 1;
       this.live = new Set();
@@ -99,9 +116,12 @@ export default class MachineStats extends View {
       this.publish();
     }
 
+    const now = Date.now();
+    // Also while Herdr is in the background: its figures stay current, only not read.
+    if (Object.keys(this.data).length && now - this.publishedAt >= HEARTBEAT_MS) this.publish();
+
     if (!window()?.active) return;
 
-    const now = Date.now();
     for (const m of names) {
       const k = m ?? "";
       if (!this.machines.has(k)) this.machines.set(k, { info: null, busy: false, next: 0, fails: 0, epoch: 0 });
@@ -145,14 +165,14 @@ export default class MachineStats extends View {
     const p = props() ?? {};
     if (p.headless) return div().id("machine-stats").size_0();
     const t = theme();
-    const all = shared(STATS_KEY)?.machines ?? {};
+    const value = shared(STATS_KEY);
     const hidden = namesHidden();
-    const keys = ["", ...Object.keys(all).filter((k) => k).sort()];
+    const keys = ["", ...Object.keys(value?.machines ?? {}).filter((k) => k && currentStats(value, k)).sort()];
     return v_flex().id("machine-stats").size_full().overflow_y_scrollbar().bg(t.chrome).py(4).gap(2).children(
       keys.map((k) => v_flex().flex_none()
         .child(h_flex().h(22).px(8).gap(7).items_center().text_size(11).text_color(t.dim)
           .child(svg(`mods/workspace-chrome/${k ? "server" : "monitor"}.svg`).size(13).flex_none())
           .child(div().flex_1().truncate().child(k ? (hidden ? alias.machine(k) : k) : "This computer")))
-        .child(statsRow(all[k], t, { machine: k || null, id: k || "local", compact: !!p.compact, namesHidden: hidden }))));
+        .child(statsRow(currentStats(value, k), t, { id: k || "local", compact: !!p.compact, namesHidden: hidden }))));
   }
 }

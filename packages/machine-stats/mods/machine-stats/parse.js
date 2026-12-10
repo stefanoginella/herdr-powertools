@@ -43,15 +43,10 @@ Darwin)
   echo os=linux
   cpu() { awk '/^cpu /{printf "%.0f %.0f\n", $2+$3+$4+$5+$6+$7+$8+$9, $5+$6}' /proc/stat 2>/dev/null; }
   rapl=/sys/class/powercap/intel-rapl:0/energy_uj
-  energy() {
-    if [ -r "$rapl" ]; then cat "$rapl"
-    elif [ -f "$HOME/.config/herdr-powertools/machine-stats-rapl" ]; then /usr/bin/sudo -n /bin/cat "$rapl"
-    fi
-  }
+  # CPU power only when this account can read the counter already: most distributions keep it
+  # root-only, and the mod doesn't change that (docs/machine-stats.md, "Linux CPU power").
+  energy() { [ -r "$rapl" ] && cat "$rapl"; }
   s1=$(cpu); e1=$(energy 2>/dev/null)
-  if [ -z "$e1" ] && [ -f "$rapl" ] && [ ! -r "$rapl" ] && [ -x /usr/bin/sudo ]; then
-    echo rapl_locked=1
-  fi
   sleep 1
   s2=$(cpu); e2=$(energy 2>/dev/null)
   echo "$s1 $s2" | awk 'NF==4 {dt=$3-$1; di=$4-$2; if (dt>0) printf "cpu=%.1f\n", 100*(dt-di)/dt}'
@@ -121,7 +116,7 @@ export function parseSh(text) {
   }
   const out = {
     os: kv.os ?? null, cpu: clamp(num(kv.cpu)), gpu: clamp(num(kv.gpu)), ram: clamp(num(kv.ram)), disk: clamp(num(kv.disk)),
-    raplLocked: kv.rapl_locked === "1", cpuW: num(kv.cpu_power), gpuW: num(kv.gpu_power),
+    cpuW: num(kv.cpu_power), gpuW: num(kv.gpu_power),
   };
   let temp = first([num(kv.cpu_temp), "CPU"], [num(kv.zone_temp), "CPU"], [num(kv.gpu_temp), "GPU"]);
   let watts = parts(out.cpuW, out.gpuW);
@@ -210,5 +205,5 @@ export function windowsStats(perf, nvidia, once) {
 export function shownKey(s) {
   if (!s) return "";
   const r = (v) => (v == null ? "" : Math.round(v));
-  return [s.os, r(s.cpu), r(s.gpu), r(s.ram), r(s.disk), r(s.temp), s.tempFrom, r(s.watts), s.wattsFrom, r(s.cpuW), r(s.gpuW), s.raplLocked ? 1 : 0, s.error ? 1 : 0].join("|");
+  return [s.os, r(s.cpu), r(s.gpu), r(s.ram), r(s.disk), r(s.temp), s.tempFrom, r(s.watts), s.wattsFrom, r(s.cpuW), r(s.gpuW), s.error ? 1 : 0].join("|");
 }

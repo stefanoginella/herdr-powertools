@@ -34,16 +34,17 @@ register("data:text/javascript," + encodeURIComponent(hooks));
 
 const { default: MachineStats } = await import("./main.js");
 const { UNAME, SH, WIN_ONCE } = await import("./parse.js");
+const { currentStats, HEARTBEAT_MS, STATS_KEY } = await import("./stats-row.js");
 
 const LINUX = "os=linux\ncpu=10\nram=20\ndisk=30\n";
 const flush = () => new Promise((r) => setImmediate(r));
 
 // One collector with a clock of its own. `answer(cmd, args, on)` gives a command's result.
-async function start(answer, machineNames) {
+async function start(answer, machineNames, saved = {}) {
   const calls = [];
   globalThis.__herdr = {
     machines: machineNames.map((name) => ({ name, layout: "ready" })),
-    shared: {}, writes: 0, options: {},
+    shared: { ...saved }, writes: 0, options: {},
     exec: (cmd, args, { on }) => { calls.push({ cmd, args, on: on ?? null }); return answer(cmd, args, on ?? null); },
   };
   let now = 1_000_000;
@@ -134,6 +135,47 @@ test("a failed Windows setup call isn't kept: it is asked again after the backof
     assert.equal(win.os, "windows");
     assert.equal(Math.round(win.ram), 53);
     assert.equal(Math.round(win.disk), 97);
+  } finally {
+    await c.stop();
+  }
+});
+
+test("a sample saved before Herdr restarted isn't shown before the first fresh read", async () => {
+  let release;
+  const first = new Promise((r) => { release = r; });
+  const saved = { [STATS_KEY]: { machines: { "": { os: "linux", cpu: 77, ram: 77, disk: 77, at: 999_000 } } } };
+  const c = await start((cmd, args) => (args?.[1] === UNAME ? ok("Linux\n") : first), [], saved);
+  try {
+    await flush();
+    assert.equal(c.h.shared[STATS_KEY], undefined, "cleared when the collector starts");
+    release({ code: 0, stdout: LINUX, stderr: "" });
+    await c.settle();
+    assert.equal(currentStats(c.h.shared[STATS_KEY], null).cpu, 10);
+  } finally {
+    await c.stop();
+  }
+});
+
+test("closing the collector (the mod removed) takes its figures away", async () => {
+  const c = await start((cmd, args) => ok(args?.[1] === UNAME ? "Linux\n" : LINUX), []);
+  await c.settle();
+  assert.equal(c.h.shared[STATS_KEY].machines[""].cpu, 10);
+  await c.stop();
+  assert.equal(c.h.shared[STATS_KEY], undefined);
+});
+
+test("unchanged figures are published again each minute, so they stay current", async () => {
+  const c = await start((cmd, args) => ok(args?.[1] === UNAME ? "Linux\n" : LINUX), []);
+  try {
+    await c.settle();
+    const writes = c.h.writes;
+    for (let i = 0; i < 5; i++) { c.advance(10_000); c.tick(); await c.settle(); }
+    assert.equal(c.h.writes, writes, "same figures: no writes inside the minute");
+    c.advance(10_000); c.tick(); await c.settle();
+    assert.equal(c.h.writes, writes + 1);
+    // Ten minutes on, the row still has figures: the stamp kept up.
+    for (let i = 0; i < 60; i++) { c.advance(10_000); c.tick(); await c.settle(); }
+    assert.equal(currentStats(c.h.shared[STATS_KEY], null, Date.now()).cpu, 10);
   } finally {
     await c.stop();
   }

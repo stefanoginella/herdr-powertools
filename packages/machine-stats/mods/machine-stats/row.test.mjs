@@ -1,0 +1,65 @@
+// node --test packages/machine-stats/mods/machine-stats/row.test.mjs
+// The row in stats-row.js, drawn with stand-ins for "gpui-kit" and "gpui-base" that keep each element's
+// children, so a test can read the text a row shows.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { register } from "node:module";
+
+// Every element records what it's given: .child and .children.
+// .when(cond, fn) applies fn when cond holds; any other style call returns the element.
+const ELEMENT = `const el = () => {
+  const kids = [];
+  const self = new Proxy(function () {}, { get: (_t, k) => {
+    if (k === "then") return undefined;
+    if (k === "kids") return kids;
+    return (...a) => {
+      if (k === "child") kids.push(a[0]);
+      else if (k === "children") kids.push(...a[0]);
+      else if (k === "when" && a[0]) a[1](self);
+      return self;
+    };
+  } });
+  return self;
+};`;
+const STUBS = {
+  "gpui-kit": `${ELEMENT} export const div = el, svg = el; export class View {}`,
+  "gpui-base": `${ELEMENT} export const v_flex = el, h_flex = el;`,
+};
+const hooks = `const STUBS = ${JSON.stringify(STUBS)};
+export async function resolve(spec, ctx, next) {
+  if (Object.hasOwn(STUBS, spec)) return { url: "data:text/javascript," + encodeURIComponent(STUBS[spec]), shortCircuit: true };
+  return next(spec, ctx);
+}`;
+register("data:text/javascript," + encodeURIComponent(hooks));
+
+const { statsRow, currentStats, STALE_MS } = await import("./stats-row.js");
+const { parseSh } = await import("./parse.js");
+
+const texts = (node) => (node == null || node === false ? [] : typeof node === "string" ? [node] : node.kids.flatMap(texts));
+const rowTexts = (s) => texts(statsRow(s, {}));
+
+test("a cut read that kept the disk shows the disk, with dashes for CPU and RAM", () => {
+  const s = parseSh('os=mac\nmacmon={"cpu_usage\ndisk=94\n');
+  assert.equal(s.disk, 94);
+  assert.deepEqual(rowTexts(s), ["CPU", "–", "RAM", "–", "SSD", "94%"]);
+});
+
+test("no figures at all: reading stats…", () => {
+  assert.deepEqual(texts(statsRow(parseSh("os=mac\n"), {})), ["reading stats…"]);
+  assert.deepEqual(texts(statsRow(null, {})), ["reading stats…"]);
+});
+
+test("no power reading: no power button, nothing in its place", () => {
+  const s = parseSh("os=linux\ncpu=10\nram=20\ndisk=30\n");
+  assert.deepEqual(rowTexts(s), ["CPU", "10%", "RAM", "20%", "SSD", "30%"]);
+});
+
+test("currentStats: a sample with no stamp or an old one isn't current", () => {
+  const now = 10_000_000;
+  const value = { machines: { "": { cpu: 1, at: now - 1000 }, old: { cpu: 2, at: now - STALE_MS }, saved: { cpu: 3 } } };
+  assert.equal(currentStats(value, null, now).cpu, 1);
+  assert.equal(currentStats(value, "old", now), null);
+  assert.equal(currentStats(value, "saved", now), null);
+  assert.equal(currentStats(value, "gone", now), null);
+  assert.equal(currentStats(undefined, null, now), null);
+});
