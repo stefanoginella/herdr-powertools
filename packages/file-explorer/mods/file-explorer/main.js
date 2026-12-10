@@ -7,18 +7,23 @@
 // the header or the room under the list for the project and the folder shown.
 // Drag an entry onto a folder, or under the list for the top folder, to move it, or onto a
 // terminal to paste its path there: its name follows the pointer (Herdr's own file drag).
+// Cmd-click (Ctrl-click off macOS) and Shift-click select several rows (selection.js), and so do
+// Shift+↑/↓: a drag, the menu and the delete key then take all of them.
 // Files dropped from Finder, pasted from the clipboard or picked (the menu's "Add Files…") are
 // copied in.
 // The header's lens, and a folder's "Find in Folder…", go to the Search panel (`project-search`).
-// The key command `file-explorer.undo` takes back the last move, rename or Trash;
-// `file-explorer.copy-path` and `file-explorer.copy-relative-path` copy the selected row's path.
+// The key command `file-explorer.undo` takes back the last move, rename or Trash (all the items
+// of one, when there were several); `file-explorer.copy-path` and
+// `file-explorer.copy-relative-path` copy the selected rows' paths; `file-explorer.delete` moves
+// them to the Trash, or where there is none, asks and deletes them for good.
 // Modified from Herdr's `files` mod (version 0.1.16, Apache-2.0): see NOTICE at the repository root.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, watchFolder, pickFiles, theme, settings, window, props, layout, openOverlay, notify, nextCommand, keys, checking, run, shared, setShared } from "herdr";
 import Menu, { any } from "./menu.js";
 import Naming from "./naming.js";
-import Confirm from "./confirm.js";
+import Confirm, { askToDelete } from "./confirm.js";
+import { toggle, range, ordered, prune, outermost, landing, plan, steps, undoOf, names } from "./selection.js";
 import { fileIcon, folderIcon } from "./icons.js";
 import * as ops from "./ops.js";
 import { formatShortcut } from "./shortcut.js";
@@ -39,6 +44,10 @@ const HEAD = 43, BARE_HEAD = 32;
 // How long the last change can be taken back. The key for it works wherever the keyboard is,
 // so one pressed by habit, long after, must find nothing.
 const UNDO_FOR = 5 * 60000;
+// After a single click on a file, when the tree takes the keyboard back (holdKeys()): Herdr gives
+// it to the window as the editor's pane becomes the focused one, on its next draw.
+const KEEP_AFTER = [50, 250];
+const NONE = new Set();
 
 // Whether this mod's block in the layout is inside the `sheet`, where Herdr 0.1.19 draws its own
 // Files bare (`props: { bare: true }`). This one takes no new props: views with the same props
@@ -69,9 +78,21 @@ function failed(r) {
   if (r.op === "copy") return "Couldn't duplicate it";
   if (r.op === "make") return `Couldn't create the ${r.dir ? "folder" : "file"}`;
   if (r.op === "restore") return "Couldn't put it back";
+  if (r.op === "delete") return r.paths?.length > 1 ? "Couldn't delete them" : "Couldn't delete it";
   const what = ops.parent(r.from) === ops.parent(r.to) ? "rename" : "move";
   return r.undo ? `Couldn't undo the ${what}` : `Couldn't ${what} it`;
 }
+
+// The same for `k` of the `n` items of a batch (selection.js `steps()`), `r` one of those missed.
+function failedMany(r, k, n) {
+  const of = `${k} of ${n} items`;
+  if (r.op === "trash") return `Couldn't move ${of} to the ${ops.trashName()}`;
+  if (r.op === "restore") return `Couldn't put ${of} back`;
+  return r.undo ? `Couldn't move ${of} back` : `Couldn't move ${of}`;
+}
+
+// The secondary modifier of a click: Cmd on macOS, Ctrl elsewhere (as GPUI's `secondary`).
+const secondary = (m) => Boolean(window()?.platform === "macos" ? m?.platform : m?.control);
 
 // The request that takes `r` back, once it has been done (`done`: what ops.perform said), or null.
 function reverse(r, done) {
@@ -238,7 +259,7 @@ const EMPTY_GIT = gitMarks(null);
 
 export default class Files extends View {
   init(_props, cx) {
-    // Opened by itself as a popup or a dialog: the menu, the name prompt, the Trash question.
+    // Opened by itself as a popup or a dialog: the menu, the name prompt, the delete question.
     const p = props();
     const Other = p?.menu ? Menu : p?.naming ? Naming : p?.confirm ? Confirm : null;
     if (Other) {
@@ -260,9 +281,13 @@ export default class Files extends View {
     // left that spot it is `moving`; `out`: the pointer is outside the panel now (follow()).
     this.drag = null;
     this.over = null; // where it would land: { dir } (a folder's path, "" for the top), null: nowhere
-    this.last = null; // the request that takes back the last move, rename or Trash, or null
+    this.last = null; // the request that takes back the last move, rename or Trash (a batch, after several), or null
     this.lastAt = 0; // when it was done
     this.turn = 0; // counts the changes begun, so that one ending late doesn't speak for the last
+    // The rows selected with Cmd/Ctrl-click, Shift-click or Shift+↑/↓ (paths, as `this.tree`),
+    // and where a range begins. Empty: the keyboard's row (`cursor`) is the one acted on.
+    this.selection = new Set();
+    this.anchor = null;
     this.refresh(cx);
     // Background work: not in a check, which would leave the timer and the loop stranded.
     if (checking()) return;
@@ -274,6 +299,7 @@ export default class Files extends View {
         if (command === "focus") { this.handle.focus(); cx.notify(); }
         if (command === "reveal") this.reveal(cx);
         if (command === "copy-path" || command === "copy-relative-path") this.copySelected(cx, command === "copy-relative-path");
+        if (command === "delete") this.removeSelected(cx);
       }
     });
   }
@@ -356,8 +382,9 @@ export default class Files extends View {
       this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
       this.pending = new Set(); this.git = EMPTY_GIT; this.nestedGit = new Map(); this.error = null; this.limited = false;
       this.inIgnored = false; this.top = null; this.drag = null; this.over = null;
-      // What undo takes back is of the folder that was shown.
+      // What undo takes back, and what was selected, are of the folder that was shown.
       this.last = null;
+      this.selection = new Set(); this.anchor = null;
       this.loading = false; this.again = false;
     }
     const context = this.context;
@@ -442,12 +469,16 @@ export default class Files extends View {
     const m = {
       root: this.root, on: this.on, path: entry?.path ?? null, dir: Boolean(entry?.dir),
       project, repo: this.top, tab: focused()?.tab ?? null, diff: entry?.diff ?? null, history: entry?.history ?? null,
+      // Several selected: all of them (Copy Path), and the outermost (the Trash, Copy).
+      ...(entry?.paths ? { paths: entry.paths, selection: entry.selection } : {}),
     };
     // A popup is as tall as its items; height is only the most.
     if (any(m)) openOverlay({ mod: MOD, kind: "popup", width: 236, height: 620, props: { menu: m } });
   }
 
-  // Runs what the menu, a dialog or a drop asked for (ops.js), then shows what became of it.
+  // Runs what the menu, a dialog, a drop or a key asked for (ops.js), then shows what became of
+  // it. A request for several items (several moves, several to the Trash, a batch to take back)
+  // is run one item at a time (selection.js `steps()`), and undo takes all of it back at once.
   act(r, cx) {
     if (r.op === "add" || r.op === "paste" || r.op === "pick") return this.bring(r, cx);
     // These change no file: the tree, and what undo takes back, stay as they are.
@@ -456,34 +487,81 @@ export default class Files extends View {
     // is no longer the last. If it fails, and nothing else began meanwhile, that one is again.
     const before = this.last, turn = quiet ? this.turn : ++this.turn;
     if (!quiet) this.last = null;
+    const list = steps(r);
     cx.spawn(async cx => {
-      const done = await ops.perform(r);
-      if (done.error) {
-        notify({ title: done.title ?? failed(r), body: done.error, level: "error" });
-        if (!quiet && !r.undo && turn === this.turn) this.last = before;
-      }
-      else if (r.op === "clip") notify({ title: `Copied “${ops.base(r.from)}”`, body: `Paste it in ${ops.filesApp()}, or in a folder here` });
-      else if (!quiet) {
-        if (r.root === this.root && (r.on ?? null) === (this.on ?? null)) {
-          if (r.op === "move") this.moved(r.from, r.to); else if (r.op === "trash") this.gone(r.from);
-          else if (r.op === "make") this.made(r.to, Boolean(r.dir));
+      const done = [], missed = [];
+      for (const step of list) {
+        const result = await ops.perform(step);
+        if (result.error) { missed.push({ step, result }); continue; }
+        done.push({ step, result });
+        if (quiet) continue;
+        if (step.root === this.root && (step.on ?? null) === (this.on ?? null)) {
+          if (step.op === "move") this.moved(step.from, step.to); else if (step.op === "trash") this.gone(step.from);
+          else if (step.op === "delete") for (const path of step.paths) this.gone(path);
+          else if (step.op === "make") this.made(step.to, Boolean(step.dir));
         }
-        // The editor goes on with a file it has open under its new name.
-        if (r.op === "move") setShared(`${EDITOR}.moved`, { from: ops.under(r.root, r.from), to: ops.under(r.root, r.to), on: r.on ?? null, at: Date.now() });
-        // Only the last thing done can be taken back: after a duplicate, nothing can.
-        if (turn === this.turn) { this.last = reverse(r, done); this.lastAt = Date.now(); }
-        // A new file is made to be written: it opens in the editor.
-        if (r.op === "make" && !r.dir && r.root === this.root && (r.on ?? null) === (this.on ?? null)) this.open(r.to);
-        const where = ops.parent(r.to ?? "") || ops.base(r.root), name = ops.base(r.to ?? "");
-        // A drop is easy to make by accident: say where the entry went. An undo says what it did.
-        if (r.dropped) notify({ title: `Moved “${name}”`, body: [`to ${where}`, undoKey() && `${undoKey()} to undo`].filter(Boolean).join(" · ") });
-        else if (r.op === "restore") notify({ title: `Put “${name}” back`, body: `in ${where}` });
-        else if (r.undo && ops.parent(r.from) === ops.parent(r.to)) notify({ title: `Renamed “${ops.base(r.from)}” back`, body: `to “${name}”` });
-        else if (r.undo) notify({ title: `Moved “${name}” back`, body: `to ${where}` });
+        if (list.length > 1) cx.notify();
       }
-      if (!quiet) this.refresh(cx, true);
+      // The editor goes on with a file it has open under its new name.
+      this.tellEditor(done.map(d => d.step).filter(s => s.op === "move"));
+      if (missed.length) {
+        const { step, result } = missed[0];
+        if (list.length === 1) notify({ title: result.title ?? failed(step), body: result.error, level: "error" });
+        else notify({ title: failedMany(step, missed.length, list.length), body: `“${ops.base(step.from ?? step.to ?? "")}”: ${result.error}`, level: "error" });
+      }
+      if (quiet) {
+        if (done.length && r.op === "clip") notify(r.paths?.length > 1
+          ? { title: `Copied ${r.paths.length} items`, body: `Paste them in ${ops.filesApp()}, or in a folder here` }
+          : { title: `Copied “${ops.base(r.from ?? r.paths?.[0] ?? "")}”`, body: `Paste it in ${ops.filesApp()}, or in a folder here` });
+        return cx.notify();
+      }
+      // Only the last thing done can be taken back: after a duplicate, nothing can.
+      if (turn === this.turn) {
+        if (done.length) { this.last = undoOf(done, reverse); this.lastAt = Date.now(); }
+        else if (!r.undo) this.last = before;
+      }
+      if (done.length) {
+        const first = done[0].step;
+        // A new file is made to be written: it opens in the editor.
+        if (first.op === "make" && !first.dir && first.root === this.root && (first.on ?? null) === (this.on ?? null)) this.open(first.to);
+        this.report(done.map(d => d.step), turn === this.turn && Boolean(this.last));
+      }
+      this.refresh(cx, true);
       cx.notify();
     });
+  }
+
+  // Says what a change did (`done`: the steps that worked, all of one kind). A drop and the Trash
+  // are easy to do by accident: they say what went where, and the undo key when there is
+  // something to take back (`undoable`). An undo says what it did.
+  report(done, undoable) {
+    const r = done[0], n = done.length, key = undoable ? undoKey() : null;
+    const body = (...parts) => [...parts, key && `${key} to undo`].filter(Boolean).join(" · ");
+    const where = ops.parent(r.to ?? "") || ops.base(r.root), name = ops.base(r.to ?? "");
+    if (r.op === "trash") {
+      const trash = ops.trashName();
+      if (n === 1) notify({ title: `Moved “${ops.base(r.from)}” to the ${trash}`, body: body() });
+      else notify({ title: `Moved ${n} items to the ${trash}`, body: body(names(done.map(d => d.from))) });
+    }
+    else if (r.op === "delete") notify(r.paths.length === 1
+      ? { title: `Deleted “${ops.base(r.paths[0])}”`, body: "For good: there is no Trash here" }
+      : { title: `Deleted ${r.paths.length} items`, body: `${names(r.paths)}, for good: there is no Trash here` });
+    else if (r.dropped) notify(n === 1 ? { title: `Moved “${name}”`, body: body(`to ${where}`) } : { title: `Moved ${n} items`, body: body(`to ${where}`) });
+    else if (r.op === "restore") notify(n === 1 ? { title: `Put “${name}” back`, body: `in ${where}` } : { title: `Put ${n} items back`, body: names(done.map(d => d.to)) });
+    else if (r.undo && n > 1) notify({ title: `Moved ${n} items back`, body: names(done.map(d => d.to)) });
+    else if (r.undo && ops.parent(r.from) === ops.parent(r.to)) notify({ title: `Renamed “${ops.base(r.from)}” back`, body: `to “${name}”` });
+    else if (r.undo) notify({ title: `Moved “${name}” back`, body: `to ${where}` });
+  }
+
+  // The editor goes on with a file it has open under its new name: `file-editor.moved`, one
+  // record for every move of a request (`moves`), since a later record replaces it. `from` and
+  // `to` are the first move's, for an editor that reads only those. All of one request are on
+  // one machine. `at` grows, as the editor takes only a newer record.
+  tellEditor(moved) {
+    if (!moved.length) return;
+    const moves = moved.map(r => ({ from: ops.under(r.root, r.from), to: ops.under(r.root, r.to) }));
+    this.toldAt = Math.max(Date.now(), (this.toldAt ?? 0) + 1);
+    setShared(`${EDITOR}.moved`, { ...moves[0], moves, on: moved[0].on ?? null, at: this.toldAt });
   }
 
   // Copies files from elsewhere on this computer into the folder `r.to`: the ones dropped from
@@ -536,12 +614,35 @@ export default class Files extends View {
     this.act({ op: "add", root: this.root, on: this.on, to, sources: paths }, cx);
   }
 
-  // The keys `file-explorer.copy-path` and `file-explorer.copy-relative-path`: the path of the row
-  // selected, as the menu's Copy Path and Copy Relative Path copy it. The selected row counts only
-  // while the tree has the keyboard: without it, nothing is copied.
+  // The rows a key acts on: the ones selected, in the order drawn, else the keyboard's row.
+  // `outer`: a folder selected with something inside it stands for both (what moves or goes).
+  chosen(outer) {
+    const picked = this.selection?.size ? ordered(this.tree, this.selection) : [];
+    if (picked.length) return outer ? outermost(picked) : picked;
+    return this.cursor && this.tree.includes(this.cursor) ? [this.cursor] : [];
+  }
+
+  // The keys `file-explorer.copy-path` and `file-explorer.copy-relative-path`: the paths of the
+  // rows selected (one a line), else of the keyboard's row, as the menu's Copy Path and Copy
+  // Relative Path copy them. They count only while the tree has the keyboard: without it,
+  // nothing is copied.
   copySelected(cx, relative) {
-    if (!this.root || !this.handle.is_focused() || !this.cursor || !this.tree.includes(this.cursor)) return;
-    ops.copyPath(cx, this.root, this.cursor, relative);
+    if (!this.root || !this.handle.is_focused()) return;
+    const paths = this.chosen(false);
+    if (paths.length) ops.copyPaths(cx, this.root, paths, relative);
+  }
+
+  // The key `file-explorer.delete`: the rows selected, else the keyboard's row, go to the Trash
+  // at once, as in Finder (undo brings them back); where there is none (Linux, WSL, another
+  // machine) they are deleted for good, after a question. Only while the tree has the keyboard.
+  removeSelected(cx) {
+    if (!this.root || !this.handle.is_focused()) return;
+    const paths = this.chosen(true);
+    if (!paths.length) return;
+    if (ops.canTrash(this.on)) this.act(paths.length === 1
+      ? { op: "trash", root: this.root, on: this.on, from: paths[0] }
+      : { op: "trash", root: this.root, on: this.on, paths }, cx);
+    else askToDelete(this.root, this.on, paths.map(path => ({ path, dir: Boolean(this.entry(path)?.dir) })));
   }
 
   // Takes back the last move, rename or Trash, once.
@@ -564,6 +665,8 @@ export default class Files extends View {
   moved(from, to) {
     const swap = path => path === from ? to : path.startsWith(from + "/") ? to + path.slice(from.length) : path;
     if (this.cursor) this.cursor = swap(this.cursor);
+    if (this.anchor) this.anchor = swap(this.anchor);
+    if (this.selection?.size) this.selection = new Set([...this.selection].map(swap));
     const entry = this.take(from);
     this.folders = new Set([...this.folders].map(swap));
     this.entries = new Map([...this.entries].map(([path, list]) => [swap(path), list]));
@@ -586,6 +689,7 @@ export default class Files extends View {
 
   gone(path) {
     if (this.cursor && ops.within(this.cursor, path)) this.cursor = ops.parent(path);
+    if (this.selection?.size) this.selection = new Set([...this.selection].filter(p => !ops.within(p, path)));
     this.take(path);
     for (const folder of [...this.folders]) if (ops.within(folder, path)) { this.folders.delete(folder); this.entries.delete(folder); }
   }
@@ -596,29 +700,83 @@ export default class Files extends View {
     return at < 0 ? null : list.splice(at, 1)[0];
   }
 
-  // A drag is over `dir`. It can land there unless it is where the entry already is, or inside itself.
+  // What a press on the row `path` drags: the rows selected when it is one of several, a folder's
+  // own contents left out (it takes them with it), else that row alone.
+  grab(path, entry) {
+    const sel = this.selection ?? NONE;
+    const items = sel.size > 1 && sel.has(path)
+      ? outermost(ordered(this.tree, sel)).map(p => ({ path: p, name: ops.base(p), dir: Boolean(this.entry(p)?.dir) }))
+      : [{ path, name: entry.name, dir: Boolean(entry.dir) }];
+    return { path, name: entry.name, dir: entry.dir, items };
+  }
+
+  // A left press on a row. Cmd (Ctrl off macOS) adds it to the selection or takes it out, Shift
+  // selects the rows from the anchor to it: they only select, the release opens and folds
+  // nothing (`select`). A plain press on a row outside the selection selects it alone; on one of
+  // several selected it keeps them, for a drag of all of them, and the release of a click (no
+  // drag) leaves that row alone. Either way the press begins a drag (see `release()`).
+  press(e, path, entry, cx) {
+    const m = e.modifiers ?? {}, flip = secondary(m), extend = Boolean(m.shift) && !flip;
+    const sel = this.selection ?? NONE;
+    this.scrollTo = null;
+    this.handle.focus();
+    this.over = null;
+    const at = { x: e.position.x, y: e.position.y };
+    if (flip || extend) {
+      // A range begins at the anchor while something is selected, else at the keyboard's row.
+      const from = sel.size && this.tree.includes(this.anchor) ? this.anchor : this.tree.includes(this.cursor) ? this.cursor : null;
+      if (extend) { this.selection = range(this.tree, from, path); this.anchor = from ?? path; }
+      else { this.selection = toggle(sel, path, from); this.anchor = path; }
+      this.cursor = path;
+      this.drag = this.selection.has(path) ? { ...this.grab(path, entry), ...at, select: true } : null;
+    } else {
+      if (!(sel.size > 1 && sel.has(path))) this.selection = new Set();
+      this.cursor = this.anchor = path;
+      this.drag = { ...this.grab(path, entry), ...at };
+    }
+    cx.notify();
+  }
+
+  // A drag is over `dir`. It can land there unless it is where every entry dragged already is,
+  // or inside one of them.
   aim(dir, cx) {
     const d = this.drag;
-    const next = d && dir !== null && dir !== ops.parent(d.path) && !(d.dir && ops.within(dir, d.path)) ? dir : null;
+    const next = d && landing(d.items ?? [{ path: d.path, name: d.name, dir: d.dir }], dir) ? dir : null;
     if (next === (this.over?.dir ?? null)) return;
     this.over = next === null ? null : { dir: next };
     cx.notify();
   }
 
-  // The button went up: a drop where the drag was aimed, else a click on what was pressed.
+  // The button went up: a drop where the drag was aimed, else a click on what was pressed. A
+  // click with Cmd or Shift (`select`) has selected and does nothing more; a plain one leaves the
+  // row alone selected (none drawn as selected) and opens or folds it, as it always has.
   release(cx, path, clickCount, alt = false) {
     const d = this.drag, o = this.over;
     this.drag = null;
     this.over = null;
-    if (d && o) {
-      const to = ops.join(o.dir, d.name);
-      this.act({ op: "move", root: this.root, on: this.on, from: d.path, to, dropped: true }, cx);
-    } else if (d && !d.moving && d.path === path) {
+    if (d && o) this.drop(d, o.dir, cx);
+    else if (d && !d.moving && d.path === path && !d.select) {
+      this.selection = new Set();
       if (d.dir) this.toggle(path, cx);
-      // With Alt the file opens on the editor's other side, to stay.
-      else this.open(path, clickCount === 1 && !alt, alt);
+      // A single click shows it in a temporary tab and keeps the keyboard here, as VS Code's
+      // Explorer does; a double click keeps the tab and takes the keyboard to the text. With Alt
+      // the file opens on the editor's other side, to stay.
+      else if (clickCount === 1 && !alt) this.open(path, true, false, cx);
+      else this.open(path, false, alt);
     }
     cx.notify();
+  }
+
+  // What was dragged lands in `dir`, every entry through MOVE, one at a time. Checked first, all
+  // of them (selection.js `plan()`): a name taken, two of one name, a folder into itself refuse
+  // the whole drop, so it never stops halfway for a reason seen before it began.
+  drop(d, dir, cx) {
+    const items = d.items ?? [{ path: d.path, name: d.name, dir: d.dir }];
+    const folds = !this.on && ["macos", "windows"].includes(window()?.platform);
+    const p = plan(items, dir, this.entries.get(dir), folds);
+    if (p.error) return notify({ title: items.length === 1 ? "Couldn't move it" : `Couldn't move ${items.length} items`, body: p.error, level: "error" });
+    if (p.moves.length === 1) this.act({ op: "move", root: this.root, on: this.on, from: p.moves[0].from, to: p.moves[0].to, dropped: true }, cx);
+    else if (p.moves.length) this.act({ op: "move", root: this.root, on: this.on, moves: p.moves, dropped: true }, cx);
   }
 
   toggle(path, cx) {
@@ -645,9 +803,28 @@ export default class Files extends View {
 
   // Shows a file in the tab's editor: a pane of the `file-editor` mod, split in beside the
   // focused pane when the tab has none yet. The editor takes the file from shared state.
-  // `aside`: on the editor's other side, which it makes when it has one side only.
-  open(path, temporary = false, aside = false) {
-    if (this.root) ops.openPane(EDITOR, focused()?.tab, { path: ops.under(this.root, path), on: this.on ?? null, temporary, ...(aside ? { aside: true } : {}) });
+  // `aside`: on the editor's other side, which it makes when it has one side only. With `cx`
+  // (a single click) the keyboard stays in the tree: the editor is asked to `keep` it, and the
+  // tree takes it back from the window, where Herdr puts it when the editor's pane becomes the
+  // focused one (holdKeys()). Any other open takes the keyboard to the editor, as before.
+  open(path, temporary = false, aside = false, cx = null) {
+    if (!this.root) return;
+    const turn = this.opens = (this.opens ?? 0) + 1;
+    ops.openPane(EDITOR, focused()?.tab, { path: ops.under(this.root, path), on: this.on ?? null, temporary, ...(aside ? { aside: true } : {}), ...(cx ? { keep: true } : {}) });
+    if (cx) this.holdKeys(turn, cx);
+  }
+
+  // After a single click on a file: the keyboard back in the tree, at each of KEEP_AFTER ms after
+  // the click, while that click is still the last open and the tab's focused pane is still its
+  // editor. A click in the editor's text within those 250 ms would lose the keyboard to the tree.
+  holdKeys(turn, cx) {
+    const tab = focused()?.tab;
+    for (const ms of KEEP_AFTER) cx.timer.after(ms, cx => {
+      const f = focused(), editor = panes().find(p => p.pane === f?.pane)?.mod === EDITOR;
+      if (turn !== this.opens || f?.tab !== tab || !editor || this.handle.is_focused()) return;
+      this.handle.focus();
+      cx.notify();
+    });
   }
 
   // The row that stands for the file the tab's editor shows (its `file-editor.shown`): the
@@ -682,8 +859,23 @@ export default class Files extends View {
   }
 
   treeKey(e, cx) {
-    if (!this.handle.is_focused() || Object.values(e.modifiers ?? {}).some(Boolean)) return;
+    if (!this.handle.is_focused()) return;
+    const m = e.modifiers ?? {};
     const at = this.tree.indexOf(this.cursor), path = this.tree[at];
+    // Shift+↑/↓: the selection grows or shrinks from the anchor to the row the keyboard moves to.
+    if (m.shift && !m.control && !m.alt && !m.platform && (e.key === "up" || e.key === "down")) {
+      if (!this.tree.length) return;
+      const next = this.tree[Math.max(0, Math.min(this.tree.length - 1, at + (e.key === "down" ? 1 : -1)))];
+      const from = this.selection?.size && this.tree.includes(this.anchor) ? this.anchor : path ?? next;
+      this.anchor = from;
+      this.selection = range(this.tree, from, next);
+      this.cursor = next;
+      this.scroll.scroll_to_item(this.tree.indexOf(next));
+      cx.stop_propagation();
+      cx.notify();
+      return;
+    }
+    if (Object.values(m).some(Boolean)) return;
     let next = path;
     if (e.key === "escape") {
       const pane = focused()?.pane;
@@ -704,6 +896,8 @@ export default class Files extends View {
       } else if (path && e.key === "enter") this.open(path);
     } else return;
     if (next) { this.cursor = next; this.scroll.scroll_to_item(this.tree.indexOf(next)); }
+    // A plain arrow leaves the keyboard's row alone selected (none drawn as selected), as a click.
+    if (e.key !== "enter" && e.key !== "escape") { this.selection = new Set(); this.anchor = this.cursor; }
     cx.stop_propagation();
     cx.notify();
   }
@@ -712,7 +906,9 @@ export default class Files extends View {
   // ignored folder, git: marks from the enclosing repo, shown: the row to highlight (shown()) }
   rows(prefix, depth, out, t, s) {
     if (out.length >= TOTAL || depth > 40) return out;
-    const d = this.drag, aim = this.over?.dir ?? null;
+    const d = this.drag, aim = this.over?.dir ?? null, sel = this.selection ?? NONE;
+    // Faded while dragged: the entry pressed, or all those a drag of several takes.
+    const dragged = d?.moving && !d.out ? new Set((d.items ?? [d]).map(i => i.path)) : NONE;
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
@@ -727,22 +923,36 @@ export default class Files extends View {
       // A drop goes into the folder the pointer is on, or the one the file under it is in.
       const into = entry.dir ? path : prefix;
       const target = aim !== null && aim !== "" && ops.within(path, aim);
+      // Selected with Cmd, Ctrl or Shift: its own color, apart from the editor's file and the hover.
+      const picked = sel.has(path);
       this.tree.push(path);
       out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer()
         .when(target, el => el.bg(path === aim ? t.selected : t.hover))
-        .when(!target && path === s.highlight, el => el.bg(t.selected))
-        .when(!target && path !== s.highlight, el => el.hover(st => st.bg(t.hover)))
-        .when(Boolean(d?.moving) && !d.out && d.path === path, el => el.opacity(0.5))
-        // Herdr's file drag: the name follows the pointer, and a terminal takes it as a path.
-        // The move within the list is this panel's own, on the same press.
-        .drag_paths([absolute], { on: this.on ?? null })
+        .when(!target && picked, el => el.bg(t.selection))
+        .when(!target && !picked && path === s.highlight, el => el.bg(t.selected))
+        .when(!target && !picked && path !== s.highlight, el => el.hover(st => st.bg(t.hover)))
+        .when(dragged.has(path), el => el.opacity(0.5))
+        // Herdr's file drag: the name follows the pointer, and a terminal takes it as a path:
+        // all those selected, from one of them. The move within the list is this panel's own,
+        // on the same press.
+        .drag_paths(picked && s.dragAll ? s.dragAll : [absolute], { on: this.on ?? null })
         // Drawn again at once: from that draw on, the panel watches the window (follow(), ended()).
-        .on_mouse_down("left", (e, cx) => { this.cursor = path; this.scrollTo = null; this.handle.focus(); this.drag = { path, name: entry.name, dir: entry.dir, x: e.position.x, y: e.position.y }; this.over = null; cx.notify(); })
+        .on_mouse_down("left", (e, cx) => this.press(e, path, entry, cx))
         .on_mouse_move((e, cx) => { if (this.drag) { this.stir(e, cx); this.aim(into, cx); } })
         // The drop is on this row, wherever the last move was seen. A drop from Finder never
         // gets here: on_drop runs first, and stops the release.
         .on_mouse_up("left", (e, cx) => { this.aim(into, cx); this.release(cx, path, e.click_count, Boolean(e.modifiers?.alt)); })
-        .on_mouse_down("right", () => {
+        .on_mouse_down("right", (_e, cx) => {
+          // One of several selected: the menu is for all of them.
+          if (sel.size > 1 && sel.has(path)) {
+            const paths = ordered(this.tree, sel);
+            const selection = outermost(paths).map(p => ({ path: p, dir: Boolean(this.entry(p)?.dir) }));
+            return this.menu({ paths, selection });
+          }
+          // Any other row is selected alone, and has its own menu.
+          if (this.selection?.size) this.selection = new Set();
+          this.cursor = this.anchor = path;
+          cx?.notify();
           const diff = !entry.dir && change ? { root: git.checkout, path: change.path, group: change.group } : null;
           // A file git has: not one it ignores, and not a new one (mark A), which no commit changed.
           const tracked = !entry.dir && git.root && !ignored && change?.mark !== "A" && absolute.startsWith(`${git.root}/`);
@@ -836,7 +1046,12 @@ export default class Files extends View {
     });
     this.tree = [];
     const highlight = this.handle.is_focused() ? this.cursor ?? shown ?? this.entries.get("")?.[0]?.name : shown;
-    const list = this.rows("", 0, [], t, { dark: settings().dark !== false, parent: this.root?.split("/").pop(), ignored: this.inIgnored, git: this.git, highlight });
+    // What a drag from a row of several selected hands a terminal: all of their paths.
+    const dragAll = this.root && this.selection.size > 1 ? outermost([...this.selection]).map(p => ops.under(this.root, p)) : null;
+    const list = this.rows("", 0, [], t, { dark: settings().dark !== false, parent: this.root?.split("/").pop(), ignored: this.inIgnored, git: this.git, highlight, dragAll });
+    // What is no longer drawn (moved, trashed, gone in a refresh, in a folder folded) is no
+    // longer selected.
+    this.selection = prune(this.selection, this.tree);
     if (this.scrollTo) {
       const index = this.tree.indexOf(this.scrollTo);
       if (index >= 0) { this.scroll.scroll_to_item(index); this.scrollTo = null; }

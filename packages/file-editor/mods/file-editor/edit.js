@@ -451,3 +451,49 @@ export function tabLabels(docs) {
   }
   return labels;
 }
+
+// A strip of tabs, for a tab dragged along it. `widths` are its tabs' widths, in order, and
+// `space` the room between two of them. A gap is a place between tabs: 0 before the first,
+// widths.length after the last.
+
+// The gap at `x`, measured from the start of the first tab: before the first tab whose
+// middle is past `x`.
+export function tabGap(x, widths, space = 2) {
+  let left = 0;
+  for (let i = 0; i < widths.length; i++) {
+    if (x < left + widths[i] / 2) return i;
+    left += widths[i] + space;
+  }
+  return widths.length;
+}
+
+// Where the gap `gap` starts, measured as tabGap() measures: the right edge of the tab before it
+// is `space` further left.
+export function tabEdge(gap, widths, space = 2) {
+  return widths.slice(0, gap).reduce((sum, w) => sum + w + space, 0);
+}
+
+// Where the tab `d`, aimed at `gap` of the strip `strip` (`d` among its tabs when it is its
+// own), lands: `at`, its place among the strip's other tabs, and `gap`, that place as a gap of
+// the strip as drawn. Pinned tabs stay first: a pinned tab lands among them, one not pinned
+// after them. null: `d` would stay where it is.
+export function tabSlot(strip, d, gap) {
+  const was = strip.indexOf(d), rest = strip.filter(o => o !== d);
+  let at = Math.max(0, Math.min(strip.length, Math.round(Number(gap) || 0)));
+  if (was >= 0 && at > was) at -= 1;
+  let pinned = 0;
+  while (pinned < rest.length && rest[pinned].pinned) pinned++;
+  at = d.pinned ? Math.min(at, pinned) : Math.max(at, pinned);
+  if (at === was) return null;
+  return { at, gap: was >= 0 && at > was ? at + 1 : at };
+}
+
+// The open files `docs` in their new order, with `d` put at `at` among `rest` (the other tabs
+// of the strip it lands in, in order): before the tab at `at`, or after the last. The rest
+// keep their places.
+export function moveTab(docs, d, rest, at) {
+  const out = docs.filter(o => o !== d), before = rest[at] ? out.indexOf(rest[at]) : -1;
+  const last = rest.length ? out.indexOf(rest.at(-1)) : -1;
+  out.splice(before >= 0 ? before : last >= 0 ? last + 1 : out.length, 0, d);
+  return out;
+}

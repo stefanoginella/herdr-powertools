@@ -142,7 +142,8 @@
   },
   "mod:file-explorer": {
     "cmd-alt-c": "file-explorer.copy-path",
-    "cmd-alt-shift-c": "file-explorer.copy-relative-path"
+    "cmd-alt-shift-c": "file-explorer.copy-relative-path",
+    "cmd-backspace": "file-explorer.delete"
   },
   "mod:project-search": {
     "alt-up": "project-search.older",

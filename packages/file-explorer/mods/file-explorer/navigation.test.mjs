@@ -6,16 +6,19 @@ const source = name => new URL(`./${name}.js`, import.meta.url);
 const paneOps = host => functionsFrom(source("ops"), host, ["openPane", "base", "parent", "within", "under"]);
 
 test("a file row requests a preview on one click and a permanent tab on double-click", () => {
-  const requests = [];
+  const requests = [], timers = [];
+  let focusedPane = "pane";
   const host = {
-    focused: () => ({ tab: "tab" }),
-    panes: () => [{ pane: "pane", tab: "tab", mod: "file-editor" }],
-    setShared: (key, request) => requests.push([key, request.temporary]),
+    focused: () => ({ tab: "tab", pane: focusedPane }),
+    panes: () => [{ pane: "pane", tab: "tab", mod: "file-editor" }, { pane: "shell", tab: "tab", mod: null }],
+    setShared: (key, request) => requests.push([key, request.temporary, request.keep === true]),
     run() {},
   };
   const panel = view(source("main"), { ...host, ops: paneOps(host) });
+  let held = false;
   panel.root = "/project";
-  const cx = { notify() {} };
+  panel.handle = { focus() { held = true; }, is_focused: () => held };
+  const cx = { notify() {}, timer: { after: (_ms, f) => timers.push(f) } };
   for (const count of [1, 2]) {
     panel.drag = { path: "file" };
     panel.release(cx, "file", count);
@@ -24,7 +27,21 @@ test("a file row requests a preview on one click and a permanent tab on double-c
   panel.release(cx, "file", 1);
   panel.drag = { path: "file" };
   panel.release(cx, "another", 1);
-  assert.deepEqual(requests, [["file-editor.open", true], ["file-editor.open", false]]);
+  // Only the single click asks the editor to keep the keyboard where it is.
+  assert.deepEqual(requests, [["file-editor.open", true, true], ["file-editor.open", false, false]]);
+  // The double click that followed ended the single click's taking back.
+  timers.forEach(f => f(cx));
+  assert.equal(held, false);
+  // A single click alone takes the keyboard back to the tree, while the editor is the focused pane.
+  timers.length = 0;
+  panel.drag = { path: "file" };
+  panel.release(cx, "file", 1);
+  focusedPane = "shell";
+  timers[0](cx);
+  assert.equal(held, false);
+  focusedPane = "pane";
+  timers[1](cx);
+  assert.equal(held, true);
 });
 
 // A panel on /project/src, a folder of the checkout /project, with a checkout of its own in

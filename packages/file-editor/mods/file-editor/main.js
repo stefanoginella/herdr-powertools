@@ -5,16 +5,18 @@
 // One editor a tab. The Files panel (`file-explorer`) and the Search panel (`project-search`)
 // split it in with props { tab } and ask for a file through shared state; the editor that
 // belongs to that tab takes the request:
-//   file-editor.open   { tab, path, on, at, select?, temporary?, aside? }   path is absolute; on: the
-//                      machine, null for here; select: { line (from 1), start, end (in that line) },
-//                      what a search found there, to show selected; aside: on the other side
+//   file-editor.open   { tab, path, on, at, select?, temporary?, aside?, keep? }   path is absolute; on:
+//                      the machine, null for here; select: { line (from 1), start, end (in that line) },
+//                      what a search found there, to show selected; aside: on the other side;
+//                      keep: shown without taking the keyboard (a single click in Files)
 //
 // The pane has one side or two, left and right or one above the other (`sides`, `split`): each
 // has its own strip of tabs, file shown and find bar, and a file is on one side at a time. The
 // side that last took the keyboard (`cur`) is the one key commands and requests go to. A side
 // left with no file goes. A Markdown file's rendered page can be a tab of the other side while
 // its text is edited on this one (a doc with `of`: no file of its own).
-//   file-editor.moved  { from, to, on, at }     a file or a folder was renamed or moved
+//   file-editor.moved  { from, to, on, at, moves? }  a file or a folder was renamed or moved
+//                      (moves: [{ from, to }], every item of a move of several)
 // And it says which file it shows, for the panel to mark it in the tree:
 //   file-editor.shown  { [tab]: { path, on } }  no entry: the tab's editor shows no file
 //
@@ -35,7 +37,7 @@
 // bold, italic, code, strike, link, bullets, numbers, tasks, comment,
 // line-up, line-down, duplicate, next-same, next-change, prev-change, search-project.
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextareaState, Textarea, TextView, v_virtual_list, VirtualListScrollHandle, Scrollbar } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextareaState, Textarea, TextView, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Scrollbar } from "gpui-base";
 import { props, shared, setShared, readTextFile, writeTextFile, exec, theme, settings, nextCommand, notify, keys, checking, panes, focused, layout, run, openOverlay, closeOverlay, appHome, window as app } from "herdr";
 import * as edit from "./edit.js";
 import * as diff from "./diff.js";
@@ -88,7 +90,7 @@ const AROUND = 3, MOVE_AFTER = 40;
 // How long a place asked for is gone to again, when the file turns out to have changed on disk.
 const GOAL_FOR = 3000;
 const STORE = "state";
-const REFOCUS = 300, REFOCUS_SOON = 60;
+const REFOCUS = 300, REFOCUS_SOON = 60, KEEP_FOR = 1000;
 const CSV_WIDTH = 150, CSV_MIN_WIDTH = 64, CSV_MAX_WIDTH = 800, CSV_GUTTER = 52;
 const CSV_ROW = 27, CSV_EDIT_ROW = 76;
 const csvWidth = width => Math.max(CSV_MIN_WIDTH, Math.min(CSV_MAX_WIDTH, width));
@@ -114,8 +116,10 @@ const step = cx => cx.sleep(0);
 const SHARE_MIN = 0.15, SHARE_MAX = 0.85, NARROW = 520;
 const share = n => Math.max(SHARE_MIN, Math.min(SHARE_MAX, Number(n) || 0.5));
 // A tab is dragged once the pointer is this far from its press. With one side, a drop within
-// EDGE of the pane from an edge makes a side there; the strip (STRIP tall) takes none.
-const DRAG_FROM = 6, EDGE = 0.3, STRIP = 36;
+// EDGE of the pane from an edge makes a side there, never from the strip (STRIP tall). Over a
+// strip it lands between two tabs: they start STRIP_PAD from the side's edge, TAB_SPACE apart,
+// and are TAB_HEIGHT tall.
+const DRAG_FROM = 6, EDGE = 0.3, STRIP = 36, STRIP_PAD = 6, TAB_SPACE = 2, TAB_HEIGHT = 26;
 const SPLIT_SAYS = { left: "Split left", right: "Split right", up: "Split up", down: "Split down" };
 
 const base = path => path.slice(path.lastIndexOf("/") + 1);
@@ -209,6 +213,7 @@ export default class FileEditor extends View {
       k: this.sideSerial = (this.sideSerial ?? 0) + 1, active: null, mediaSize: null,
       find: { open: false, replacing: false, cs: false, regex: false, matches: [], at: -1, error: null, focused: null },
       query: InputState.new({ placeholder: "Find" }), to: InputState.new({ placeholder: "Replace" }),
+      scroll: ScrollHandle.new(), // how far its strip of tabs is scrolled (overStrip())
     };
     side.query.on("change", (_e, cx) => { this.search(true, side); cx.notify(); });
     side.query.on("submit", (e, cx) => { if (e.secondary) this.goTo(cx, side); else this.step(e.shift ? -1 : 1, side); cx.notify(); });
@@ -316,9 +321,13 @@ export default class FileEditor extends View {
   load(o, cx, show = true) {
     const id = idOf(o.path, o.on);
     let d = this.docs.find(d => d.id === id);
+    // `keep`: the keyboard stays where it is (a single click in Files, which keeps it), and the
+    // pane, made the focused one for it, doesn't take it either (arrived()) for KEEP_FOR.
+    const grab = show && o.keep !== true;
+    if (show) this.keptAt = grab ? 0 : Date.now();
     // Herdr focuses the pane after the click that asked for the file, which can take the
     // keyboard from the text again: so it is taken once more, a moment later.
-    if (show) cx.timer.after(REFOCUS, () => {
+    if (grab) cx.timer.after(REFOCUS, () => {
       const d = this.docs.find(d => d.id === id);
       if (d && this.shown(d) && d.side === this.cur && !d.side.find.focused) this.focus();
     });
@@ -332,7 +341,7 @@ export default class FileEditor extends View {
         if (this.doc(d.side) !== d || o.select) this.finishCsv(this.doc(d.side), cx);
         if (!o.temporary) d.temporary = false;
         // Where it is, also when asked for aside: a double click asks twice.
-        this.show(d, cx);
+        this.show(d, cx, grab);
         reveal(d);
       }
       return;
@@ -417,7 +426,7 @@ export default class FileEditor extends View {
           this.look(d, cx); this.head(d, cx);
         });
         if (this.shown(d)) this.found(d.side);
-        if (show && this.shown(d) && d.side === this.cur) this.focus();
+        if (grab && this.shown(d) && d.side === this.cur) this.focus();
         reveal(d);
         this.head(d, cx);
         if (d.preview && this.shown(d)) this.refreshPreview(d, cx);
@@ -924,6 +933,7 @@ export default class FileEditor extends View {
     if (this.closing?.side === empty) this.closing = null;
     empty.query?.release();
     empty.to?.release();
+    empty.scroll?.release();
   }
 
   // After tabs went or changed sides: an empty side goes, and a side that shows another file
@@ -953,7 +963,8 @@ export default class FileEditor extends View {
   // The tab `d` goes to the other side, which is made for it when there is none (`dir`, `first`:
   // addSide()), and is shown there, with the keyboard. A file is on one side at a time, so the
   // last tab of the only side stays where it is. Its page beside comes over to the side it left.
-  send(d, dir, cx, first = false) {
+  // `gap`: the place in the other side's strip, as it was drawn (moveTab()); else after its tabs.
+  send(d, dir, cx, first = false, gap = null) {
     // A page beside stays beside its text: it has no other side to go to.
     if (d.of) return;
     const from = d.side;
@@ -965,6 +976,7 @@ export default class FileEditor extends View {
     this.finishCsv(this.doc(to), cx);
     if (this.closing?.files.includes(d) || this.closing?.back === d) this.closing = null;
     const was = this.fronts(), mine = this.of(from), at = mine.indexOf(d);
+    const drawn = gap === null ? null : this.of(to);
     if (from.active === d.id) from.active = (mine[at + 1] ?? mine[at - 1])?.id ?? null;
     d.side = to;
     d.temporary = false;
@@ -979,6 +991,13 @@ export default class FileEditor extends View {
       this.docs.splice(this.docs.indexOf(page), 1);
       this.docs.push(page);
       from.active = page.id;
+    }
+    // At the place it was dropped: the gap counts the tabs as drawn, the page among them, which
+    // has left.
+    if (drawn) {
+      const rest = drawn.filter(o => o.side === to);
+      const slot = edit.tabSlot(rest, d, gap - drawn.slice(0, gap).filter(o => o.side !== to).length);
+      if (slot) this.docs = edit.moveTab(this.docs, d, rest, slot.at);
     }
     this.cur = to;
     this.resettle(was);
@@ -1338,7 +1357,7 @@ export default class FileEditor extends View {
       cx.spawn(async cx => {
         await step(cx);
         if (shared(OPEN)?.at === o.at) setShared(OPEN, null);
-        if (Date.now() - o.at < FRESH) this.load({ path: o.path, on: o.on ?? null, select: o.select ?? null, temporary: o.temporary === true, aside: o.aside === true }, cx);
+        if (Date.now() - o.at < FRESH) this.load({ path: o.path, on: o.on ?? null, select: o.select ?? null, temporary: o.temporary === true, aside: o.aside === true, keep: o.keep === true }, cx);
         cx.notify();
       });
     }
@@ -1346,11 +1365,16 @@ export default class FileEditor extends View {
     if (m && m.at > this.seen.moved && typeof m.from === "string" && typeof m.to === "string") {
       this.seen.moved = m.at;
       let any = false;
-      for (const d of this.docs) {
-        if (d.of || (d.on ?? null) !== (m.on ?? null) || !(d.path === m.from || d.path.startsWith(m.from + "/"))) continue;
+      // Several moved at once (Files' selection) come as `moves`, each `{ from, to }` on `on`. A
+      // file is moved once: the next move of the batch doesn't look at its new name.
+      const moves = Array.isArray(m.moves) ? m.moves.filter(o => typeof o?.from === "string" && typeof o?.to === "string") : [m];
+      const went = new Set();
+      for (const { from, to } of moves) for (const d of this.docs) {
+        if (d.of || went.has(d) || (d.on ?? null) !== (m.on ?? null) || !(d.path === from || d.path.startsWith(from + "/"))) continue;
+        went.add(d);
         const was = d.id;
         this.labels = null;
-        d.path = m.to + d.path.slice(m.from.length); d.name = base(d.path); d.id = idOf(d.path, d.on);
+        d.path = to + d.path.slice(from.length); d.name = base(d.path); d.id = idOf(d.path, d.on);
         const kind = previews.format(d.path);
         if (previews.binary(kind) === previews.binary(d.kind)) {
           if (d.csvEdit && kind !== d.kind) {
@@ -1412,13 +1436,15 @@ export default class FileEditor extends View {
   }
 
   // Shows the open file `o`: a tab of the strip clicked, or a mouse's back or forward button.
-  show(o, cx) {
+  // `focus`: false leaves the keyboard where it is (a file asked for with `keep`).
+  show(o, cx, focus = true) {
     const side = o.side;
     if (this.doc(side) !== o) this.finishCsv(this.doc(side), cx);
     side.active = o.id;
     this.enter(side);
     this.found(side);
-    this.focus(); this.look(o, cx); this.head(o, cx); this.store();
+    if (focus) this.focus();
+    this.look(o, cx); this.head(o, cx); this.store();
   }
 
   // The tab of `side` before (`by` -1) or after (1) the one shown, not going round.
@@ -1516,22 +1542,27 @@ export default class FileEditor extends View {
   strip(t, side, acts) {
     const labels = this.labels ??= edit.tabLabels(this.docs.filter(o => !o.of));
     const k = side.k, here = side === this.cur;
-    return h_flex().id(`fe-strip-${k}`).h(STRIP).flex_none().pl(6).pr(8).gap(2).items_center().border_b(1).border_color(t.border).bg(t.background)
+    return h_flex().id(`fe-strip-${k}`).h(STRIP).flex_none().pl(STRIP_PAD).pr(8).gap(2).items_center().border_b(1).border_color(t.border).bg(t.background)
       // On the click, not the press: the press gives the keyboard to the pane itself.
       .on_click(() => { this.enter(side); this.focus(); })
-      .child(h_flex().id(`fe-tabs-${k}`).flex_1().min_w(0).h_full().gap(2).items_center().overflow_x_scroll()
+      // Where its tabs are, for a tab dropped between them (overStrip()): the row's scroll and
+      // each tab's width.
+      .child(h_flex().id(`fe-tabs-${k}`).flex_1().min_w(0).h_full().gap(TAB_SPACE).items_center().overflow_x_scroll()
+        .track_scroll(side.scroll)
         .children(this.of(side).map(o => {
           const on = o.id === side.active;
           const dirty = o.dirty || o.csvEdit?.changed;
           // A page beside is named after its text.
           const src = o.of ?? o, label = labels.get(src.id) ?? src.name, where = o.on ? `${o.on}: ${o.path}` : o.path;
-          return h_flex().id(`fe-tab-${o.n}`).h(26).flex_none().max_w(220).pl(9).pr(4).gap(6).items_center().rounded(7).cursor_pointer()
+          return h_flex().id(`fe-tab-${o.n}`).h(TAB_HEIGHT).flex_none().max_w(220).pl(9).pr(4).gap(6).items_center().rounded(7).cursor_pointer()
             .text_size(12.5).text_color(on && here ? t.foreground : t.muted)
             .when(on, el => el.bg(here ? t.selected : t.hover))
             .when(!on, el => el.hover(s => s.bg(t.hover)))
             .when(Boolean(this.drag?.moving && this.drag.doc === o), el => el.opacity(0.45))
+            .on_size_change(size => { o.tabWidth = size.width / (settings().zoom || 1); })
             .tooltip(o.of ? `The rendered page of ${where}` : `${o.pinned ? "Pinned · " : ""}${where}`)
-            // A press that then moves is a drag (pointer()): the tab goes to the other side.
+            // A press that then moves is a drag (pointer()): the tab goes to another place in
+            // its strip, or to the other side.
             .on_mouse_down("left", e => { this.drag = { doc: o, x: e.position.x, y: e.position.y, moving: false, zone: null, at: null }; })
             .on_click((e, cx) => { if (e.click_count === 2) o.temporary = false; this.show(o, cx); cx.notify(); })
             .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openTabMenu(o); })
@@ -1922,7 +1953,9 @@ export default class FileEditor extends View {
   arrived(cx) {
     const me = panes().find(p => p.mod === MOD && p.tab === this.tab);
     const focused = Boolean(me?.focused);
-    if (focused && !this.wasFocused) cx.timer.after(REFOCUS_SOON, () => { if (!this.cur.find.focused) this.focus(); });
+    // Not just after a file asked for with `keep` (load()): Files keeps the keyboard then.
+    const kept = () => Date.now() - (this.keptAt ?? 0) < KEEP_FOR;
+    if (focused && !this.wasFocused && !kept()) cx.timer.after(REFOCUS_SOON, () => { if (!this.cur.find.focused && !kept()) this.focus(); });
     this.wasFocused = focused;
   }
 
@@ -1981,12 +2014,24 @@ export default class FileEditor extends View {
     cx.notify();
   }
 
-  // Where the dragged tab `d` would land, with the pointer at `p` in the pane's box: with two
-  // sides, on the other one; with one, on a new side at the edge the pointer is near (not the
-  // only tab: send()). null: nowhere. Its own side, the strip and outside the pane take none.
+  // Where the dragged tab `d` would land, with the pointer at `p` in the pane's box. Over a
+  // strip, between two of its tabs (`at`, `gap`: edit.tabSlot(); `mark`: where the line that
+  // shows it goes, in the pane's px at zoom 1): its own side's or the other's, where a page
+  // beside never goes. Elsewhere, with two sides, on the other one; with one, on a new side at
+  // the edge the pointer is near (not the only tab: send()). null: nowhere. The rest of its own
+  // side, its own place in its strip and outside the pane take none.
   zone(d, p, box) {
     if (p.x < 0 || p.y < 0 || p.x > box.width || p.y > box.height) return null;
     const x = p.x / box.width, y = p.y / box.height;
+    const over = this.overStrip(p, box);
+    if (over !== undefined) {
+      if (!over || (d.of && over.side !== d.side)) return null;
+      const slot = edit.tabSlot(this.of(over.side), d, over.gap);
+      if (!slot) return null;
+      const edge = over.left + edit.tabEdge(slot.gap, over.widths, TAB_SPACE) - over.scrolled - TAB_SPACE;
+      const mark = { x: Math.max(over.left - TAB_SPACE, Math.min(over.right, edge)), y: over.top };
+      return { key: `tab-${over.side.k}-${slot.at}`, side: over.side, gap: over.gap, at: slot.at, mark };
+    }
     if (d.of) return null;
     if (this.split) {
       const side = this.sides[(this.split.dir === "down" ? y : x) < this.split.ratio ? 0 : 1];
@@ -1997,6 +2042,41 @@ export default class FileEditor extends View {
     return far < EDGE ? { key: edge, edge } : null;
   }
 
+  // The strip the pointer is over, at `p` in the pane's box (`box`): its side, and the gap of its
+  // tabs the pointer is at (edit.tabGap()), with what draws the line there: where its row of
+  // tabs starts and ends (`left`, `right`) and its top (`top`), in the pane's px at zoom 1, how
+  // far the row is scrolled and its tabs' widths. undefined: over no strip. null: over one whose
+  // tabs are not all measured yet. A side's place in the pane is worked out as render() lays the
+  // sides out, its strip is its first row, and its tabs start STRIP_PAD in. Widths come from each
+  // tab's on_size_change, the scroll from the row's handle (side.scroll).
+  overStrip(p, box) {
+    const zoom = settings().zoom || 1, down = this.split?.dir === "down", r = this.split?.ratio ?? 1;
+    for (const [i, side] of this.sides.entries()) {
+      const sx = i && !down ? r * box.width : 0, sy = i && down ? r * box.height : 0;
+      const width = !this.split || down ? box.width : i ? box.width - sx : r * box.width;
+      if (p.x < sx || p.x >= sx + width || p.y < sy || p.y >= sy + STRIP * zoom) continue;
+      const widths = this.of(side).map(o => o.tabWidth);
+      if (widths.some(w => !(w > 0))) return null;
+      const scrolled = side.scroll?.offset?.().x || 0, view = side.scroll?.viewport_size?.().width || Infinity;
+      const left = sx / zoom + STRIP_PAD, right = Math.min(left + view, (sx + width) / zoom);
+      const x = Math.max(scrolled, Math.min(scrolled + view, p.x / zoom - left + scrolled));
+      return { side, gap: edit.tabGap(x, widths, TAB_SPACE), widths, scrolled, left, right, top: sy / zoom };
+    }
+    return undefined;
+  }
+
+  // The tab `d` goes to the gap `gap` of `side`'s strip (edit.tabSlot()): another place in its
+  // own, or the other side's, where send() takes it. Which tab its side shows stays the same.
+  moveTab(d, side, gap, cx) {
+    if (!this.docs.includes(d) || !this.sides.includes(side)) return;
+    if (side !== d.side) return this.send(d, null, cx, false, gap);
+    const strip = this.of(side), slot = edit.tabSlot(strip, d, gap);
+    if (!slot) return;
+    this.docs = edit.moveTab(this.docs, d, strip.filter(o => o !== d), slot.at);
+    this.labels = null;
+    this.store();
+  }
+
   // The button went up, anywhere in the window: a dragged tab lands where it was aimed.
   released(cx) {
     if (this.sizing) { this.sizing = false; this.store(); cx.notify(); return; }
@@ -2004,7 +2084,8 @@ export default class FileEditor extends View {
     this.drag = null;
     if (!g?.moving) return;
     const z = g.zone;
-    if (z && this.docs.includes(g.doc)) {
+    if (z?.mark) this.moveTab(g.doc, z.side, z.gap, cx);
+    else if (z && this.docs.includes(g.doc)) {
       this.send(g.doc, z.edge === "up" || z.edge === "down" ? "down" : "right", cx, z.edge === "left" || z.edge === "up");
     }
     cx.notify();
@@ -2016,7 +2097,9 @@ export default class FileEditor extends View {
     const g = this.drag;
     if (!g?.moving || !g.at) return [];
     const out = [], z = g.zone, r = this.split?.ratio ?? 0.5, pct = n => `${n * 100}%`;
-    if (z) {
+    // Between two tabs of a strip: a line in the gap, as tall as a tab.
+    if (z?.mark) out.push(div().absolute().left(z.mark.x).top(z.mark.y + (STRIP - 1 - TAB_HEIGHT) / 2).w(TAB_SPACE).h(TAB_HEIGHT).rounded(1).bg(t.accent));
+    else if (z) {
       const first = z.side === this.sides[0], down = this.split?.dir === "down";
       // left, top, width, height: shares of the pane.
       const box = z.side ? (down ? [0, first ? 0 : r, 1, first ? r : 1 - r] : [first ? 0 : r, 0, first ? r : 1 - r, 1])

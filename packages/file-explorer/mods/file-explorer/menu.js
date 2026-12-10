@@ -1,8 +1,9 @@
 // The panel's right-click menu, opened as a popup with props { menu: { root, on, path, dir,
-// project, repo, tab, diff, history } }. `path` (under root) is the file or folder clicked, null for the header or
+// project, repo, tab, diff, history, selection } }. `path` (under root) is the file or folder clicked, null for the header or
 // the room under the list. `project` is the repo's top folder, else the panel's own; `repo` only the former.
 // `diff` names a changed file by its own checkout root and Git-relative path, and `history` a
-// file git has, the same way.
+// file git has, the same way. `selection` ([{ path, dir }], two or more): the rows selected,
+// when the one right-clicked is one of them; the menu is then for all of them.
 // ↑/↓ move, Enter runs, Esc closes. Drawn like Herdr's own menu.
 
 import { div, svg } from "gpui-kit";
@@ -10,6 +11,7 @@ import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { appHome, props, closeOverlay, openOverlay, readTextFile, theme, setShared, run } from "herdr";
 import * as ops from "./ops.js";
 import * as external from "./external-apps.js";
+import { askToDelete } from "./confirm.js";
 
 const MOD = "file-explorer";
 const DIFF = "git-diff";
@@ -54,6 +56,30 @@ function rows(m, apps, diffInstalled) {
     act: (cx) => ops.copyPath(cx, m.root, path, relative),
   });
   const share = ops.canShare(m.on);
+  // Away from the folder shown: to the Trash at once, where there is one, as Finder does (undo
+  // brings it back); else for good, after a question (confirm.js).
+  const remove = (items, rule) => ops.canTrash(m.on)
+    ? { label: `Move to ${ops.trashName()}`, icon: "trash", rule, act: () => ops.request(items.length === 1
+      ? { op: "trash", root: m.root, on: m.on, from: items[0].path }
+      : { op: "trash", root: m.root, on: m.on, paths: items.map(i => i.path) }) }
+    : { label: "Delete Permanently…", icon: "trash", rule, act: () => askToDelete(m.root, m.on, items) };
+  // Several rows selected (`paths`, two or more, in the order drawn): what can be done to all of
+  // them at once. Nothing that takes one item (Rename, Open Diff, the apps). Their paths are
+  // copied as text, all of them; what goes on the file clipboard or away is `selection`
+  // ([{ path, dir }]), where a folder's own contents are left out: they go with it.
+  if (m.paths?.length > 1) {
+    const paths = m.paths, outer = m.selection ?? paths.map(path => ({ path, dir: false }));
+    out.push({ section: `${paths.length} items` });
+    if (share) out.push({ label: "Copy", icon: "copy", act: () => ops.request(outer.length === 1
+      ? { op: "clip", root: m.root, on: m.on, from: outer[0].path }
+      : { op: "clip", root: m.root, on: m.on, paths: outer.map(i => i.path) }) });
+    out.push(
+      { label: "Copy Path", icon: "copy", rule: share, act: (cx) => ops.copyPaths(cx, m.root, paths, false) },
+      { label: "Copy Relative Path", icon: "copy", act: (cx) => ops.copyPaths(cx, m.root, paths, true) },
+      remove(outer, true),
+    );
+    return out;
+  }
   if (m.path) {
     const name = ops.base(m.path), abs = ops.under(m.root, m.path);
     const actions = opening({ path: abs, dir: m.dir });
@@ -78,15 +104,7 @@ function rows(m, apps, diffInstalled) {
       out.push(paste(m.dir ? m.path : ops.parent(m.path)), add(m.dir ? m.path : ops.parent(m.path)));
     }
     out.push(copyPath(m.path, false, true), copyPath(m.path, true));
-    if (ops.canTrash(m.on)) out.push({
-      label: `Move to ${ops.trashName()}…`, icon: "trash", rule: true,
-      act: () => openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 176, props: { confirm: {
-        title: `Move “${name}” to the ${ops.trashName()}?`,
-        detail: m.dir ? `The folder and everything in it go to the ${ops.trashName()}. You can put them back from there.` : `You can put it back from the ${ops.trashName()}.`,
-        button: `Move to ${ops.trashName()}`,
-        request: { op: "trash", root: m.root, on: m.on, from: m.path },
-      } } }),
-    });
+    out.push(remove([{ path: m.path, dir: m.dir }], true));
   }
   const project = m.project ? opening({ path: m.project, dir: true }) : [];
   if (project.length) out.push({ section: `Project · ${ops.base(m.project)}`, rule: Boolean(m.path) }, ...project);
