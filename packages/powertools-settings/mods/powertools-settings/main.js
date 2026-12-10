@@ -399,7 +399,7 @@ export default class PowerToolsSettings extends View {
   tabBar(t) {
     const on = shared(TOOLBAR_LABELS) === true;
     return v_flex().w_full().child(card(t, [row(t, "Toolbar labels",
-      "Names beside the Editor, Files, Search and Git buttons. Off, they are icons, each named in its tooltip. A window too narrow for the names shows the icons either way.",
+      "Names beside the Editor, Files, Search and Git buttons. Off, they are icons, each named in its tooltip. A window too narrow for the names shows the icons, and one too narrow for the icons hides the buttons.",
       toggle(t, "toolbar-labels", on ? "Show the toolbar as icons" : "Show the toolbar's labels", on, () => setShared(TOOLBAR_LABELS, !on)))]));
   }
 
