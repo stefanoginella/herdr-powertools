@@ -81,3 +81,11 @@ test("while names are hidden, the card titles a remote machine \"remote\" and sh
   assert.equal(mountShown("/Volumes/Backup", true), "/Volumes/Backup");
   assert.equal(mountShown("/homework", true), "/homework");
 });
+
+test("the card gives the row's disk figure to the system disk only", () => {
+  const s = parseSh(["os=linux", "cpu=10", "ram=20", "disk=90", "vol=1000|500|SSD|/data"].join("\n"));
+  const card = texts(statsRow(s, {}, { machine: "box" }).kids[1]).join(" ");
+  assert.match(card, /\/data/);
+  assert.match(card, /50%/);
+  assert.doesNotMatch(card, /90%/);
+});

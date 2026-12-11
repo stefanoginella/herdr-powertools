@@ -111,11 +111,11 @@ test("WIN_ONCE stops on a failed CIM query, so the call exits nonzero and is ask
 test("parseWinOnce", () => {
   assert.deepEqual(
     parseWinOnce("drive=c:\r\nram_total=68634124288\r\ncpu_name=Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz\r\ndisk_kind=SSD\r\nswap_total_mb=9728\r\n"),
-    { drive: "C:", ramTotal: 68634124288, cpuName: "Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz", diskKind: "SSD", swapTotal: 9728 * 2 ** 20, kinds: {}, labels: {} });
+    { drive: "C:", ramTotal: 68634124288, cpuName: "Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz", diskKind: "SSD", swapTotal: 9728 * 2 ** 20, kinds: {}, labels: {}, sizes: {} });
   // A disk Windows can't classify, and no page file: no kind, no swap.
   assert.deepEqual(parseWinOnce("drive=C:\r\nram_total=1\r\ndisk_kind=Unspecified\r\nswap_total_mb=\r\n"),
-    { drive: "C:", ramTotal: 1, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {} });
-  assert.deepEqual(parseWinOnce(""), { drive: null, ramTotal: null, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {} });
+    { drive: "C:", ramTotal: 1, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {}, sizes: {} });
+  assert.deepEqual(parseWinOnce(""), { drive: null, ramTotal: null, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {}, sizes: {} });
   // Each lettered drive's kind and label; an unnamed volume and an unknown kind are left out.
   const o = parseWinOnce("drive=C:\r\nram_total=1\r\nkind_C=SSD\r\nkind_d=HDD\r\nkind_E=Unspecified\r\nlabel_C=\r\nlabel_D=Backup\r\n");
   assert.deepEqual([o.kinds, o.labels], [{ "C:": "SSD", "D:": "HDD" }, { "D:": "Backup" }]);
@@ -269,12 +269,40 @@ test("windowsStats fills the card from typeperf, nvidia-smi and the once call", 
 
 test("shownKey follows the card's figures as coarsely as it draws them", () => {
   const base = { os: "linux", cpu: 10, more: { cores: [10, 20], ramUsed: 2 ** 30, uptime: 3600 } };
-  const same = { ...base, more: { cores: [11, 21], ramUsed: 2 ** 30 + 1000, uptime: 3700 } };
+  // A core's bar is 14 px: 10% and 8% are both 1 px, 20% and 19% both 3 px.
+  const same = { ...base, more: { cores: [8, 19], ramUsed: 2 ** 30 + 1000, uptime: 3700 } };
   const core = { ...base, more: { ...base.more, cores: [10, 90] } };
   const ram = { ...base, more: { ...base.more, ramUsed: 2 * 2 ** 30 } };
   assert.equal(shownKey(base), shownKey(same));
   assert.notEqual(shownKey(base), shownKey(core));
   assert.notEqual(shownKey(base), shownKey(ram));
+  // Clocks as drawn: "2.00 GHz" and "2.05 GHz" differ, 2001 and 2004 MHz both read "2.00 GHz".
+  const at = (mhz) => shownKey({ ...base, more: { ...base.more, cpuMHz: mhz } });
+  assert.notEqual(at(2001), at(2049));
+  assert.equal(at(2001), at(2004));
+  assert.notEqual(at(998), at(999));
+  // The uptime in whole hours, as "up 1h": 1 h 59 min is still 1 h.
+  assert.equal(shownKey(base), shownKey({ ...base, more: { ...base.more, uptime: 7199 } }));
+});
+
+test("Windows: a full drive stays in the list, its size from Get-Volume", () => {
+  const text = [
+    '"(PDH-CSV 4.0)","\\\\W\\LogicalDisk(C:)\\% Free Space","\\\\W\\LogicalDisk(D:)\\% Free Space","\\\\W\\LogicalDisk(C:)\\Free Megabytes","\\\\W\\LogicalDisk(D:)\\Free Megabytes"',
+    '"12/11/2026 17:40:01.994","0","50","0","500000"',
+  ].join("\r\n");
+  const once = parseWinOnce(`drive=C:\r\nram_total=1\r\nsize_C=${1000 * 2 ** 30}\r\nsize_d=${1000000 * 2 ** 20}\r\n`);
+  assert.deepEqual(once.sizes, { "C:": 1000 * 2 ** 30, "D:": 1000000 * 2 ** 20 });
+  const disks = windowsStats(parseTypeperf(text, "C:"), parseNvidia(""), once).more.disks;
+  assert.deepEqual(disks.map((d) => [d.mount, d.system, d.total / 2 ** 30, d.free]), [["C:", true, 1000, 0], ["D:", false, 976.5625, 500000 * 2 ** 20]]);
+  // Without a size (Get-Volume failed), a full drive can't be drawn and is left out.
+  assert.deepEqual(windowsStats(parseTypeperf(text, "C:"), parseNvidia(""), { drive: "C:", ramTotal: 1 }).more.disks.map((d) => d.mount), ["D:"]);
+});
+
+test("the system disk is marked, and none is when the list doesn't have it", () => {
+  const disks = (lines) => parseSh(["os=linux", "disk=90", ...lines].join("\n")).more.disks.map((d) => [d.mount, d.system]);
+  assert.deepEqual(disks(["vol=200|100|SSD|/data", "vol=100|50|SSD|/"]), [["/", true], ["/data", false]]);
+  // A container's overlay root isn't a /dev disk: the data volume isn't the system one.
+  assert.deepEqual(disks(["vol=200|100|SSD|/data"]), [["/data", false]]);
 });
 
 test("every local disk, the system one first, each with its kind", () => {

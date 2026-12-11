@@ -58,18 +58,27 @@ export async function read(on, info) {
     return windowsStats(parseTypeperf(perf.stdout, info.once.drive), parseNvidia(ok(gpu) ? gpu.stdout : ""), info.once);
   }
   // The first good read also asks what doesn't change (the CPU's name, SSD or HDD), kept in
-  // `info.fixed` for the reads after it.
-  const r = await shell(SH, on, info.fixed ? [] : ["full"]);
+  // `info.fixed` for the reads after it; so does the read after a new volume shows up.
+  const full = !info.fixed || info.fixed.ask;
+  const r = await shell(SH, on, full ? ["full"] : []);
   if (!r.stdout.includes("os=")) throw new Error(`stats script exited ${r.code}`);
   const s = parseSh(r.stdout);
-  // A Mac's disk kinds come from diskutil on the first read only: kept by mount. A disk plugged
-  // in later has no kind until the collector starts over.
-  if (!info.fixed) {
-    info.fixed = { cpuName: s.more.cpuName, diskKind: s.more.diskKind, kinds: Object.fromEntries((s.more.disks ?? []).map((d) => [d.mount, d.kind])) };
+  const disks = s.more.disks ?? [];
+  if (full) {
+    // A Mac's disk kinds come from diskutil on a full read only: kept by mount, as asked.
+    info.fixed = { cpuName: s.more.cpuName, diskKind: s.more.diskKind, kinds: new Map(disks.map((d) => [d.mount, d.kind])), ask: false };
   } else {
     s.more.cpuName = info.fixed.cpuName;
     s.more.diskKind = info.fixed.diskKind;
-    for (const d of s.more.disks ?? []) d.kind ??= info.fixed.kinds[d.mount] ?? null;
+    const kinds = info.fixed.kinds;
+    // A volume that is gone takes its kind with it, so another one mounted there later is asked
+    // about, not given the old one's. A mount not asked about yet makes the next read a full one.
+    const now = new Set(disks.map((d) => d.mount));
+    for (const m of kinds.keys()) if (!now.has(m)) kinds.delete(m);
+    for (const d of disks) {
+      if (kinds.has(d.mount)) d.kind ??= kinds.get(d.mount);
+      else info.fixed.ask = true;
+    }
   }
   return s;
 }
