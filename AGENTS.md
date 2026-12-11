@@ -25,7 +25,7 @@ The mod sources are under `packages/<feature>/mods/<name>/`. Herdr reads real co
 | `git-panel` | The Git panel, in the place of Herdr's `changes`. Not a clone | `docs/agents/git-panel.md` |
 | `git-diff` | The diff pane beside the terminals, opened by the Git panel. Not a clone | `docs/agents/git-diff.md` |
 | `back-and-forward` | History of spaces, tabs, focused panes and side panels, kept between restarts, adapted from PostHog’s mod | `docs/agents/back-forward.md` |
-| `powertools-settings` | The preferences dialog for External Apps and Quick Actions | `docs/agents/powertools-settings.md` |
+| `powertools-settings` | The preferences dialog for External Apps, Quick Actions, Agent Usage and the tab bar's labels | `docs/agents/powertools-settings.md` |
 | `quick-actions` | A picker for saved project commands from the Quick Actions gallery mod | `docs/agents/quick-actions.md` |
 | `spotify-mini` | Local Spotify playback, Like, and private pinned playlists on macOS | `docs/agents/spotify-mini.md` |
 | `agent-usage` | The dialog and sidebar widget of the AI agents' limits and usage. Not a clone | `docs/agents/usage.md` |
