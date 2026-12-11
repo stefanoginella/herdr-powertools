@@ -9,7 +9,7 @@ function setup({ root, projects = {}, live, panes: paneList = () => [] }) {
   const model = functionsFrom(
     source("./model.js"),
     { Date: { now: () => now }, shared: k => sharedState[k], setShared: (k, v) => { sharedState[k] = v; } },
-    ["load", "save", "has", "admit", "moveSpace", "file", "folder", "folders", "folderOf", "removeFolder", "prune", "machineOf"],
+    ["load", "save", "subfolders", "parentOf", "within", "has", "admit", "moveSpace", "file", "folder", "folders", "folderOf", "removeFolder", "prune", "machineOf"],
   );
   const moves = [];
   let onMove = (cmd, args) => {

@@ -1,6 +1,7 @@
-// Names a folder: a new one (optionally around a space), or one being renamed. Opened as a dialog
-// with props { naming: { title, value?, folder? (rename it), around? (a space to put in the new one),
-// kids?, keys?, on? (the new one's machine; around a space, that space's) } }. Enter saves, Esc cancels. Drawn like Herdr's own prompt.
+// Names a folder: a new one (optionally around a space, or inside a folder), or one being renamed. Opened
+// as a dialog with props { naming: { title, value?, folder? (rename it), around? (a space to put in the
+// new one), parent? (the folder to make it in), kids?, keys?, on? (the new one's machine; around a space,
+// that space's) } }. Enter saves, Esc cancels. Drawn like Herdr's own prompt.
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
@@ -30,10 +31,14 @@ export default class Naming {
     const m = model.load();
     if (n.folder) model.renameFolder(m, n.folder, name);
     else {
-      // Around a space: the folder appears where that space was.
+      // Around a space: the folder appears where that space was, inside the folder holding it. With a
+      // parent: that folder's last subfolder, the parent unfolded so it shows.
       const from = n.around ? model.folderOf(m, n.around) : null;
       const on = n.around ? model.machineOf(n.around) : n.on ?? null;
-      const id = model.addFolder(m, name, !n.around ? { start: true } : from ? { after: from.id } : { before: n.around }, on);
+      const parent = n.parent ?? from?.id ?? null;
+      const dest = parent ? {} : n.around ? { before: n.around } : { start: true };
+      const id = model.addFolder(m, name, dest, on, parent);
+      if (parent) model.setFolded(m, parent, false);
       if (n.around) model.file(m, n.around, { folder: id }, { kids: n.kids ?? [], keys: n.keys ?? {} });
     }
     model.save(m);
