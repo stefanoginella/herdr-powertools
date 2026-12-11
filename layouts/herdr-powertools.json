@@ -220,6 +220,39 @@
           }
         }
       }
+    },
+    "machine_stats": {
+      "kind": "switch",
+      "label": "Machine stats",
+      "description": "CPU, GPU, RAM, disk, power and temperature under each machine in the sidebar. Off, nothing is read.",
+      "default": true,
+      "set": {
+        "off": {
+          "machine-stats": {
+            "hidden": true
+          }
+        }
+      }
+    },
+    "stats_interval": {
+      "kind": "choice",
+      "label": "Stats refresh",
+      "description": "How often machine stats are read while Herdr is the active window.",
+      "default": "10",
+      "choices": [
+        {
+          "value": "10",
+          "label": "10s"
+        },
+        {
+          "value": "30",
+          "label": "30s"
+        },
+        {
+          "value": "60",
+          "label": "60s"
+        }
+      ]
     }
   },
   "titlebar": "none",
@@ -314,6 +347,19 @@
             "mod": "side-names",
             "props": {
               "part": "foot"
+            }
+          }
+        },
+        {
+          "id": "machine-stats",
+          "type": "block",
+          "size": {
+            "px": 0
+          },
+          "content": {
+            "mod": "machine-stats",
+            "props": {
+              "headless": true
             }
           }
         }

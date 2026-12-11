@@ -24,6 +24,12 @@
       {"crop": [876, 341, 722, 367], "at": [811, 478], "width": 449}
     ]
   },
+  "machine-stats": {
+    "caption": "See CPU, GPU, RAM, disk, power and temperature of every machine.",
+    "shots": [
+      {"crop": [477, 302, 725, 445], "at": [600, 216], "width": 600}
+    ]
+  },
   "mark-agents-unread": {
     "caption": "Put idle agents back under Done so you can revisit them.",
     "shots": [
