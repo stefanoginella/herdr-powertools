@@ -1,7 +1,7 @@
 // The vitals row: CPU GPU RAM SSD as label-over-number columns, then power over temperature.
 // Drawn by machine-stats' own panel and by spaces-sidebar under each machine header:
 //   const s = currentStats(shared(STATS_KEY), machine);
-//   if (s) items.push(statsRow(s, theme(), { id: machine ?? "local", machine }));
+//   if (s) items.push(statsRow(s, theme(), { id: machine ?? "local" }));
 // The same file is in machine-stats and spaces-sidebar (a mod imports from its own folder only,
 // docs/check-shared.py): change both copies together.
 import { div } from "gpui-kit";
