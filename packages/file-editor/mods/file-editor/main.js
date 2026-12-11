@@ -44,6 +44,7 @@ import * as diff from "./diff.js";
 import * as remote from "./remote.js";
 import * as fieldKeys from "./fieldkeys.js";
 import * as previews from "./preview.js";
+import * as mediaZoom from "./media-zoom.mjs";
 import { formatShortcut } from "./shortcut.js";
 import { scanMarkdownImages } from "./markdown-images.mjs";
 import { closeMedia, mediaFor, prepareMedia, retryMedia } from "./markdown-media.js";
@@ -94,6 +95,16 @@ const REFOCUS = 300, REFOCUS_SOON = 60, KEEP_FOR = 1000;
 const CSV_WIDTH = 150, CSV_MIN_WIDTH = 64, CSV_MAX_WIDTH = 800, CSV_GUTTER = 52;
 const CSV_ROW = 27, CSV_EDIT_ROW = 76;
 const csvWidth = width => Math.max(CSV_MIN_WIDTH, Math.min(CSV_MAX_WIDTH, width));
+const zoomable = d => d?.media && !d.mediaError && (d.kind === "image" || d.kind === "pdf" || (d.kind === "svg" && d.preview));
+const mediaViewport = d => d.side.mediaSize ?? { width: 360, height: 360 };
+const mediaLayout = d => mediaZoom.layout(mediaZoom.dimensions(d.kind, d.media), mediaViewport(d), d.mediaView);
+const sameMediaView = (a, b) => a.mode === b.mode && (a.mode === "fit"
+  || (a.scale === b.scale && a.panX === b.panX && a.panY === b.panY));
+function constrainMedia(d) {
+  if (d.mediaView?.mode !== "custom" || !zoomable(d)) return;
+  const { scale, panX, panY } = mediaLayout(d);
+  d.mediaView = { mode: "custom", scale, panX, panY };
+}
 const linkModifier = e => (app()?.platform === "macos" ? e.modifiers?.platform : e.modifiers?.control)
   && !e.modifiers?.alt && !e.modifiers?.shift;
 function openWeb(url, cx) {
@@ -160,6 +171,7 @@ export default class FileEditor extends View {
     this.cur = this.sides[0]; // the side that last took the keyboard
     this.split = null; // with two sides: { dir: "right" | "down", ratio: the first side's share }
     this.drag = null; // a tab pressed, or being dragged (pointer())
+    this.mediaDrag = null; // the enlarged picture or PDF page being panned
     this.sizing = false; // the line between the sides is being dragged
     this.closing = null;
     this.serial = 0;
@@ -624,6 +636,11 @@ export default class FileEditor extends View {
         d.mediaError = null;
         d.imageFailed = null;
         if (result.page) d.page = result.page;
+        if (kind === "pdf" && old && result.page !== old.page && d.mediaView?.mode === "custom") {
+          d.mediaView.alignTop = true;
+          if (this.mediaDrag?.doc === d) this.mediaDrag = null;
+          if (this.shown(d) && d.side.mediaSize) constrainMedia(d);
+        }
         if (old?.dir && old.dir !== result.dir) await previews.discard(old.dir);
         else if (old?.file && old.file !== result.file) await previews.removePage(old.file);
       } catch (e) {
@@ -976,6 +993,7 @@ export default class FileEditor extends View {
       return void notify({ title: "Open another file first", body: "A file gets a side to itself next to another one.", level: "info" });
     }
     this.finishCsv(this.doc(from), cx);
+    if (this.mediaDrag?.doc === d) this.mediaDrag = null;
     const to = this.other(from) ?? this.addSide(dir, first);
     this.finishCsv(this.doc(to), cx);
     if (this.closing?.files.includes(d) || this.closing?.back === d) this.closing = null;
@@ -1065,6 +1083,7 @@ export default class FileEditor extends View {
   }
 
   releaseDoc(d) {
+    if (this.mediaDrag?.doc === d) this.mediaDrag = null;
     const source = d.of ?? d;
     if (!d.of || !source.preview) this.clearMarkdown(source);
     d.state?.release();
@@ -1289,11 +1308,16 @@ export default class FileEditor extends View {
       return;
     }
     if (name === "refresh-preview" && d) return this.refreshPreview(d, cx, true);
+    if (["zoom-in", "zoom-out", "zoom-fit", "zoom-actual"].includes(name)) return this.zoomCommand(d, name);
     if (name === "page-next" || name === "page-prev") return this.previewPage(d, name === "page-next" ? 1 : -1, cx);
     if (name === "find-next") return this.step(1);
     if (name === "find-prev") return this.step(-1);
     if (name === "escape") {
-      if (this.drag?.moving) this.drag = null;
+      if (this.mediaDrag) {
+        const { doc, panX, panY } = this.mediaDrag;
+        this.mediaDrag = null;
+        if (zoomable(doc)) this.panMedia(doc, mediaLayout(doc), panX, panY);
+      } else if (this.drag?.moving) this.drag = null;
       else if (d?.csvEdit) this.finishCsv(d, cx, true);
       else if (this.closing) this.cancelClose();
       else if (f.open) this.closeFind();
@@ -1567,7 +1591,10 @@ export default class FileEditor extends View {
             .tooltip(o.of ? `The rendered page of ${where}` : `${o.pinned ? "Pinned · " : ""}${where}`)
             // A press that then moves is a drag (pointer()): the tab goes to another place in
             // its strip, or to the other side.
-            .on_mouse_down("left", e => { this.drag = { doc: o, x: e.position.x, y: e.position.y, moving: false, zone: null, at: null }; })
+            .on_mouse_down("left", e => {
+              this.mediaDrag = null;
+              this.drag = { doc: o, x: e.position.x, y: e.position.y, moving: false, zone: null, at: null };
+            })
             .on_click((e, cx) => { if (e.click_count === 2) o.temporary = false; this.show(o, cx); cx.notify(); })
             .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openTabMenu(o); })
             .when(o.pinned, el => el.child(svg("mods/workspace-chrome/pin.svg").size(12).flex_none().text_color(t.accent)))
@@ -1741,12 +1768,16 @@ export default class FileEditor extends View {
     return view;
   }
 
+  pageButtons(t, d, label, before, after) {
+    return [this.button(t, `fe-prev-page-${d.n}`, "‹", "Previous page", cx => this.previewPage(d, -1, cx), { off: !before }),
+      div().px(4).flex_none().whitespace_nowrap().child(label),
+      this.button(t, `fe-next-page-${d.n}`, "›", "Next page", cx => this.previewPage(d, 1, cx), { off: !after })];
+  }
+
   pager(t, d, label, before, after) {
     return h_flex().h(32).flex_none().gap(8).items_center().justify_center()
       .border_b(1).border_color(t.border).bg(t.surface).text_size(12).text_color(t.muted)
-      .child(this.button(t, `fe-prev-page-${d.n}`, "‹", "Previous page", cx => this.previewPage(d, -1, cx), { off: !before }))
-      .child(label)
-      .child(this.button(t, `fe-next-page-${d.n}`, "›", "Next page", cx => this.previewPage(d, 1, cx), { off: !after }));
+      .children(this.pageButtons(t, d, label, before, after));
   }
 
   csvTable(t, d, empty) {
@@ -1859,6 +1890,120 @@ export default class FileEditor extends View {
           .child(this.button(t, `fe-csv-apply-${d.n}`, "Apply cell", "Apply to the unsaved CSV draft", cx => this.finishCsv(d, cx), { on: true }))));
   }
 
+  zoomCommand(d, name) {
+    if (!zoomable(d)) return;
+    const current = mediaLayout(d);
+    if (name === "zoom-actual" && !current.size.hasIntrinsicSize) return;
+    if (name === "zoom-out" && current.scale <= current.minScale) return;
+    if (name === "zoom-in" && current.scale >= current.maxScale) return;
+    let next;
+    if (name === "zoom-fit") next = { mode: "fit" };
+    else if (name === "zoom-actual") {
+      next = current.mode === "fit" ? { mode: "custom", scale: 1, panX: 0, panY: 0 } : mediaZoom.zoomAt(current, 1);
+    } else next = mediaZoom.zoomAt(current, mediaZoom.stepScale(current, name === "zoom-in" ? 1 : -1));
+    if (!d.mediaView?.alignTop && sameMediaView(next, current)) return;
+    if (this.mediaDrag?.doc === d) this.mediaDrag = null;
+    d.mediaView = next;
+  }
+
+  previewKey(e, cx) {
+    const d = this.doc(), m = e.modifiers ?? {};
+    if (!zoomable(d) || this.closing || d.csvEdit || d.side.find.open || d.side.find.focused
+      || m.control || m.alt || m.platform || m.function) return;
+    // A reported character already accounts for the keyboard layout and Shift.
+    const key = e.key_char || e.key;
+    if (!e.key_char && m.shift && key !== "+" && key !== "=") return;
+    const name = key === "+" || key === "=" ? "zoom-in" : key === "-" || key === "−" ? "zoom-out" : key === "0" ? "zoom-fit" : null;
+    if (!name) return;
+    this.zoomCommand(d, name);
+    cx.stop_propagation();
+    cx.notify();
+  }
+
+  zoomBar(t, d, current) {
+    const labels = mediaZoom.labels(current);
+    const button = (id, label, tip, name, options) => this.button(t, `fe-zoom-${id}-${d.n}`, label, tip, () => {
+      this.enter(d.side); this.handle.focus(); this.zoomCommand(d, name);
+    }, options);
+    const row = h_flex().min_w("100%").flex_none().gap(2).px(4).items_center().justify_center();
+    if (d.kind === "pdf") {
+      const { page, pages } = d.media;
+      const label = current.vw < 420 ? `${page} / ${pages}` : `Page ${page} of ${pages}`;
+      row.children(this.pageButtons(t, d, label, !d.previewJob && page > 1, !d.previewJob && page < pages))
+        .child(div().w(1).h(14).mx(3).flex_none().bg(t.border));
+    }
+    row.child(button("out", "−", "Zoom out (-)", "zoom-out", { off: current.scale <= current.minScale }))
+      .child(button("percent", labels.pct, labels.tip, "zoom-fit"))
+      .child(button("in", "+", "Zoom in (+)", "zoom-in", { off: current.scale >= current.maxScale }))
+      .child(button("fit", "Fit", "Fit to pane (0)", "zoom-fit", { on: current.mode === "fit" }));
+    if (labels.actual) row.child(button("actual", labels.actual, labels.actualTip, "zoom-actual", { on: labels.actualOn }));
+    if (labels.resolution) row.child(div().ml(4).flex_none().text_size(11).text_color(t.dim).child(labels.resolution));
+    return h_flex().id(`fe-zoom-bar-${d.n}`).h(32).flex_none().min_w(0).overflow_x_scroll().items_center()
+      .border_b(1).border_color(t.border).bg(t.surface).text_size(12).text_color(t.muted).child(row);
+  }
+
+  panMedia(d, current, x, y) {
+    const panX = mediaZoom.clamp(x, -current.maxPanX, current.maxPanX);
+    const panY = mediaZoom.clamp(y, -current.maxPanY, current.maxPanY);
+    if (panX === current.panX && panY === current.panY) return false;
+    d.mediaView = { mode: "custom", scale: current.scale, panX, panY };
+    return true;
+  }
+
+  mediaFrame(d, frame, shown, current) {
+    const point = (e, zoom) => e.local_position && { x: e.local_position.x / zoom, y: e.local_position.y / zoom };
+    // Several events can arrive before the next draw. Take the scale and pan at each event.
+    const zoomBy = (e, cx, delta, zoom) => {
+      const at = mediaLayout(d);
+      const next = mediaZoom.zoomAt(at, at.scale * Math.exp(delta), point(e, zoom));
+      cx.stop_propagation();
+      if (sameMediaView(next, at)) return;
+      d.mediaView = next;
+      if (this.mediaDrag?.doc === d) this.mediaDrag = null;
+      cx.notify();
+    };
+    return frame.relative().overflow_hidden()
+      .when(this.mediaDrag?.doc === d, el => el.cursor_grabbing())
+      .when(this.mediaDrag?.doc !== d && current.canPan, el => el.cursor_grab())
+      .on_pinch((e, cx) => {
+        if (e.touch_phase === "ended" || e.touch_phase === "cancelled" || !Number.isFinite(e.delta) || !e.delta) return;
+        zoomBy(e, cx, mediaZoom.clamp(e.delta, -0.5, 0.5), settings().zoom || 1);
+      })
+      .on_scroll_wheel((e, cx) => {
+        const zoom = settings().zoom || 1;
+        let dx = (e.delta?.x ?? 0) / zoom, dy = (e.delta?.y ?? 0) / zoom;
+        if (e.modifiers?.platform || e.modifiers?.control) {
+          const delta = e.delta_lines ? mediaZoom.clamp(e.delta_lines.y, -4, 4) * 0.12 : mediaZoom.clamp(dy * 0.004, -0.45, 0.45);
+          if (Number.isFinite(delta) && delta !== 0) zoomBy(e, cx, delta, zoom);
+          return;
+        }
+        const at = mediaLayout(d);
+        if (!at.canPan) return;
+        cx.stop_propagation();
+        if (this.mediaDrag?.doc === d) return;
+        if (e.modifiers?.shift && dx === 0) { dx = dy; dy = 0; }
+        if (this.panMedia(d, at, at.panX + dx, at.panY + dy)) cx.notify();
+      })
+      .on_mouse_down("left", (e, cx) => {
+        const changedSide = this.cur !== d.side;
+        this.enter(d.side); this.handle.focus();
+        const at = mediaLayout(d);
+        if (e.click_count === 2) {
+          this.mediaDrag = null;
+          d.mediaView = mediaZoom.doubleClick(at, point(e, settings().zoom || 1));
+        } else if (e.click_count === 1 && at.canPan) {
+          this.mediaDrag = { doc: d, x: e.position.x, y: e.position.y, panX: at.panX, panY: at.panY };
+        } else {
+          if (changedSide) cx.notify();
+          return;
+        }
+        this.drag = null; this.sizing = false;
+        cx.stop_propagation(); cx.notify();
+      })
+      .child(div().absolute().left(current.left).top(current.top).w(current.width).h(current.height).flex_none()
+        .child(shown.w(current.width).h(current.height)));
+  }
+
   previewContent(t, d, empty) {
     if (d.kind === "csv") return this.csvTable(t, d, empty);
     const media = d.media;
@@ -1868,24 +2013,26 @@ export default class FileEditor extends View {
       .when(!d.previewJob && Boolean(d.mediaError), el => el.child(h_flex().justify_center().pb(16)
         .child(this.button(t, `fe-retry-${d.n}`, "Retry", "Try the preview again", cx => this.refreshPreview(d, cx, true)))));
     const shown = image(media.asset);
-    const viewport = d.side.mediaSize ?? { width: 360, height: 360 };
-    const width = media.displayWidth || media.width || 300, height = media.displayHeight || media.height || 150;
-    const scale = Math.min((viewport.width - 24) / width, (viewport.height - 24) / height);
-    const htmlWidth = Math.min(1080, Math.max(20, viewport.width - 26));
     const isHtml = d.kind === "html";
-    const body = div().id(`fe-media-frame-${d.n}`).flex_1().min_h(0).min_w(0)
+    const frame = div().id(`fe-media-frame-${d.n}`).flex_1().min_h(0).min_w(0)
       .on_size_change((size, cx) => {
-        const zoom = settings().zoom || 1;
-        d.side.mediaSize = { width: size.width / zoom, height: size.height / zoom };
+        const zoom = settings().zoom || 1, width = size.width / zoom, height = size.height / zoom;
+        const old = d.side.mediaSize;
+        const resized = !old || Math.abs(old.width - width) >= 0.5 || Math.abs(old.height - height) >= 0.5;
+        if (!resized && !d.mediaView?.alignTop) return;
+        if (resized) d.side.mediaSize = { width, height };
+        if (d.mediaView?.alignTop) constrainMedia(d);
         cx.notify();
-      })
-      .when(isHtml, el => el.overflow_y_scrollbar().px(10).py(10)
-        .child(shown.w(htmlWidth).h(htmlWidth * height / width)))
-      .when(!isHtml, el => el.flex().items_center().justify_center().overflow_hidden()
-        .child(shown.w(Math.max(1, width * scale)).h(Math.max(1, height * scale))));
+      });
+    const current = isHtml ? null : mediaLayout(d);
+    let body;
+    if (isHtml) {
+      const width = Math.min(1080, Math.max(20, mediaViewport(d).width - 26));
+      const ratio = (media.displayHeight || media.height || 150) / (media.displayWidth || media.width || 300);
+      body = frame.overflow_y_scrollbar().px(10).py(10).child(shown.w(width).h(width * ratio));
+    } else body = this.mediaFrame(d, frame, shown, current);
     return v_flex().flex_1().min_h(0)
-      .when(d.kind === "pdf", el => el.child(this.pager(t, d, `Page ${media.page} of ${media.pages}`,
-        !d.previewJob && media.page > 1, !d.previewJob && media.page < media.pages)))
+      .when(!isHtml, el => el.child(this.zoomBar(t, d, current)))
       .when(d.kind === "html", el => el.child(h_flex().h(32).flex_none().px(8).items_center()
         .border_b(1).border_color(t.border).bg(t.surface)
         .child(this.button(t, `fe-refresh-${d.n}`, d.previewJob ? "Rendering…" : "Refresh", "Refresh this HTML snapshot",
@@ -1914,6 +2061,10 @@ export default class FileEditor extends View {
     if ((d.kind === "image" || d.kind === "svg") && dimensions?.width && dimensions.height) {
       items.push([`${dimensions.width} × ${dimensions.height}${dimensions.viewBox ? " viewBox" : " px"}`]);
     }
+    if (d.kind === "image" && media && mediaZoom.dimensions(d.kind, media).downsampled)
+      items.push([`Preview ${media.displayWidth} × ${media.displayHeight} px`, "Downsampled to 2400 px max"]);
+    if (d.kind === "pdf" && media?.width && media.height)
+      items.push([`Preview ${media.width} × ${media.height} px`, "Rendered PDF page (1800 px on its long edge)"]);
     if (d.kind === "csv" && d.csv) items.push([`${d.csv.rowCount.toLocaleString()} rows × ${d.csv.columns.toLocaleString()} cols`]);
     if (d.dirty || d.csvEdit?.changed) items.push(["Unsaved"]);
     else if (d.readonly) items.push(["Read-only"]);
@@ -1996,6 +2147,16 @@ export default class FileEditor extends View {
   // button down.
   pointer(e, cx) {
     const held = e.pressed_button === "left", p = e.local_position, box = e.bounds;
+    const drag = this.mediaDrag;
+    if (drag) {
+      if (!held || this.doc() !== drag.doc || !zoomable(drag.doc)) {
+        this.mediaDrag = null; cx.notify(); return;
+      }
+      const zoom = settings().zoom || 1;
+      if (this.panMedia(drag.doc, mediaLayout(drag.doc), drag.panX + (e.position.x - drag.x) / zoom,
+        drag.panY + (e.position.y - drag.y) / zoom)) cx.notify();
+      return;
+    }
     if (this.sizing) {
       if (!held || !this.split) { this.sizing = false; this.store(); cx.notify(); return; }
       if (!p || !box?.width || !box.height) return;
@@ -2083,6 +2244,7 @@ export default class FileEditor extends View {
 
   // The button went up, anywhere in the window: a dragged tab lands where it was aimed.
   released(cx) {
+    if (this.mediaDrag) { this.mediaDrag = null; cx.notify(); return; }
     if (this.sizing) { this.sizing = false; this.store(); cx.notify(); return; }
     const g = this.drag;
     this.drag = null;
@@ -2176,6 +2338,8 @@ export default class FileEditor extends View {
     this.tell(cx);
     const t = theme(), g = this.csvDrag?.doc;
     if (g && !(this.docs.includes(g) && this.shown(g) && g.kind === "csv" && g.preview)) this.csvDrag = null;
+    const panning = this.mediaDrag?.doc;
+    if (panning && (this.doc() !== panning || !zoomable(panning) || !mediaLayout(panning).canPan)) this.mediaDrag = null;
     const two = this.sides.length > 1, down = this.split?.dir === "down", ratio = this.split?.ratio ?? 1;
     // A side fades like a pane that is not in use, while the keyboard is in this pane: Herdr
     // fades the whole pane when it is not.
@@ -2189,6 +2353,7 @@ export default class FileEditor extends View {
     };
     return div().id("file-editor").relative().size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
       .track_focus(this.handle)
+      .on_key_down((e, cx) => this.previewKey(e, cx))
       .on_size_change((size, cx) => {
         const zoom = settings().zoom || 1;
         this.size = { width: size.width / zoom, height: size.height / zoom };
@@ -2205,6 +2370,7 @@ export default class FileEditor extends View {
           .tooltip("Drag to resize · double-click to share evenly")
           .on_mouse_down("left", (e, cx) => {
             cx.stop_propagation();
+            this.mediaDrag = null;
             if (e.click_count === 2) { this.sizing = false; this.split.ratio = 0.5; this.store(); } else this.sizing = true;
             cx.notify();
           });
