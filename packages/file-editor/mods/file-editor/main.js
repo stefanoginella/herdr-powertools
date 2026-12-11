@@ -639,7 +639,7 @@ export default class FileEditor extends View {
         if (kind === "pdf" && old && result.page !== old.page && d.mediaView?.mode === "custom") {
           d.mediaView.alignTop = true;
           if (this.mediaDrag?.doc === d) this.mediaDrag = null;
-          if (this.shown(d) && d.side.mediaSize) constrainMedia(d);
+          if (this.shown(d) && d.side.measuredPdf === d) constrainMedia(d);
         }
         if (old?.dir && old.dir !== result.dir) await previews.discard(old.dir);
         else if (old?.file && old.file !== result.file) await previews.removePage(old.file);
@@ -1908,7 +1908,7 @@ export default class FileEditor extends View {
 
   previewKey(e, cx) {
     const d = this.doc(), m = e.modifiers ?? {};
-    if (!zoomable(d) || this.closing || d.csvEdit || d.side.find.open || d.side.find.focused
+    if (!zoomable(d) || this.closing || d.csvEdit || (d.state && (d.side.find.open || d.side.find.focused))
       || m.control || m.alt || m.platform || m.function) return;
     // A reported character already accounts for the keyboard layout and Shift.
     const key = e.key_char || e.key;
@@ -2014,13 +2014,16 @@ export default class FileEditor extends View {
         .child(this.button(t, `fe-retry-${d.n}`, "Retry", "Try the preview again", cx => this.refreshPreview(d, cx, true)))));
     const shown = image(media.asset);
     const isHtml = d.kind === "html";
+    const side = d.side;
     const frame = div().id(`fe-media-frame-${d.n}`).flex_1().min_h(0).min_w(0)
       .on_size_change((size, cx) => {
+        if (d.side !== side || !this.shown(d)) return;
+        if (d.kind === "pdf") side.measuredPdf = d;
         const zoom = settings().zoom || 1, width = size.width / zoom, height = size.height / zoom;
-        const old = d.side.mediaSize;
+        const old = side.mediaSize;
         const resized = !old || Math.abs(old.width - width) >= 0.5 || Math.abs(old.height - height) >= 0.5;
         if (!resized && !d.mediaView?.alignTop) return;
-        if (resized) d.side.mediaSize = { width, height };
+        if (resized) side.mediaSize = { width, height };
         if (d.mediaView?.alignTop) constrainMedia(d);
         cx.notify();
       });
@@ -2287,6 +2290,8 @@ export default class FileEditor extends View {
   // on the other side, as the panes around do.
   sideView(t, side, narrow, veil, cx) {
     const d = this.doc(side), k = side.k;
+    // Keep the last size for drawing, but a returning PDF must measure its frame again.
+    if (side.measuredPdf !== d || d?.mediaError) side.measuredPdf = null;
     if (d?.needsLook) {
       d.needsLook = false;
       cx.spawn(async cx => { await step(cx); if (this.docs.includes(d)) { this.look(d, cx); this.head(d, cx); } });

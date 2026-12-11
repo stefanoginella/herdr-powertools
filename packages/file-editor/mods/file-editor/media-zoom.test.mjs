@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { events, view } from "../../../../docs/tests/mod-view.mjs";
 import * as mediaZoom from "./media-zoom.mjs";
 import * as edit from "./edit.js";
+import { formatShortcut } from "./shortcut.js";
 
 const { dimensions, layout, zoomAt, stepScale, doubleClick, labels } = mediaZoom;
 const diagram = { width: 4800, height: 1200, displayWidth: 2400, displayHeight: 600 };
@@ -160,7 +161,10 @@ function editorView(host = {}) {
   }
   const { cx, settle } = events();
   let stored;
-  const state = { new: () => ({ on() {}, value: () => "", release() {} }) };
+  const state = { new: () => ({
+    text: "", value() { return this.text; }, set_value(text) { this.text = text; },
+    on() {}, focus() {}, set_selected_range() {}, release() {},
+  }) };
   const editor = view(new URL("./main.js", import.meta.url), {
     mediaZoom, edit, div: element, h_flex: element, v_flex: element, image: element,
     Editor: { new: element }, Input: { new: element }, TextView: { markdown: element },
@@ -400,6 +404,44 @@ test("the root handles plain preview keys, leaving modified shortcuts, fields, t
   assert.equal(key("0"), 0);
 });
 
+for (const [kind, media] of [["image", diagram], ["pdf", page]]) {
+  test(`a focused ${kind} takes plain zoom keys while its side remembers Find in a text tab`, () => {
+    const { open, draw, fire, nodes, focuses } = editorView({ formatShortcut });
+    const preview = open(kind, media);
+    const text = open("text", null);
+    text.text = "a needle in a haystack";
+    text.state.selected_range = () => ({ start: 2, end: 8 });
+    draw();
+    fire("fe-find-1", "on_click");
+    draw();
+    assert.ok(texts(nodes.get("fe-find-bar-1")).includes("1 of 1"));
+
+    fire("fe-tab-1", "on_click");
+    draw();
+    assert.ok(nodes.has(frame));
+    assert.equal(nodes.has("fe-find-bar-1"), false);
+    assert.equal(focuses(), 1);
+    const key = (key, modifiers) => fire(root, "on_key_down", { key, modifiers }).stopped;
+    for (const modifier of ["control", "platform"]) {
+      for (const k of ["+", "=", "-", "0"]) assert.equal(key(k, { [modifier]: true }), 0);
+    }
+    let scale = layout(dimensions(kind, media), split).fit;
+    for (const k of ["+", "=", "-"]) {
+      assert.equal(key(k), 1);
+      assert.ok(k === "-" ? preview.mediaView.scale < scale : preview.mediaView.scale > scale);
+      scale = preview.mediaView.scale;
+    }
+    assert.equal(key("0"), 1);
+    assert.equal(preview.mediaView.mode, "fit");
+
+    fire("fe-tab-2", "on_click");
+    draw();
+    assert.equal(text.side.query.value(), "needle");
+    assert.ok(texts(nodes.get("fe-find-bar-1")).includes("1 of 1"));
+    assert.equal(key("="), 0);
+  });
+}
+
 test("PDF page navigation keeps the old view until the next page arrives, then opens its top at the same zoom", async () => {
   let started, finish;
   const reading = new Promise(resolve => { started = resolve; });
@@ -412,6 +454,7 @@ test("PDF page navigation keeps the old view until the next page arrives, then o
   const { editor, cx, settle, draw, nodes, open, fire } = editorView({ previews: host });
   const d = open("pdf", page);
   draw();
+  fire(frame, "on_size_change", windowSize(360, 600));
   assert.ok(texts(nodes.get("fe-zoom-bar-1")).includes("1 / 3"));
   assert.ok(texts(nodes.get("fe-status-1")).includes("3 pages"));
   assert.ok(texts(nodes.get("fe-status-1")).includes("Preview 1391 × 1800 px"));
@@ -461,6 +504,45 @@ test("a foreground PDF without a frame measurement waits to commit its top edge"
   assert.deepEqual({ ...d.mediaView }, { ...actual, panY: 750 });
   draw();
   near(nodes.get(frame).items[0].props.top, 0);
+});
+
+test("a PDF page finishing after tab selection aligns to the returning frame's first measurement", async () => {
+  let started, finish;
+  const reading = new Promise(resolve => { started = resolve; });
+  const previews = { binary: kind => kind === "pdf", stamp: async () => ({ key: "revision", size: 2048 }),
+    fileSize: () => "2 KiB", readMedia: () => {
+      started();
+      return new Promise(resolve => { finish = resolve; });
+    } };
+  const { open, draw, fire, nodes, settle } = editorView({ previews });
+  const d = open("pdf", page);
+  open("text", null);
+  draw();
+  fire("fe-tab-1", "on_click");
+  draw();
+  fire(frame, "on_size_change", windowSize(360, 600));
+  fire("fe-zoom-actual-1", "on_click");
+  fire(frame, "on_scroll_wheel", { delta: { x: -400, y: -500 } });
+  fire("fe-next-page-1", "on_click");
+  await reading;
+  fire("fe-tab-2", "on_click");
+  draw();
+  assert.equal(nodes.has(frame), false);
+  fire(root, "on_size_change", windowSize(240, 300));
+  fire("fe-tab-1", "on_click");
+  draw();
+  assert.equal(d.media.page, 1);
+
+  finish({ ...page, width: 400, page: 2 });
+  await settle();
+  draw();
+  assert.equal(d.media.page, 2);
+  fire(frame, "on_size_change", windowSize(240, 300));
+  draw();
+  const box = nodes.get(frame).items[0].props;
+  near(box.top, 0);
+  near(box.left + box.w, 240);
+  assert.deepEqual({ ...d.mediaView }, { ...actual, panX: -80, panY: 750 });
 });
 
 for (const [reveal, height] of [["select", 300], ["close neighbor", 300], ["select", 600]]) {
