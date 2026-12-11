@@ -122,22 +122,12 @@ esac
 // -ErrorAction Stop: without it a failed Get-CimInstance still exits 0 (tried on Windows 11),
 // and the RAM size would be kept empty; with it the exit code is 1 and the call is asked again.
 // The card's extras are each in a try: one of them failing doesn't fail the call.
-export const WIN_ONCE = [
-  'Write-Output "drive=$env:SystemDrive"',
-  'Write-Output ("ram_total=" + (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory)',
-  'try { Write-Output ("cpu_name=" + ((Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1).Name).Trim()) } catch {}',
-  'try { $n = (Get-Partition -DriveLetter $env:SystemDrive[0] -ErrorAction Stop).DiskNumber; Write-Output ("disk_kind=" + (Get-PhysicalDisk -ErrorAction Stop | Where-Object DeviceId -eq "$n" | Select-Object -First 1).MediaType) } catch {}',
-  // Each lettered drive's kind and label, for the card's disk list.
-  'try { $pd = @{}; Get-PhysicalDisk -ErrorAction Stop | ForEach-Object { $pd["$($_.DeviceId)"] = $_.MediaType }; Get-Partition -ErrorAction Stop | Where-Object DriveLetter | ForEach-Object { Write-Output ("kind_" + $_.DriveLetter + "=" + $pd["$($_.DiskNumber)"]) } } catch {}',
-  'try { Get-Volume -ErrorAction Stop | Where-Object DriveLetter | ForEach-Object { Write-Output ("label_" + $_.DriveLetter + "=" + $_.FileSystemLabel) } } catch {}',
-  'try { Write-Output ("swap_total_mb=" + (Get-CimInstance Win32_PageFileUsage -ErrorAction Stop | Measure-Object AllocatedBaseSize -Sum).Sum) } catch {}',
-].join("; ");
-
 // Windows, every poll: typeperf (one sample, ~0.3 s of CPU) and nvidia-smi (~0.05 s), not
 // PowerShell (~0.75 s, whose own start shows up in the CPU load and power it reads).
-// Counter names are the English ones: a Windows in another language names them otherwise, and
-// typeperf drops a counter it doesn't know, so those values stay null.
-export const winCounters = () => [
+// typeperf takes counter names only in the Windows display language, and rejects them all when it
+// knows none ("No valid counters"). These are the English names: WIN_ONCE asks Windows for each
+// one's local name (PdhAddEnglishCounter), and winCounters() hands typeperf those.
+export const WIN_COUNTERS = [
   // Every core and the total: "(0,3)" is group 0, core 3; "(_Total)" is the whole CPU.
   "\\Processor Information(*)\\% Processor Utility",
   // The base clock, and the share of it the cores run at now (over 100 under turbo).
@@ -152,6 +142,64 @@ export const winCounters = () => [
   // Intel RAPL, CPU package, in mW. No admin needed; absent on most AMD CPUs.
   "\\Energy Meter(RAPL_Package0_PKG)\\Power",
 ];
+
+// The local names, by Windows itself: PdhAddEnglishCounter takes an English path on any language,
+// and after a first collection PdhGetCounterInfo gives the path as this Windows names it. Not a
+// table of our own: it knows every language and every counter set, and the names that read the
+// same in English across counter sets ("Power"). A counter this machine doesn't have comes back
+// empty. A path with "(*)" that PDH won't take is asked with "(_Total)" and given its "*" back.
+// About 0.2 s, once per session (compiling the C#); in a try, so a PowerShell that can't load it
+// (Constrained Language Mode) keeps the English names, as before.
+const PDH_LOCAL = String.raw`using System; using System.Runtime.InteropServices;
+public static class HerdrPdh {
+  [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern uint PdhOpenQueryW(string s, IntPtr u, out IntPtr q);
+  [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern uint PdhAddEnglishCounterW(IntPtr q, string p, IntPtr u, out IntPtr c);
+  [DllImport("pdh.dll")] static extern uint PdhCollectQueryData(IntPtr q);
+  [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern uint PdhGetCounterInfoW(IntPtr c, bool e, ref uint n, IntPtr b);
+  [DllImport("pdh.dll")] static extern uint PdhCloseQuery(IntPtr q);
+  static string Ask(string path) {
+    IntPtr q, c;
+    if (PdhOpenQueryW(null, IntPtr.Zero, out q) != 0) return null;
+    try {
+      if (PdhAddEnglishCounterW(q, path, IntPtr.Zero, out c) != 0) return null;
+      PdhCollectQueryData(q);
+      uint n = 0;
+      PdhGetCounterInfoW(c, false, ref n, IntPtr.Zero);
+      if (n == 0) return null;
+      IntPtr b = Marshal.AllocHGlobal((int)n);
+      try {
+        if (PdhGetCounterInfoW(c, false, ref n, b) != 0) return null;
+        /* PDH_COUNTER_INFO_W: six 4-byte fields, two DWORD_PTRs, then szFullPath. */
+        return Marshal.PtrToStringUni(Marshal.ReadIntPtr(b, 24 + 2 * IntPtr.Size));
+      } finally { Marshal.FreeHGlobal(b); }
+    } finally { PdhCloseQuery(q); }
+  }
+  public static string Local(string path) {
+    string p = Ask(path);
+    if (p == null && path.Contains("(*)")) { p = Ask(path.Replace("(*)", "(_Total)")); if (p != null) p = p.Replace("(_Total)", "(*)"); }
+    return p;
+  }
+}`;
+
+export const WIN_ONCE = [
+  'Write-Output "drive=$env:SystemDrive"',
+  'Write-Output ("ram_total=" + (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory)',
+  'try { Write-Output ("cpu_name=" + ((Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1).Name).Trim()) } catch {}',
+  'try { $n = (Get-Partition -DriveLetter $env:SystemDrive[0] -ErrorAction Stop).DiskNumber; Write-Output ("disk_kind=" + (Get-PhysicalDisk -ErrorAction Stop | Where-Object DeviceId -eq "$n" | Select-Object -First 1).MediaType) } catch {}',
+  // Each lettered drive's kind and label, for the card's disk list.
+  'try { $pd = @{}; Get-PhysicalDisk -ErrorAction Stop | ForEach-Object { $pd["$($_.DeviceId)"] = $_.MediaType }; Get-Partition -ErrorAction Stop | Where-Object DriveLetter | ForEach-Object { Write-Output ("kind_" + $_.DriveLetter + "=" + $pd["$($_.DiskNumber)"]) } } catch {}',
+  'try { Get-Volume -ErrorAction Stop | Where-Object DriveLetter | ForEach-Object { Write-Output ("label_" + $_.DriveLetter + "=" + $_.FileSystemLabel) } } catch {}',
+  'try { Write-Output ("swap_total_mb=" + (Get-CimInstance Win32_PageFileUsage -ErrorAction Stop | Measure-Object AllocatedBaseSize -Sum).Sum) } catch {}',
+  // counter_0= ... the local name of each of WIN_COUNTERS, in order (empty when it has none).
+  `try { Add-Type -TypeDefinition '${PDH_LOCAL.replace(/\n\s*/g, " ")}' -ErrorAction Stop; $i = 0; foreach ($p in @(${WIN_COUNTERS.map((c) => `'${c}'`).join(", ")})) { Write-Output ("counter_" + $i + "=" + [HerdrPdh]::Local($p)); $i++ } } catch {}`,
+].join("; ");
+
+/**
+ * The counters for typeperf: the local names WIN_ONCE found (`once.counters`), less those this
+ * machine doesn't have; the English names when it found none (an older answer, or PDH failed).
+ */
+export const winCounters = (once) => (once?.counters ? once.counters.filter(Boolean) : WIN_COUNTERS);
+
 export const TYPEPERF_TAIL = ["-sc", "1"];
 export const NVIDIA_ARGS = ["--query-gpu=utilization.gpu,temperature.gpu,power.draw,name,clocks.gr,memory.used,memory.total", "--format=csv,noheader,nounits"];
 
@@ -262,7 +310,11 @@ export function parseSh(text) {
   return out;
 }
 
-/** WIN_ONCE's answer: { drive: "C:", ramTotal, cpuName, diskKind, swapTotal, kinds, labels } (null for what's missing; kinds and labels by "D:"). */
+/**
+ * WIN_ONCE's answer: { drive: "C:", ramTotal, cpuName, diskKind, swapTotal, kinds, labels, counters }
+ * (null for what's missing; kinds and labels by "D:"; counters the local name of each of
+ * WIN_COUNTERS, null for one this machine doesn't have).
+ */
 export function parseWinOnce(text) {
   const kv = {};
   for (const line of String(text ?? "").split(/\r?\n/)) {
@@ -277,7 +329,10 @@ export function parseWinOnce(text) {
     if (m && m[1] === "kind" && kind(v)) kinds[`${m[2].toUpperCase()}:`] = kind(v);
     if (m && m[1] === "label" && name(v)) labels[`${m[2].toUpperCase()}:`] = name(v);
   }
-  return { drive, ramTotal: num(kv.ram_total), cpuName: name(kv.cpu_name), diskKind: kind(kv.disk_kind), swapTotal: bytes(kv.swap_total_mb, MB), kinds, labels };
+  // counter_N=<local path>, one per WIN_COUNTERS; all of them or none.
+  const counters = WIN_COUNTERS.map((_, i) => kv[`counter_${i}`]);
+  const found = counters.every((c) => c != null) && counters.some(Boolean) ? counters.map((c) => c || null) : null;
+  return { drive, ramTotal: num(kv.ram_total), cpuName: name(kv.cpu_name), diskKind: kind(kv.disk_kind), swapTotal: bytes(kv.swap_total_mb, MB), kinds, labels, counters: found };
 }
 
 // One CSV line, quoted fields.
@@ -288,18 +343,44 @@ function csv(line) {
   return out;
 }
 
+// "\\HOST\Object(instance)\Counter" -> { object, instance (or null), counter }, the HOST optional.
+function split(path) {
+  const m = /^(?:\\\\[^\\]+)?\\([^\\(]+)(?:\(([^)]*)\))?\\(.+)$/.exec(path);
+  return m && { object: m[1], instance: m[2] ?? null, counter: m[3] };
+}
+const same = (a, b) => String(a ?? "").toLowerCase() === String(b ?? "").toLowerCase();
+
+// typeperf's header names columns as this Windows does ("\\HOST\Arbeitsspeicher\Verfügbare
+// Bytes"): each back to its English name, by the local names typeperf was given (`local`, in
+// WIN_COUNTERS' order), so the parser reads every language alike. The instance stays: "_Total",
+// "C:" and core numbers aren't translated.
+function english(names, local) {
+  if (!local) return names;
+  const pairs = WIN_COUNTERS.map((en, i) => [split(en), local[i] ? split(local[i]) : null]).filter(([, l]) => l);
+  return names.map((n, i) => {
+    const h = i > 0 ? split(n) : null;
+    if (!h) return n;
+    const hit = pairs.find(([, l]) => same(l.object, h.object) && same(l.counter, h.counter)
+      && (l.instance === "*" || same(l.instance, h.instance)));
+    if (!hit) return n;
+    const en = hit[0];
+    return `\\${en.object}${h.instance == null ? "" : `(${h.instance})`}\\${en.counter}`;
+  });
+}
+
 /**
  * typeperf's answer: the header names each column ("\\HOST\Memory\Available Bytes"), and the
  * first data line holds the sample. Columns are matched by their counter's name, since typeperf
  * leaves out counters it doesn't know. Returns { cpu, availBytes, diskFree, cpuW }.
  */
-export function parseTypeperf(text, drive = "C:") {
+export function parseTypeperf(text, drive = "C:", local = null) {
   const lines = String(text ?? "").split(/\r?\n/).filter((l) => l.startsWith('"'));
   const head = lines.findIndex((l) => l.startsWith('"(PDH-CSV'));
   const none = { cpu: null, availBytes: null, diskFree: null, cpuW: null, cores: null, cpuMHz: null, diskFreeMB: null, pagingPct: null, uptime: null, drives: null };
   if (head < 0 || !lines[head + 1]) return none;
-  const names = csv(lines[head]);
-  const values = csv(lines[head + 1]);
+  const names = english(csv(lines[head]), local);
+  // A Windows that writes "19,4" for 19.4 (typeperf follows the regional format on some).
+  const values = csv(lines[head + 1]).map((v) => (/^-?\d+,\d+$/.test(v) ? v.replace(",", ".") : v));
   const pick = (re) => {
     const i = names.findIndex((n) => re.test(n));
     return i > 0 ? num(values[i]) : null;

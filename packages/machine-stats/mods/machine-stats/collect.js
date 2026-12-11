@@ -50,12 +50,12 @@ export async function detect(on) {
 export async function read(on, info) {
   if (info.os === "windows") {
     const [perf, gpu] = await Promise.all([
-      run("typeperf", [...winCounters(), ...TYPEPERF_TAIL], on),
+      run("typeperf", [...winCounters(info.once), ...TYPEPERF_TAIL], on),
       // No NVIDIA GPU (or no driver): no GPU column, no GPU power.
       run("nvidia-smi", NVIDIA_ARGS, on).catch(() => null),
     ]);
     if (!ok(perf)) throw new Error(`typeperf exited ${perf.code}`);
-    return windowsStats(parseTypeperf(perf.stdout, info.once.drive), parseNvidia(ok(gpu) ? gpu.stdout : ""), info.once);
+    return windowsStats(parseTypeperf(perf.stdout, info.once.drive, info.once.counters), parseNvidia(ok(gpu) ? gpu.stdout : ""), info.once);
   }
   // The first good read also asks what doesn't change (the CPU's name, SSD or HDD), kept in
   // `info.fixed` for the reads after it.

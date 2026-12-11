@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  SH, WIN_ONCE, osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats, parts, shownKey,
+  SH, WIN_ONCE, WIN_COUNTERS, winCounters, osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats, parts, shownKey,
 } from "./parse.js";
 
 test("osFromUname", () => {
@@ -111,11 +111,11 @@ test("WIN_ONCE stops on a failed CIM query, so the call exits nonzero and is ask
 test("parseWinOnce", () => {
   assert.deepEqual(
     parseWinOnce("drive=c:\r\nram_total=68634124288\r\ncpu_name=Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz\r\ndisk_kind=SSD\r\nswap_total_mb=9728\r\n"),
-    { drive: "C:", ramTotal: 68634124288, cpuName: "Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz", diskKind: "SSD", swapTotal: 9728 * 2 ** 20, kinds: {}, labels: {} });
+    { drive: "C:", ramTotal: 68634124288, cpuName: "Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz", diskKind: "SSD", swapTotal: 9728 * 2 ** 20, kinds: {}, labels: {}, counters: null });
   // A disk Windows can't classify, and no page file: no kind, no swap.
   assert.deepEqual(parseWinOnce("drive=C:\r\nram_total=1\r\ndisk_kind=Unspecified\r\nswap_total_mb=\r\n"),
-    { drive: "C:", ramTotal: 1, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {} });
-  assert.deepEqual(parseWinOnce(""), { drive: null, ramTotal: null, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {} });
+    { drive: "C:", ramTotal: 1, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {}, counters: null });
+  assert.deepEqual(parseWinOnce(""), { drive: null, ramTotal: null, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {}, counters: null });
   // Each lettered drive's kind and label; an unnamed volume and an unknown kind are left out.
   const o = parseWinOnce("drive=C:\r\nram_total=1\r\nkind_C=SSD\r\nkind_d=HDD\r\nkind_E=Unspecified\r\nlabel_C=\r\nlabel_D=Backup\r\n");
   assert.deepEqual([o.kinds, o.labels], [{ "C:": "SSD", "D:": "HDD" }, { "D:": "Backup" }]);
@@ -319,4 +319,46 @@ test("Windows: every lettered drive, its size from free MB and % free, its kind 
   assert.deepEqual(disks.map((d) => [d.mount, d.label, d.kind, d.total / 2 ** 20, d.free / 2 ** 20]), [
     ["C:", null, "SSD", 400000, 100000], ["D:", "Backup", "HDD", 1000000, 500000],
   ]);
+});
+
+// A German Windows, its names as the reporter of issue #74 gave them. The counters it wasn't
+// asked for here come back empty, as for a counter the machine doesn't have.
+const GERMAN = {
+  0: "\\Prozessorinformationen(*)\\Prozessorauslastung",
+  3: "\\Arbeitsspeicher\\Verfügbare Bytes",
+  4: "\\Logischer Datenträger(*)\\Freier Speicherplatz (%)",
+  8: "\\Energiemessung(RAPL_Package0_PKG)\\Leistung",
+};
+const GERMAN_ONCE = ["drive=C:", "ram_total=68634124288", ...WIN_COUNTERS.map((_, i) => `counter_${i}=${GERMAN[i] ?? ""}`)].join("\r\n");
+
+test("WIN_ONCE asks Windows for each counter's local name, in a try", () => {
+  assert.match(WIN_ONCE, /try \{ Add-Type -TypeDefinition '[^']*PdhAddEnglishCounterW[^']*' -ErrorAction Stop;/);
+  for (const c of WIN_COUNTERS) assert.ok(WIN_ONCE.includes(`'${c}'`), c);
+  assert.doesNotMatch(WIN_ONCE.slice(WIN_ONCE.indexOf("Add-Type")), /\n/, "one line");
+});
+
+test("a non-English Windows: typeperf gets the local names, less the ones it doesn't have", () => {
+  const once = parseWinOnce(GERMAN_ONCE);
+  assert.equal(once.counters.length, WIN_COUNTERS.length);
+  assert.deepEqual(winCounters(once), [GERMAN[0], GERMAN[3], GERMAN[4], GERMAN[8]]);
+  // No local names (PDH failed, or an English machine's older answer): the English ones.
+  assert.deepEqual(winCounters(parseWinOnce("drive=C:\r\nram_total=1\r\n")), WIN_COUNTERS);
+  assert.deepEqual(winCounters(undefined), WIN_COUNTERS);
+});
+
+test("a non-English Windows: typeperf's local columns and decimal commas read as English ones", () => {
+  const once = parseWinOnce(GERMAN_ONCE);
+  const text = [
+    '"(PDH-CSV 4.0) (W. Europe Standard Time)(-60)","\\\\PC\\Prozessorinformationen(0,0)\\Prozessorauslastung","\\\\PC\\Prozessorinformationen(0,1)\\Prozessorauslastung","\\\\PC\\Prozessorinformationen(_Total)\\Prozessorauslastung","\\\\PC\\Arbeitsspeicher\\Verfügbare Bytes","\\\\PC\\Logischer Datenträger(C:)\\Freier Speicherplatz (%)","\\\\PC\\Logischer Datenträger(_Total)\\Freier Speicherplatz (%)","\\\\PC\\Energiemessung(RAPL_Package0_PKG)\\Leistung"',
+    '"12.11.2026 09:12:01.157","10,5","30,5","20,5","32186875904,000000","25,000000","40","17959,197988"',
+  ].join("\r\n");
+  const p = parseTypeperf(text, "C:", once.counters);
+  assert.equal(p.cpu, 20.5);
+  assert.deepEqual(p.cores, [10.5, 30.5]);
+  assert.equal(p.availBytes, 32186875904);
+  assert.equal(p.diskFree, 25);
+  assert.equal(Math.round(p.cpuW * 10) / 10, 18);
+  const s = windowsStats(p, parseNvidia(""), once);
+  assert.equal(Math.round(s.ram), 53);
+  assert.equal(s.disk, 75);
 });
