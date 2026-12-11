@@ -146,7 +146,7 @@ function card(s, t, { title, namesHidden }) {
     ? section("DSK", t, m.disks.flatMap((d, i) => [
       line(div().min_w(0).truncate().text_color(t.foreground).child(mountShown(d.mount, namesHidden)), d.label && span(d.label, t.muted), d.kind && span(d.kind, t.dim))
         .when(i > 0, el => el.mt(4)),
-      meter(i === 0 && s.disk != null ? s.disk : (100 * (d.total - d.free)) / d.total, ink, t),
+      meter(d.system && s.disk != null ? s.disk : (100 * (d.total - d.free)) / d.total, ink, t),
       usedOf(d.total - d.free, d.total, t, d.free),
     ]))
     : section(diskLabel(s), t, [

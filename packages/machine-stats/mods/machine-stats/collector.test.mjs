@@ -180,3 +180,38 @@ test("unchanged figures are published again each minute, so they stay current", 
     await c.stop();
   }
 });
+
+test("a Mac's disk kinds: a volume that goes takes its kind along, a new one is asked about", async () => {
+  const fulls = [];
+  let vols = ["vol=100|50|SSD|/", "vol=200|100|HDD|/Volumes/Backup"];
+  const c = await start((cmd, args, on) => {
+    if (args?.[1] === UNAME) return ok(on ? "Darwin\n" : "Linux\n");
+    if (args?.[1] === SH && on === "mac") {
+      const full = args[3] === "full";
+      fulls.push(full);
+      // diskutil's kinds come only on a full read.
+      return ok(["os=mac", "cpu=1", "ram=2", "disk=3", ...vols.map((v) => (full ? v : v.replace(/\|(SSD|HDD)\|/, "||")))].join("\n"));
+    }
+    return ok(LINUX);
+  }, ["mac"]);
+  const kinds = () => Object.fromEntries(c.h.shared[STATS_KEY].machines.mac.more.disks.map((d) => [d.mount, d.kind]));
+  const next = async () => { c.advance(10_000); c.tick(); await c.settle(); };
+  try {
+    await c.settle();
+    assert.deepEqual(kinds(), { "/": "SSD", "/Volumes/Backup": "HDD" });
+    await next();                                    // not full: the kinds are the kept ones
+    assert.deepEqual(kinds(), { "/": "SSD", "/Volumes/Backup": "HDD" });
+    vols = ["vol=100|50|SSD|/"];                     // the backup disk is unplugged...
+    await next();
+    vols = ["vol=100|50|SSD|/", "vol=500|400|SSD|/Volumes/Backup"]; // ...and another one mounts there
+    await next();
+    assert.equal(kinds()["/Volumes/Backup"], null, "not the old disk's HDD");
+    await next();                                    // that new mount made this read a full one
+    assert.deepEqual(kinds(), { "/": "SSD", "/Volumes/Backup": "SSD" });
+    assert.deepEqual(fulls, [true, false, false, false, true]);
+    await next();
+    assert.equal(fulls.at(-1), false, "and back to plain reads");
+  } finally {
+    await c.stop();
+  }
+});

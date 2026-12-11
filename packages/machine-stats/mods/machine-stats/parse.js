@@ -188,7 +188,7 @@ export const WIN_ONCE = [
   'try { $n = (Get-Partition -DriveLetter $env:SystemDrive[0] -ErrorAction Stop).DiskNumber; Write-Output ("disk_kind=" + (Get-PhysicalDisk -ErrorAction Stop | Where-Object DeviceId -eq "$n" | Select-Object -First 1).MediaType) } catch {}',
   // Each lettered drive's kind and label, for the card's disk list.
   'try { $pd = @{}; Get-PhysicalDisk -ErrorAction Stop | ForEach-Object { $pd["$($_.DeviceId)"] = $_.MediaType }; Get-Partition -ErrorAction Stop | Where-Object DriveLetter | ForEach-Object { Write-Output ("kind_" + $_.DriveLetter + "=" + $pd["$($_.DiskNumber)"]) } } catch {}',
-  'try { Get-Volume -ErrorAction Stop | Where-Object DriveLetter | ForEach-Object { Write-Output ("label_" + $_.DriveLetter + "=" + $_.FileSystemLabel) } } catch {}',
+  'try { Get-Volume -ErrorAction Stop | Where-Object DriveLetter | ForEach-Object { Write-Output ("label_" + $_.DriveLetter + "=" + $_.FileSystemLabel); Write-Output ("size_" + $_.DriveLetter + "=" + $_.Size) } } catch {}',
   'try { Write-Output ("swap_total_mb=" + (Get-CimInstance Win32_PageFileUsage -ErrorAction Stop | Measure-Object AllocatedBaseSize -Sum).Sum) } catch {}',
   // counter_0= ... the local name of each of WIN_COUNTERS, in order (empty when it has none).
   `try { Add-Type -TypeDefinition '${PDH_LOCAL.replace(/\n\s*/g, " ")}' -ErrorAction Stop; $i = 0; foreach ($p in @(${WIN_COUNTERS.map((c) => `'${c}'`).join(", ")})) { Write-Output ("counter_" + $i + "=" + [HerdrPdh]::Local($p)); $i++ } } catch {}`,
@@ -229,9 +229,11 @@ export const emptyMore = () => ({
   diskTotal: null, diskFree: null, diskKind: null, disks: null, uptime: null,
 });
 
-// The system disk first, then by mount.
+// The system disk first, then by mount; `system` marks it (the row's disk figure is its own), and
+// none is marked when the list doesn't have it (a container's overlay root, say).
 const sortDisks = (disks, system) => (disks.length
-  ? disks.sort((a, b) => (a.mount === system ? -1 : b.mount === system ? 1 : a.mount.localeCompare(b.mount)))
+  ? disks.map((d) => ({ ...d, system: d.mount === system }))
+    .sort((a, b) => (a.system ? -1 : b.system ? 1 : a.mount.localeCompare(b.mount)))
   : null);
 
 /** Power from its parts: [sum, what it counts], e.g. [85.2, "CPU+GPU"]; [null, null] with neither. */
@@ -311,9 +313,9 @@ export function parseSh(text) {
 }
 
 /**
- * WIN_ONCE's answer: { drive: "C:", ramTotal, cpuName, diskKind, swapTotal, kinds, labels, counters }
- * (null for what's missing; kinds and labels by "D:"; counters the local name of each of
- * WIN_COUNTERS, null for one this machine doesn't have).
+ * WIN_ONCE's answer: { drive: "C:", ramTotal, cpuName, diskKind, swapTotal, kinds, labels, sizes, counters }
+ * (null for what's missing; kinds, labels and sizes in bytes by "D:"; counters the local name of
+ * each of WIN_COUNTERS, null for one this machine doesn't have).
  */
 export function parseWinOnce(text) {
   const kv = {};
@@ -322,9 +324,10 @@ export function parseWinOnce(text) {
     if (i > 0) kv[line.slice(0, i).trim()] = line.slice(i + 1).trim();
   }
   const drive = /^[A-Za-z]:$/.test(kv.drive ?? "") ? kv.drive.toUpperCase() : null;
-  // kind_D=HDD, label_D=Backup: each lettered drive's.
-  const kinds = {}, labels = {};
+  // kind_D=HDD, label_D=Backup, size_D=<bytes>: each lettered drive's.
+  const kinds = {}, labels = {}, sizes = {};
   for (const [k, v] of Object.entries(kv)) {
+    if (/^size_[A-Za-z]$/.test(k) && num(v) > 0) sizes[`${k[5].toUpperCase()}:`] = num(v);
     const m = /^(kind|label)_([A-Za-z])$/.exec(k);
     if (m && m[1] === "kind" && kind(v)) kinds[`${m[2].toUpperCase()}:`] = kind(v);
     if (m && m[1] === "label" && name(v)) labels[`${m[2].toUpperCase()}:`] = name(v);
@@ -332,7 +335,7 @@ export function parseWinOnce(text) {
   // counter_N=<local path>, one per WIN_COUNTERS; all of them or none.
   const counters = WIN_COUNTERS.map((_, i) => kv[`counter_${i}`]);
   const found = counters.every((c) => c != null) && counters.some(Boolean) ? counters.map((c) => c || null) : null;
-  return { drive, ramTotal: num(kv.ram_total), cpuName: name(kv.cpu_name), diskKind: kind(kv.disk_kind), swapTotal: bytes(kv.swap_total_mb, MB), kinds, labels, counters: found };
+  return { drive, ramTotal: num(kv.ram_total), cpuName: name(kv.cpu_name), diskKind: kind(kv.disk_kind), swapTotal: bytes(kv.swap_total_mb, MB), kinds, labels, sizes, counters: found };
 }
 
 // One CSV line, quoted fields.
@@ -454,10 +457,11 @@ export function windowsStats(perf, nvidia, once) {
       diskFree: perf.diskFreeMB == null ? null : perf.diskFreeMB * MB,
       diskTotal: perf.diskFreeMB != null && perf.diskFree > 0 ? (perf.diskFreeMB * MB * 100) / perf.diskFree : null,
       diskKind: once?.diskKind ?? null, uptime: perf.uptime ?? null,
-      disks: sortDisks((perf.drives ?? []).filter((d) => d.mb != null && d.pct > 0).map((d) => ({
+      // A drive's size from its free MB and % free; a full one (0% free) from Get-Volume's size.
+      disks: sortDisks((perf.drives ?? []).filter((d) => d.mb != null).map((d) => ({
         mount: d.letter, label: once?.labels?.[d.letter] ?? null, kind: once?.kinds?.[d.letter] ?? null,
-        total: (d.mb * MB * 100) / d.pct, free: d.mb * MB,
-      })), once?.drive ?? "C:"),
+        total: d.pct > 0 ? (d.mb * MB * 100) / d.pct : once?.sizes?.[d.letter] ?? null, free: d.mb * MB,
+      })).filter((d) => d.total > 0), once?.drive ?? "C:"),
     },
   };
 }
@@ -472,19 +476,20 @@ export function shownKey(s) {
   return [s.os, r(s.cpu), r(s.gpu), r(s.ram), r(s.disk), r(s.temp), s.tempFrom, r(s.watts), s.wattsFrom, r(s.cpuW), r(s.gpuW), s.error ? 1 : 0, moreKey(s.more)].join("|");
 }
 
-// The hover card's figures, as coarse as it draws them: a core's bar in eighths, a clock
-// in 0.1 GHz, a size in 0.1 GB, the uptime in hours. Each change is one more write, so a busy
-// machine's card costs about one write per read.
+// The hover card's figures, as coarse as it draws them (stats-row.js): a core's bar in its 14 px,
+// a clock in 10 MHz from 1 GHz ("2.05 GHz") and in MHz below, a size in 0.1 GB, the uptime in
+// whole hours. Each change is one more write, so a busy machine's card costs about one write per read.
 function moreKey(m) {
   if (!m) return "";
-  const step = (v) => (v == null ? "" : Math.min(7, Math.floor(v / 12.5)));
+  const step = (v) => (v == null ? "" : Math.round((Math.min(100, Math.max(0, v)) / 100) * 14));
   const d = (v, unit) => (v == null ? "" : Math.round(v / unit));
+  const mhz = (v) => (v == null ? "" : v >= 1000 ? `${Math.round(v / 10)}0` : Math.round(v));
   return [
-    m.cpuName, d(m.cpuMHz, 100), (m.cores ?? []).map(step).join(""),
-    (m.clusters ?? []).map((c) => `${c.label}${d(c.mhz, 100)}:${c.cores.map(step).join("")}`).join(" "),
-    m.gpuName, d(m.gpuMHz, 100), d(m.vramUsed, 0.1 * 2 ** 30), d(m.vramTotal, 0.1 * 2 ** 30), d(m.gpuMem, 0.1 * 2 ** 30),
+    m.cpuName, mhz(m.cpuMHz), (m.cores ?? []).map(step).join(","),
+    (m.clusters ?? []).map((c) => `${c.label}${mhz(c.mhz)}:${c.cores.map(step).join(",")}`).join(" "),
+    m.gpuName, mhz(m.gpuMHz), d(m.vramUsed, 0.1 * 2 ** 30), d(m.vramTotal, 0.1 * 2 ** 30), d(m.gpuMem, 0.1 * 2 ** 30),
     d(m.ramUsed, 0.1 * 2 ** 30), d(m.ramTotal, 0.1 * 2 ** 30), d(m.swapUsed, 0.1 * 2 ** 30), d(m.swapTotal, 0.1 * 2 ** 30),
-    d(m.diskTotal, 0.1 * 2 ** 30), d(m.diskFree, 0.1 * 2 ** 30), m.diskKind, d(m.uptime, 3600),
-    (m.disks ?? []).map((x) => `${x.mount}:${x.label ?? ""}:${x.kind ?? ""}:${d(x.total, 0.1 * 2 ** 30)}:${d(x.free, 0.1 * 2 ** 30)}`).join(","),
+    d(m.diskTotal, 0.1 * 2 ** 30), d(m.diskFree, 0.1 * 2 ** 30), m.diskKind, m.uptime == null ? "" : Math.floor(m.uptime / 3600),
+    (m.disks ?? []).map((x) => `${x.mount}:${x.system ? 1 : 0}:${x.label ?? ""}:${x.kind ?? ""}:${d(x.total, 0.1 * 2 ** 30)}:${d(x.free, 0.1 * 2 ** 30)}`).join(","),
   ].join("/");
 }
