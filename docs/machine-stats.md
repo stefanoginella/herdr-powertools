@@ -30,7 +30,7 @@ Hover a row for a terminal-style card in the mono face: a load bar for each figu
 | RAM | used / total, free, swap | the same | the same, swap from the page file |
 | Disks | every local volume: used / total, free, SSD or HDD (`diskutil`) | every `/dev` disk but loops and `/boot`, SSD or HDD (`/sys/block/*/queue/rotational`) | every lettered drive, with its label, SSD or HDD (`Get-PhysicalDisk`) |
 
-with the power split into CPU and GPU, and where the temperature comes from. The row keeps the system disk; the card lists every disk, the system one first, and the row says HDD instead of SSD when the system disk spins. What doesn't change (the CPU's name, SSD or HDD) is asked on a machine's first read only, so a disk plugged in later shows no kind on a Mac until Herdr starts again. While names are hidden, the card is titled "remote" and a failed read says no more than that it failed.
+with the power split into CPU and GPU, and where the temperature comes from. The row keeps the system disk; the card lists every disk, the system one first, and the row says HDD instead of SSD when the system disk spins. What doesn't change (the CPU's name, SSD or HDD) is asked on a machine's first read only, so a disk plugged in later shows no kind on a Mac until Herdr starts again. While names are hidden, the card is titled "remote", a disk mounted in a home folder shows as `~/…` (its path names the account), and a failed read says no more than that it failed.
 
 On a Mac, [macmon](https://github.com/vladkens/macmon) (`brew install macmon`) reads temperature and power without `sudo`. Without it the row has CPU, GPU, RAM and disk.
 

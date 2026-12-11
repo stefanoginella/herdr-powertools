@@ -110,6 +110,10 @@ function usedOf(used, total, t, free = total - used) {
   return line(span(`${f(used)} / ${f(total)} ${tb ? "TB" : "GB"}`, t.foreground), span(`${f(free)} free`, t.dim));
 }
 
+// A mount in a home folder names its account ("/home/alice/Storage"): while names are hidden,
+// "~/Storage" instead.
+export const mountShown = (mount, namesHidden) => (namesHidden ? mount.replace(/^\/(home|Users)\/[^/]+(?=\/|$)/, "~") : mount);
+
 function card(s, t, { title, namesHidden }) {
   const m = s.more ?? {};
   const c = (v) => (s.error ? t.dim : load(v, t));
@@ -140,7 +144,7 @@ function card(s, t, { title, namesHidden }) {
   const ink = s.error ? t.dim : t.foreground;
   const disk = m.disks?.length
     ? section("DSK", t, m.disks.flatMap((d, i) => [
-      line(div().min_w(0).truncate().text_color(t.foreground).child(d.mount), d.label && span(d.label, t.muted), d.kind && span(d.kind, t.dim))
+      line(div().min_w(0).truncate().text_color(t.foreground).child(mountShown(d.mount, namesHidden)), d.label && span(d.label, t.muted), d.kind && span(d.kind, t.dim))
         .when(i > 0, el => el.mt(4)),
       meter(i === 0 && s.disk != null ? s.disk : (100 * (d.total - d.free)) / d.total, ink, t),
       usedOf(d.total - d.free, d.total, t, d.free),

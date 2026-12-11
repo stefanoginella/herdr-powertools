@@ -32,7 +32,7 @@ export async function resolve(spec, ctx, next) {
 }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-const { statsRow, currentStats, STALE_MS } = await import("./stats-row.js");
+const { statsRow, currentStats, mountShown, STALE_MS } = await import("./stats-row.js");
 const { parseSh } = await import("./parse.js");
 
 const texts = (node) => (node == null || node === false ? [] : typeof node === "string" ? [node] : node.kids.flatMap(texts));
@@ -63,4 +63,21 @@ test("currentStats: a sample with no stamp or an old one isn't current", () => {
   assert.equal(currentStats(value, "saved", now), null);
   assert.equal(currentStats(value, "gone", now), null);
   assert.equal(currentStats(undefined, null, now), null);
+});
+
+test("while names are hidden, the card titles a remote machine \"remote\" and shortens home mounts", () => {
+  const s = parseSh([
+    "os=linux", "cpu=10", "ram=20", "disk=30",
+    "vol=104857600|52428800|SSD|/",
+    "vol=1920000000|1590000000|HDD|/home/alice/Storage/blue",
+  ].join("\n"));
+  const card = (namesHidden) => texts(statsRow(s, {}, { machine: "box", namesHidden }).kids[1]).join(" ");
+  assert.match(card(false), /box/);
+  assert.match(card(false), /\/home\/alice\/Storage\/blue/);
+  assert.doesNotMatch(card(true), /box|alice/);
+  assert.match(card(true), /remote/);
+  assert.match(card(true), /~\/Storage\/blue/);
+  assert.equal(mountShown("/Users/alice", true), "~");
+  assert.equal(mountShown("/Volumes/Backup", true), "/Volumes/Backup");
+  assert.equal(mountShown("/homework", true), "/homework");
 });
