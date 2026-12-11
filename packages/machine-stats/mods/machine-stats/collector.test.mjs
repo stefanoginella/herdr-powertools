@@ -23,7 +23,7 @@ const STUBS = {
     export class View {}
     export const div = el, svg = el;`,
   "gpui-base": `const el = () => new Proxy(function () {}, { get: (_t, p) => (p === "then" ? undefined : () => el()) });
-    export const v_flex = el, h_flex = el;`,
+    export const v_flex = el, h_flex = el, HoverCard = { new: el };`,
 };
 const hooks = `const STUBS = ${JSON.stringify(STUBS)};
 export async function resolve(spec, ctx, next) {
@@ -113,7 +113,7 @@ test("a failed Windows setup call isn't kept: it is asked again after the backof
       assert.equal(args.at(-1), WIN_ONCE);
       powershell += 1;
       // The first call fails as Get-CimInstance -ErrorAction Stop does: the drive, then exit 1.
-      return powershell === 1 ? Promise.resolve({ code: 1, stdout: "C:\r\n", stderr: "Get-CimInstance : Invalid class" }) : ok("C:\r\n68634124288\r\n");
+      return powershell === 1 ? Promise.resolve({ code: 1, stdout: "drive=C:\r\n", stderr: "Get-CimInstance : Invalid class" }) : ok("drive=C:\r\nram_total=68634124288\r\n");
     }
     if (cmd === "typeperf") return ok(TYPEPERF);
     return Promise.resolve({ code: 1, stdout: "", stderr: "" }); // nvidia-smi: no NVIDIA GPU

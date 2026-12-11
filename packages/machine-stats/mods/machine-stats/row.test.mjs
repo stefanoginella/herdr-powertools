@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 
-// Every element records what it's given: .child and .children.
+// Every element records what it's given: .child, .children, a HoverCard's .trigger and .content.
 // .when(cond, fn) applies fn when cond holds; any other style call returns the element.
 const ELEMENT = `const el = () => {
   const kids = [];
@@ -13,7 +13,7 @@ const ELEMENT = `const el = () => {
     if (k === "then") return undefined;
     if (k === "kids") return kids;
     return (...a) => {
-      if (k === "child") kids.push(a[0]);
+      if (k === "child" || k === "trigger" || k === "content") kids.push(a[0]);
       else if (k === "children") kids.push(...a[0]);
       else if (k === "when" && a[0]) a[1](self);
       return self;
@@ -23,7 +23,7 @@ const ELEMENT = `const el = () => {
 };`;
 const STUBS = {
   "gpui-kit": `${ELEMENT} export const div = el, svg = el; export class View {}`,
-  "gpui-base": `${ELEMENT} export const v_flex = el, h_flex = el;`,
+  "gpui-base": `${ELEMENT} export const v_flex = el, h_flex = el, HoverCard = { new: el };`,
 };
 const hooks = `const STUBS = ${JSON.stringify(STUBS)};
 export async function resolve(spec, ctx, next) {
@@ -36,7 +36,8 @@ const { statsRow, currentStats, STALE_MS } = await import("./stats-row.js");
 const { parseSh } = await import("./parse.js");
 
 const texts = (node) => (node == null || node === false ? [] : typeof node === "string" ? [node] : node.kids.flatMap(texts));
-const rowTexts = (s) => texts(statsRow(s, {}));
+// The row itself: a HoverCard's trigger (its first child), not the card.
+const rowTexts = (s) => texts(statsRow(s, {}).kids[0]);
 
 test("a cut read that kept the disk shows the disk, with dashes for CPU and RAM", () => {
   const s = parseSh('os=mac\nmacmon={"cpu_usage\ndisk=94\n');
