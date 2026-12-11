@@ -8,7 +8,7 @@ It is not an IDE. It covers what a session with an agent needs: reading the code
 
 ![Herdr Power Tools showing a weekly usage forecast, project folders and a Git graph](docs/images/power-tools.webp)
 
-**Agent support.** Agent Usage reads Claude Code, Codex and GitHub Copilot CLI, and the optional Git commit-message writer can use Claude or Codex. The file editor, search, Git tools and the Spaces sidebar work with ordinary terminals. You can mark agents unread when Herdr recognizes their status.
+**Agent support.** Agent Usage reads Claude Code, Codex and GitHub Copilot CLI, and the optional Git commit-message writer can use Copilot, Claude or Codex. The file editor, search, Git tools and the Spaces sidebar work with ordinary terminals. You can mark agents unread when Herdr recognizes their status.
 
 [See the whole window](docs/images/overview.webp) · [Install and update](#install) · [Upgrading an earlier install](#upgrading-an-earlier-install)
 
@@ -85,7 +85,7 @@ Under each machine in the sidebar, how busy it is: CPU, GPU, RAM and disk, with 
 ![The Git panel: the graph of commits and branches, and the Refs view](docs/images/git-panel.webp)
 
 - **Everyday git, by click:** stage, commit, fetch, pull, push, switch, branch, tag and stash.
-- **A message written for you:** ask Claude or Codex for the commit message, then edit it.
+- **A message written for you:** ask Copilot, Claude or Codex for the commit message, then edit it.
 - **GitHub at a glance:** with [`gh`](https://cli.github.com), a branch shows its pull request and a commit its checks. Open a failed check to read and copy the job log.
 - **Go to Open Checkout** takes you from a checked-out branch to its open space.
 - **Nothing drastic:** it never rebases, merges, resets or forces. Those stay in a terminal.
@@ -257,7 +257,7 @@ Open **Packages** and choose **Update all** to update installed mods and layouts
 
 - The collection was built against Herdr 0.1.21. The layout needs 0.1.19 or later (its options and the program-colored tabs and pane headers).
 - `file-explorer`, `project-search`, `go-to-file`, `editor-links` and `git-panel` open files in `file-editor`. `git-panel` needs `git-diff`, which is what a click on a file opens.
-- `project-search` and `go-to-file` need [ripgrep](https://github.com/BurntSushi/ripgrep) (`brew install ripgrep`), also on another machine whose project is searched. `agent-usage` needs `node`. The Git panel's GitHub marks need [`gh`](https://cli.github.com), and its message writer `claude` or `codex`.
+- `project-search` and `go-to-file` need [ripgrep](https://github.com/BurntSushi/ripgrep) (`brew install ripgrep`), also on another machine whose project is searched. `agent-usage` needs `node`. The Git panel's GitHub marks need [`gh`](https://cli.github.com), and its message writer a logged-in `copilot`, `claude` or `codex` CLI.
 - `editor-links` is turned on by the layout's `"link_handlers": ["editor-links"]` (Herdr adds it to a layout of your own the first time it sees the mod).
 - `go-to-file` and the `agent-usage` dialog are in no layout: their keys open them.
 - `machine-stats` draws nothing itself in the layout: `spaces-sidebar` draws its rows. The layout does without it, as with Spotify Mini: its **Machine stats** switch hides the collector's block. On a Mac, temperature and power need [macmon](https://github.com/vladkens/macmon); GPU figures on Linux and Windows need `nvidia-smi`.

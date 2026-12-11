@@ -1433,14 +1433,14 @@ export default class GitPanel extends View {
           // Cmd+Enter (Ctrl+Enter on Windows and Linux), should the field pass it on instead of saying "submit".
           .on_key_down((e, cx) => { if (e.key === "enter" && (app()?.platform === "macos" ? e.modifiers?.platform : e.modifiers?.control)) { this.commit(cx); cx.stop_propagation(); cx.notify(); } })
           .child(div().flex_1().min_w(0).py(3).child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground)))
-          // The sparkle, and the glyph of who writes: Claude's in its orange, Codex's in the text color.
+          // The sparkle and the writer's glyph; Copilot uses Herdr's built-in icon.
           .child(h_flex().id("git-write").flex_none().h(24).px(5).gap(3).items_center().justify_center().rounded(6).text_color(this.writing ? t.accent : total ? t.muted : t.dim)
             .tooltip(this.writing ? `${who.label} is writing…` : `Write the message with ${who.label}. Right-click to choose who writes`)
             .when(Boolean(total) && !this.writing, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
             .on_click((_e, cx) => { cx.stop_propagation(); this.generate(cx); cx.notify(); })
             .on_mouse_down("right", chooseWriter)
             .child(this.writing ? svg(CHROME("spinner")).size(13).spin(900) : svg(ICON("write")).size(13))
-            .child(svg(ICON(who.tool)).size(11).flex_none().when(who.tool === "claude", (e) => e.text_color(CLAUDE))))
+            .child(svg(who.tool === "copilot" ? "icons/copilot.svg" : ICON(who.tool)).size(11).flex_none().when(who.tool === "claude", (e) => e.text_color(CLAUDE))))
           .child(this.button(t, "git-choose-writer", CHROME("chevron-down"), "Choose commit-message writer", chooseWriter)))
         .child(offering
           ? h_flex().id("git-offer-push").h(32).px(12).gap(5).flex_none().items_center().rounded(8).bg(pushable ? t.solid : t.raised).text_color(pushable ? t.solid_foreground : t.dim).text_size(12)

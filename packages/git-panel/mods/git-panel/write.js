@@ -1,19 +1,21 @@
-// A commit message written by a coding agent's command-line program: `claude -p` or
-// `codex exec`, with the change and the repository's earlier messages as its prompt.
+// A commit message written by a coding agent's command-line program: `copilot -p`,
+// `claude -p` or `codex exec`, with the change and earlier messages as its prompt.
 //
 // The program runs on this machine, also for a repository on another one: git is read there,
 // and what it said is in the prompt. It is given no tools and no project: it runs in the home
-// folder, answers once and keeps no session. What it is sent is the diff of what is about to
-// be committed, so whatever is in that diff goes to the program's provider.
+// folder and answers once. Claude and Codex keep no session; Copilot keeps a local session
+// record. Whatever is in the diff goes to the program's provider.
 
 import { exec, home } from "herdr";
 import { READ } from "./git.js";
 
 // Who can write, and with which model. The first is the default. A model's name is the
-// program's own: `claude --model`, `codex exec --model` (see `codex`'s list of models). Small,
-// quick models are enough for this, and the answer comes in seconds. The write button shows
-// the tool's glyph (`claude.svg`, `codex.svg` in this folder), so a new tool needs one too.
+// program's own: `copilot --model`, `claude --model`, `codex exec --model`. Copilot's
+// "auto" picks an available model. The button uses Herdr's Copilot icon or the tool's glyph
+// (`claude.svg`, `codex.svg` in this folder). No other agent runner is needed.
 export const WRITERS = [
+  { id: "copilot:auto", tool: "copilot", model: "auto", label: "Copilot · Auto" },
+  { id: "copilot:gpt-5.3-codex", tool: "copilot", model: "gpt-5.3-codex", label: "Copilot · GPT-5.3 Codex" },
   { id: "claude:haiku", tool: "claude", model: "haiku", label: "Claude · Haiku" },
   { id: "claude:sonnet", tool: "claude", model: "sonnet", label: "Claude · Sonnet" },
   { id: "codex:gpt-6-luna", tool: "codex", model: "gpt-6-luna", label: "Codex · GPT-6 Luna" },
@@ -126,9 +128,19 @@ export async function write(who, text) {
   const args = who.tool === "codex"
     // Read-only and with no session kept: it has nothing to do but answer.
     ? ["exec", "--model", who.model, "-c", 'model_reasoning_effort="low"', "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never", text]
+    : who.tool === "copilot"
+    // Only the answer: no tools, built-in MCP servers, project instructions or remote export.
+    // A nonempty allowlist matching no tool: CLI 1.0.64 ignores an empty value.
+    ? ["-p", text, "-s", "--model", who.model, ...(who.model === "auto" ? [] : ["--effort", "low"]), "--available-tools=__none__", "--disable-builtin-mcps", "--no-custom-instructions", "--no-ask-user", "--no-auto-update", "--no-remote-export", "--no-color"]
     // No tools, no MCP servers, no commands, no session kept.
     : ["-p", text, "--model", who.model, "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--output-format", "text"];
   try {
+    if (who.tool === "copilot") {
+      // Tool-less writers must not start the user's or plugins' MCP servers.
+      const servers = await exec("copilot", ["mcp", "list", "--json"], { cwd: home(), timeout: 10000 });
+      if (servers.code !== 0) return { error: `${who.label} could not list MCP servers: ${servers.stderr.trim().slice(0, 200)}` };
+      for (const name of Object.keys(JSON.parse(servers.stdout).mcpServers)) args.push("--disable-mcp-server", name);
+    }
     const r = await exec(who.tool, args, { cwd: home(), timeout: TIMEOUT });
     const message = clean(r.stdout);
     if (r.code !== 0 || !message) {

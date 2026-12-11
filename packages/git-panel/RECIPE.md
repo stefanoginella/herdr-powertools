@@ -24,7 +24,7 @@ Offer **Open History** in the menu of a file Git has. It lists the commits that 
 
 Offer **Go to Open Checkout** in the menu for a checked-out branch. Focus the terminal using that checkout, offering a choice if several spaces have one open. Check the repository and branch on the space’s machine before navigating.
 
-Install `mods/git-panel/` and point the existing `changes` block at `git-panel` so the tab bar opens it. Install the **Git Diff** package for file diffs and **File Editor** for Open in Editor. Read and change Git through Herdr's `exec` on the project's machine. Keep graph layout separate from Git parsing. Optional `gh` reads GitHub status. On request, a local Claude or Codex CLI receives the diff, new-file excerpts and recent commit messages to draft a message.
+Install `mods/git-panel/` and point the existing `changes` block at `git-panel` so the tab bar opens it. Install the **Git Diff** package for file diffs and **File Editor** for Open in Editor. Read and change Git through Herdr's `exec` on the project's machine. Keep graph layout separate from Git parsing. Optional `gh` reads GitHub status. On request, a local Copilot, Claude or Codex CLI receives the diff, new-file excerpts and recent commit messages to draft a message. Call Copilot directly, with no other agent runner and no tools. Offer Copilot Auto as the default and keep saved writer choices. Auto lets the CLI choose its model and effort; GPT-5.3 Codex uses low reasoning effort.
 
 ## Watch out
 
