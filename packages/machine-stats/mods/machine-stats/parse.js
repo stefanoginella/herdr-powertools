@@ -35,7 +35,7 @@ Darwin)
   echo os=mac
   if [ -d /System/Volumes/Data ]; then vol=/System/Volumes/Data; else vol=/; fi
   if [ "$full" = full ]; then
-    echo "cpu_name=$(sysctl -n machdep.cpu.brand_string 2>/dev/null)"
+    printf 'cpu_name=%s\n' "$(sysctl -n machdep.cpu.brand_string 2>/dev/null)"
     diskutil info "$vol" 2>/dev/null | awk -F': *' '/Solid State/{print "disk_kind=" ($2 ~ /Yes/ ? "SSD" : "HDD"); exit}'
   fi
   sysctl -n kern.boottime 2>/dev/null | awk -v now="$(date +%s)" '{gsub(",", "", $4); if ($4 > 0) printf "uptime=%.0f\n", now - $4}'
@@ -50,24 +50,37 @@ Darwin)
     sysctl -n vm.swapusage 2>/dev/null | awk '{t=$3; u=$6; sub("M", "", t); sub("M", "", u); if (t > 0) printf "swap_used_kb=%.0f\nswap_total_kb=%.0f\n", u*1024, t*1024}'
   fi
   disk "$vol"
-  # Every local volume: the data volume (shown as /) and each /dev disk under /Volumes. A volume
-  # in the data volume's container (Recovery, say) has its total and free, and is left out. Only
-  # local volumes go to df, picked from mount's list (which asks no volume): a network share that
-  # stopped answering would block df, and the whole read with it.
-  set -- "$vol"
-  while IFS= read -r m; do [ -n "$m" ] && set -- "$@" "$m"; done <<VOLS
-$(mount 2>/dev/null | sed -n 's|^/dev/[^ ]* on \(/Volumes/.*\) (\([^()]*\))$|\1\|\2|p' | awk -F'|' '$2 ~ /(^|, )local(,|$)/ {print $1}')
-VOLS
-  df -kP "$@" 2>/dev/null | awk -v data="$vol" 'NR>1 && $1 ~ /^\/dev\// && $6 != "/" && !seen[$2" "$4]++ {
-    m=$6; for (i=7; i<=NF; i++) m=m" "$i; if (m == data) m="/"; print $2"|"$4"|"m
-  }' | while IFS='|' read -r total free mount; do
+  # Every local volume: the data volume (shown as /) and each /dev disk under /Volumes. Only local
+  # volumes are asked, picked from mount's list (which asks no volume): a network share that
+  # stopped answering would block df, and the whole read with it. APFS volumes of one container
+  # share its space, so one stands for it (the data volume for its own: Recovery, say, is left
+  # out). Which container is told by its name ("disk3" of /dev/disk3s5), not by equal sizes: two
+  # reads of a busy disk's free space differ. A volume's name can hold anything but a newline
+  # ("slot|one", "a  b", "Backup (old)", "end|", "new\name"): a line of mount's list is
+  # "<device> on <path> (<options>)", cut at its ends, and the name is never split, never given
+  # to echo (which reads "\n" as a newline) and never read back from df.
+  # The list comes as two lines a volume: its container (or its device), then its path.
+  seen=" "
+  while IFS= read -r key && IFS= read -r m; do
+    case "$seen" in *" $key "*) continue;; esac
+    set -- $(df -kP "$m" 2>/dev/null | awk 'NR==2 && $1 ~ /^\/dev\// {print $2, $4}')
+    [ $# -eq 2 ] || continue
+    seen="$seen$key "
     k=
     if [ "$full" = full ]; then
-      d=$mount; [ "$d" = / ] && d=$vol
-      k=$(diskutil info "$d" 2>/dev/null | awk -F': *' '/Solid State/{print ($2 ~ /Yes/) ? "SSD" : "HDD"; exit}')
+      k=$(diskutil info "$m" 2>/dev/null | awk -F': *' '/Solid State/{print ($2 ~ /Yes/) ? "SSD" : "HDD"; exit}')
     fi
-    echo "vol=$total|$free|$k|$mount"
-  done
+    [ "$m" = "$vol" ] && m=/
+    printf 'vol=%s|%s|%s|%s\n' "$1" "$2" "$k" "$m"
+  done <<VOLS
+$(mount 2>/dev/null | awk -v vol="$vol" -v n=0 '/^\/dev\/[^ ]* on \/.* \([^()]*\)$/ {
+  o=$0; sub(/^.* \(/, ", ", o); sub(/\)$/, ",", o); if (o !~ /, local,/) next
+  m=$0; sub(/^\/dev\/[^ ]* on /, "", m); sub(/ \([^()]*\)$/, "", m)
+  if (m != vol && m !~ /^\/Volumes\//) next
+  d=$1; sub(/^\/dev\//, "", d); if (o ~ /^, apfs,/) sub(/s[0-9]+(s[0-9]+)?$/, "", d)
+  if (m == vol) first=d; else { key[n]=d; path[n++]=m }
+} END { print (first == "" ? "-" : first); print vol; for (i=0; i<n; i++) { print key[i]; print path[i] } }')
+VOLS
   ;;
 *)
   echo os=linux
@@ -79,11 +92,12 @@ VOLS
   s1=$(cpus); e1=$(energy 2>/dev/null)
   sleep 1
   s2=$(cpus); e2=$(energy 2>/dev/null)
-  # The whole CPU ("cpu") and each core ("cpu0"...), from the two samples.
+  # The whole CPU ("cpu") and each core ("cpu0"...), from the two samples. The list is joined with
+  # "sep": BusyBox awk reads "c (...)" as a call of a function c, and gave no cores at all.
   printf '%s\n%s\n' "$s1" "$s2" | awk 'NF==3 {
     if (!($1 in t)) { t[$1]=$2; i[$1]=$3; next }
     dt=$2-t[$1]; di=$3-i[$1]; v=(dt>0) ? 100*(dt-di)/dt : 0
-    if ($1 == "cpu") { if (dt>0) printf "cpu=%.1f\n", v } else c=c (c=="" ? "" : ",") sprintf("%.0f", v)
+    if ($1 == "cpu") { if (dt>0) printf "cpu=%.1f\n", v } else { c=c sep sprintf("%.0f", v); sep="," }
   } END { if (c != "") print "cores="c }'
   cat /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq 2>/dev/null \
     | awk '$1>0 {s+=$1; n++} END{if (n) printf "cpu_mhz=%.0f\n", s/n/1000}' | grep . \
@@ -107,24 +121,30 @@ VOLS
   done
   milli zone_temp /sys/class/thermal/thermal_zone0/temp
   disk /
-  # Every local disk: /dev devices, no loop (snaps), nothing under /boot, each device once. The
-  # mounts come from /proc/mounts and only those go to df: df with no paths asks every mount, and
-  # an NFS or CIFS one that stopped answering would block it, and the whole read with it.
-  set --
-  while IFS= read -r m; do [ -n "$m" ] && set -- "$@" "$m"; done <<MOUNTS
+  # Every local disk: /dev devices, no loop (snaps), nothing under /boot, each device once, and
+  # only where it is mounted on a folder (in a container the host's disk is mounted on single
+  # files, /etc/hosts say). The mounts come from /proc/mounts and only those are asked: df with
+  # no paths asks every mount, and an NFS or CIFS one that stopped answering would block it, and
+  # the whole read with it. A mount's name can hold anything but a newline: it is kept as
+  # /proc/mounts has it (its \040 for a space undone), never split, never given to echo (which
+  # reads "\n" as a newline) and never read back from df (which prints a tab as "?").
+  seen=" "
+  while IFS= read -r m; do
+    [ -d "$m" ] || continue
+    set -- $(df -kP "$m" 2>/dev/null | awk 'NR==2 && $1 ~ /^\/dev\// && $1 !~ /^\/dev\/loop/ {print $1, $2, $4}')
+    [ $# -eq 3 ] || continue
+    case "$seen" in *" $1 "*) continue;; esac
+    seen="$seen$1 "
+    b=$(basename "$(readlink -f "$1" 2>/dev/null || echo "$1")"); k=
+    for f in "/sys/class/block/$b/queue/rotational" "/sys/class/block/$b/../queue/rotational"; do
+      [ -r "$f" ] && { k=$(awk '{print ($1 == "1") ? "HDD" : "SSD"}' "$f"); break; }
+    done
+    printf 'vol=%s|%s|%s|%s\n' "$2" "$3" "$k" "$m"
+  done <<MOUNTS
 $(awk '$1 ~ /^\/dev\// && $1 !~ /^\/dev\/loop/ && $2 !~ /^\/boot(\/|$)/ {
   m=$2; gsub(/\\040/, " ", m); gsub(/\\011/, "\t", m); gsub(/\\134/, "\\", m); print m
 }' /proc/mounts 2>/dev/null)
 MOUNTS
-  [ $# -gt 0 ] && df -kP "$@" 2>/dev/null | awk 'NR>1 && $1 ~ /^\/dev\// && $1 !~ /^\/dev\/loop/ && $6 !~ /^\/boot(\/|$)/ && !seen[$1]++ {
-    m=$6; for (i=7; i<=NF; i++) m=m" "$i; print $1"|"$2"|"$4"|"m
-  }' | while IFS='|' read -r dev total free mount; do
-    b=$(basename "$(readlink -f "$dev" 2>/dev/null || echo "$dev")"); k=
-    for f in "/sys/class/block/$b/queue/rotational" "/sys/class/block/$b/../queue/rotational"; do
-      [ -r "$f" ] && { k=$(awk '{print ($1 == "1") ? "HDD" : "SSD"}' "$f"); break; }
-    done
-    echo "vol=$total|$free|$k|$mount"
-  done
   nv
   ;;
 esac
@@ -208,8 +228,11 @@ export const WIN_ONCE = [
 // each drive's kind (SSD or HDD), label and size, and the page file's size. Loading the Storage
 // module (Get-PhysicalDisk, Get-Partition, Get-Volume) can take seconds on a cold machine or one
 // with many disks; if this call times out, the row still has its drive and RAM size. Each part is
-// in a try: one of them failing doesn't fail the rest. UTF-8 too, for a drive label past ASCII.
+// in a try: one of them failing doesn't fail the rest.
 export const WIN_EXTRA = [
+  // Windows PowerShell writes to a pipe in the console's OEM code page, which turns a drive
+  // label's letters past ASCII into "?" or U+FFFD: UTF-8 instead, with no BOM to stick to the
+  // first key.
   "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false",
   'try { Write-Output ("cpu_name=" + ((Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1).Name).Trim()) } catch {}',
   'try { $n = (Get-Partition -DriveLetter $env:SystemDrive[0] -ErrorAction Stop).DiskNumber; Write-Output ("disk_kind=" + (Get-PhysicalDisk -ErrorAction Stop | Where-Object DeviceId -eq "$n" | Select-Object -First 1).MediaType) } catch {}',
@@ -284,10 +307,11 @@ export function parseSh(text) {
   for (const line of String(text ?? "").split(/\r?\n/)) {
     const i = line.indexOf("=");
     if (i <= 0) continue;
-    const key = line.slice(0, i).trim(), value = line.slice(i + 1).trim();
-    if (key !== "vol") { kv[key] = value; continue; }
-    // vol=<total kB>|<free kB>|<kind>|<mount>, the mount last since it can hold anything.
-    const [total, free, k, ...mount] = value.split("|");
+    const key = line.slice(0, i).trim();
+    if (key !== "vol") { kv[key] = line.slice(i + 1).trim(); continue; }
+    // vol=<total kB>|<free kB>|<kind>|<mount>, the mount last and as it came (not trimmed),
+    // since it can hold anything: "|", a space at its end.
+    const [total, free, k, ...mount] = line.slice(i + 1).split("|");
     if (num(total) > 0 && mount.length) vols.push({ mount: mount.join("|"), label: null, kind: kind(k), total: num(total) * KB, free: (num(free) ?? 0) * KB });
   }
   const out = {
