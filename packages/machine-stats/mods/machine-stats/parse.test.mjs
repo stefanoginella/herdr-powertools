@@ -390,3 +390,32 @@ test("a non-English Windows: typeperf's local columns and decimal commas read as
   assert.equal(Math.round(s.ram), 53);
   assert.equal(s.disk, 75);
 });
+
+test("WIN_ONCE has PowerShell answer in UTF-8, before anything it prints", () => {
+  assert.ok(WIN_ONCE.startsWith("[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false"));
+});
+
+test("a non-English Windows: typeperf's CP 850 header (U+FFFD for an umlaut) still matches", () => {
+  const once = parseWinOnce(GERMAN_ONCE);
+  // As issue #74's reporter saw it: "ü" and "ä" written as CP 850 bytes, read back as U+FFFD.
+  const text = [
+    '"(PDH-CSV 4.0) (W. Europe Standard Time)(-60)","\\\\PC\\Prozessorinformationen(_Total)\\Prozessorauslastung","\\\\PC\\Arbeitsspeicher\\Verf\uFFFDgbare Bytes","\\\\PC\\Logischer Datentr\uFFFDger(C:)\\Freier Speicherplatz (%)"',
+    '"12.11.2026 09:12:01.157","20,5","32186875904,000000","25,000000"',
+  ].join("\r\n");
+  const p = parseTypeperf(text, "C:", once.counters);
+  assert.equal(p.cpu, 20.5);
+  assert.equal(p.availBytes, 32186875904);
+  assert.equal(p.diskFree, 25);
+});
+
+test("a folded match is only a fallback: an exact name wins over a look-alike", () => {
+  // Two made-up local names that differ only past ASCII, for the RAM and the uptime: the column
+  // typeperf names exactly is the uptime, not the RAM its folded name also matches.
+  const local = WIN_COUNTERS.map(() => null);
+  local[3] = "\\Speicher\\Verfügbar";
+  local[7] = "\\Speicher\\Verfügbär";
+  const text = ['"(PDH-CSV 4.0)","\\\\PC\\Speicher\\Verfügbär"', '"x","7200"'].join("\r\n");
+  const p = parseTypeperf(text, "C:", local);
+  assert.equal(p.uptime, 7200);
+  assert.equal(p.availBytes, null);
+});

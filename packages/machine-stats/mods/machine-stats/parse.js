@@ -182,6 +182,10 @@ public static class HerdrPdh {
 }`;
 
 export const WIN_ONCE = [
+  // Windows PowerShell writes to a pipe in the console's OEM code page (850 on a German one),
+  // which turns the "ü" of a local counter name or a drive label into U+FFFD: UTF-8 instead,
+  // with no BOM to stick to the first key.
+  "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false",
   'Write-Output "drive=$env:SystemDrive"',
   'Write-Output ("ram_total=" + (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory)',
   'try { Write-Output ("cpu_name=" + ((Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1).Name).Trim()) } catch {}',
@@ -352,6 +356,10 @@ function split(path) {
   return m && { object: m[1], instance: m[2] ?? null, counter: m[3] };
 }
 const same = (a, b) => String(a ?? "").toLowerCase() === String(b ?? "").toLowerCase();
+// typeperf writes its header in the console's OEM code page whatever the code page is set to, so
+// past ASCII its letters read back as U+FFFD: compared with every such letter as one.
+const fold = (s) => String(s ?? "").toLowerCase().replace(/[^\x00-\x7f]/g, "?");
+const alike = (a, b) => fold(a) === fold(b);
 
 // typeperf's header names columns as this Windows does ("\\HOST\Arbeitsspeicher\Verfügbare
 // Bytes"): each back to its English name, by the local names typeperf was given (`local`, in
@@ -363,8 +371,10 @@ function english(names, local) {
   return names.map((n, i) => {
     const h = i > 0 ? split(n) : null;
     if (!h) return n;
-    const hit = pairs.find(([, l]) => same(l.object, h.object) && same(l.counter, h.counter)
+    // The exact name first; else the name with its non-ASCII letters folded (see `fold`).
+    const match = (eq) => pairs.find(([, l]) => eq(l.object, h.object) && eq(l.counter, h.counter)
       && (l.instance === "*" || same(l.instance, h.instance)));
+    const hit = match(same) ?? match(alike);
     if (!hit) return n;
     const en = hit[0];
     return `\\${en.object}${h.instance == null ? "" : `(${h.instance})`}\\${en.counter}`;
