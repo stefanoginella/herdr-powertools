@@ -65,7 +65,12 @@ export async function read(on, info) {
   const s = parseSh(r.stdout);
   const disks = s.more.disks ?? [];
   if (full) {
-    // A Mac's disk kinds come from diskutil on a full read only: kept by mount, as asked.
+    // A Mac's disk kinds come from diskutil on a full read only: kept by mount, as asked. A
+    // later full read (a new volume) that couldn't tell something keeps what an earlier one did.
+    const was = info.fixed;
+    s.more.cpuName ??= was?.cpuName ?? null;
+    s.more.diskKind ??= was?.diskKind ?? null;
+    for (const d of disks) d.kind ??= was?.kinds.get(d.mount) ?? null;
     info.fixed = { cpuName: s.more.cpuName, diskKind: s.more.diskKind, kinds: new Map(disks.map((d) => [d.mount, d.kind])), ask: false };
   } else {
     s.more.cpuName = info.fixed.cpuName;
