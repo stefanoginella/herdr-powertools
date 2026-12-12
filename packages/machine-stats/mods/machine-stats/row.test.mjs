@@ -32,8 +32,12 @@ export async function resolve(spec, ctx, next) {
 }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-const { statsRow, currentStats, mountShown, STALE_MS } = await import("./stats-row.js");
-const { parseSh } = await import("./parse.js");
+const { statsRow, currentStats, mountShown, labelShown, STALE_MS } = await import("./stats-row.js");
+const { parseSh, parseTypeperf, parseNvidia, windowsStats } = await import("./parse.js");
+const TYPEPERF_DRIVES = [
+  '"(PDH-CSV 4.0)","\\\\W\\LogicalDisk(C:)\\% Free Space","\\\\W\\LogicalDisk(D:)\\% Free Space","\\\\W\\LogicalDisk(C:)\\Free Megabytes","\\\\W\\LogicalDisk(D:)\\Free Megabytes"',
+  '"12/11/2026 17:40:01.994","50","50","500000","500000"',
+].join("\r\n");
 
 const texts = (node) => (node == null || node === false ? [] : typeof node === "string" ? [node] : node.kids.flatMap(texts));
 // The row itself: a HoverCard's trigger (its first child), not the card.
@@ -78,8 +82,32 @@ test("while names are hidden, the card titles a remote machine \"remote\" and sh
   assert.match(card(true), /remote/);
   assert.match(card(true), /~\/Storage\/blue/);
   assert.equal(mountShown("/Users/alice", true), "~");
-  assert.equal(mountShown("/Volumes/Backup", true), "/Volumes/Backup");
   assert.equal(mountShown("/homework", true), "/homework");
+  // A disk's own name, and the account in a removable disk's path: made-up, the same each time.
+  const backup = mountShown("/Volumes/Alice Backup", true);
+  assert.match(backup, /^\/Volumes\/[A-Z][A-Za-z ]*$/);
+  assert.doesNotMatch(backup, /Alice/);
+  assert.equal(mountShown("/Volumes/Alice Backup", true), backup);
+  assert.equal(mountShown("/Volumes/Alice Backup/sub", true), `${backup}/…`);
+  for (const root of ["/media", "/run/media"]) {
+    const m = mountShown(`${root}/alice/AliceUSB`, true);
+    assert.match(m, new RegExp(`^${root}/[A-Z][A-Za-z ]*$`));
+    assert.doesNotMatch(m, /alice/i);
+    assert.equal(mountShown(`${root}/alice`, true), root);
+  }
+  assert.equal(mountShown("/media/alice/AliceUSB", false), "/media/alice/AliceUSB");
+  assert.equal(mountShown("/mediaplayer/x", true), "/mediaplayer/x");
+  assert.equal(labelShown("Alice's data", false), "Alice's data");
+  assert.doesNotMatch(labelShown("Alice's data", true), /Alice/);
+  assert.equal(labelShown(null, true), null);
+});
+
+test("while names are hidden, a Windows drive's label is a made-up one", () => {
+  const s = windowsStats(parseTypeperf(TYPEPERF_DRIVES, "C:"), parseNvidia(""), { drive: "C:", ramTotal: 1, kinds: {}, labels: { "D:": "Alice" } });
+  const card = (namesHidden) => texts(statsRow(s, {}, { machine: "pc", namesHidden }).kids[1]).join(" ");
+  assert.match(card(false), /Alice/);
+  assert.doesNotMatch(card(true), /Alice/);
+  assert.match(card(true), /D:/);
 });
 
 test("the card gives the row's disk figure to the system disk only", () => {

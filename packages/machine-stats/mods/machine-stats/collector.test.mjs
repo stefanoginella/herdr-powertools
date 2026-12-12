@@ -33,7 +33,7 @@ export async function resolve(spec, ctx, next) {
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 const { default: MachineStats } = await import("./main.js");
-const { UNAME, SH, WIN_ONCE } = await import("./parse.js");
+const { UNAME, SH, WIN_ONCE, WIN_EXTRA } = await import("./parse.js");
 const { currentStats, HEARTBEAT_MS, STATS_KEY } = await import("./stats-row.js");
 
 const LINUX = "os=linux\ncpu=10\nram=20\ndisk=30\n";
@@ -109,6 +109,7 @@ test("a failed Windows setup call isn't kept: it is asked again after the backof
     if (on === null) return args?.[1] === UNAME ? ok("Linux\n") : ok(LINUX);
     if (cmd === "sh") return Promise.resolve({ code: 127, stdout: "", stderr: "sh: not found" });
     if (cmd === "cmd") return ok("\r\nMicrosoft Windows [Version 10.0.26100]\r\n");
+    if (cmd === "powershell" && args.at(-1) === WIN_EXTRA) return ok("");
     if (cmd === "powershell") {
       assert.equal(args.at(-1), WIN_ONCE);
       powershell += 1;
@@ -248,6 +249,45 @@ test("a full read that can't tell a kind or the CPU keeps what an earlier one di
     await next();                                    // and the plain reads after it keep them too
     assert.equal(more().diskKind, "HDD");
     assert.equal(more().disks.find((d) => d.mount === "/").kind, "HDD");
+  } finally {
+    await c.stop();
+  }
+});
+
+test("the card's Windows extras can fail or time out: the row stays, and they are asked again later", async () => {
+  let extra = 0;
+  const TYPEPERF = [
+    '"(PDH-CSV 4.0)","\\\\W\\Processor Information(_Total)\\% Processor Utility","\\\\W\\Memory\\Available Bytes","\\\\W\\LogicalDisk(C:)\\% Free Space"',
+    '"12/07/2026 09:12:01.157","19.4","32186875904","2.9"',
+  ].join("\r\n");
+  const c = await start((cmd, args, on) => {
+    if (on === null) return args?.[1] === UNAME ? ok("Linux\n") : ok(LINUX);
+    if (cmd === "sh") return Promise.resolve({ code: 127, stdout: "", stderr: "sh: not found" });
+    if (cmd === "cmd") return ok("\r\nMicrosoft Windows [Version 10.0.26100]\r\n");
+    if (cmd === "powershell" && args.at(-1) === WIN_ONCE) return ok("drive=C:\r\nram_total=68634124288\r\n");
+    if (cmd === "powershell" && args.at(-1) === WIN_EXTRA) {
+      extra += 1;
+      // The first one times out, as exec does: it rejects.
+      return extra === 1 ? Promise.reject(new Error("timed out")) : ok("cpu_name=Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz\r\ndisk_kind=SSD\r\n");
+    }
+    if (cmd === "typeperf") return ok(TYPEPERF);
+    return Promise.resolve({ code: 1, stdout: "", stderr: "" });
+  }, ["win"]);
+  const win = () => c.h.shared["machine-stats"].machines.win;
+  try {
+    await c.settle();
+    assert.equal(extra, 1);
+    assert.equal(win().error, undefined, "the row doesn't need them");
+    assert.equal(Math.round(win().ram), 53);
+    assert.equal(win().more.cpuName, null);
+    for (let i = 0; i < 5; i++) { c.advance(10_000); c.tick(); await c.settle(); }
+    assert.equal(extra, 1, "not asked at every read");
+    c.advance(10 * 60_000); c.tick(); await c.settle();
+    assert.equal(extra, 2, "asked again ten minutes on");
+    assert.match(win().more.cpuName, /i7-10700/);
+    assert.equal(win().more.diskKind, "SSD");
+    c.advance(10 * 60_000); c.tick(); await c.settle();
+    assert.equal(extra, 2, "and kept once it came");
   } finally {
     await c.stop();
   }

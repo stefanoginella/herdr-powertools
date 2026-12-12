@@ -7,7 +7,7 @@
 import { exec, settings, window } from "herdr";
 import { sh } from "./sh.js";
 import {
-  UNAME, SH, WIN_ONCE, winCounters, TYPEPERF_TAIL, NVIDIA_ARGS,
+  UNAME, SH, WIN_ONCE, WIN_EXTRA, winCounters, TYPEPERF_TAIL, NVIDIA_ARGS,
   osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats,
 } from "./parse.js";
 
@@ -43,12 +43,31 @@ export async function detect(on) {
   // Not kept when it failed: the caller asks again later rather than keep a null RAM size.
   if (!ok(r)) throw new Error(`powershell: ${(r?.stderr || r?.stdout || "no answer").trim().slice(0, 150)}`);
   const once = parseWinOnce(r.stdout);
-  return { os, once: { ...once, drive: once.drive ?? "C:" } };
+  const info = { os, once: { ...once, drive: once.drive ?? "C:" } };
+  await extras(on, info);
+  return info;
+}
+
+// After a failed or timed-out WIN_EXTRA, how long before it is asked again: the card goes
+// without the CPU's name and the drives' kinds and labels until then.
+export const EXTRA_RETRY_MS = 10 * 60_000;
+
+// The card's extras (parse.js, WIN_EXTRA), into `info.once`. Never throws: the row doesn't need them.
+async function extras(on, info) {
+  info.extraAt = Date.now();
+  try {
+    const r = await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", WIN_EXTRA], on);
+    if (!ok(r)) return;
+    const { cpuName, diskKind, swapTotal, kinds, labels, sizes } = parseWinOnce(r.stdout);
+    Object.assign(info.once, { cpuName, diskKind, swapTotal, kinds, labels, sizes });
+    info.extra = true;
+  } catch { /* timed out, or the machine went away: asked again later */ }
 }
 
 /** One read of a machine whose `detect` answer is `info`. Throws when the machine doesn't answer. */
 export async function read(on, info) {
   if (info.os === "windows") {
+    if (!info.extra && Date.now() - info.extraAt >= EXTRA_RETRY_MS) await extras(on, info);
     const [perf, gpu] = await Promise.all([
       run("typeperf", [...winCounters(), ...TYPEPERF_TAIL], on),
       // No NVIDIA GPU (or no driver): no GPU column, no GPU power.

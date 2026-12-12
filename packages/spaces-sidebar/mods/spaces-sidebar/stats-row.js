@@ -6,6 +6,7 @@
 // docs/check-shared.py): change both copies together.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, HoverCard } from "gpui-base";
+import * as alias from "./alias.js";
 
 /** The shared-state key the collector publishes under: { machines: { [name, or "" here]: stats } }. */
 export const STATS_KEY = "machine-stats";
@@ -110,9 +111,21 @@ function usedOf(used, total, t, free = total - used) {
   return line(span(`${f(used)} / ${f(total)} ${tb ? "TB" : "GB"}`, t.foreground), span(`${f(free)} free`, t.dim));
 }
 
-// A mount in a home folder names its account ("/home/alice/Storage"): while names are hidden,
-// "~/Storage" instead.
-export const mountShown = (mount, namesHidden) => (namesHidden ? mount.replace(/^\/(home|Users)\/[^/]+(?=\/|$)/, "~") : mount);
+// While names are hidden, what a disk's mount or label would tell. A home folder names its
+// account ("/home/alice/Storage" is "~/Storage"); so does a Linux desktop's removable disk
+// ("/media/alice/<label>", "/run/media/alice/<label>"), whose account goes. A disk's own name
+// (that label, a Mac's "/Volumes/<name>", a Windows drive's label) can be anyone's: a made-up
+// one from alias.js, the same each time, with what comes after it as "…".
+const named = (root, name, rest) => `${root}/${alias.folder(name)}${rest ? "/…" : ""}`;
+export function mountShown(mount, namesHidden) {
+  if (!namesHidden) return mount;
+  const media = /^((?:\/run)?\/media)\/[^/]+(?:\/([^/]+)(\/.*)?)?$/.exec(mount);
+  if (media) return media[2] ? named(media[1], media[2], media[3]) : media[1];
+  const vol = /^\/Volumes\/([^/]+)(\/.*)?$/.exec(mount);
+  if (vol) return named("/Volumes", vol[1], vol[2]);
+  return mount.replace(/^\/(home|Users)\/[^/]+(?=\/|$)/, "~");
+}
+export const labelShown = (label, namesHidden) => (label && namesHidden ? alias.folder(label) : label);
 
 function card(s, t, { title, namesHidden }) {
   const m = s.more ?? {};
@@ -144,7 +157,7 @@ function card(s, t, { title, namesHidden }) {
   const ink = s.error ? t.dim : t.foreground;
   const disk = m.disks?.length
     ? section("DSK", t, m.disks.flatMap((d, i) => [
-      line(div().min_w(0).truncate().text_color(t.foreground).child(mountShown(d.mount, namesHidden)), d.label && span(d.label, t.muted), d.kind && span(d.kind, t.dim))
+      line(div().min_w(0).truncate().text_color(t.foreground).child(mountShown(d.mount, namesHidden)), d.label && span(labelShown(d.label, namesHidden), t.muted), d.kind && span(d.kind, t.dim))
         .when(i > 0, el => el.mt(4)),
       meter(d.system && s.disk != null ? s.disk : (100 * (d.total - d.free)) / d.total, ink, t),
       usedOf(d.total - d.free, d.total, t, d.free),
@@ -196,6 +209,8 @@ export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHid
       .when(s.temp != null, column => column.child(div().child(`${int(s.temp)}°`)))));
   // While names are hidden the card is titled by the OS's place, not the machine's name.
   const title = machine == null ? "this computer" : namesHidden ? "remote" : machine;
+  // flex_none: the card's own wrapper is what the spaces list holds, whose other children don't
+  // shrink; without it a list long enough to scroll squashes the row.
   return HoverCard.new(`stats-card-${id}`).anchor("top_left").open_delay(400).close_delay(150)
-    .trigger(row).content(card(s, t, { title, namesHidden }));
+    .flex_none().trigger(row).content(card(s, t, { title, namesHidden }));
 }
