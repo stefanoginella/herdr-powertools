@@ -23,7 +23,7 @@ const STUBS = {
     export class View {}
     export const div = el, svg = el;`,
   "gpui-base": `const el = () => new Proxy(function () {}, { get: (_t, p) => (p === "then" ? undefined : () => el()) });
-    export const v_flex = el, h_flex = el;`,
+    export const v_flex = el, h_flex = el, HoverCard = { new: el };`,
 };
 const hooks = `const STUBS = ${JSON.stringify(STUBS)};
 export async function resolve(spec, ctx, next) {
@@ -33,7 +33,7 @@ export async function resolve(spec, ctx, next) {
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 const { default: MachineStats } = await import("./main.js");
-const { UNAME, SH, WIN_ONCE } = await import("./parse.js");
+const { UNAME, SH, WIN_ONCE, WIN_EXTRA } = await import("./parse.js");
 const { currentStats, HEARTBEAT_MS, STATS_KEY } = await import("./stats-row.js");
 
 const LINUX = "os=linux\ncpu=10\nram=20\ndisk=30\n";
@@ -109,11 +109,12 @@ test("a failed Windows setup call isn't kept: it is asked again after the backof
     if (on === null) return args?.[1] === UNAME ? ok("Linux\n") : ok(LINUX);
     if (cmd === "sh") return Promise.resolve({ code: 127, stdout: "", stderr: "sh: not found" });
     if (cmd === "cmd") return ok("\r\nMicrosoft Windows [Version 10.0.26100]\r\n");
+    if (cmd === "powershell" && args.at(-1) === WIN_EXTRA) return ok("");
     if (cmd === "powershell") {
       assert.equal(args.at(-1), WIN_ONCE);
       powershell += 1;
       // The first call fails as Get-CimInstance -ErrorAction Stop does: the drive, then exit 1.
-      return powershell === 1 ? Promise.resolve({ code: 1, stdout: "C:\r\n", stderr: "Get-CimInstance : Invalid class" }) : ok("C:\r\n68634124288\r\n");
+      return powershell === 1 ? Promise.resolve({ code: 1, stdout: "drive=C:\r\n", stderr: "Get-CimInstance : Invalid class" }) : ok("drive=C:\r\nram_total=68634124288\r\n");
     }
     if (cmd === "typeperf") return ok(TYPEPERF);
     return Promise.resolve({ code: 1, stdout: "", stderr: "" }); // nvidia-smi: no NVIDIA GPU
@@ -176,6 +177,117 @@ test("unchanged figures are published again each minute, so they stay current", 
     // Ten minutes on, the row still has figures: the stamp kept up.
     for (let i = 0; i < 60; i++) { c.advance(10_000); c.tick(); await c.settle(); }
     assert.equal(currentStats(c.h.shared[STATS_KEY], null, Date.now()).cpu, 10);
+  } finally {
+    await c.stop();
+  }
+});
+
+test("a Mac's disk kinds: a volume that goes takes its kind along, a new one is asked about", async () => {
+  const fulls = [];
+  let vols = ["vol=100|50|SSD|/", "vol=200|100|HDD|/Volumes/Backup"];
+  const c = await start((cmd, args, on) => {
+    if (args?.[1] === UNAME) return ok(on ? "Darwin\n" : "Linux\n");
+    if (args?.[1] === SH && on === "mac") {
+      const full = args[3] === "full";
+      fulls.push(full);
+      // diskutil's kinds come only on a full read.
+      return ok(["os=mac", "cpu=1", "ram=2", "disk=3", ...vols.map((v) => (full ? v : v.replace(/\|(SSD|HDD)\|/, "||")))].join("\n"));
+    }
+    return ok(LINUX);
+  }, ["mac"]);
+  const kinds = () => Object.fromEntries(c.h.shared[STATS_KEY].machines.mac.more.disks.map((d) => [d.mount, d.kind]));
+  const next = async () => { c.advance(10_000); c.tick(); await c.settle(); };
+  try {
+    await c.settle();
+    assert.deepEqual(kinds(), { "/": "SSD", "/Volumes/Backup": "HDD" });
+    await next();                                    // not full: the kinds are the kept ones
+    assert.deepEqual(kinds(), { "/": "SSD", "/Volumes/Backup": "HDD" });
+    vols = ["vol=100|50|SSD|/"];                     // the backup disk is unplugged...
+    await next();
+    vols = ["vol=100|50|SSD|/", "vol=500|400|SSD|/Volumes/Backup"]; // ...and another one mounts there
+    await next();
+    assert.equal(kinds()["/Volumes/Backup"], null, "not the old disk's HDD");
+    await next();                                    // that new mount made this read a full one
+    assert.deepEqual(kinds(), { "/": "SSD", "/Volumes/Backup": "SSD" });
+    assert.deepEqual(fulls, [true, false, false, false, true]);
+    await next();
+    assert.equal(fulls.at(-1), false, "and back to plain reads");
+  } finally {
+    await c.stop();
+  }
+});
+
+test("a full read that can't tell a kind or the CPU keeps what an earlier one did", async () => {
+  let vols = ["vol=100|50|HDD|/"];
+  let failing = false;
+  const c = await start((cmd, args, on) => {
+    if (args?.[1] === UNAME) return ok(on ? "Darwin\n" : "Linux\n");
+    if (args?.[1] === SH && on === "mac") {
+      const full = args[3] === "full";
+      // diskutil and sysctl answering nothing: no cpu_name, no disk_kind, no volume kinds.
+      const told = full && !failing;
+      return ok([
+        "os=mac", "cpu=1", "ram=2", "disk=3",
+        ...(told ? ["cpu_name=Apple M2", "disk_kind=HDD"] : []),
+        ...vols.map((v) => (told ? v : v.replace(/\|(SSD|HDD)\|/, "||"))),
+      ].join("\n"));
+    }
+    return ok(LINUX);
+  }, ["mac"]);
+  const more = () => c.h.shared[STATS_KEY].machines.mac.more;
+  const next = async () => { c.advance(10_000); c.tick(); await c.settle(); };
+  try {
+    await c.settle();
+    assert.equal(more().diskKind, "HDD");
+    vols = ["vol=100|50|HDD|/", "vol=500|400|SSD|/Volumes/Stick"];
+    failing = true;
+    await next();                                    // the new mount: next read is a full one...
+    await next();                                    // ...whose diskutil fails
+    assert.equal(more().diskKind, "HDD");
+    assert.equal(more().cpuName, "Apple M2");
+    assert.equal(more().disks.find((d) => d.mount === "/").kind, "HDD");
+    await next();                                    // and the plain reads after it keep them too
+    assert.equal(more().diskKind, "HDD");
+    assert.equal(more().disks.find((d) => d.mount === "/").kind, "HDD");
+  } finally {
+    await c.stop();
+  }
+});
+
+test("the card's Windows extras can fail or time out: the row stays, and they are asked again later", async () => {
+  let extra = 0;
+  const TYPEPERF = [
+    '"(PDH-CSV 4.0)","\\\\W\\Processor Information(_Total)\\% Processor Utility","\\\\W\\Memory\\Available Bytes","\\\\W\\LogicalDisk(C:)\\% Free Space"',
+    '"12/07/2026 09:12:01.157","19.4","32186875904","2.9"',
+  ].join("\r\n");
+  const c = await start((cmd, args, on) => {
+    if (on === null) return args?.[1] === UNAME ? ok("Linux\n") : ok(LINUX);
+    if (cmd === "sh") return Promise.resolve({ code: 127, stdout: "", stderr: "sh: not found" });
+    if (cmd === "cmd") return ok("\r\nMicrosoft Windows [Version 10.0.26100]\r\n");
+    if (cmd === "powershell" && args.at(-1) === WIN_ONCE) return ok("drive=C:\r\nram_total=68634124288\r\n");
+    if (cmd === "powershell" && args.at(-1) === WIN_EXTRA) {
+      extra += 1;
+      // The first one times out, as exec does: it rejects.
+      return extra === 1 ? Promise.reject(new Error("timed out")) : ok("cpu_name=Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz\r\ndisk_kind=SSD\r\n");
+    }
+    if (cmd === "typeperf") return ok(TYPEPERF);
+    return Promise.resolve({ code: 1, stdout: "", stderr: "" });
+  }, ["win"]);
+  const win = () => c.h.shared["machine-stats"].machines.win;
+  try {
+    await c.settle();
+    assert.equal(extra, 1);
+    assert.equal(win().error, undefined, "the row doesn't need them");
+    assert.equal(Math.round(win().ram), 53);
+    assert.equal(win().more.cpuName, null);
+    for (let i = 0; i < 5; i++) { c.advance(10_000); c.tick(); await c.settle(); }
+    assert.equal(extra, 1, "not asked at every read");
+    c.advance(10 * 60_000); c.tick(); await c.settle();
+    assert.equal(extra, 2, "asked again ten minutes on");
+    assert.match(win().more.cpuName, /i7-10700/);
+    assert.equal(win().more.diskKind, "SSD");
+    c.advance(10 * 60_000); c.tick(); await c.settle();
+    assert.equal(extra, 2, "and kept once it came");
   } finally {
     await c.stop();
   }

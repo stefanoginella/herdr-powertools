@@ -7,14 +7,15 @@
 import { exec, settings, window } from "herdr";
 import { sh } from "./sh.js";
 import {
-  UNAME, SH, WIN_ONCE, winCounters, TYPEPERF_TAIL, NVIDIA_ARGS,
+  UNAME, SH, WIN_ONCE, WIN_EXTRA, winCounters, TYPEPERF_TAIL, NVIDIA_ARGS,
   osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats,
 } from "./parse.js";
 
 const TIMEOUT = 15000;
 
 const run = (cmd, args, on) => exec(cmd, args, { on, timeout: TIMEOUT });
-const shell = (script, on) => (on ? run("sh", ["-c", script], on) : sh(["-c", script], { timeout: TIMEOUT }));
+// `args` become the script's $1...: "full" on a machine's first read (parse.js, SH).
+const shell = (script, on, args = []) => (on ? run("sh", ["-c", script, "sh", ...args], on) : sh(["-c", script, "sh", ...args], { timeout: TIMEOUT }));
 const ok = (r) => r && r.code === 0;
 
 /**
@@ -42,21 +43,66 @@ export async function detect(on) {
   // Not kept when it failed: the caller asks again later rather than keep a null RAM size.
   if (!ok(r)) throw new Error(`powershell: ${(r?.stderr || r?.stdout || "no answer").trim().slice(0, 150)}`);
   const once = parseWinOnce(r.stdout);
-  return { os, once: { drive: once.drive ?? "C:", ramTotal: once.ramTotal } };
+  const info = { os, once: { ...once, drive: once.drive ?? "C:" } };
+  await extras(on, info);
+  return info;
+}
+
+// After a failed or timed-out WIN_EXTRA, how long before it is asked again: the card goes
+// without the CPU's name and the drives' kinds and labels until then.
+export const EXTRA_RETRY_MS = 10 * 60_000;
+
+// The card's extras (parse.js, WIN_EXTRA), into `info.once`. Never throws: the row doesn't need them.
+async function extras(on, info) {
+  info.extraAt = Date.now();
+  try {
+    const r = await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", WIN_EXTRA], on);
+    if (!ok(r)) return;
+    const { cpuName, diskKind, swapTotal, kinds, labels, sizes } = parseWinOnce(r.stdout);
+    Object.assign(info.once, { cpuName, diskKind, swapTotal, kinds, labels, sizes });
+    info.extra = true;
+  } catch { /* timed out, or the machine went away: asked again later */ }
 }
 
 /** One read of a machine whose `detect` answer is `info`. Throws when the machine doesn't answer. */
 export async function read(on, info) {
   if (info.os === "windows") {
+    if (!info.extra && Date.now() - info.extraAt >= EXTRA_RETRY_MS) await extras(on, info);
     const [perf, gpu] = await Promise.all([
-      run("typeperf", [...winCounters(info.once.drive), ...TYPEPERF_TAIL], on),
+      run("typeperf", [...winCounters(info.once), ...TYPEPERF_TAIL], on),
       // No NVIDIA GPU (or no driver): no GPU column, no GPU power.
       run("nvidia-smi", NVIDIA_ARGS, on).catch(() => null),
     ]);
     if (!ok(perf)) throw new Error(`typeperf exited ${perf.code}`);
-    return windowsStats(parseTypeperf(perf.stdout), parseNvidia(ok(gpu) ? gpu.stdout : ""), info.once);
+    return windowsStats(parseTypeperf(perf.stdout, info.once.drive, info.once.counters), parseNvidia(ok(gpu) ? gpu.stdout : ""), info.once);
   }
-  const r = await shell(SH, on);
+  // The first good read also asks what doesn't change (the CPU's name, SSD or HDD), kept in
+  // `info.fixed` for the reads after it; so does the read after a new volume shows up.
+  const full = !info.fixed || info.fixed.ask;
+  const r = await shell(SH, on, full ? ["full"] : []);
   if (!r.stdout.includes("os=")) throw new Error(`stats script exited ${r.code}`);
-  return parseSh(r.stdout);
+  const s = parseSh(r.stdout);
+  const disks = s.more.disks ?? [];
+  if (full) {
+    // A Mac's disk kinds come from diskutil on a full read only: kept by mount, as asked. A
+    // later full read (a new volume) that couldn't tell something keeps what an earlier one did.
+    const was = info.fixed;
+    s.more.cpuName ??= was?.cpuName ?? null;
+    s.more.diskKind ??= was?.diskKind ?? null;
+    for (const d of disks) d.kind ??= was?.kinds.get(d.mount) ?? null;
+    info.fixed = { cpuName: s.more.cpuName, diskKind: s.more.diskKind, kinds: new Map(disks.map((d) => [d.mount, d.kind])), ask: false };
+  } else {
+    s.more.cpuName = info.fixed.cpuName;
+    s.more.diskKind = info.fixed.diskKind;
+    const kinds = info.fixed.kinds;
+    // A volume that is gone takes its kind with it, so another one mounted there later is asked
+    // about, not given the old one's. A mount not asked about yet makes the next read a full one.
+    const now = new Set(disks.map((d) => d.mount));
+    for (const m of kinds.keys()) if (!now.has(m)) kinds.delete(m);
+    for (const d of disks) {
+      if (kinds.has(d.mount)) d.kind ??= kinds.get(d.mount);
+      else info.fixed.ask = true;
+    }
+  }
+  return s;
 }

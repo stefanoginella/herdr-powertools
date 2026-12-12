@@ -15,9 +15,22 @@ How busy each machine is, right under its name in the Spaces sidebar: CPU, GPU, 
 | Power | macmon: the whole system | CPU package (RAPL) + NVIDIA GPU | CPU package (Intel RAPL) + NVIDIA GPU |
 | Temperature | macmon: CPU | the CPU's sensor, else the GPU's | the NVIDIA GPU's |
 
-Figures go blue under 70%, magenta from 70% and bright magenta from 85%. A CPU, RAM or SSD figure a machine can't read shows as `–`, and its column stays. The GPU column is left out without an NVIDIA GPU on Linux or Windows, and power and temperature are left out when the machine can't tell them, as on a Mac without macmon. Hover the row for the exact figures, where the temperature comes from and the power split into CPU and GPU. CPU+GPU power is not what the machine draws from the wall: the board, memory, drives, fans and the power supply's loss come on top.
+Figures go blue under 70%, magenta from 70% and bright magenta from 85%. A CPU, RAM or SSD figure a machine can't read shows as `–`, and its column stays. The GPU column is left out without an NVIDIA GPU on Linux or Windows, and power and temperature are left out when the machine can't tell them, as on a Mac without macmon. CPU+GPU power is not what the machine draws from the wall: the board, memory, drives, fans and the power supply's loss come on top.
 
 With only this computer there is no machine header in the sidebar, so the row comes under a "This computer" label of its own.
+
+## The detail card
+
+Hover a row for a terminal-style card in the mono face: a load bar for each figure, the uptime, and
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| CPU | chip name; P and E cores' clock and each core's load (macmon) | model, average clock, each core's load | model, clock now, each core's load |
+| GPU | GPU clock and its share of unified memory (macmon) | NVIDIA name, clock, VRAM used / total | the same |
+| RAM | used / total, free, swap | the same | the same, swap from the page file |
+| Disks | every local volume: used / total, free, SSD or HDD (`diskutil`) | every `/dev` disk but loops and `/boot`, SSD or HDD (`/sys/block/*/queue/rotational`) | every lettered drive, with its label, SSD or HDD (`Get-PhysicalDisk`) |
+
+with the power split into CPU and GPU, and where the temperature comes from. The row keeps the system disk; the card lists every disk, the system one first, and the row says HDD instead of SSD when the system disk spins. The CPU's name is asked on a machine's first read only, and on Linux and macOS again when a new volume shows up. Whether a disk is an SSD or an HDD is read each time on Linux; on a Mac it is asked on the first read and again when a new volume shows up; on Windows once per session, so a drive added later has no kind until Herdr starts again. Only local disks are read: a network share (NFS, SMB, CIFS) is never asked, so one that stops answering can't hold up the read. On Windows the card's extras (the CPU's name, each drive's kind, label and size) come from a call of their own: if it fails or takes too long, the row has its figures anyway, and the card goes without them until the call is tried again ten minutes on. While names are hidden ([Hide Names](hide-names.md)), a connected machine's card is titled "remote" (this computer's stays "this computer"), a disk mounted in a home folder shows as `~/…`, a Linux removable disk's `/media/<account>/<label>` as `/media/<made-up name>`, a Mac's `/Volumes/<name>` and a Windows drive's label as made-up names, and a failed read says no more than that it failed.
 
 On a Mac, [macmon](https://github.com/vladkens/macmon) (`brew install macmon`) reads temperature and power without `sudo`. Without it the row has CPU, GPU, RAM and disk.
 
@@ -33,7 +46,7 @@ Each machine is read on its own, so a slow one holds no other row back. A read t
 
 ## Limits
 
-- Windows counters are read by their English names. On a Windows in another language, those figures stay empty.
+- Windows counters are asked by the names Windows gives them in its display language, which it tells once per session. Tried on English Windows; the German counter names in the tests come from a German machine.
 - Windows needs admin rights for the CPU's temperature, so the temperature there is the GPU's. The CPU's power comes from Intel's counter, which most AMD processors don't have.
 - Linux CPU power needs `/sys/class/powercap/intel-rapl:0/energy_uj` to be readable by the account (above).
 - The figures are saved with Herdr's state, and a row shows none more than three minutes old: removed, or before a restart's first read, the package leaves no old sample on screen.
