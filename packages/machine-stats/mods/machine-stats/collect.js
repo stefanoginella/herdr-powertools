@@ -22,8 +22,12 @@ const ok = (r) => r && r.code === 0;
  * The machine's OS and what reading it needs once: { os: "mac" | "linux" | "windows", once? }.
  * Throws when it can't tell (the machine is away, or answers neither sh nor cmd): the caller
  * asks again later, and keeps the answer once it has one.
+ *
+ * It can take up to three commands, one after the other (sh, cmd, PowerShell). `wanted()` is
+ * asked before each one after the first: when the answer is no longer wanted (the switch went
+ * off, Herdr left the front, the machine left), no further command starts and it returns null.
  */
-export async function detect(on) {
+export async function detect(on, wanted = () => true) {
   let os = null;
   if (!on && window()?.platform === "windows" && !settings()?.wsl) os = "windows";
   if (!os) {
@@ -33,41 +37,46 @@ export async function detect(on) {
     } catch { /* no sh there */ }
   }
   if (!os && on) {
+    if (!wanted()) return null;
     // No sh on that machine (sh comes with Git for Windows only): Windows if cmd answers.
     const r = await run("cmd", ["/c", "ver"], on);
     if (ok(r) && /Windows/i.test(r.stdout)) os = "windows";
   }
   if (!os) throw new Error("couldn't tell this machine's OS");
   if (os !== "windows") return { os };
+  if (!wanted()) return null;
   const r = await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", WIN_ONCE], on);
   // Not kept when it failed: the caller asks again later rather than keep a null RAM size.
   if (!ok(r)) throw new Error(`powershell: ${(r?.stderr || r?.stdout || "no answer").trim().slice(0, 150)}`);
   const once = parseWinOnce(r.stdout);
-  const info = { os, once: { ...once, drive: once.drive ?? "C:" } };
-  await extras(on, info);
-  return info;
+  return { os, once: { ...once, drive: once.drive ?? "C:" } };
 }
 
 // After a failed or timed-out WIN_EXTRA, how long before it is asked again: the card goes
 // without the CPU's name and the drives' kinds and labels until then.
 export const EXTRA_RETRY_MS = 10 * 60_000;
 
-// The card's extras (parse.js, WIN_EXTRA), into `info.once`. Never throws: the row doesn't need them.
-async function extras(on, info) {
-  info.extraAt = Date.now();
+/**
+ * A Windows machine's extras for the card (parse.js, WIN_EXTRA), put into `info.once` for the
+ * reads after it. True once they came. Never throws, and no read waits for it: the row doesn't
+ * need them, so the collector asks in a task of its own (main.js, `askExtras`).
+ */
+export async function extras(on, info) {
   try {
     const r = await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", WIN_EXTRA], on);
-    if (!ok(r)) return;
+    if (!ok(r)) return false;
     const { cpuName, diskKind, swapTotal, kinds, labels, sizes } = parseWinOnce(r.stdout);
     Object.assign(info.once, { cpuName, diskKind, swapTotal, kinds, labels, sizes });
     info.extra = true;
-  } catch { /* timed out, or the machine went away: asked again later */ }
+    return true;
+  } catch {
+    return false; // timed out, or the machine went away: asked again later
+  }
 }
 
 /** One read of a machine whose `detect` answer is `info`. Throws when the machine doesn't answer. */
 export async function read(on, info) {
   if (info.os === "windows") {
-    if (!info.extra && Date.now() - info.extraAt >= EXTRA_RETRY_MS) await extras(on, info);
     const [perf, gpu] = await Promise.all([
       run("typeperf", [...winCounters(), ...TYPEPERF_TAIL], on),
       // No NVIDIA GPU (or no driver): no GPU column, no GPU power.

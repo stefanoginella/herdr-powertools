@@ -12,7 +12,7 @@ const STUBS = {
     export const setShared = (k, v) => { h().writes += 1; if (v == null) delete h().shared[k]; else h().shared[k] = v; };
     export const theme = () => ({});
     export const props = () => ({});
-    export const window = () => ({ active: true, visible: true, platform: "macos" });
+    export const window = () => ({ active: h().active !== false, visible: true, platform: h().platform ?? "macos" });
     export const checking = () => false;
     export const layoutOptions = () => h().options;
     export const settings = () => ({});
@@ -39,12 +39,13 @@ const { currentStats, HEARTBEAT_MS, STATS_KEY } = await import("./stats-row.js")
 const LINUX = "os=linux\ncpu=10\nram=20\ndisk=30\n";
 const flush = () => new Promise((r) => setImmediate(r));
 
-// One collector with a clock of its own. `answer(cmd, args, on)` gives a command's result.
-async function start(answer, machineNames, saved = {}) {
+// One collector with a clock of its own. `answer(cmd, args, on)` gives a command's result;
+// `herdr` is what else the stand-in says from the start (`platform`).
+async function start(answer, machineNames, saved = {}, herdr = {}) {
   const calls = [];
   globalThis.__herdr = {
     machines: machineNames.map((name) => ({ name, layout: "ready" })),
-    shared: { ...saved }, writes: 0, options: {},
+    shared: { ...saved }, writes: 0, options: {}, ...herdr,
     exec: (cmd, args, { on }) => { calls.push({ cmd, args, on: on ?? null }); return answer(cmd, args, on ?? null); },
   };
   let now = 1_000_000;
@@ -254,40 +255,195 @@ test("a full read that can't tell a kind or the CPU keeps what an earlier one di
   }
 });
 
-test("the card's Windows extras can fail or time out: the row stays, and they are asked again later", async () => {
+// A Windows machine ("win") whose commands answer when the test lets them (`hold`, `release`);
+// this computer answers at once. `asked(c)` is what the machine was asked, in order. With `here`
+// the Windows machine is this computer (Herdr on Windows), and there is no other.
+const TYPEPERF_WIN = [
+  '"(PDH-CSV 4.0)","\\\\W\\Processor Information(_Total)\\% Processor Utility","\\\\W\\Memory\\Available Bytes","\\\\W\\LogicalDisk(C:)\\% Free Space"',
+  '"12/07/2026 09:12:01.157","19.4","32186875904","2.9"',
+].join("\r\n");
+const kindOf = (cmd, args) => (cmd === "powershell" ? (args.at(-1) === WIN_EXTRA ? "extra" : "once") : cmd);
+function windowsBox(answers = {}, here = false) {
+  const says = {
+    sh: { code: 127, stdout: "", stderr: "sh: not found" },
+    cmd: { code: 0, stdout: "\r\nMicrosoft Windows [Version 10.0.26100]\r\n", stderr: "" },
+    once: { code: 0, stdout: "drive=C:\r\nram_total=68634124288\r\n", stderr: "" },
+    extra: { code: 0, stdout: "cpu_name=Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz\r\ndisk_kind=SSD\r\n", stderr: "" },
+    typeperf: { code: 0, stdout: TYPEPERF_WIN, stderr: "" },
+    "nvidia-smi": { code: 1, stdout: "", stderr: "" }, // no NVIDIA GPU
+    ...answers,
+  };
+  const held = new Set();
+  let waiting = [];
+  const say = (kind) => (typeof says[kind] === "function" ? says[kind]() : Promise.resolve(says[kind]));
+  return {
+    answer: (cmd, args, on) => {
+      if (on === null && !here) return ok(args?.[1] === UNAME ? "Linux\n" : LINUX);
+      const kind = kindOf(cmd, args);
+      return held.has(kind) ? new Promise((resolve) => waiting.push({ kind, resolve })) : say(kind);
+    },
+    hold: (kind) => held.add(kind),
+    release: (kind) => {
+      held.delete(kind);
+      const now = waiting.filter((w) => w.kind === kind);
+      waiting = waiting.filter((w) => w.kind !== kind);
+      for (const w of now) w.resolve(say(kind));
+    },
+  };
+}
+const asked = (c, on = "win") => c.calls.filter((x) => x.on === on).map((x) => kindOf(x.cmd, x.args));
+// Lets every answer given so far run its course, without waiting for a command still held.
+const turns = async () => { for (let i = 0; i < 10; i++) await flush(); };
+const winRow = (c) => c.h.shared[STATS_KEY]?.machines?.win;
+
+test("a Windows machine's row doesn't wait for the card's extras: they are asked on their own, between two reads", async () => {
+  const box = windowsBox();
+  box.hold("extra");
+  const c = await start(box.answer, ["win"]);
+  try {
+    await turns();
+    assert.deepEqual(asked(c), ["sh", "cmd", "once", "typeperf", "nvidia-smi"], "the row's own commands, and no more");
+    assert.equal(Math.round(winRow(c).ram), 53, "the row has its figures before the extras are even asked");
+    c.advance(1000); c.tick(); await turns();
+    assert.deepEqual(asked(c).slice(5), ["extra"], "asked after the first good read");
+    c.advance(1000); c.tick(); await turns();
+    assert.deepEqual(asked(c).slice(5), ["extra"], "one at a time");
+    c.advance(10_000); c.tick(); await turns();    // the next read is due while the extras still run
+    assert.deepEqual(asked(c).slice(6), ["typeperf", "nvidia-smi"], "a read doesn't wait for them");
+    assert.equal(winRow(c).more.cpuName, null);
+    box.release("extra"); await turns();
+    c.advance(10_000); c.tick(); await c.settle();
+    assert.match(winRow(c).more.cpuName, /i7-10700/, "the card has them from the read after they came");
+    assert.equal(winRow(c).more.diskKind, "SSD");
+    c.advance(10 * 60_000); c.tick(); await c.settle();
+    c.advance(1000); c.tick(); await c.settle();
+    assert.equal(asked(c).filter((k) => k === "extra").length, 1, "and they are kept once they came");
+  } finally {
+    await c.stop();
+  }
+});
+
+test("the card's Windows extras can fail or time out: the row stays, and they are asked again ten minutes on", async () => {
   let extra = 0;
-  const TYPEPERF = [
-    '"(PDH-CSV 4.0)","\\\\W\\Processor Information(_Total)\\% Processor Utility","\\\\W\\Memory\\Available Bytes","\\\\W\\LogicalDisk(C:)\\% Free Space"',
-    '"12/07/2026 09:12:01.157","19.4","32186875904","2.9"',
-  ].join("\r\n");
-  const c = await start((cmd, args, on) => {
-    if (on === null) return args?.[1] === UNAME ? ok("Linux\n") : ok(LINUX);
-    if (cmd === "sh") return Promise.resolve({ code: 127, stdout: "", stderr: "sh: not found" });
-    if (cmd === "cmd") return ok("\r\nMicrosoft Windows [Version 10.0.26100]\r\n");
-    if (cmd === "powershell" && args.at(-1) === WIN_ONCE) return ok("drive=C:\r\nram_total=68634124288\r\n");
-    if (cmd === "powershell" && args.at(-1) === WIN_EXTRA) {
-      extra += 1;
-      // The first one times out, as exec does: it rejects.
-      return extra === 1 ? Promise.reject(new Error("timed out")) : ok("cpu_name=Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz\r\ndisk_kind=SSD\r\n");
-    }
-    if (cmd === "typeperf") return ok(TYPEPERF);
-    return Promise.resolve({ code: 1, stdout: "", stderr: "" });
-  }, ["win"]);
-  const win = () => c.h.shared["machine-stats"].machines.win;
+  const box = windowsBox({
+    // The first one times out, as exec does: it rejects.
+    extra: () => { extra += 1; return extra === 1 ? Promise.reject(new Error("timed out")) : ok("cpu_name=Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz\r\ndisk_kind=SSD\r\n"); },
+  });
+  const c = await start(box.answer, ["win"]);
+  const second = async () => { c.advance(1000); c.tick(); await c.settle(); };
   try {
     await c.settle();
+    await second();
     assert.equal(extra, 1);
-    assert.equal(win().error, undefined, "the row doesn't need them");
-    assert.equal(Math.round(win().ram), 53);
-    assert.equal(win().more.cpuName, null);
-    for (let i = 0; i < 5; i++) { c.advance(10_000); c.tick(); await c.settle(); }
+    assert.equal(winRow(c).error, undefined, "the row doesn't need them");
+    assert.equal(Math.round(winRow(c).ram), 53);
+    assert.equal(winRow(c).more.cpuName, null);
+    for (let i = 0; i < 5; i++) { c.advance(10_000); c.tick(); await c.settle(); await second(); }
     assert.equal(extra, 1, "not asked at every read");
-    c.advance(10 * 60_000); c.tick(); await c.settle();
+    c.advance(10 * 60_000); c.tick(); await c.settle();  // a read is due: it goes first
+    await second();
     assert.equal(extra, 2, "asked again ten minutes on");
-    assert.match(win().more.cpuName, /i7-10700/);
-    assert.equal(win().more.diskKind, "SSD");
-    c.advance(10 * 60_000); c.tick(); await c.settle();
-    assert.equal(extra, 2, "and kept once it came");
+    c.advance(10_000); c.tick(); await c.settle();
+    assert.match(winRow(c).more.cpuName, /i7-10700/);
+    assert.equal(winRow(c).more.diskKind, "SSD");
+  } finally {
+    await c.stop();
+  }
+});
+
+test("the extras are asked only after a good read, never while a read fails", async () => {
+  let failing = true;
+  const box = windowsBox({ typeperf: () => Promise.resolve(failing ? { code: 1, stdout: "", stderr: "" } : { code: 0, stdout: TYPEPERF_WIN, stderr: "" }) });
+  const c = await start(box.answer, ["win"]);
+  try {
+    await c.settle();
+    assert.match(winRow(c).error, /typeperf/);
+    for (let i = 0; i < 3; i++) { c.advance(1000); c.tick(); await c.settle(); }
+    assert.ok(!asked(c).includes("extra"), "the row has no figures yet");
+    failing = false;
+    c.advance(60_000); c.tick(); await c.settle();       // past the backoff: a good read
+    assert.equal(winRow(c).error, undefined);
+    c.advance(1000); c.tick(); await c.settle();
+    assert.equal(asked(c).filter((k) => k === "extra").length, 1);
+  } finally {
+    await c.stop();
+  }
+});
+
+// detect() runs sh, then cmd, then PowerShell; the read then runs typeperf and nvidia-smi, and
+// the extras come later. Whatever is running when the answer stops being wanted, nothing starts
+// after it.
+for (const [why, stop, resume] of [
+  ["the switch goes off", (c) => { c.h.options = { machine_stats: false }; c.tick(); }, (c) => { c.h.options = {}; }],
+  ["Herdr leaves the front", (c) => { c.h.active = false; c.tick(); }, (c) => { c.h.active = true; }],
+  ["the machine leaves", (c) => { c.h.machines = []; c.tick(); }, (c) => { c.h.machines = [{ name: "win", layout: "ready" }]; }],
+]) {
+  for (const [step, sofar, after] of [
+    ["sh", ["sh"], ["sh", "cmd", "once", "typeperf", "nvidia-smi"]],
+    ["cmd", ["sh", "cmd"], ["sh", "cmd", "once", "typeperf", "nvidia-smi"]],
+    // PowerShell's answer came whole: it is kept, and not asked for again.
+    ["once", ["sh", "cmd", "once"], ["typeperf", "nvidia-smi"]],
+  ]) {
+    test(`when ${why} while a Windows machine's ${step} call runs, no other command starts`, async () => {
+      const box = windowsBox();
+      box.hold(step);
+      const c = await start(box.answer, ["win"]);
+      try {
+        await turns();
+        assert.deepEqual(asked(c), sofar);
+        stop(c);
+        box.release(step); await turns();
+        for (let i = 0; i < 3; i++) { c.advance(1000); c.tick(); await turns(); }
+        assert.deepEqual(asked(c), sofar, "nothing after it: no cmd, no PowerShell, no extras, no typeperf, no nvidia-smi");
+        assert.equal(winRow(c), undefined);
+        resume(c); c.tick(); await c.settle();
+        assert.deepEqual(asked(c).slice(sofar.length), after, "wanted again: it goes on from what it kept");
+        assert.equal(Math.round(winRow(c).ram), 53);
+      } finally {
+        await c.stop();
+      }
+    });
+  }
+
+  test(`when ${why} while a Windows machine's extras call runs, no read starts, and the extras aren't asked meanwhile`, async () => {
+    const box = windowsBox({ extra: { code: 1, stdout: "", stderr: "" } });
+    box.hold("extra");
+    const c = await start(box.answer, ["win"]);
+    try {
+      await turns();
+      c.advance(1000); c.tick(); await turns();
+      assert.deepEqual(asked(c), ["sh", "cmd", "once", "typeperf", "nvidia-smi", "extra"]);
+      stop(c);
+      box.release("extra"); await turns();           // it fails: due again in ten minutes
+      c.advance(11 * 60_000); c.tick(); await turns();
+      c.advance(1000); c.tick(); await turns();
+      assert.equal(asked(c).length, 6, "no typeperf, no nvidia-smi, and no second try of the extras");
+      resume(c); c.tick(); await c.settle();
+      assert.deepEqual(asked(c).slice(6), ["typeperf", "nvidia-smi"], "a read first");
+      c.advance(1000); c.tick(); await c.settle();
+      assert.deepEqual(asked(c).slice(8), ["extra"], "then the extras, on their own");
+    } finally {
+      await c.stop();
+    }
+  });
+}
+
+test("Herdr on Windows: when the switch goes off while this computer's own PowerShell call runs, nothing starts after it", async () => {
+  const box = windowsBox({}, true);
+  box.hold("once");
+  const c = await start(box.answer, [], {}, { platform: "windows" });
+  try {
+    await turns();
+    assert.deepEqual(asked(c, null), ["once"], "no sh and no cmd first: this computer is Windows by Herdr's own word");
+    c.h.options = { machine_stats: false }; c.tick();
+    box.release("once"); await turns();
+    for (let i = 0; i < 3; i++) { c.advance(1000); c.tick(); await turns(); }
+    assert.deepEqual(asked(c, null), ["once"], "no extras, no typeperf, no nvidia-smi");
+    c.h.options = {}; c.tick(); await c.settle();
+    assert.deepEqual(asked(c, null).slice(1), ["typeperf", "nvidia-smi"], "on again: PowerShell's answer was kept");
+    assert.equal(Math.round(c.h.shared[STATS_KEY].machines[""].ram), 53);
+    c.advance(1000); c.tick(); await c.settle();
+    assert.deepEqual(asked(c, null).slice(3), ["extra"]);
   } finally {
     await c.stop();
   }

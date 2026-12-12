@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -325,49 +325,173 @@ test("every local disk, the system one first, each with its kind", () => {
   ]);
 });
 
-test("the Linux script lists /dev disks once, without snaps or /boot", { skip: process.platform === "win32" }, () => {
-  const part = SH.match(/ {2}set --\n[\s\S]*?\n {2}done\n/)[0];
-  const dir = mkdtempSync(join(tmpdir(), "ms-"));
-  // /proc/mounts escapes a space as \040; NFS, CIFS and snaps are mounted too.
-  const mounts = [
-    "udev /dev devtmpfs rw 0 0",
-    "/dev/sda2 / ext4 rw 0 0",
-    "/dev/loop10 /snap/gtk/1535 squashfs ro 0 0",
-    "/dev/sda1 /boot/efi vfat rw 0 0",
-    "/dev/sdc1 /home/me/Storage/my\\040blue ext4 rw 0 0",
-    "nas:/export /mnt/nas nfs4 rw 0 0",
-    "//nas/share /mnt/share cifs rw 0 0",
-    "/dev/sda2 /var/bind ext4 rw 0 0",
-  ].join("\n");
-  writeFileSync(join(dir, "mounts"), mounts);
-  const rows = {
-    "/": "/dev/sda2 106910156 70183904 31269308 70% /",
-    "/home/me/Storage/my blue": "/dev/sdc1 1922659820 1199314808 625652956 66% /home/me/Storage/my blue",
-    "/var/bind": "/dev/sda2 106910156 70183904 31269308 70% /var/bind",
-  };
-  // df prints what it was asked about, and notes each path it got: a network mount is never one.
-  const df = `df() { shift; echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; for p in "$@"; do echo "$p" >> ${join(dir, "asked")}; case "$p" in ${Object.entries(rows).map(([k, v]) => `"${k}") echo "${v}";;`).join(" ")} esac; done; }`;
-  const out = execFileSync("sh", ["-c", `${df}\n${part.replace("/proc/mounts", join(dir, "mounts"))}`]).toString();
-  assert.deepEqual(out.trim().split("\n").map((l) => l.replace(/\|(SSD|HDD)?\|/, "|k|")), [
-    "vol=106910156|31269308|k|/", "vol=1922659820|625652956|k|/home/me/Storage/my blue",
-  ]);
-  assert.deepEqual(readFileSync(join(dir, "asked"), "utf8").trim().split("\n"), ["/", "/home/me/Storage/my blue", "/var/bind"]);
-  rmSync(dir, { recursive: true });
+// The scripts' disk lists run under sh with stand-ins for mount, df and diskutil. A fixture's
+// folder has a space in its name, and the script gets its paths as arguments ("$1"...), never
+// written into its text: a TMPDIR with a space in it must not change what runs.
+const fixtureDir = () => mkdtempSync(join(tmpdir(), "ms disks "));
+const lines = (text) => String(text).replace(/\n$/, "").split("\n");
+// A path as /proc/mounts writes it.
+const escaped = (path) => path.replace(/\\/g, "\\134").replace(/ /g, "\\040").replace(/\t/g, "\\011");
+
+test("the Linux script takes from /proc/mounts the /dev mounts that aren't snaps or under /boot", { skip: process.platform === "win32" }, () => {
+  const awk = SH.match(/\$\((awk '\$1 ~ \/\^\\\/dev[\s\S]*?) \/proc\/mounts 2>\/dev\/null\)/)[1];
+  const dir = fixtureDir();
+  try {
+    writeFileSync(join(dir, "mounts"), [
+      "udev /dev devtmpfs rw 0 0",
+      "/dev/sda2 / ext4 rw 0 0",
+      "/dev/loop10 /snap/gtk/1535 squashfs ro 0 0",
+      "/dev/sda1 /boot/efi vfat rw 0 0",
+      "/dev/sda3 /boot ext4 rw 0 0",
+      "nas:/export /mnt/nas nfs4 rw 0 0",
+      "//nas/share /mnt/share cifs rw 0 0",
+      // Not under /boot: a folder whose name starts with it. A space is \040, a tab \011, a backslash \134.
+      "/dev/sdg1 /boot\\040camp ext4 rw 0 0",
+      "/dev/sde1 /mnt/two\\040\\040spaces ext4 rw 0 0",
+      "/dev/sdf1 /mnt/a\\011tab ext4 rw 0 0",
+      "/dev/sdh1 /mnt/new\\134name ext4 rw 0 0",
+      "/dev/sdd1 /mnt/end| ext4 rw 0 0",
+    ].join("\n"));
+    const out = execFileSync("sh", ["-c", `${awk} "$1"`, "sh", join(dir, "mounts")]).toString();
+    assert.deepEqual(lines(out), ["/", "/boot camp", "/mnt/two  spaces", "/mnt/a\ttab", "/mnt/new\\name", "/mnt/end|"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
-test("the macOS script gives df the local volumes under /Volumes only", { skip: process.platform === "win32" }, () => {
-  const part = SH.match(/ {2}set -- "\$vol"\n[\s\S]*?\nVOLS\n/)[0];
-  const lines = [
-    "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)",
-    "/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse)",
-    "/dev/disk5s1 on /Volumes/My Disk (apfs, local, nodev, nosuid, journaled, noowners)",
-    "//me@nas/share on /Volumes/share (smbfs, nodev, nosuid, mounted by me)",
-    "nas:/export on /Volumes/nfs (nfs, nodev, nosuid, mounted by me)",
-    "/dev/disk6s1 on /Volumes/USB (msdos, local, nodev, nosuid, noowners)",
-  ].join("\n");
-  const mount = `mount() { cat <<'EOF'\n${lines}\nEOF\n}`;
-  const out = execFileSync("sh", ["-c", `${mount}\nvol=/System/Volumes/Data\n${part}printf '%s\\n' "$@"`]).toString();
-  assert.deepEqual(out.trim().split("\n"), ["/System/Volumes/Data", "/Volumes/My Disk", "/Volumes/USB"]);
+test("the Linux script lists each /dev disk once, by its name as it is, and asks df about no other mount", { skip: process.platform === "win32" }, () => {
+  const part = SH.match(/ {2}seen=" "\n {2}while IFS= read -r m; do\n[\s\S]*?\nMOUNTS\n/)[0];
+  const dir = fixtureDir();
+  try {
+    // The mounts are real folders under the fixture, each with the row df gives for it (the stand-in
+    // for df prints that file, and notes every path it is asked about). Names that hold what a
+    // line could be split on, what echo would rewrite, and what df itself would print otherwise.
+    const at = (mount) => join(dir, "root", mount);
+    const disks = [
+      ["/dev/sda2", "/", "106910156 70183904 31269308 70%"],
+      ["/dev/sdc1", "/home/me/Storage/my blue", "1922659820 1199314808 625652956 66%"],
+      ["/dev/sda2", "/var/bind", "106910156 70183904 31269308 70%"],          // the first disk again
+      ["/dev/sdd1", "/mnt/slot|one", "1000 400 600 40%"],
+      ["/dev/sde1", "/mnt/two  spaces", "2000 400 1600 20%"],
+      ["/dev/sdf1", "/mnt/a\ttab", "3000 400 2600 14%"],
+      ["/dev/sdg1", "/mnt/end|", "4000 400 3600 10%"],
+      ["/dev/sdh1", "/mnt/new\\name", "5000 400 4600 8%"],
+      ["/dev/sdi1", "/mnt/c\\c", "6000 400 5600 7%"],
+      ["/dev/sdj1", "/mnt/ space at its end ", "7000 400 6600 6%"],
+      ["/dev/loop3", "/mnt/loop", "8000 400 7600 5%"],
+    ];
+    for (const [dev, mount, row] of disks) {
+      mkdirSync(at(mount), { recursive: true });
+      writeFileSync(join(at(mount), ".df"), `${dev} ${row} /somewhere\n`);
+    }
+    // In a container the host's disk is mounted on single files: not a disk's folder.
+    mkdirSync(at("/etc"), { recursive: true });
+    writeFileSync(at("/etc/hosts"), "");
+    writeFileSync(join(dir, "mounts"), [
+      "udev /dev devtmpfs rw 0 0",
+      `/dev/vda1 ${escaped(at("/etc/hosts"))} ext4 rw 0 0`,
+      ...disks.map(([dev, mount]) => `${dev} ${escaped(at(mount))} ext4 rw 0 0`),
+      `nas:/export ${escaped(at("/mnt/nas"))} nfs4 rw 0 0`,
+      `/dev/sdz1 ${escaped(at("/mnt/gone"))} ext4 rw 0 0`,                    // no such folder
+    ].join("\n"));
+    const df = `df() { printf '%s\\n' "$2" >> "$asked"; echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; [ -f "$2/.df" ] && cat "$2/.df"; }`;
+    const out = execFileSync("sh", ["-c", `mounts=$1; asked=$2\n${df}\n${part.replace("/proc/mounts", '"$mounts"')}`, "sh", join(dir, "mounts"), join(dir, "asked")]).toString();
+    const kept = disks.filter(([dev, mount]) => !/loop/.test(dev) && mount !== "/var/bind");
+    assert.deepEqual(lines(out).map((l) => l.replace(/\|(SSD|HDD)?\|/, "|k|")),
+      kept.map(([, mount, row]) => `vol=${row.split(" ")[0]}|${row.split(" ")[2]}|k|${at(mount)}`));
+    // What the parser makes of them is each mount as it is.
+    assert.deepEqual(parseSh(`os=linux\n${out}`).more.disks.map((d) => d.mount).sort(), kept.map(([, mount]) => at(mount)).sort());
+    // df was asked about the /dev mounts that are folders, and nothing else: no network mount, no snap.
+    assert.deepEqual(lines(readFileSync(join(dir, "asked"), "utf8")), disks.filter(([dev]) => !/loop/.test(dev)).map(([, mount]) => at(mount)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// macOS: what `mount` lists. A volume's name can hold "|", two spaces, brackets and a backslash.
+const MAC_MOUNTS = [
+  "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)",
+  "/dev/disk3s6 on /System/Volumes/VM (apfs, local, noexec, journaled, noatime, nobrowse)",
+  // In the data volume's container, and listed before it: left out all the same.
+  "/dev/disk3s7 on /Volumes/Second System (apfs, local, journaled)",
+  "/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse)",
+  "/dev/disk5s1 on /Volumes/My Disk (apfs, local, nodev, nosuid, journaled, noowners)",
+  // In that disk's container: one volume stands for it.
+  "/dev/disk5s2 on /Volumes/My Disk 2 (apfs, local, nodev, nosuid, journaled, noowners)",
+  "//me@nas/share on /Volumes/share (smbfs, nodev, nosuid, mounted by me)",
+  "nas:/export on /Volumes/nfs (nfs, nodev, nosuid, mounted by me)",
+  // Two partitions of one disk that aren't APFS: two disks, even with the same size and free space.
+  "/dev/disk6s1 on /Volumes/USB (msdos, local, nodev, nosuid, noowners)",
+  "/dev/disk6s2 on /Volumes/USB 2 (msdos, local, nodev, nosuid, noowners)",
+  "/dev/disk7s1 on /Volumes/slot|one (apfs, local, nodev, nosuid, journaled, noowners)",
+  "/dev/disk8s1 on /Volumes/two  spaces (apfs, local, nodev, nosuid, journaled, noowners)",
+  "/dev/disk9s1 on /Volumes/Backup (old) (hfs, local, nodev, nosuid, journaled, noowners)",
+  "/dev/disk11s1 on /Volumes/end| (hfs, local, nodev, nosuid, journaled, noowners)",
+  "/dev/disk12s1 on /Volumes/new\\name (hfs, local, nodev, nosuid, journaled, noowners)",
+  // Not local, whatever its name and its mounter are called.
+  "//local@nas/local on /Volumes/local (smbfs, nodev, nosuid, mounted by local)",
+  // A disk image's volume is on a /dev device and local.
+  "/dev/disk10s1 on /Volumes/Installer (hfs, local, nodev, nosuid, read-only, noowners, quarantine, mounted by me)",
+].join("\n");
+// What df gives each, by its path: total, used, free, capacity.
+const MAC_DF = {
+  "/System/Volumes/Data": "482797652 419135356 52609176 89%",
+  "/Volumes/Second System": "482797652 419135356 52609000 89%",   // the same container, read a moment later
+  "/Volumes/My Disk": "1000 400 600 40%",
+  "/Volumes/My Disk 2": "1000 400 600 40%",
+  "/Volumes/USB": "2000 400 1600 20%",
+  "/Volumes/USB 2": "2000 400 1600 20%",
+  "/Volumes/slot|one": "3000 400 2600 14%",
+  "/Volumes/two  spaces": "4000 400 3600 10%",
+  "/Volumes/Backup (old)": "5000 400 4600 8%",
+  "/Volumes/end|": "6000 400 5600 7%",
+  "/Volumes/new\\name": "7000 400 6600 6%",
+  "/Volumes/Installer": "8000 400 7600 5%",
+};
+const MAC_LISTED = ["/System/Volumes/Data", "/Volumes/My Disk", "/Volumes/USB", "/Volumes/USB 2", "/Volumes/slot|one", "/Volumes/two  spaces",
+  "/Volumes/Backup (old)", "/Volumes/end|", "/Volumes/new\\name", "/Volumes/Installer"];
+
+test("the macOS script lists each local volume once, by its name as it is, with its kind on a full read", { skip: process.platform === "win32" }, () => {
+  const part = SH.match(/ {2}seen=" "\n {2}while IFS= read -r key[\s\S]*?\nVOLS\n/)[0];
+  const dir = fixtureDir();
+  try {
+    const mount = `mount() { cat <<'EOF'\n${MAC_MOUNTS}\nEOF\n}`;
+    // df notes each path it is asked about, and answers for the ones it knows.
+    const df = `df() { printf '%s\\n' "$2" >> "$asked"; echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; case "$2" in ${Object.entries(MAC_DF).map(([k, v]) => `"${k}") echo "/dev/diskX ${v} /somewhere";;`).join(" ")} esac; }`;
+    // diskutil notes the path too, and says a disk spins when its name has "Backup".
+    const diskutil = `diskutil() { printf '%s\\n' "$2" >> "$kinds"; case "$2" in *Backup*) echo "   Solid State:   No";; *) echo "   Solid State:   Yes";; esac; }`;
+    const run = (full, vol = "/System/Volumes/Data") => lines(execFileSync("sh", ["-c", `asked=$1; kinds=$2; full=$3; vol=$4\n${mount}\n${df}\n${diskutil}\n${part}`,
+      "sh", join(dir, "asked"), join(dir, "kinds"), full, vol]).toString());
+    const expected = (kind) => MAC_LISTED.map((m) => `vol=${MAC_DF[m].split(" ")[0]}|${MAC_DF[m].split(" ")[2]}|${kind(m)}|${m === "/System/Volumes/Data" ? "/" : m}`);
+    assert.deepEqual(run("full"), expected((m) => (/Backup/.test(m) ? "HDD" : "SSD")));
+    // Each kind was asked of the volume itself (the data volume by its own path, not "/").
+    assert.deepEqual(lines(readFileSync(join(dir, "kinds"), "utf8")), MAC_LISTED);
+    // df was asked about local volumes only, one a container: no share, and no second volume of a container.
+    assert.deepEqual(lines(readFileSync(join(dir, "asked"), "utf8")), MAC_LISTED);
+    // Not a full read: the same list, and diskutil isn't run.
+    rmSync(join(dir, "kinds"));
+    assert.deepEqual(run(""), expected(() => ""));
+    assert.throws(() => readFileSync(join(dir, "kinds")));
+    assert.deepEqual(parseSh(`os=mac\n${run("").join("\n")}`).more.disks.map((d) => d.mount).sort(), MAC_LISTED.map((m) => (m === "/System/Volumes/Data" ? "/" : m)).sort());
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the macOS script on a Mac without a data volume: the system disk is \"/\", and still listed", { skip: process.platform === "win32" }, () => {
+  const part = SH.match(/ {2}seen=" "\n {2}while IFS= read -r key[\s\S]*?\nVOLS\n/)[0];
+  const mount = `mount() { cat <<'EOF'\n/dev/disk1s1 on / (apfs, local, journaled)\n/dev/disk2s2 on /Volumes/Photos (hfs, local, nodev, nosuid, journaled)\nEOF\n}`;
+  const df = `df() { echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; case "$2" in /) echo "/dev/disk1s1 1000 400 600 40% /";; /Volumes/Photos) echo "/dev/disk2s2 2000 400 1600 20% /Volumes/Photos";; esac; }`;
+  const out = lines(execFileSync("sh", ["-c", `full=; vol=/\n${mount}\n${df}\n${part}`]).toString());
+  assert.deepEqual(out, ["vol=1000|600||/", "vol=2000|1600||/Volumes/Photos"]);
+  // And when mount's list doesn't have it at all, df is still asked about it.
+  const none = lines(execFileSync("sh", ["-c", `full=; vol=/\nmount() { :; }\n${df}\n${part}`]).toString());
+  assert.deepEqual(none, ["vol=1000|600||/"]);
+});
+
+test("WIN_EXTRA sets PowerShell's output to UTF-8 before anything it prints, and a label past ASCII is kept as it is", () => {
+  assert.match(WIN_EXTRA, /^\[Console\]::OutputEncoding = New-Object Text\.UTF8Encoding \$false; /);
+  assert.deepEqual(parseWinOnce("label_D=백업\r\nlabel_E=Données\r\n").labels, { "D:": "백업", "E:": "Données" });
 });
 
 test("Windows: every lettered drive, its size from free MB and % free, its kind and label", () => {
