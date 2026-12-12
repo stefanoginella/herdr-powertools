@@ -37,6 +37,7 @@
 
 import { pace, verdict, burn, evenAt, bends, usableMsBetween, WEEK_MS, HOUR_MS, MONTH_MAX_DAYS } from "./pace.js";
 import { isOther, priceFor, priceOf } from "./model-rules.js";
+import { AGENT_IDS, usesOtherRules } from "./usage-agents.js";
 
 export const DAY_MS = 86_400_000;
 // Colored projects of a weekly limit: the rest are one band.
@@ -176,6 +177,7 @@ export function prepare(docs, now, rules = {}, prices = {}) {
   const recent = new Map();
   const docker = {};
   let claude = null, codex = null, copilot = null, older = null, firstClaude = null, firstDay = null, tz = null, blocked = false;
+  let firstRecord = null;
   // Every model each agent ran, with its tokens and what the collectors judged it (any machine
   // judging it other): for Power Tools Settings.
   const models = new Map();
@@ -196,18 +198,17 @@ export function prepare(docs, now, rules = {}, prices = {}) {
     if (!doc || !Array.isArray(doc.rows)) continue;
     // Other, by the person's rules, and else by this machine's collector. → false, or the model's
     // price: { in, out, cached? }, null without one.
-    const auto = { claude: new Set(listOf(doc.other?.claude)), codex: new Set(listOf(doc.other?.codex)) };
+    const auto = Object.fromEntries(AGENT_IDS.filter(usesOtherRules).map((id) => [id, new Set(listOf(doc.other?.[id]))]));
     const memo = new Map();
     const other = (agent, model) => {
-      if (agent === "copilot") return false;
-      const a = agent === "codex" ? "codex" : "claude";
-      const k = `${a}\n${model}`;
+      if (!usesOtherRules(agent)) return false;
+      const k = `${agent}\n${model}`;
       let v = memo.get(k);
       if (v === undefined) {
-        v = isOther(rules, model, auto[a].has(model)) ? { price: priceFor(prices, model) } : false;
+        v = isOther(rules, model, auto[agent].has(model)) ? { price: priceFor(prices, model) } : false;
         memo.set(k, v);
-        const seen = models.get(k) ?? { agent: a, model, auto: false, T: 0 };
-        if (auto[a].has(model)) seen.auto = true;
+        const seen = models.get(k) ?? { agent, model, auto: false, T: 0 };
+        if (auto[agent].has(model)) seen.auto = true;
         models.set(k, seen);
       }
       return v;
@@ -225,12 +226,13 @@ export function prepare(docs, now, rules = {}, prices = {}) {
       if (firstDay === null || dm < firstDay) firstDay = dm;
       // A plugin eval's result is no transcript: Claude's record starts with the transcripts.
       const ev = r.where === "eval";
+      if (!ev && (firstRecord === null || dm < firstRecord)) firstRecord = dm;
       if (r.agent === "claude" && !ev && (firstClaude === null || dm < firstClaude)) firstClaude = dm;
       const tok = [r.in ?? 0, r.out ?? 0, r.cw ?? 0, r.cr ?? 0];
       const model = r.model ?? "unknown";
       const cop = r.agent === "copilot";
       const oth = cop ? (r.byok === true ? { price: null } : false) : other(r.agent, model);
-      if (!cop) models.get(`${r.agent === "codex" ? "codex" : "claude"}\n${model}`).T += tok[0] + tok[1] + tok[2] + tok[3];
+      if (usesOtherRules(r.agent)) models.get(`${r.agent}\n${model}`).T += tok[0] + tok[1] + tok[2] + tok[3];
       // An other model's printed cost is the one Claude Code made up: its cost is the person's
       // price for it, an estimate, or none.
       const priced = oth ? oth.price !== null : typeof r.cost === "number";
@@ -250,7 +252,7 @@ export function prepare(docs, now, rules = {}, prices = {}) {
     }
     for (const s of Array.isArray(doc.top) ? doc.top : []) {
       if (!s || !Number.isFinite(s.last)) continue;
-      const from = s.agent === "codex" || s.agent === "copilot" ? s.agent : "claude";
+      const from = typeof s.agent === "string" && s.agent ? s.agent : "claude";
       let cost = typeof s.cost === "number" ? s.cost : null;
       const tok = typeof s.tok === "number" ? s.tok : 0;
       // Its other models' printed cost is taken out, and what the person's prices make of their
@@ -281,7 +283,7 @@ export function prepare(docs, now, rules = {}, prices = {}) {
     for (const x of Array.isArray(doc.recent) ? doc.recent : []) {
       if (!x || !(x.n60 > 0 || x.cost60 > 0)) continue;
       const p = project(machine, x.project ?? "");
-      addRecent(recent, p, x.byok === true || (typeof x.model === "string" && other(x.agent, x.model)) ? { ...x, agent: "other", cost60: 0, cost15: 0 }
+      addRecent(recent, p, (x.agent === "copilot" && x.byok === true) || (typeof x.model === "string" && other(x.agent, x.model)) ? { ...x, agent: "other", cost60: 0, cost15: 0 }
         : x.agent === "copilot" ? { ...x, pr60: charged(x, "pr60", "aiu60") } : x);
     }
   }
@@ -335,7 +337,7 @@ export function prepare(docs, now, rules = {}, prices = {}) {
   top.sort((a, b) => b.tok - a.tok);
   // blocked: OrbStack's volumes did not answer on some machine (collector v1).
   return {
-    now, rows, sessions, projects: Object.fromEntries(projects), claude, codex, ...(copilot ? { copilot } : {}), ...(credits ? { credits: true } : {}), older, firstClaude, firstDay, tz, blocked,
+    now, rows, sessions, projects: Object.fromEntries(projects), claude, codex, ...(copilot ? { copilot } : {}), ...(credits ? { credits: true } : {}), older, firstClaude, firstRecord, firstDay, tz, blocked,
     top, docker, hasRecent: docs.some(({ doc }) => Array.isArray(doc?.recent)),
     models: [...models.values()].sort((a, b) => (a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : b.T - a.T || (a.model < b.model ? -1 : 1))),
     recent: [...recent.values()].sort((a, b) => b.tok60 - a.tok60 || b.n60 - a.n60 || (a.p < b.p ? -1 : a.p > b.p ? 1 : 0))
@@ -347,7 +349,7 @@ export function prepare(docs, now, rules = {}, prices = {}) {
 // n60, last }, and what Copilot was charged in the last hour, in its unit (pr60: left out when
 // none of its calls say, as records without credits in a collection counted in credits).
 function addRecent(map, p, x) {
-  const agent = x.agent === "codex" || x.agent === "other" || x.agent === "copilot" ? x.agent : "claude";
+  const agent = typeof x.agent === "string" && x.agent ? x.agent : "claude";
   const k = `${agent}\n${p}`;
   const o = map.get(k) ?? { p, agent, tok60: 0, cost60: 0, est: false, n15: 0, n60: 0, last: 0 };
   const cost = x.cost60 ?? 0;
@@ -406,7 +408,7 @@ function rank(rows, w) {
 // billed by tokens).
 export function weekView(data, now, agent = "claude") {
   const month = agent === "copilot";
-  const lim = month ? data.copilot : agent === "codex" ? data.codex : data.claude;
+  const lim = data[agent];
   const week = month ? lim?.month : lim?.week;
   const SLOT = month ? DAY_MS : HOUR_MS;
   const len = month ? (week?.resets && week?.start && week.start < week.resets ? week.resets - week.start : 30 * DAY_MS) : WEEK_MS;
@@ -417,7 +419,7 @@ export function weekView(data, now, agent = "claude") {
   // week, over 3 hours before this one's reset: Codex's server moved the reset or ended it early.
   // `ended` is when that window started. A gap between windows is no move: Codex starts a window
   // at the first use after the last one. Claude's resets are seven days apart: none is marked
-  // unless one moves. Worked out here, not in the collector, which is at its size cap.
+  // unless one moves.
   const earlier = (Array.isArray(month ? lim?.months : lim?.weeks) ? (month ? lim.months : lim.weeks) : [])
     .filter((w) => w && typeof w.peak === "number" && (!week?.resets || w.resets < week.resets - 3 * HOUR_MS))
     .sort((a, b) => b.resets - a.resets)
@@ -594,10 +596,11 @@ export function rangeView(data, id, filter, now, claims) {
 
   // The change against the period before, in tokens: full days only (today left out) against as
   // many full days before them; for 24 hours, the last 24 full hours against the 24 before. Said
-  // only when the earlier period is wholly on record for Claude.
+  // only when records cover the earlier period, counting from Claude's transcripts if present.
   let prev = null;
   const fair = fairPeriods(id, now);
-  if (fair && data.firstClaude !== null && data.firstClaude <= shiftDay(fair.prevFrom, 0)) {
+  const since = data.firstClaude ?? data.firstRecord;
+  if (fair && since !== null && since <= shiftDay(fair.prevFrom, 0)) {
     let pv = 0, cv = 0;
     for (const r of data.rows) {
       if (filter && r.p !== filter) continue;
@@ -699,16 +702,16 @@ export function rangeView(data, id, filter, now, claims) {
   // Models, one unit: each model's share is of every token of the range, both agents and the
   // other models; each group keeps its own totals. A model with no price says so (`priced`); an
   // other model is named as written and says which agent ran it (`from`).
-  const groups = {};
-  for (const a of ["claude", "codex", "copilot", "other"]) groups[a] = { T: 0, cost: 0, est: 0, models: new Map() };
+  const groups = Object.create(null);
+  for (const a of [...AGENT_IDS, "other"]) groups[a] = { T: 0, cost: 0, est: 0, models: new Map() };
   let subT = 0;
   for (const r of mine) {
-    const g = groups[r.a === "codex" || r.a === "other" || r.a === "copilot" ? r.a : "claude"];
+    const g = groups[r.a] ?? groups.claude;
     g.T += r.T; g.cost += r.cost; g.est += r.est;
     if (r.pr !== undefined) g.pr = (g.pr ?? 0) + r.pr;
     if (r.sub) subT += r.T;
     // An other model ran through Claude Code and through Codex is a row for each.
-    const from = r.from === "codex" || r.from === "copilot" ? r.from : "claude";
+    const from = typeof r.from === "string" && r.from ? r.from : "claude";
     const k = g === groups.other ? `${from}\n${r.model}` : r.model;
     const m = g.models.get(k) ?? { id: r.model, T: 0, cost: 0, est: 0, priced: false, from };
     m.T += r.T; m.cost += r.cost; m.est += r.est; if (r.priced) m.priced = true;
@@ -718,6 +721,13 @@ export function rangeView(data, id, filter, now, claims) {
   const list = (g) => [...g.models.values()].filter((m) => m.T > 0).sort((a, b) => b.T - a.T)
     .map((m) => ({ id: m.id, name: g === groups.other ? m.id : modelName(m.id), T: m.T, cost: round2(m.cost), est: round2(m.est), priced: m.priced, share: T > 0 ? m.T / T : 0, from: m.from, ...(m.pr !== undefined ? { pr: round2(m.pr) } : {}) }));
   const total = (g) => ({ T: g.T, cost: round2(g.cost), est: round2(g.est), ...(g.pr !== undefined ? { pr: round2(g.pr) } : {}) });
+  const byAgent = {};
+  for (const id of AGENT_IDS) {
+    const g = groups[id];
+    if (g.models.size || g.cost > 0) {
+      byAgent[id] = { ...total(g), ...(id === "copilot" && data.credits ? { credits: true } : {}), models: list(g) };
+    }
+  }
 
   // Before the first transcript: only Claude Code's own daily counts.
   let older = null;
@@ -732,9 +742,9 @@ export function rangeView(data, id, filter, now, claims) {
 
   return {
     id, filter, segKeys, T, cost: round2(cost), est: round2(est), n, tokens, sessions: sess, unit, bars, most, prev, projects, sparks, biggest,
-    machines, claude: list(groups.claude), codex: list(groups.codex), cgroup: total(groups.claude), xgroup: total(groups.codex),
+    machines, byAgent, claude: byAgent.claude?.models ?? [], codex: byAgent.codex?.models ?? [], cgroup: total(groups.claude), xgroup: total(groups.codex),
     other: list(groups.other), ogroup: total(groups.other),
-    ...(groups.copilot.models.size ? { copilot: list(groups.copilot), pgroup: { ...total(groups.copilot), ...(data.credits ? { credits: true } : {}) } } : {}),
+    ...(byAgent.copilot ? { copilot: byAgent.copilot.models, pgroup: { ...total(groups.copilot), ...(data.credits ? { credits: true } : {}) } } : {}),
     sub: T > 0 ? subT / T : null, older, empty: mine.length === 0,
   };
 }

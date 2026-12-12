@@ -234,6 +234,54 @@ test('the change is per full day, against as many full days before, only when on
   assert.equal(rangeView(d, 'all', null, now, []).prev, null);
 });
 
+test('without Claude transcripts the comparison starts from the first non-eval usage record', () => {
+  const project = '/work/code/demo';
+  const entry = (offset, agent = 'opencode', where = 'host') => row({ agent, project, where, d: day(offset), tk: 20 });
+  const compare = rows => {
+    const d = prepare([{ machine: null, doc: { rows } }], now);
+    return rangeView(d, 'week', null, now, []).prev;
+  };
+  const recent = [entry(-9), entry(-2), entry(-1)];
+  assert.equal(compare(recent), null);
+  assert.equal(compare([entry(-20, 'claude', 'eval'), ...recent]), null);
+  assert.deepEqual(compare([entry(-20), ...recent]), { value: 20, change: 1 });
+  assert.equal(compare([entry(-20), ...recent, entry(0, 'claude')]), null);
+});
+
+test('OpenCode adds usage, reported dollars and sessions but leaves each quota and its models alone', () => {
+  const p = '/work/code/demo', model = 'shared-model';
+  const base = { ...here, limits: { ...here.limits, copilot: { at: now, month: { pct: 8, start: resets - 30 * 86_400_000, resets } } } };
+  const extra = {
+    rows: [
+      row({ agent: 'opencode', project: p, model, d: day(0), h: 12, tk: 80, cost: 4 }),
+      row({ agent: 'opencode', project: p, model: 'local', d: day(0), h: 13, tk: 20, cost: null }),
+    ],
+    sessions: [{ project: p, d: day(0), n: 1 }],
+    top: [{ agent: 'opencode', project: p, title: 'Demo', last: now, tok: 100, cost: 4, models: { [model]: [80, 4] } }],
+    recent: [{ agent: 'opencode', project: p, model, n60: 1, tok60: 20, cost60: 4, last: now }],
+  };
+  const doc = { ...base };
+  for (const [key, rows] of Object.entries(extra)) doc[key] = [...base[key], ...rows];
+  const read = doc => prepare([{ machine: null, doc }], now, { [model]: 'other' }, { [model]: { in: 1, out: 1 } });
+  const before = read(base), after = read(doc);
+  const quota = ['claude', 'codex', 'copilot'];
+  for (const agent of quota) assert.deepEqual(weekView(after, now, agent), weekView(before, now, agent));
+  assert.deepEqual(burning(after.recent, 3, quota), burning(before.recent, 3, quota));
+  assert.deepEqual(after.models, before.models);
+  assert.equal(after.recent.find(r => r.agent === 'opencode').tok60, 20);
+  const rv = rangeView(after, 'week', '\n' + p, now, []);
+  assert.deepEqual([rv.T, rv.cost, rv.est, rv.sessions], [100, 4, 0, 1]);
+  assert.deepEqual([rv.machines[0].T, rv.projects.find(x => x.key === '\n' + p).T, rv.bars.at(-1).v], [100, 100, 100]);
+  assert.deepEqual(rv.biggest.map(s => [s.agent, s.title, s.cost]), [['opencode', 'Demo', 4]]);
+  const group = rv.byAgent.opencode;
+  assert.deepEqual([group.T, group.cost, group.est], [100, 4, 0]);
+  assert.deepEqual(group.models.map(m => [m.from, m.id, m.priced]), [['opencode', model, true], ['opencode', 'local', false]]);
+  assert.deepEqual([rv.claude, rv.codex, rv.other], [[], [], []]);
+  const calendar = yearView(read(extra), now);
+  assert.equal(calendar.records.busiest.T, 100);
+  assert.equal(calendar.split, null);
+});
+
 test('v2 parts: earlier weeks, recent, docker; a v1 document leaves them out', () => {
   const v2 = prepare([{ machine: null, doc: { ...here, limits: { ...here.limits, claude: { ...here.limits.claude, weeks: [{ resets, peak: 40 }, { resets: resets - 7 * 86_400_000, peak: 91 }, { resets: resets - 14 * 86_400_000, peak: 100 }] } } } }], now);
   assert.deepEqual(weekView(v2, now).earlier, [{ resets: resets - 14 * 86_400_000, peak: 100 }, { resets: resets - 7 * 86_400_000, peak: 91 }]);

@@ -46,7 +46,7 @@ import Glance, { agentIcon, publishLimits, DASHBOARD_LIMITS } from "./glance.js"
 import * as alias from "./alias.js";
 import { runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
-import { AGENTS as AGENT_LIST, AGENT_IDS, agentsOn } from "./usage-agents.js";
+import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn } from "./usage-agents.js";
 
 const HERE = () => `${appHome()}/mods/agent-usage`;
 const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
@@ -180,11 +180,13 @@ function niceStep(most) {
 // The level a week ended at: under 85 spare, 85 to 99 tight, 100 dry.
 const endLevel = (pct) => (pct >= 100 ? "out" : pct >= 85 ? "tight" : "ok");
 const pulse = { from: 0.35, to: 1, period: 1600 };
-// A Herdr agent that is Codex: its program's key, or the app it reports.
-const isCodex = (a) => a.program?.key === "codex" || /codex/i.test(a.app ?? "");
-const isCopilot = (a) => a.program?.key === "copilot" || /copilot/i.test(a.app ?? "");
-// Whose limit a Herdr agent eats: Codex's, Copilot's, or else Claude's.
-const kindOf = (a) => (isCodex(a) ? "codex" : isCopilot(a) ? "copilot" : "claude");
+// A wrapper can have a generic program key and still report its agent's app name.
+const kindOf = (a) => {
+  const key = a?.program?.key;
+  if (AGENT_IDS.includes(key)) return key;
+  const name = (a?.app ?? "").toLowerCase();
+  return AGENT_IDS.find((id) => name.includes(id)) ?? null;
+};
 // A limit's window: Copilot's month (its view has `month`), else a week.
 const windowOf = (w) => (w?.month ? w.end - w.start : WEEK_MS);
 const windowName = (agent, w) => `${AGENTS[agent]} ${w?.month ? "month" : "week"}`;
@@ -312,7 +314,7 @@ export default class Usage extends View {
         // Not bound: a range, the names or a limit chosen from a shell, for a look at them.
         else if (RANGES.some((r) => r.id === c)) this.range = c;
         else if (c === "names") this.flipNames();
-        else if (AGENT_IDS.includes(c)) this.focus = c;
+        else if (QUOTA_AGENT_IDS.includes(c)) this.focus = c;
         cx.notify();
       }
     });
@@ -391,14 +393,7 @@ export default class Usage extends View {
         try {
           script ??= readTextFile(`${dir}/collect.mjs`);
           const text = await script;
-          // On Windows the script as an argument is longer than a command line may be (32k
-          // characters, os error 206): there it runs from a copy on the machine (remote-run.js).
-          if (app()?.platform === "windows") {
-            return { machine: m.name, r: await runRemote(exec, m.name, text, flags, { tz, timeout: COLLECT_TIMEOUT }) };
-          }
-          const args = ["--input-type=module", "-e", text, "--", ...flags];
-          const r = tz ? await exec("env", [`TZ=${tz}`, "node", ...args], { on: m.name, timeout: COLLECT_TIMEOUT })
-            : await exec("node", args, { on: m.name, timeout: COLLECT_TIMEOUT });
+          const r = await runRemote(exec, m.name, text, flags, { tz, timeout: COLLECT_TIMEOUT });
           return { machine: m.name, r };
         } catch (e) { return { machine: m.name, error: String(e?.message ?? e) }; }
       });
@@ -719,7 +714,7 @@ export default class Usage extends View {
       expires = Math.min(expires, reset);
       return true;
     };
-    for (const agent of AGENT_IDS) {
+    for (const agent of QUOTA_AGENT_IDS) {
       const w = weeks[agent];
       if (!w || !current(agent, w.end ?? w.stale) || w.none) continue;
       const b = limitBlock(w.pct, w.end, windowOf(w), now);
@@ -751,7 +746,7 @@ export default class Usage extends View {
     }
     const weekly = rulers.filter((r) => r.week);
     const worst = byDanger(weekly)[0]?.agent ?? Object.keys(weeks)[0] ?? "claude";
-    const waiting = AGENT_IDS.filter((a) => resets.get(a) <= wallTime);
+    const waiting = QUOTA_AGENT_IDS.filter((a) => resets.get(a) <= wallTime);
     this.memo = { key, expires, verdicts, rulers, waiting, worst };
     return this.memo;
   }
@@ -1702,28 +1697,35 @@ export default class Usage extends View {
     // Other models (rv.other, from a snapshot before them: none): each says which agent ran it,
     // and when the person gave it no price.
     const other = rv.other ?? [];
-    const top = Math.max(rv.claude[0]?.share ?? 0, rv.codex[0]?.share ?? 0, rv.copilot?.[0]?.share ?? 0, other[0]?.share ?? 0) || 1;
+    // Version 6 snapshots from before byAgent kept each group's totals and models separately.
+    const byAgent = {
+      claude: rv.claude && { ...rv.cgroup, models: rv.claude },
+      codex: rv.codex && { ...rv.xgroup, models: rv.codex },
+      copilot: rv.copilot && { ...rv.pgroup, models: rv.copilot },
+      ...rv.byAgent,
+    };
+    const top = Math.max(other[0]?.share ?? 0, ...AGENT_LIST.map(({ id }) => byAgent[id]?.models?.[0]?.share ?? 0)) || 1;
     let groups = 0;
     const group = (agent, g, ms) => {
-      if (!ms.length) return;
+      if (!ms.length && !(g?.cost > 0)) return;
+      const usesRequests = agentOf(agent)?.cost === "requests";
       if (groups++) list.child(div().h(4).flex_none());
       list.child(this.groupHead(t, agent, GROUPS[agent], agent, [
         div().font_family(MONO).whitespace_nowrap().child(tokens(g.T)),
         // Copilot's: what its calls were charged in its unit, in place of dollars. A model
         // whose records carry no credits, in a collection counted in credits, says nothing, and
         // so does the group when no model shown has any (a project filter).
-        div().flex_none().text_right().font_family(MONO).text_color(t.dim).whitespace_nowrap().child(agent === "copilot" ? (g.pr === undefined ? "" : `≈ ${charge(g.pr, g.credits)}`) : g.cost > 0 ? money(g.cost, g.est) : "").when(agent !== "copilot", (d) => d.w(USD_W)),
+        div().flex_none().text_right().font_family(MONO).text_color(t.dim).whitespace_nowrap().child(usesRequests ? (g.pr === undefined ? "" : `≈ ${charge(g.pr, g.credits)}`) : g.cost > 0 ? money(g.cost, g.est) : "").when(!usesRequests, (d) => d.w(USD_W)),
       ]));
       if (this.folds[agent]) return;
-      // The models under 1% of the range's tokens are one last dim line, so both groups
-      // normally show whole; the list still scrolls when they don't. A group's biggest model
-      // always has its row, so no group is a header alone.
+      // The models under 1% of the range's tokens share one last dim line, except that the
+      // group's biggest model always has its own row.
       const small = ms.slice(1).filter((m) => m.share < 0.01);
       const fold = small.length >= 2;
       for (const m of fold ? ms.filter((x, i) => i === 0 || x.share >= 0.01) : ms) {
         list.child(this.barRow(t, {
-          name: [div().min_w(0).truncate().child(m.name), ...(agent === "other" ? [div().flex_none().text_size(LABEL).text_color(t.dim).child(`${m.from === "codex" ? "Codex" : m.from === "copilot" ? "Copilot (BYOK)" : "Claude Code"}${m.priced ? "" : ", no price"}`)]
-            : agent === "copilot" ? (m.pr === undefined ? [] : [div().flex_none().text_size(LABEL).text_color(t.dim).child(`≈ ${charge(m.pr, g.credits)}`)])
+          name: [div().min_w(0).truncate().child(m.name), ...(agent === "other" ? [div().flex_none().text_size(LABEL).text_color(t.dim).child(`${m.from === "copilot" ? "Copilot (BYOK)" : agentOf(m.from)?.long ?? "Claude Code"}${m.priced ? "" : ", no price"}`)]
+            : usesRequests ? (m.pr === undefined ? [] : [div().flex_none().text_size(LABEL).text_color(t.dim).child(`≈ ${charge(m.pr, g.credits)}`)])
             : m.priced ? [] : [div().flex_none().text_size(LABEL).text_color(t.dim).child("no price")])],
           indent: CHILD, bar: m.share / top, part: m.share,
         }));
@@ -1734,9 +1736,10 @@ export default class Usage extends View {
           .child(`${small.length} more, ${sum < 0.01 ? "<1%" : share(sum)}`));
       }
     };
-    group("claude", rv.cgroup, rv.claude);
-    group("codex", rv.xgroup, rv.codex);
-    if (rv.copilot) group("copilot", rv.pgroup, rv.copilot);
+    for (const { id } of AGENT_LIST) {
+      const entry = byAgent[id];
+      if (entry) group(id, entry, entry.models);
+    }
     group("other", rv.ogroup, other);
     el.child(three ? this.contain("usage-models-wheel", list, this.modelsScroll) : list);
     if (three) el.child(this.machines(t, rv, true));

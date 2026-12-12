@@ -10,7 +10,7 @@
 //   short()      the sidebar widget's few words
 
 import { pace, verdict as gauge, burn, BURN_KEEP_MS, usableMsBetween, formatBudget, formatRate, WEEK_MS, HOUR_MS, USABLE_DAY_MS, localMidnight, MONTH_MAX_DAYS } from "./pace.js";
-import { AGENTS } from "./usage-agents.js";
+import { QUOTA_AGENTS } from "./usage-agents.js";
 
 const DAY_MS = 86_400_000;
 // A window longer than a week is Copilot's month: pace.js counts its days as far as it goes.
@@ -277,7 +277,7 @@ export function widgetRows(claude, codex, now, copilot = null) {
   }
   const ranked = blocks.sort((a, b) => b.rank - a.rank || b.priority - a.priority);
   const rows = [];
-  for (const { id: agent, name } of AGENTS) {
+  for (const { id: agent, name } of QUOTA_AGENTS) {
     const worst = ranked.find((x) => x.agent === agent);
     if (!worst) {
       if (expired.has(agent)) rows.push({ agent, label: name,

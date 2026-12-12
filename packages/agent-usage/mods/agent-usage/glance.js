@@ -20,7 +20,7 @@ import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { readTextFile, exec, home, appHome, theme, settings, layout, run, checking, agents, shared, setShared, window as app } from "herdr";
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, widgetForecast, levelColor } from "./limits.js";
-import { AGENTS, agentsOn } from "./usage-agents.js";
+import { AGENTS, QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
 import { WEEK_MS } from "./pace.js";
 import { sh } from "./sh.js";
 
@@ -94,7 +94,7 @@ export function publishLimits(s) {
   if ((previous?.at ?? 0) >= s.at) return;
   const limits = snapshotLimits(s);
   // Keep the last reading across off/on, including limits collected on other machines.
-  for (const { id } of AGENTS) if (!s.agents.includes(id)) limits[id] = previous?.[id] ?? null;
+  for (const { id } of QUOTA_AGENTS) if (!s.agents.includes(id)) limits[id] = previous?.[id] ?? null;
   setShared(DASHBOARD_LIMITS, limits);
 }
 
@@ -107,7 +107,7 @@ export default class Glance {
     this.codexAt = 0;
     this.copilot = null;   // its month: the limits step's or the snapshot's, the newer
     this.dashboardAt = 0;
-    this.enabled = agentsOn(shared);
+    this.enabled = quotaAgentsOn(shared);
     this.pollId = 0;
     this.refreshing = false;
     this.sig = null;
@@ -267,7 +267,7 @@ export default class Glance {
   render(cx) {
     const now = Date.now();
     this.syncDashboard(now);
-    const enabled = agentsOn(shared);
+    const enabled = quotaAgentsOn(shared);
     if (this.enabled.join() !== enabled.join()) {
       this.enabled = enabled;
       this.updateShown(now);

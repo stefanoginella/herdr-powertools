@@ -11,19 +11,30 @@ import { runRemote, remotePath, utf8Length, REMOTE_DIR } from "./remote-run.js";
 const hasSh = spawnSync("sh", ["-c", "true"]).status === 0;
 const opts = { skip: hasSh ? false : "no sh here" };
 
-// On Windows the tests run Git for Windows' sh. Node quotes an argument only when it has a space,
-// and that sh splits an unquoted one at a newline and rewrites one that looks like a path, so every
-// argument is quoted here, and path rewriting is off.
 const win = process.platform === "win32";
-const env = win ? { ...process.env, MSYS_NO_PATHCONV: "1", MSYS2_ARG_CONV_EXCL: "*" } : process.env;
-const quote = (a) => `"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
 
-function machine() {
+function machine({ envArgs = win } = {}) {
   const home = mkdtempSync(join(tmpdir(), "remote-run-"));
+  const env = { ...process.env, HOME: home, ...(win && { USERPROFILE: home, MSYS_NO_PATHCONV: "1", MSYS2_ARG_CONV_EXCL: "*" }) };
   const calls = [];
   const exec = async (cmd, args) => {
     calls.push(args[1].split("\n")[0]);
-    const r = spawnSync(cmd, win ? args.map(quote) : args, { cwd: home, encoding: "utf8", env, windowsVerbatimArguments: win });
+    let childEnv = env;
+    if (envArgs) {
+      // Git for Windows' sh reinterprets quotes and backslashes on a Windows command line.
+      // Only the wrapper goes there. The inner sh receives the original arguments via exec.
+      childEnv = { ...env };
+      const setup = [], refs = [];
+      for (let i = 1; i < args.length; i++) {
+        const name = `_RR_ARG_${i}`;
+        if (args[i] === "") delete childEnv[name];
+        else childEnv[name] = args[i];
+        setup.push(`_a${i}=$${name}; unset ${name}`);
+        refs.push(`"$_a${i}"`);
+      }
+      args = ["-c", [...setup, `exec sh -c ${refs.join(" ")}`].join("; ")];
+    }
+    const r = spawnSync(cmd, args, { cwd: home, encoding: "utf8", env: childEnv });
     return { code: r.status, stdout: r.stdout, stderr: r.stderr };
   };
   return { home, calls, exec, done: () => rmSync(home, { recursive: true, force: true }) };
@@ -32,6 +43,34 @@ function machine() {
 // A script that prints its arguments and TZ, with letters outside ASCII so bytes and characters differ.
 const script = (tag = "") => `// ${tag} é ü 😀 ${"x".repeat(300)}\nconsole.log(JSON.stringify({ args: process.argv.slice(2), tz: process.env.TZ ?? null }));\n`;
 const files = (m) => (existsSync(join(m.home, REMOTE_DIR)) ? readdirSync(join(m.home, REMOTE_DIR)).sort() : []);
+
+test("the real collector runs from the remote copy even beyond the inline argument limit", opts, async () => {
+  const m = machine();
+  try {
+    const source = readFileSync(new URL("./collect.mjs", import.meta.url), "utf8");
+    const samples = [source];
+    if (source.length <= 128 * 1024) samples.push(source + "\n//" + " ".repeat(128 * 1024 - source.length));
+    for (const text of samples) {
+      const r = await runRemote(m.exec, "box", text, ["--help"]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(r.stderr, "");
+      assert.match(r.stdout, /^usage: node collect\.mjs /);
+      assert.equal(readFileSync(join(m.home, remotePath(text)), "utf8"), text);
+    }
+  } finally { m.done(); }
+});
+
+test("the shell wrapper copies and executes a script with shell metacharacters byte for byte", opts, async () => {
+  const m = machine({ envArgs: true });
+  try {
+    const payload = (String.raw`\\ \" " ' $VAR *` + "\n").repeat(900);
+    const text = "process.stdout.write(String.raw`" + payload + "`);\n";
+    const r = await runRemote(m.exec, "box", text, []);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(readFileSync(join(m.home, remotePath(text))), Buffer.from(text));
+    assert.deepEqual(Buffer.from(r.stdout), Buffer.from(payload));
+  } finally { m.done(); }
+});
 
 test("the first run copies the script in pieces and runs it; the next one runs the copy", opts, async () => {
   const m = machine();

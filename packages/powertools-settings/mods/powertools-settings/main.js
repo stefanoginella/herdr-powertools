@@ -4,7 +4,7 @@ import { appHome, checking, closeOverlay, pickFolder, props, readTextFile, setti
 import * as apps from "./apps.js";
 import { button, caption, card, heading, icon, input, row, segmented, toggle } from "./ui.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, ruleFor, priceFor, seen as seenList } from "./model-rules.js";
-import { AGENTS, agentKey, agentOn } from "./usage-agents.js";
+import { AGENTS, agentKey, agentOn, hasQuota } from "./usage-agents.js";
 
 const FILE = "external-apps.json";
 const EXTERNAL_EXTENSIONS = "file-explorer.externalExtensions";
@@ -367,7 +367,8 @@ export default class PowerToolsSettings extends View {
     // One switch an agent (usage-agents.js): off, Agent Usage doesn't read its files or its limit.
     const agentRows = AGENTS.map(a => {
       const live = agentOn(shared, a.id);
-      return row(t, a.long, `${a.files}. Its limit: ${a.limit}, by the ${a.window}.`,
+      const detail = hasQuota(a) ? `${a.files}. Its limit: ${a.limit}, by the ${a.window}.` : `${a.files}. Usage only, no limit.`;
+      return row(t, a.long, detail,
         toggle(t, `agent-${a.id}`, live ? `Stop reading ${a.long}` : `Read ${a.long}`, live,
           () => setShared(agentKey(a.id), !agentOn(shared, a.id))));
     });
@@ -380,7 +381,7 @@ export default class PowerToolsSettings extends View {
         toggle(t, "collect-devcontainers", on ? "Turn off devcontainer usage collection" : "Turn on devcontainer usage collection", on,
           () => setShared(COLLECT_DEVCONTAINERS, shared(COLLECT_DEVCONTAINERS) === false)))]))
       .child(v_flex().w_full().child(heading(t, "Other models"))
-        .child(caption(t, "Models that aren't Anthropic's through Claude Code or OpenAI's through Codex: Ollama or LM Studio on your own machine, DeepSeek, GLM, a gateway's. Agent Usage counts their tokens in a group of their own, out of the Claude and Codex limits, with dollars only at a price you give. Auto finds the models an agent has no price for. Choose Other for one served under a Claude or OpenAI name, and Claude or Codex for one of theirs served under another name. Copilot's models always count as Copilot's; its calls on your own key (BYOK) count as other, with no price.").pt(0).pb(10))
+        .child(caption(t, "These rules apply only to Claude Code and Codex. Models from Ollama, LM Studio, DeepSeek or a gateway can count as Other. Agent Usage shows their tokens outside the Claude and Codex limits, with dollars only at a price you give. Auto finds the models an agent has no price for. Choose Other for one served under a Claude or OpenAI name, and Claude or Codex for one of theirs served under another name. OpenCode and Copilot models stay with their own agent. Copilot calls on your own key (BYOK) count as Other, with no price.").pt(0).pb(10))
         .child(card(t, modelRows)))
       .child(v_flex().w_full().child(heading(t, "Patterns"))
         .child(card(t, [

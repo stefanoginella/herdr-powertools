@@ -1,11 +1,34 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as apps from "./apps.js";
+import * as rules from "./model-rules.js";
+import { AGENTS, agentKey, agentOn, hasQuota } from "./usage-agents.js";
 import { config } from "./app-config.js";
 import { view, events } from "../../../../docs/tests/mod-view.mjs";
 
 const custom = { id: "studio", label: "Studio", targets: ["file"], extensions: [".js"],
   launch: { linux: { command: "studio", args: ["{path}"] }, macos: { bundle: "app.studio" } } };
+
+test("the OpenCode usage switch describes its files and toggles independently of quotas", () => {
+  const state = new Map(), rows = new Map();
+  const node = new Proxy({}, { get: () => () => node });
+  const el = () => node;
+  const mod = view(new URL("./main.js", import.meta.url), { ...rules, seenList: rules.seen, AGENTS, agentKey, agentOn, hasQuota,
+    shared: k => state.get(k), setShared: (k, v) => state.set(k, v),
+    v_flex: el, h_flex: el, div: el, input: el, button: el, card: el, caption: el, heading: el,
+    row: (_t, name, detail, control) => { rows.set(name, { detail, control }); return node; },
+    toggle: (_t, id, label, on, click) => ({ id, label, on, click }) });
+  mod.usage({});
+  const { detail, control } = rows.get("OpenCode");
+  assert.equal(detail, "~/.local/share/opencode. Usage only, no limit.");
+  assert.equal(control.on, true);
+  control.click();
+  mod.usage({});
+  assert.deepEqual([...state], [["agent-usage.opencode", false]]);
+  assert.equal(rows.get("OpenCode").control.label, "Read OpenCode");
+  assert.equal(rows.get("Codex").control.on, true);
+  assert.match(rows.get("Codex").detail, /by the week\.$/);
+});
 
 test("the menus read the order saved by settings and skip disabled launchers", () => {
   const old = apps.readApps(JSON.stringify({ apps: [custom, "vscode"], keep: 42 }));
