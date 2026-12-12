@@ -215,3 +215,40 @@ test("a Mac's disk kinds: a volume that goes takes its kind along, a new one is 
     await c.stop();
   }
 });
+
+test("a full read that can't tell a kind or the CPU keeps what an earlier one did", async () => {
+  let vols = ["vol=100|50|HDD|/"];
+  let failing = false;
+  const c = await start((cmd, args, on) => {
+    if (args?.[1] === UNAME) return ok(on ? "Darwin\n" : "Linux\n");
+    if (args?.[1] === SH && on === "mac") {
+      const full = args[3] === "full";
+      // diskutil and sysctl answering nothing: no cpu_name, no disk_kind, no volume kinds.
+      const told = full && !failing;
+      return ok([
+        "os=mac", "cpu=1", "ram=2", "disk=3",
+        ...(told ? ["cpu_name=Apple M2", "disk_kind=HDD"] : []),
+        ...vols.map((v) => (told ? v : v.replace(/\|(SSD|HDD)\|/, "||"))),
+      ].join("\n"));
+    }
+    return ok(LINUX);
+  }, ["mac"]);
+  const more = () => c.h.shared[STATS_KEY].machines.mac.more;
+  const next = async () => { c.advance(10_000); c.tick(); await c.settle(); };
+  try {
+    await c.settle();
+    assert.equal(more().diskKind, "HDD");
+    vols = ["vol=100|50|HDD|/", "vol=500|400|SSD|/Volumes/Stick"];
+    failing = true;
+    await next();                                    // the new mount: next read is a full one...
+    await next();                                    // ...whose diskutil fails
+    assert.equal(more().diskKind, "HDD");
+    assert.equal(more().cpuName, "Apple M2");
+    assert.equal(more().disks.find((d) => d.mount === "/").kind, "HDD");
+    await next();                                    // and the plain reads after it keep them too
+    assert.equal(more().diskKind, "HDD");
+    assert.equal(more().disks.find((d) => d.mount === "/").kind, "HDD");
+  } finally {
+    await c.stop();
+  }
+});
