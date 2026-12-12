@@ -2,11 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  SH, WIN_ONCE, WIN_COUNTERS, winCounters, osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats, parts, shownKey,
+  SH, WIN_ONCE, WIN_EXTRA, WIN_COUNTERS, winCounters, osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats, parts, shownKey,
 } from "./parse.js";
 
 test("osFromUname", () => {
@@ -106,6 +106,13 @@ test("Linux CPU sums print as whole numbers past 2^31 (mawk would print 1.23457e
 
 test("WIN_ONCE stops on a failed CIM query, so the call exits nonzero and is asked again", () => {
   assert.match(WIN_ONCE, /Get-CimInstance Win32_ComputerSystem -ErrorAction Stop/);
+});
+
+test("the Storage module and the card's other extras are in WIN_EXTRA, not WIN_ONCE", () => {
+  for (const c of ["Get-PhysicalDisk", "Get-Partition", "Get-Volume", "Win32_Processor", "Win32_PageFileUsage"]) {
+    assert.ok(!WIN_ONCE.includes(c), c);
+    assert.ok(WIN_EXTRA.includes(c), c);
+  }
 });
 
 test("parseWinOnce", () => {
@@ -319,20 +326,48 @@ test("every local disk, the system one first, each with its kind", () => {
 });
 
 test("the Linux script lists /dev disks once, without snaps or /boot", { skip: process.platform === "win32" }, () => {
-  const part = SH.match(/ {2}df -kP 2>\/dev\/null \| awk 'NR>1[\s\S]*?\n {2}done\n/)[0];
-  const df = [
-    "Filesystem 1024-blocks Used Available Capacity Mounted on",
-    "udev 3784832 0 3784832 0% /dev",
-    "/dev/sda2 106910156 70183904 31269308 70% /",
-    "/dev/loop10 93952 93952 0 100% /snap/gtk/1535",
-    "/dev/sda1 523248 6228 517020 2% /boot/efi",
-    "/dev/sdc1 1922659820 1199314808 625652956 66% /home/me/Storage/my blue",
-    "/dev/sda2 106910156 70183904 31269308 70% /var/bind",
+  const part = SH.match(/ {2}set --\n[\s\S]*?\n {2}done\n/)[0];
+  const dir = mkdtempSync(join(tmpdir(), "ms-"));
+  // /proc/mounts escapes a space as \040; NFS, CIFS and snaps are mounted too.
+  const mounts = [
+    "udev /dev devtmpfs rw 0 0",
+    "/dev/sda2 / ext4 rw 0 0",
+    "/dev/loop10 /snap/gtk/1535 squashfs ro 0 0",
+    "/dev/sda1 /boot/efi vfat rw 0 0",
+    "/dev/sdc1 /home/me/Storage/my\\040blue ext4 rw 0 0",
+    "nas:/export /mnt/nas nfs4 rw 0 0",
+    "//nas/share /mnt/share cifs rw 0 0",
+    "/dev/sda2 /var/bind ext4 rw 0 0",
   ].join("\n");
-  const out = execFileSync("sh", ["-c", `df() { cat <<'EOF'\n${df}\nEOF\n}\n${part}`]).toString();
+  writeFileSync(join(dir, "mounts"), mounts);
+  const rows = {
+    "/": "/dev/sda2 106910156 70183904 31269308 70% /",
+    "/home/me/Storage/my blue": "/dev/sdc1 1922659820 1199314808 625652956 66% /home/me/Storage/my blue",
+    "/var/bind": "/dev/sda2 106910156 70183904 31269308 70% /var/bind",
+  };
+  // df prints what it was asked about, and notes each path it got: a network mount is never one.
+  const df = `df() { shift; echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; for p in "$@"; do echo "$p" >> ${join(dir, "asked")}; case "$p" in ${Object.entries(rows).map(([k, v]) => `"${k}") echo "${v}";;`).join(" ")} esac; done; }`;
+  const out = execFileSync("sh", ["-c", `${df}\n${part.replace("/proc/mounts", join(dir, "mounts"))}`]).toString();
   assert.deepEqual(out.trim().split("\n").map((l) => l.replace(/\|(SSD|HDD)?\|/, "|k|")), [
     "vol=106910156|31269308|k|/", "vol=1922659820|625652956|k|/home/me/Storage/my blue",
   ]);
+  assert.deepEqual(readFileSync(join(dir, "asked"), "utf8").trim().split("\n"), ["/", "/home/me/Storage/my blue", "/var/bind"]);
+  rmSync(dir, { recursive: true });
+});
+
+test("the macOS script gives df the local volumes under /Volumes only", { skip: process.platform === "win32" }, () => {
+  const part = SH.match(/ {2}set -- "\$vol"\n[\s\S]*?\nVOLS\n/)[0];
+  const lines = [
+    "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)",
+    "/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse)",
+    "/dev/disk5s1 on /Volumes/My Disk (apfs, local, nodev, nosuid, journaled, noowners)",
+    "//me@nas/share on /Volumes/share (smbfs, nodev, nosuid, mounted by me)",
+    "nas:/export on /Volumes/nfs (nfs, nodev, nosuid, mounted by me)",
+    "/dev/disk6s1 on /Volumes/USB (msdos, local, nodev, nosuid, noowners)",
+  ].join("\n");
+  const mount = `mount() { cat <<'EOF'\n${lines}\nEOF\n}`;
+  const out = execFileSync("sh", ["-c", `${mount}\nvol=/System/Volumes/Data\n${part}printf '%s\\n' "$@"`]).toString();
+  assert.deepEqual(out.trim().split("\n"), ["/System/Volumes/Data", "/Volumes/My Disk", "/Volumes/USB"]);
 });
 
 test("Windows: every lettered drive, its size from free MB and % free, its kind and label", () => {

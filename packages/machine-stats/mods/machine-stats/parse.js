@@ -51,8 +51,14 @@ Darwin)
   fi
   disk "$vol"
   # Every local volume: the data volume (shown as /) and each /dev disk under /Volumes. A volume
-  # in the data volume's container (Recovery, say) has its total and free, and is left out.
-  df -kP "$vol" /Volumes/* 2>/dev/null | awk -v data="$vol" 'NR>1 && $1 ~ /^\/dev\// && $6 != "/" && !seen[$2" "$4]++ {
+  # in the data volume's container (Recovery, say) has its total and free, and is left out. Only
+  # local volumes go to df, picked from mount's list (which asks no volume): a network share that
+  # stopped answering would block df, and the whole read with it.
+  set -- "$vol"
+  while IFS= read -r m; do [ -n "$m" ] && set -- "$@" "$m"; done <<VOLS
+$(mount 2>/dev/null | sed -n 's|^/dev/[^ ]* on \(/Volumes/.*\) (\([^()]*\))$|\1\|\2|p' | awk -F'|' '$2 ~ /(^|, )local(,|$)/ {print $1}')
+VOLS
+  df -kP "$@" 2>/dev/null | awk -v data="$vol" 'NR>1 && $1 ~ /^\/dev\// && $6 != "/" && !seen[$2" "$4]++ {
     m=$6; for (i=7; i<=NF; i++) m=m" "$i; if (m == data) m="/"; print $2"|"$4"|"m
   }' | while IFS='|' read -r total free mount; do
     k=
@@ -101,8 +107,16 @@ Darwin)
   done
   milli zone_temp /sys/class/thermal/thermal_zone0/temp
   disk /
-  # Every local disk: /dev devices, no loop (snaps), nothing under /boot, each device once.
-  df -kP 2>/dev/null | awk 'NR>1 && $1 ~ /^\/dev\// && $1 !~ /^\/dev\/loop/ && $6 !~ /^\/boot(\/|$)/ && !seen[$1]++ {
+  # Every local disk: /dev devices, no loop (snaps), nothing under /boot, each device once. The
+  # mounts come from /proc/mounts and only those go to df: df with no paths asks every mount, and
+  # an NFS or CIFS one that stopped answering would block it, and the whole read with it.
+  set --
+  while IFS= read -r m; do [ -n "$m" ] && set -- "$@" "$m"; done <<MOUNTS
+$(awk '$1 ~ /^\/dev\// && $1 !~ /^\/dev\/loop/ && $2 !~ /^\/boot(\/|$)/ {
+  m=$2; gsub(/\\040/, " ", m); gsub(/\\011/, "\t", m); gsub(/\\134/, "\\", m); print m
+}' /proc/mounts 2>/dev/null)
+MOUNTS
+  [ $# -gt 0 ] && df -kP "$@" 2>/dev/null | awk 'NR>1 && $1 ~ /^\/dev\// && $1 !~ /^\/dev\/loop/ && $6 !~ /^\/boot(\/|$)/ && !seen[$1]++ {
     m=$6; for (i=7; i<=NF; i++) m=m" "$i; print $1"|"$2"|"$4"|"m
   }' | while IFS='|' read -r dev total free mount; do
     b=$(basename "$(readlink -f "$dev" 2>/dev/null || echo "$dev")"); k=
@@ -116,12 +130,6 @@ Darwin)
 esac
 `;
 
-// Windows, asked once per machine: the system drive and the installed RAM (typeperf has
-// available memory but no total), and for the hover card the CPU's name, whether the system
-// drive is an SSD or an HDD, and the page file's size. The one PowerShell start of the session.
-// -ErrorAction Stop: without it a failed Get-CimInstance still exits 0 (tried on Windows 11),
-// and the RAM size would be kept empty; with it the exit code is 1 and the call is asked again.
-// The card's extras are each in a try: one of them failing doesn't fail the call.
 // Windows, every poll: typeperf (one sample, ~0.3 s of CPU) and nvidia-smi (~0.05 s), not
 // PowerShell (~0.75 s, whose own start shows up in the CPU load and power it reads).
 // typeperf takes counter names only in the Windows display language, and rejects them all when it
@@ -181,6 +189,10 @@ public static class HerdrPdh {
   }
 }`;
 
+// Windows, asked once per machine, what the row needs: the system drive, the installed RAM
+// (typeperf has available memory but no total) and the local name of each of WIN_COUNTERS.
+// -ErrorAction Stop: without it a failed Get-CimInstance still exits 0 (tried on Windows 11),
+// and the RAM size would be kept empty; with it the exit code is 1 and the call is asked again.
 export const WIN_ONCE = [
   // Windows PowerShell writes to a pipe in the console's OEM code page (850 on a German one),
   // which turns the "ü" of a local counter name or a drive label into U+FFFD: UTF-8 instead,
@@ -188,14 +200,23 @@ export const WIN_ONCE = [
   "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false",
   'Write-Output "drive=$env:SystemDrive"',
   'Write-Output ("ram_total=" + (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory)',
+  // counter_0= ... the local name of each of WIN_COUNTERS, in order (empty when it has none).
+  `try { Add-Type -TypeDefinition '${PDH_LOCAL.replace(/\n\s*/g, " ")}' -ErrorAction Stop; $i = 0; foreach ($p in @(${WIN_COUNTERS.map((c) => `'${c}'`).join(", ")})) { Write-Output ("counter_" + $i + "=" + [HerdrPdh]::Local($p)); $i++ } } catch {}`,
+].join("; ");
+
+// The hover card's extras, a call of their own after WIN_ONCE, allowed to fail: the CPU's name,
+// each drive's kind (SSD or HDD), label and size, and the page file's size. Loading the Storage
+// module (Get-PhysicalDisk, Get-Partition, Get-Volume) can take seconds on a cold machine or one
+// with many disks; if this call times out, the row still has its drive and RAM size. Each part is
+// in a try: one of them failing doesn't fail the rest. UTF-8 too, for a drive label past ASCII.
+export const WIN_EXTRA = [
+  "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false",
   'try { Write-Output ("cpu_name=" + ((Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1).Name).Trim()) } catch {}',
   'try { $n = (Get-Partition -DriveLetter $env:SystemDrive[0] -ErrorAction Stop).DiskNumber; Write-Output ("disk_kind=" + (Get-PhysicalDisk -ErrorAction Stop | Where-Object DeviceId -eq "$n" | Select-Object -First 1).MediaType) } catch {}',
   // Each lettered drive's kind and label, for the card's disk list.
   'try { $pd = @{}; Get-PhysicalDisk -ErrorAction Stop | ForEach-Object { $pd["$($_.DeviceId)"] = $_.MediaType }; Get-Partition -ErrorAction Stop | Where-Object DriveLetter | ForEach-Object { Write-Output ("kind_" + $_.DriveLetter + "=" + $pd["$($_.DiskNumber)"]) } } catch {}',
   'try { Get-Volume -ErrorAction Stop | Where-Object DriveLetter | ForEach-Object { Write-Output ("label_" + $_.DriveLetter + "=" + $_.FileSystemLabel); Write-Output ("size_" + $_.DriveLetter + "=" + $_.Size) } } catch {}',
   'try { Write-Output ("swap_total_mb=" + (Get-CimInstance Win32_PageFileUsage -ErrorAction Stop | Measure-Object AllocatedBaseSize -Sum).Sum) } catch {}',
-  // counter_0= ... the local name of each of WIN_COUNTERS, in order (empty when it has none).
-  `try { Add-Type -TypeDefinition '${PDH_LOCAL.replace(/\n\s*/g, " ")}' -ErrorAction Stop; $i = 0; foreach ($p in @(${WIN_COUNTERS.map((c) => `'${c}'`).join(", ")})) { Write-Output ("counter_" + $i + "=" + [HerdrPdh]::Local($p)); $i++ } } catch {}`,
 ].join("; ");
 
 /**
