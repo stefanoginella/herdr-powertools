@@ -1,7 +1,7 @@
 #!/bin/bash
 # shoot.sh [step ...]: the raw shots the pictures are made from, each the whole window as the app
 # drew it, into the sandbox's raw/. After scene.sh. With no step named, all of them, in this order:
-#   diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings
+#   diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings providers
 # A step sets the zoom and the panels it needs. The crop boxes in pictures.json are in these shots'
 # pixels: a step that changes a zoom, a panel's width or a pane's place moves them.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -269,6 +269,12 @@ s_settings() {
   req '[{"overlay":{"mod":"powertools-settings","kind":"dialog","width":880,"props":{"section":"usage"}}}]' 3
   shot settings-usage
   h overlay.close
+  req '[{"overlay":{"mod":"powertools-settings","kind":"dialog","width":880,"props":{"section":"usage","setup":"statusline"}}}]' 3
+  shot claude-statusline
+  h overlay.close
+  req '[{"overlay":{"mod":"powertools-settings","kind":"dialog","width":880,"props":{"section":"usage","setup":"pi"}}}]' 3
+  shot pi-setup
+  h overlay.close
 }
 
 s_spotify() {
@@ -297,7 +303,24 @@ PY
   printf '%s\n' '{"ok":true,"running":false}' > "$A/data/spotify-demo.json"
 }
 
-steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings)
+# Last, so the additional account never appears in the other widget shots.
+s_providers() {
+  zoom 1.5
+  local dir="$HOME/.local/state/herdr-usage/quotas"
+  mkdir -p "$dir"
+  node -e 'const at = Date.now(); console.log(JSON.stringify({ v: 1, provider: "claude",
+    source: "pi", account: "demo", at, week: { pct: 42, resets: at + 3 * 86400000 },
+    fiveHour: { pct: 11, resets: at + 7200000 } }))' > "$dir/demo.json"
+  h mod.open --name agent-usage
+  draw 16
+  h agent-usage.settings
+  draw 4
+  shot providers
+  h overlay.close
+  h overlay.close
+}
+
+steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings providers)
 for s in "${steps[@]}"; do
   declare -F "s_$s" >/dev/null || { echo "shoot: no step $s"; exit 1; }
   echo "== $s"; "s_$s"

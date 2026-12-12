@@ -6,7 +6,8 @@ export const icon = (name, size) => svg(`mods/${["up", "down", "usage"].includes
 export function button(t, id, label, action, glyph, primary = false) {
   const b = h_flex().id(id).h(28).flex_none().items_center().justify_center().rounded(7)
     .text_size(12.5).text_color(primary ? t.solid_foreground : t.foreground)
-    .when(Boolean(action), el => el.cursor_pointer().hover(s => s.bg(primary ? t.accent : t.hover)).on_click((_e, cx) => action(cx)))
+    .when(Boolean(action), el => el.tab_index(0).role("button").accessibility_label(label).focus(s => s.border_1().border_color(t.accent))
+      .cursor_pointer().hover(s => s.bg(primary ? t.accent : t.hover)).on_click((_e, cx) => action(cx)))
     .when(!action, el => el.opacity(0.35));
   return glyph ? b.w(28).tooltip(label).child(icon(glyph, 14))
     : b.px(10).border_1().border_color(t.border).bg(primary ? t.solid : t.raised).child(label);
@@ -15,20 +16,10 @@ export function button(t, id, label, action, glyph, primary = false) {
 export function toggle(t, id, label, on, action) {
   return h_flex().id(id).w(32).h(18).p(2).items_center().flex_none().rounded(10)
     .bg(on ? t.accent : t.input).when(on, el => el.justify_end())
-    .cursor_pointer().tooltip(label).on_click((_e, cx) => action(cx))
+    .cursor_pointer().tooltip(label)
+    .tab_index(0).role("switch").accessibility_label(label + (on ? ", on" : ", off"))
+    .focus(s => s.border_1().border_color(t.foreground)).on_click((_e, cx) => action(cx))
     .child(div().size(14).rounded(7).bg(on ? t.accent_foreground : t.foreground));
-}
-
-// One of a few choices, side by side: [[value, label]], the chosen one raised.
-export function segmented(t, id, choices, value, action) {
-  return h_flex().flex_none().h(28).p(2).gap(2).rounded(8).bg(t.background).border_1().border_color(t.border)
-    .children(choices.map(([v, label]) => {
-      const on = v === value;
-      return h_flex().id(`${id}-${v}`).h_full().px(10).items_center().rounded(6).text_size(12.5)
-        .bg(on ? t.raised : "#00000000").text_color(on ? t.foreground : t.muted)
-        .when(!on, el => el.cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_e, cx) => action(v, cx)))
-        .child(label);
-    }));
 }
 
 // The pieces of Herdr 0.1.19's Settings (frame/settings/main.js): a row says what a

@@ -326,6 +326,9 @@ test('Copilot\'s user cache: the month\'s reading, newest login first, its time 
   assert.equal(l.month.pct, 45.2);
   assert.equal(l.month.resets, RESETS);
   assert.equal(l.month.start, START);
+  assert.match(l.cacheKey, /^[a-f0-9]{64}$/);
+  assert.equal(limitsStep(home).copilot.cacheKey, l.cacheKey);
+  assert.notEqual(limitsStep(cacheHome([entry(iso(NOW - MIN), 60, RESETS)])).copilot.cacheKey, l.cacheKey);
   assert.deepEqual(l.month.trail.map((p) => p[1]), [40, 45.2]);
   assert.equal(cop(d).length, 0);
   assert.equal(l.tb, true); // the quota's own word, as entry() writes it
@@ -533,7 +536,7 @@ test('Copilot\'s user cache: unreadable, unlimited, or off', () => {
   assert.equal(limitsStep(home, ['--no-copilot']).copilot, null);
   // An ended month can identify a reset, but has no current percentage.
   assert.deepEqual(limitsStep(cacheHome([entry(iso(OLD_RESETS - DAY), 70, OLD_RESETS)])).copilot,
-    { at: OLD_RESETS - DAY, resets: OLD_RESETS, pct: null });
+    { at: OLD_RESETS - DAY, cacheKey: limitsStep(home).copilot.cacheKey, resets: OLD_RESETS, pct: null });
 });
 
 test('Copilot\'s user cache without --home: COPILOT_CACHE_HOME, else the platform\'s cache folder', () => {
@@ -602,7 +605,7 @@ test('Copilot rows change nothing of Claude\'s and Codex\'s figures', () => {
     assert.equal(y.pgroup, undefined);
   }
   assert.equal(b.copilot, undefined);
-  assert.deepEqual(a.models, b.models); // Power Tools Settings' list: Claude's and Codex's models only
+  assert.deepEqual(a.models, b.models); // The Models tab: Claude's and Codex's models only
 });
 
 // The fixture's document says nothing of how the plan is billed (its readings are the session
@@ -773,7 +776,8 @@ test('the month\'s words: "Copilot\'s month is dry", using % a day over its days
 test('the widget: Copilot\'s reading from the limits step, its row, old after 6 hours, all three will last', () => {
   const home = cacheHome([entry('2026-11-24T03:41:00.000-08:00', 54.8, RESETS)]);
   const r = limitsStep(home).copilot;
-  assert.deepEqual(r, { at: NOW - 19 * MIN, unlimited: false, resets: RESETS, start: START, pct: 45.2, entitlement: 300 });
+  assert.match(r.cacheKey, /^[a-f0-9]{64}$/);
+  assert.deepEqual(r, { at: NOW - 19 * MIN, cacheKey: r.cacheKey, unlimited: false, resets: RESETS, start: START, pct: 45.2, entitlement: 300 });
   const claude = { at: NOW - MIN, pct: 10, resets: NOW + 6 * DAY, samples: [] };
   const codex = { week: { pct: 10, resets: NOW + 6 * DAY, windowMs: WEEK_MS, samples: [] }, short: null };
   const rows = widgetRows(claude, codex, NOW, { ...r, pct: 10 });
@@ -792,7 +796,7 @@ test('the widget: Copilot\'s reading from the limits step, its row, old after 6 
 
 test('each registered agent has a usage switch, with separate quota and Other models capabilities', () => {
   assert.ok(AGENT_IDS.includes('opencode'));
-  assert.deepEqual(QUOTA_AGENT_IDS, ['claude', 'codex', 'copilot']);
+  assert.deepEqual(QUOTA_AGENT_IDS, ['claude', 'codex', 'copilot', 'agy']);
   for (const a of AGENTS) {
     for (const k of ['id', 'name', 'long', 'icon', 'files', 'cost']) assert.ok(a[k], `${a.id} ${k}`);
     assert.equal(hasQuota(a), QUOTA_AGENT_IDS.includes(a.id));

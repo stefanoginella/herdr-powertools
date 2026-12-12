@@ -172,3 +172,14 @@ test("a machine without node says so, and gets no copy", opts, async () => {
 test("utf8Length counts what wc -c counts", () => {
   assert.equal(utf8Length("aé😀€"), 1 + 2 + 4 + 3);
 });
+
+test("revoking permission during a copy stops the remote launch", async () => {
+  let allowed = true, runs = 0;
+  const exec = async (_cmd, args) => {
+    if (args[1].includes("exec node")) { runs++; return { code: 97 }; }
+    allowed = false;
+    return { code: 0 };
+  };
+  await assert.rejects(runRemote(exec, "box", "source", ["--agy-quota-network"], { current: () => allowed }), /settings changed/i);
+  assert.equal(runs, 1);
+});

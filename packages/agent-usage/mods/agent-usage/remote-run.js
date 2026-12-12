@@ -80,9 +80,13 @@ export async function copyScript(exec, on, text, path, { chunk = REMOTE_CHUNK, t
 
 // Runs collect.mjs (its text) on the machine with these flags and answers what `exec` did.
 // `tz` is the time zone the rows are given, or null.
-export async function runRemote(exec, on, text, flags, { tz = null, timeout, chunk } = {}) {
+export async function runRemote(exec, on, text, flags, { tz = null, timeout, chunk, current } = {}) {
   const path = remotePath(text);
-  const run = () => exec("sh", ["-c", RUN, "sh", path, String(utf8Length(text)), tz ?? "", ...flags], { on, timeout });
+  const run = () => {
+    // Permissions may have changed during the asynchronous copy.
+    if (current && !current()) throw new Error("Collection settings changed");
+    return exec("sh", ["-c", RUN, "sh", path, String(utf8Length(text)), tz ?? "", ...flags], { on, timeout });
+  };
   const r = await run();
   if (r.code !== MISSING) return r;
   await copyScript(exec, on, text, path, { chunk });

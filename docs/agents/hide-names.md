@@ -6,7 +6,7 @@ A mode of the whole window for a screenshot or a screen share, in which the name
 
 ## What is where
 
-- `alias.js`: the made-up names, a pure function of the kind (`project()`, `folder()`, `title()`, `label()`, `branch()`, `machine()`, `path()`) and the real string as drawn. The same file is in `hide-names`, `tabs-names`, `pane-names`, `side-names`, `toast-names`, `spaces-sidebar`, `mark-agents-unread`, `agent-usage`, `back-and-forward` and `machine-stats` (a mod imports only from its own folder): keep the copies the same. `alias.test.mjs` in `hide-names` tests it under `node --test`. The repository’s `docs/check-shared.py` checks all copies byte for byte.
+- `alias.js`: the made-up names, a pure function of the kind (`project()`, `folder()`, `title()`, `label()`, `branch()`, `machine()`, `path()`) and the real string as drawn. The same file is in `hide-names`, `tabs-names`, `pane-names`, `side-names`, `toast-names`, `spaces-sidebar`, `mark-agents-unread`, `agent-usage`, `powertools-settings`, `back-and-forward` and `machine-stats` (a mod imports only from its own folder): keep the copies the same. `alias.test.mjs` in `hide-names` tests it under `node --test`. The repository’s `docs/check-shared.py` checks all copies byte for byte.
 - Started again, the app shows names: `hide-names` reads, in a task at its start, the app's process id and start time (`ps` on the `$PPID` of a program it runs, which is the app, called `Herdr`), keeps it in shared `names.boot`, and turns `names.hidden` off when the one kept is another run's. `names.boot` is written only when it changed.
 
 ## The five clones
@@ -27,6 +27,8 @@ A mode of the whole window for a screenshot or a screen share, in which the name
 - In each of the five clones a changed region is marked with a comment that starts `names:`, so a port at the next Herdr update copies Herdr's new file and puts those regions back.
 
 ## Behavior to preserve
+
+In Power Tools Settings → Agent Usage, the standalone settings dialog, the dashboard and the sidebar, Agent Usage uses `alias.project()` for imported account labels and `alias.machine()` for remote Copilot machines and online check results, including the cache host, link confirmation, incoming sources and unavailable links. Never draw the saved cache identity. Subscription ids, source keys and account links stay unchanged. Setup paths hide the app home and user home while keeping the helper names and destination suffixes visible. Copy buttons still use the actual paths and commands.
 
 Spotify Mini reads the same flag. Its status item and tooltip say “Spotify” while names are hidden. The opened mini-player shows its music and playlist names.
 

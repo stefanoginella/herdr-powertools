@@ -11,10 +11,10 @@
     ]
   },
   "agent-usage": {
-    "caption": "See how long your Claude, Codex and Copilot limits will last.",
+    "caption": "Track usage and limits across coding agents.",
     "shots": [
-      {"crop": [73, 71, 1533, 706], "at": [572, 176], "width": 805},
-      {"crop": [884, 817, 721, 208], "at": [726, 514], "width": 492}
+      {"crop": [73, 71, 1533, 706], "at": [550, 170], "width": 690},
+      {"crop": [884, 817, 721, 208], "at": [708, 456], "width": 492}
     ]
   },
   "spaces-sidebar": {

@@ -1,12 +1,11 @@
 // model-rules.js: the person's say on other models (issue #38): the models that aren't
 // Anthropic's through Claude Code or OpenAI's through Codex (Ollama, LM Studio, DeepSeek, GLM, a
-// gateway's), counted apart from the agents' limits. The same file is in agent-usage and
-// powertools-settings (docs/check-shared.py): change both together.
+// gateway's), counted apart from the agents' limits.
 //
 // The collector judges each model by the transcripts (collect.mjs, otherModels()): one its agent
 // has no price for is other. What it can't tell apart, another vendor's model served under a
 // Claude name and a Claude or OpenAI model served under a name of its own, the person sets in
-// Power Tools Settings, as shared RULES:
+// Agent Usage settings, as shared RULES:
 //   { "<model or pattern>": "other" | "agent" }
 // "agent" counts the model as its agent's: its cost and its weekly limit. A pattern has `*` for
 // any run of characters (qwen*). Names compare in any case. A model's own name wins over a

@@ -42,7 +42,7 @@ quit_sandbox            # close the window and stop its core
 | `build.sh` | The sandbox: stubs for `docker`, `ddev`, `gh`, `macmon` (the machine stats figures) and the programs a mod could start, a fake home with this setup's mods and layout as they are in the working folder, the fake projects, and a copy of this repository as it is committed, with branches, a pull request and uncommitted changes to draw |
 | `launch.sh` | Starts the sandbox's Herdr with a clean environment |
 | `scene.sh` | The scene every picture starts from |
-| `shoot.sh` | The raw shots, in steps: `diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings` |
+| `shoot.sh` | The raw shots, in steps: `diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings providers` |
 | `spotify-osascript.sh` | The sandbox substitute for Spotify's macOS scripting helper. The Spotify step stages [Stargazer by Bird of Prey](https://open.spotify.com/track/1gWKIOySPIvxvV3GwGA5Rf), with its public Spotify cover and two fictional pins. It captures the player and both transport states. Other steps see a closed player. |
 | `pictures.json` | Every picture: its canvas, and which parts of which shots go where |
 | `frame.py` | Draws them: the backdrop, each part as a card with rounded corners, a hairline and a shadow |
@@ -83,6 +83,7 @@ A change to a zoom, to a panel's width or to how a pane is split moves the boxes
 - **The Usage dialog keeps its layout through a zoom change:** close it and open it again.
 - **The diff step selects Split explicitly.** It produces the same layout if the step is run again in the same sandbox.
 - **An overlay's `at` is in window pixels**, not in the app's own.
+- The `providers` step opens Power Tools Settings → Agent Usage from the dashboard and closes both dialogs. It runs last. It writes one fictional Claude reading from Pi into the sandbox’s local quota directory. Run it after the Usage shots so their widget still has three rows. The `settings` step opens section `usage` directly, then the Custom statusline guide using `setup: "statusline"` and the Pi extension paths using `setup: "pi"`. Those paths must be from the demo home.
 - **The usage data is made relative to now:** "Burning now" is the last hour, so shoot within a few minutes of `gen-usage.mjs`. The home is given to it as `/var/tmp/...`, not `/private/var/tmp/...`: the dialog files the second under "Other folders".
 - **The demo repository's uncommitted change is written against `packages/git-panel/mods/git-panel/git.js` as it is now.** When that file's `ago()`, `initials()` or `MONTHS` change, `build.sh` stops and says which: write the demo change again.
 - **A mod first seen without a `mod.json` is docked into the layout:** `stage/` has one, and goes in whole.

@@ -1,5 +1,5 @@
-// collect.mjs: token usage of Claude Code, Codex, GitHub Copilot CLI and OpenCode on this machine, as one
-// JSON document.
+// collect.mjs: Claude Code, Codex, Copilot, OpenCode, Antigravity CLI and local subscription
+// readings on this machine, as one JSON document.
 //
 //   node collect.mjs [flags]
 //
@@ -10,12 +10,15 @@
 //   --no-rg         don't use ripgrep even when it is on PATH
 //   --now <ms>      the time to count days from (tests)
 //   --no-devcontainers  skip Docker and show only host usage, without removing container history
-//   --no-claude, --no-codex, --no-copilot, --no-opencode  don't read that agent's files, and leave its history,
+//   --no-claude, --no-codex, --no-copilot, --no-opencode, --no-agy  skip that agent and leave its history,
 //                   limits and models out of the answer (kept on disk)
 //   --docker-timeout <ms>  how long docker may take to answer (default 3000; a copy gets 10 times that)
 //   --pretty        indent the JSON
-//   --limits        only Claude's limits (the statusline's file and limits.json) and Copilot's
-//                   (its user cache): the sidebar widget's poll, which must cost no more than that
+//   --limits        only Claude's statusline cache, Copilot's cache and local quota files
+//   --no-quotas     skip local quota files (for connected machines)
+//   --copilot-quota-network  allow Copilot CLI to refresh its quota online
+//   --agy-quota-network  allow `agy usage --json` to refresh quotas (may contact its backend)
+//   --agy-limits    only Agy's limits and limits.json: the sidebar's 5-minute poll
 //
 // Environment:
 //   COPILOT_HOME        where Copilot CLI keeps its files (default <home>/.copilot), when --home
@@ -31,6 +34,8 @@
 //                       program and the rest its first arguments: ["node","/tmp/fake-docker.js"].
 //                       For the tests, whose stand-in for docker is a script: Windows starts no
 //                       script by its name. Unset or empty: `docker`, from PATH.
+//   HERDR_USAGE_AGY     the command run in place of `agy`, as a JSON array of strings (for tests).
+//   HERDR_USAGE_COPILOT the same for Copilot CLI's optional quota request.
 //
 // Node >= 18, no dependencies. Prints one JSON document on stdout; errors go to
 // stderr with exit code 1. Missing sources are empty parts, never errors.
@@ -50,6 +55,11 @@
 //             rate_limits (primary, secondary, plan) and, for its weekly window, the reading, the
 //             hourly trail, recent samples and its restarts (week: { pct, resets, trail, samples, restarts },
 //             codexTrail) and the earlier weeks' peaks (weeks)
+//             agy: optional Antigravity five-hour and weekly windows
+//             copilotOnline: optional CLI snapshot, isolated from the cache and its history
+//   quotas    additional readings from local files, by source, provider and optional account
+//   quotasAt  time of that directory scan, even when it found no readings
+//   claudeInstalled  true when Claude Code's projects directory is present locally
 //   top       the TOP_MOST biggest sessions by tokens of the last TOP_DAYS, both agents, no eval run,
 //             each with its models' tokens and cost (models: { model: [tok, cost or null, input,
 //             output, cache write, cache read] })
@@ -74,6 +84,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
 const V = 3; // the document
 const STATE_V = 1; // history.json and limits.json
@@ -156,7 +167,7 @@ const tokSum = (t) => (t.in || 0) + (t.out || 0) + (t.cr || 0) + (t.cw || 0);
 // so a model stays other after its transcripts are gone. Another vendor's model served under a
 // Claude name (DeepSeek and Z.ai accept Claude names and answer with their own models), and a
 // Claude or OpenAI model served under a name of its own, can't be told from this: the person says
-// so in Power Tools Settings, and the dialog applies it, with the prices they give.
+// so in Agent Usage settings, and the dialog applies it, with the prices they give.
 // seen: { claude: { flagged: Set, priced: Set }, codex: { ... } } → { claude: [model], codex: [model] }
 function otherModels(seen) {
   const out = {};
@@ -173,12 +184,14 @@ const CLAUDE_NEEDLES = ['"usage":{', '"type":"cost-state"', '"type":"ai-title"']
 const CODEX_NEEDLES = ['"type":"session_meta"', '"type":"turn_context"', '"type":"token_count"'];
 const COPILOT_NEEDLES = ['"type":"assistant.message"', '"type":"session.model_change"', '"type":"session.shutdown"', '"type":"session.start"', '"type":"session.resume"', '"type":"session.usage_record"', '"premium_interactions":{'];
 const NEEDLES = { claude: CLAUDE_NEEDLES, codex: CODEX_NEEDLES, copilot: COPILOT_NEEDLES };
-const AGENTS = [...Object.keys(NEEDLES), 'opencode'];
+const AGENTS = [...Object.keys(NEEDLES), 'opencode', 'agy'];
 
 // ---------------------------------------------------------------- arguments
 
 function parseArgs(argv) {
-  const o = { home: null, state: undefined, rg: true, now: null, pretty: false, help: false, limits: false, devcontainers: true, dockerTimeout: 3000, off: [] };
+  const o = { home: null, state: undefined, rg: true, now: null, pretty: false, help: false, limits: false,
+    quotas: true, agyLimits: false, agyQuotaNetwork: false, copilotQuotaNetwork: false,
+    devcontainers: true, dockerTimeout: 3000, off: [] };
   for (let i = 0; i < argv.length; i++) {
     let a = argv[i];
     let inline = null;
@@ -195,6 +208,10 @@ function parseArgs(argv) {
     else if (a === '--no-rg') o.rg = false;
     else if (a === '--now') { o.now = Number(val()); if (!Number.isFinite(o.now)) throw new Error('--now needs a number of ms'); }
     else if (a === '--no-devcontainers') o.devcontainers = false;
+    else if (a === '--no-quotas') o.quotas = false;
+    else if (a === '--agy-limits') o.agyLimits = true;
+    else if (a === '--agy-quota-network' && inline === null) o.agyQuotaNetwork = true;
+    else if (a === '--copilot-quota-network' && inline === null) o.copilotQuotaNetwork = true;
     else if (/^--no-/.test(a) && AGENTS.includes(a.slice(5))) { if (!o.off.includes(a.slice(5))) o.off.push(a.slice(5)); }
     else if (a === '--docker-timeout') { o.dockerTimeout = Number(val()); if (!Number.isFinite(o.dockerTimeout) || o.dockerTimeout <= 0) throw new Error('--docker-timeout needs a number of ms'); }
     else if (a === '--pretty') o.pretty = true;
@@ -450,12 +467,12 @@ async function nativeSqlite() {
   finally { process.emitWarning = emit; }
 }
 
-async function queryOpenCode(file) {
+async function querySqlite(file, queryRows) {
   const mode = process.env.HERDR_USAGE_SQLITE;
   if (mode === 'none') throw new Error('SQLite unavailable');
   const DatabaseSync = !mode && await nativeSqlite();
   const real = fs.realpathSync(file);
-  const read = target => readSqliteTarget(target, DatabaseSync, mode);
+  const read = target => readSqliteTarget(target, DatabaseSync, mode, queryRows);
   for (let attempt = 0; attempt < 2; attempt++) {
     const before = fs.statSync(real);
     const target = sqliteTarget(real);
@@ -471,16 +488,16 @@ async function queryOpenCode(file) {
       return rows;
     }
   }
-  throw new Error('OpenCode database changed while reading');
+  throw new Error('SQLite database changed while reading');
 }
 
-function readSqliteTarget(target, DatabaseSync, mode) {
+function readSqliteTarget(target, DatabaseSync, mode, queryRows) {
   if (DatabaseSync) {
     let db;
     try {
       db = new DatabaseSync(target, { readOnly: true, timeout: 1000 });
       db.exec('PRAGMA busy_timeout = 1000');
-      return openCodeRows(sql => db.prepare(sql).all());
+      return queryRows(sql => db.prepare(sql).all());
     } catch (e) {
       // Older native SQLite builds treat an immutable URI as a literal filename. Let the
       // CLI open the same URI; only an open failure (SQLITE_CANTOPEN) takes this fallback.
@@ -489,7 +506,7 @@ function readSqliteTarget(target, DatabaseSync, mode) {
   }
   const cmd = mode && mode !== 'cli' ? JSON.parse(mode) : ['sqlite3'];
   if (!Array.isArray(cmd) || !cmd.length || !cmd.every(arg => typeof arg === 'string')) throw new Error('Invalid HERDR_USAGE_SQLITE command');
-  return openCodeRows(sql => {
+  return queryRows(sql => {
     const r = spawnSync(cmd[0], [...cmd.slice(1), '-readonly', '-json', '-cmd', '.timeout 1000', target, sql],
       { encoding: 'utf8', timeout: 15000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
     if (r.error) throw r.error;
@@ -574,7 +591,7 @@ async function readOpenCode(file) {
   try {
     const stat = fs.statSync(file, { throwIfNoEntry: false });
     if (!stat?.isFile()) return null;
-    const rows = await queryOpenCode(file);
+    const rows = await querySqlite(file, openCodeRows);
     const sessions = new Map();
     const text = value => typeof value === 'string' && value ? value : null;
     for (const r of rows) if (r.kind === 'session') {
@@ -637,6 +654,312 @@ async function readOpenCode(file) {
   } catch (e) {
     return { source: { ...source, error: firstLine(e.message) } };
   }
+}
+
+// ---------------------------------------------------------------- Optional quota commands
+
+function quotaCommand(name, home, customHome) {
+  const mock = process.env['HERDR_USAGE_' + name.toUpperCase()];
+  if (mock) {
+    try {
+      const cmd = JSON.parse(mock);
+      if (Array.isArray(cmd) && cmd.length && cmd.every(a => typeof a === 'string' && a)) return cmd;
+    } catch {}
+    return null;
+  }
+  // An explicit --home selects a data directory. Never run programs from a fixture.
+  if (customHome) return null;
+  const exts = process.platform === 'win32' ? ['.exe', '.cmd'] : [''];
+  const dirs = [path.join(home, '.local', 'bin')];
+  const agy = path.join(home, '.gemini', 'antigravity-cli');
+  if (name === 'agy') dirs.push(path.join(agy, 'bin'));
+  if (name !== 'agy' || isDir(agy)) dirs.push(...(process.env.PATH ?? '').split(path.delimiter).filter(path.isAbsolute));
+  for (const root of dirs) for (const ext of exts) {
+    const file = path.join(root, name + ext);
+    if (exists(file)) return [file];
+  }
+  return null;
+}
+
+// Only fixed CLI flags go through cmd.exe. Never interpolate caller-supplied arguments.
+function spawnQuota(cmd, args, stdin = 'ignore') {
+  // On Unix a separate group lets us stop the command behind a wrapper too.
+  const options = { stdio: [stdin, 'pipe', 'ignore'], windowsHide: true, detached: process.platform !== 'win32' };
+  if (process.platform === 'win32' && /\.cmd$/i.test(cmd[0])) {
+    if (cmd.length !== 1 || /["%\r\n]/.test(cmd[0])) return null;
+    return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/v:off', '/s', '/c', `""${cmd[0]}" "${args.join('" "')}""`],
+      { ...options, windowsVerbatimArguments: true });
+  }
+  return spawn(cmd[0], [...cmd.slice(1), ...args], options);
+}
+
+// On failure stop the tree before closing the pipes. In particular cmd.exe must
+// still be alive when taskkill looks up the CLI started by a Windows .cmd shim.
+function watchQuota(child, timeout, closed) {
+  let stopping = false;
+  const timer = setTimeout(stop, timeout);
+  function stop() {
+    if (stopping) return;
+    stopping = true;
+    const pid = child.pid;
+    if (pid > 1) {
+      if (process.platform !== 'win32') {
+        try { process.kill(-pid, 'SIGKILL'); } catch { /* group already gone */ }
+      } else if (child.exitCode === null && child.signalCode === null) {
+        const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+        const result = spawnSync(taskkill, ['/PID', String(pid), '/T', '/F'],
+          { stdio: 'ignore', windowsHide: true, timeout: 2000 });
+        if (result.status !== 0) child.kill('SIGKILL');
+      }
+    }
+    child.stdin?.destroy();
+    child.stdout.destroy();
+  }
+  child.on('error', stop);
+  child.stdin?.once('error', stop);
+  child.stdout.once('error', stop);
+  child.once('close', code => {
+    clearTimeout(timer);
+    closed(!stopping && code === 0);
+  });
+  return stop;
+}
+
+// ---------------------------------------------------------------- Agy (Antigravity CLI)
+
+const AGY_USAGE_MS = 12000;
+const AGY_NEEDLES = [Buffer.from('"PLANNER_RESPONSE"')];
+const AGY_BUCKET = Symbol('agyBucket'); // For local history only, absent from the printed document.
+const AGY_BUCKETS = 16;
+
+// Bound stdout and discard diagnostics.
+function agyUsage(cmd) {
+  return new Promise(resolve => {
+    let child;
+    try { child = spawnQuota(cmd, ['usage', '--json']); } catch { return resolve(null); }
+    if (!child) return resolve(null);
+    const chunks = [];
+    let bytes = 0;
+    const max = 4 << 20;
+    const stop = watchQuota(child, AGY_USAGE_MS, ok => {
+      if (!ok) return resolve(null);
+      const text = Buffer.concat(chunks).toString('utf8').trim();
+      try { return resolve(JSON.parse(text)); } catch {}
+      // Some builds log a line before the JSON.
+      for (const line of text.split('\n').reverse()) {
+        try {
+          const doc = JSON.parse(line);
+          if (doc?.command?.data) return resolve(doc);
+        } catch {}
+      }
+      resolve(null);
+    });
+    child.stdout.on('data', b => {
+      bytes += b.length;
+      if (bytes > max) stop();
+      else chunks.push(b);
+    });
+  });
+}
+
+function parseAgyLimits(doc, now) {
+  const groups = doc?.command?.data?.groups;
+  if (!Array.isArray(groups) || (typeof doc.status === 'string' && /^(error|failed|failure)$/i.test(doc.status))) return null;
+  let bestWeek = null, bestFive = null, group, bucket;
+  // Model groups can have separate budgets. Prefer a live window to an already expired
+  // one, then the highest usage among live groups. Never sum their percentages.
+  const pick = (old, next) => {
+    if (!old) return next;
+    if (next.resets <= now || old.resets <= now) return next.resets > old.resets ? next : old;
+    return next.pct > old.pct ? next : old;
+  };
+  for (const g of groups) {
+    for (const b of Array.isArray(g?.buckets) ? g.buckets : []) {
+      if (!Number.isFinite(b?.remaining_fraction) || b.remaining_fraction < 0 || b.remaining_fraction > 1) continue;
+      const resets = typeof b.reset_time === 'string' ? Date.parse(b.reset_time) : NaN;
+      if (!Number.isFinite(resets)) continue;
+      const pct = Math.round((1 - b.remaining_fraction) * 10000) / 100;
+      if (b.window === 'weekly') {
+        const next = { pct, resets };
+        if (pick(bestWeek, next) === next) { bestWeek = next; group = g; bucket = b; }
+      }
+      else if (b.window === '5h') bestFive = pick(bestFive, { pct, resets });
+    }
+  }
+  if (!bestWeek && !bestFive) return null;
+  // Neither array position nor reset time alone identifies a model group's budget.
+  // Keep opaque keys only. Without a stable identifier, show this reading on its own.
+  const identity = x => [x?.id, x?.name].find(v => Number.isSafeInteger(v) || (typeof v === 'string' && v.length));
+  const ids = [identity(group), identity(bucket)];
+  const key = ids.some(id => id !== undefined)
+    ? createHash('sha256').update(JSON.stringify([...ids, bestWeek.resets])).digest('hex') : null;
+  return {
+    [AGY_BUCKET]: key,
+    at: now,
+    fiveHour: bestFive,
+    week: bestWeek ? { ...bestWeek, samples: [], trail: [], restarts: [] } : null,
+    weeks: [],
+  };
+}
+
+async function agyLimits(home, now, customHome) {
+  const cmd = quotaCommand('agy', home, customHome);
+  if (!cmd) return null;
+  return parseAgyLimits(await agyUsage(cmd), now);
+}
+
+function agyUriToPath(uri) {
+  if (typeof uri !== 'string' || !uri) return null;
+  if (uri.startsWith('file://')) {
+    try {
+      const { hostname, pathname } = new URL(uri);
+      return (hostname ? '//' + hostname : '') + decodeURIComponent(pathname).replace(/^\/([A-Za-z]:\/)/, '$1');
+    } catch { return null; }
+  }
+  return uri;
+}
+
+async function readAgyMeta(agyDir) {
+  const meta = new Map();
+  const dbPath = path.join(agyDir, 'conversation_summaries.db');
+  if (exists(dbPath)) {
+    try {
+      const rows = await querySqlite(dbPath, query => {
+        const parents = query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_parents'").length
+          ? 'EXISTS (SELECT 1 FROM conversation_parents p WHERE p.conversation_id = s.conversation_id)' : '0';
+        return query(`SELECT conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth,
+          ${parents} AS has_parent FROM conversation_summaries s`);
+      });
+      for (const r of rows) {
+        let project;
+        try {
+          const dirs = JSON.parse(r.workspace_uris);
+          if (Array.isArray(dirs)) project = dirs.map(agyUriToPath).find(Boolean);
+        } catch {}
+        const title = typeof r.title === 'string' ? r.title.trim().slice(0, 200) || null : null;
+        const sub = Boolean(r.parent_conversation_id || Number(r.nesting_depth) > 0 || r.has_parent);
+        meta.set(r.conversation_id, { project, title, sub, dbProject: Boolean(project) });
+      }
+    } catch {} // No SQLite, a lock or another schema: the workspace can still be in history.
+  }
+  scanFile(path.join(agyDir, 'history.jsonl'), [Buffer.from('"conversationId"')], line => {
+    let o;
+    try { o = JSON.parse(line); } catch { return; }
+    if (typeof o?.conversationId !== 'string' || !o.conversationId || !o.workspace) return;
+    const cur = meta.get(o.conversationId);
+    if (!cur?.project) meta.set(o.conversationId, { ...cur, project: agyUriToPath(o.workspace) });
+  });
+  return meta;
+}
+
+async function readAgy(home, stateDir, now) {
+  const agyDir = path.join(home, '.gemini', 'antigravity-cli');
+  const brainDir = path.join(agyDir, 'brain');
+  const historyFile = stateDir && path.join(stateDir, 'agy.json');
+  let dirs = [];
+  try { dirs = fs.readdirSync(brainDir, { withFileTypes: true }); } catch {}
+  const transcripts = [];
+  let bytes = 0;
+  for (const ent of dirs) {
+    if (!ent.isDirectory()) continue;
+    const file = path.join(brainDir, ent.name, '.system_generated', 'logs', 'transcript.jsonl');
+    let st;
+    try { st = fs.lstatSync(file); } catch { continue; }
+    if (!st.isFile()) continue;
+    bytes += st.size;
+    const steps = agySteps(file);
+    transcripts.push({ id: ent.name, steps });
+  }
+  const files = transcripts.length;
+  if (!files && !(historyFile && exists(historyFile))) return null;
+  transcripts.sort((a, b) => a.id < b.id ? -1 : 1);
+  const meta = await readAgyMeta(agyDir);
+  for (const s of transcripts) Object.assign(s, { title: null }, meta.get(s.id));
+  if (historyFile) {
+    const settled = dayShift(localParts(now).d, -SETTLED_DAYS);
+    for (const s of transcripts) s.days = agyDays(s.steps, settled);
+    try {
+      fs.mkdirSync(stateDir, { recursive: true });
+      withLock(stateDir, () => keepAgy(historyFile, transcripts, meta));
+    } catch (e) {
+      process.stderr.write(`collect: Agy history not kept: ${e.message}\n`);
+    }
+  }
+  return { transcripts, source: { agent: 'agy', where: 'host', box: null, files, bytes, via: 'brain' } };
+}
+
+function agySteps(file) {
+  const steps = new Map();
+  const num = n => Number.isFinite(n) && n > 0 ? n : 0;
+  scanFile(file, AGY_NEEDLES, line => {
+    let o;
+    try { o = JSON.parse(line); } catch { return; }
+    if (o?.type !== 'PLANNER_RESPONSE' || typeof o.created_at !== 'string') return;
+    const ts = Date.parse(o.created_at);
+    if (!Number.isFinite(ts)) return;
+    const message = {
+      ts, model: typeof o.model === 'string' && o.model ? o.model : 'unknown',
+      in: num(o.input_tokens), out: num(o.output_tokens) + num(o.thinking_tokens),
+      cr: num(o.cache_read_tokens), cw: num(o.cache_creation_tokens),
+    };
+    if (tokSum(message)) steps.set(Number.isInteger(o.step_index) ? o.step_index : Symbol(), message);
+  });
+  return steps;
+}
+
+// Project and parentage can change when SQLite becomes available. Keep each
+// conversation's daily totals by model before assigning either of those labels.
+const agyDayKey = r => r.d + SEP + r.model;
+function agyDays(steps, settled) {
+  const days = new Map();
+  for (const m of steps.values()) {
+    const d = localParts(m.ts).d;
+    if (d > settled) continue;
+    const key = agyDayKey({ d, model: m.model });
+    let row = days.get(key);
+    if (!row) {
+      row = { d, model: m.model, n: 0, in: 0, out: 0, cr: 0, cw: 0 };
+      days.set(key, row);
+    }
+    row.n++;
+    row.in += m.in; row.out += m.out; row.cr += m.cr; row.cw += m.cw;
+  }
+  return days;
+}
+
+// Under the state lock, with the transcript scan already complete. Keeping this
+// separately also lets older collectors update history.json without losing ids.
+function keepAgy(file, transcripts, meta) {
+  const kept = readState(file, () => ({ v: STATE_V, conversations: [] }));
+  const conversations = new Map(kept.conversations.map(c => [c.id, c]));
+  // Metadata may arrive after a transcript is gone. Resolve it for saved days too.
+  const present = new Set(transcripts.map(s => s.id));
+  for (const c of conversations.values()) {
+    if (!present.has(c.id) && c.days.length) transcripts.push({ id: c.id, days: new Map(), ...meta.get(c.id) });
+  }
+  let changed = false;
+  for (const s of transcripts) {
+    const old = conversations.get(s.id);
+    if (!s.steps?.size && !old) continue;
+    // A fallback from history.jsonl cannot override a known database folder.
+    // Only the database can tell whether a conversation is a subagent.
+    if (old?.project && (!s.project || (!s.dbProject && old.dbProject))) {
+      s.project = old.project;
+      s.dbProject = old.dbProject;
+    }
+    s.sub ??= old?.sub ?? false;
+    for (const row of old?.days ?? []) {
+      const key = agyDayKey(row);
+      if (!s.days.has(key)) (s.missing ??= new Set()).add(key);
+      if (!s.days.has(key) || bigger(row, s.days.get(key))) s.days.set(key, row);
+    }
+    const entry = { id: s.id, project: s.project, dbProject: s.dbProject, sub: s.sub, days: [...s.days.values()] };
+    if (JSON.stringify(entry) !== JSON.stringify(old)) {
+      conversations.set(s.id, entry);
+      changed = true;
+    }
+  }
+  if (changed) writeAtomic(file, { v: STATE_V, conversations: [...conversations.values()] });
 }
 
 // ---------------------------------------------------------------- dev containers, through docker
@@ -1439,7 +1762,7 @@ const charge = (o, r) => { for (const f of ['pr', 'aiu']) if (r[f] != null) o[f]
 // reading and the one that confirmed it), so the trail read again says the same.
 // Keep recent readings, including flat ones, for the chart's burst projection. One per minute
 // bounds the snapshot even when many sessions report the same account limit.
-function codexTrail(points, now = Infinity) {
+function codexTrail(points, now = Infinity, keepPending = false) {
   const trail = [], restarts = [], samples = [];
   const sample = (ts, pct) => {
     if (ts < now - CODEX_SAMPLE_MS || ts > now) return;
@@ -1469,7 +1792,7 @@ function codexTrail(points, now = Infinity) {
     if (last && trail.length - 1 !== fixed && Math.floor(ts / 3600000) === Math.floor(last[0] / 3600000)) { last[0] = ts; last[1] = pct; continue; }
     trail.push([ts, pct]);
   }
-  return { trail, restarts, samples, pct: trail.length ? trail[trail.length - 1][1] : null };
+  return { trail, restarts, samples, pct: trail.length ? trail[trail.length - 1][1] : null, ...(keepPending && { pending: pend }) };
 }
 
 // Copilot's month: it starts a calendar month before its reset, at the same time of day (UTC, as
@@ -1515,7 +1838,7 @@ function earlierCodexWeeks(weeks, current) {
 // its time. Copilot CLI (from 1.0.81) and VS Code's Copilot write it when one starts and asks
 // GitHub again, and on the CLI's /usage: never for a message. The CLI stopped writing the snapshot
 // into its session files after 1.0.108 (issue #42): this is the month's reading now, those a
-// fallback. No network: only what Copilot wrote.
+// fallback. Only --copilot-quota-network also asks the installed CLI to refresh.
 
 function copilotCacheFile(home, env) {
   if (env && process.env.COPILOT_CACHE_HOME) return path.join(path.resolve(process.env.COPILOT_CACHE_HOME), 'copilot-user-cache.json');
@@ -1542,7 +1865,7 @@ function readCopilotCache(file) {
   let doc;
   try { doc = JSON.parse(text.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n')); } catch { return []; }
   const out = [];
-  for (const e of Object.values(doc?.copilotUserCache ?? {})) {
+  for (const [key, e] of Object.entries(doc?.copilotUserCache ?? {})) {
     const r = e?.response, snapshots = r?.quota_snapshots;
     if (!snapshots) continue;
     const q = snapshots.premium_interactions;
@@ -1568,9 +1891,84 @@ function readCopilotCache(file) {
       }
     }
     const tb = r.token_based_billing ?? q?.token_based_billing;
-    if (point) { if (tb != null) point.tb = tb === true; out.push(point); }
+    if (point) {
+      // Identify a change of cache entry without sharing a login or the raw key.
+      if (key) point.cacheKey = createHash('sha256').update('copilot-cache:' + key).digest('hex');
+      if (tb != null) point.tb = tb === true;
+      out.push(point);
+    }
   }
   return out;
+}
+
+// Copilot CLI's stdio server speaks Content-Length framed JSON-RPC. Ask for the
+// current account's quota only. No prompts, login, credentials or session creation.
+function copilotRequest(cmd) {
+  return new Promise(resolve => {
+    const child = spawnQuota(cmd, ['--headless', '--stdio', '--no-auto-update'], 'pipe');
+    if (!child) return resolve(null);
+    const bytes = Buffer.alloc(256 * 1024);
+    let size = 0, offset = 0, snapshots;
+    const stop = watchQuota(child, 10_000, ok => resolve(ok ? snapshots : null));
+    child.stdout.on('data', chunk => {
+      if (snapshots !== undefined) return;
+      if (size + chunk.length > bytes.length) return stop();
+      size += chunk.copy(bytes, size);
+      // Frames may span chunks or arrive together with unrelated notifications.
+      while (offset < size) {
+        const end = bytes.subarray(0, size).indexOf('\r\n\r\n', offset);
+        if (end < 0) return;
+        const header = bytes.toString('ascii', offset, end);
+        const len = Number(/^Content-Length: *(\d+) *$/im.exec(header)?.[1]);
+        const start = end + 4;
+        if (!(len > 0) || start + len > bytes.length) return stop();
+        if (start + len > size) return;
+        offset = start + len;
+        let frame;
+        try { frame = JSON.parse(bytes.toString('utf8', start, offset)); } catch { return stop(); }
+        if (frame?.jsonrpc !== '2.0' || frame.id !== 1 || frame.method) continue;
+        snapshots = frame.error ? null : frame.result?.quotaSnapshots ?? null;
+        child.stdin.end(); // EOF shuts down the headless CLI.
+        return;
+      }
+    });
+    const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'account.getQuota', params: {} });
+    child.stdin.write(`Content-Length: ${Buffer.byteLength(request)}\r\n\r\n${request}`);
+  });
+}
+
+// The CLI can be signed into a different account from any cached login. Keep
+// its observation out of the cache, billing decisions and stored month trails.
+// The views may combine sources only after an explicit same-account choice.
+async function refreshCopilotQuota(home, customHome, now) {
+  try {
+    const cmd = quotaCommand('copilot', home, customHome);
+    const snapshots = cmd && await copilotRequest(cmd);
+    if (!snapshots) return null;
+    const valid = pct => Number.isFinite(pct) && pct >= 0 && pct <= 100;
+    const q = snapshots.premium_interactions;
+    const unlimited = q?.isUnlimitedEntitlement === true || q?.entitlementRequests === -1;
+    const reset = Date.parse(q?.resetDate);
+    if (unlimited) return { at: now, unlimited: true, pct: null };
+    if (Number.isFinite(q?.entitlementRequests) && q.entitlementRequests > 0) {
+      if (!valid(q.remainingPercentage) || !(reset > now)) return null;
+      const point = premiumReading(now, reset, q.remainingPercentage, q.entitlementRequests, false, q.hasQuota);
+      return { ...copilotReading([point], now), ...(typeof q.tokenBasedBilling === 'boolean' && { tb: q.tokenBasedBilling }) };
+    }
+    // A partial reply can still have a valid balance. Never treat a missing
+    // window as zero or give a cached balance the timestamp of this request.
+    const free = {};
+    for (const kind of ['chat', 'completions']) {
+      const balance = snapshots[kind];
+      const entitlement = balance?.entitlementRequests;
+      const resets = Date.parse(balance?.resetDate);
+      if (balance?.isUnlimitedEntitlement || !Number.isFinite(entitlement) || entitlement <= 0 ||
+          !valid(balance.remainingPercentage) || !(resets > now)) continue;
+      const remaining = round6(entitlement * balance.remainingPercentage / 100);
+      free[kind] = { at: now, resets, start: monthBefore(resets), remaining, entitlement, pct: 100 - balance.remainingPercentage };
+    }
+    return Object.keys(free).length ? { at: now, entitlement: 0, pct: null, free } : null;
+  } catch { return null; }
 }
 
 // The widget applies the same trail rules as the dialog, reading copilot.json without writing it.
@@ -1578,7 +1976,7 @@ const latest = (l) => l.reduce((a, b) => (!a || b.ts > a.ts ? b : a), null);
 function copilotReading(points, now, stateDir = null) {
   const q = latest(points);
   if (!q) return null;
-  if (q.pct !== null && q.resets <= now) return { at: q.ts, resets: q.resets, pct: null, ...(q.free && { free: q.free }) };
+  if (q.pct !== null && q.resets <= now) return { at: q.ts, cacheKey: q.cacheKey, resets: q.resets, pct: null, ...(q.free && { free: q.free }) };
   let pct = q.pct;
   if (pct !== null && q.resets !== null) {
     const kept = stateDir ? readJson(path.join(stateDir, 'copilot.json')) : null;
@@ -1586,10 +1984,10 @@ function copilotReading(points, now, stateDir = null) {
     const win = codexTrail([...pairs(kept?.months?.[String(q.resets)]), ...same], now);
     if (win.pct != null) pct = win.pct;
   }
-  return { at: q.ts, unlimited: q.unlimited, resets: q.resets, start: q.resets === null ? null : monthBefore(q.resets), pct, entitlement: q.entitlement, ...(q.free && { free: q.free }) };
+  return { at: q.ts, cacheKey: q.cacheKey, unlimited: q.unlimited, resets: q.resets, start: q.resets === null ? null : monthBefore(q.resets), pct, entitlement: q.entitlement, ...(q.free && { free: q.free }) };
 }
 
-function finish(col, sources, home, now, evals = null, cpCache = [], openCode = new Map()) {
+function finish(col, sources, home, now, evals = null, cpCache = [], openCode = new Map(), agy = []) {
   const today = localParts(now).d;
   const hourlyFrom = dayShift(today, -(HOURLY_DAYS - 1));
   const wt = herdrWorktrees(home);
@@ -1740,6 +2138,7 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
   const readAt = new Map(); // base -> the folder it was read at
   const unmapped = { rows: new Set(), sessions: new Set() };
   const from = (base, raw) => { if (base.where === 'host' && raw !== base.project) readAt.set(base, raw); return base; };
+  const savedAgy = agy.some(s => s.days);
   const add = (base, m, cost, sessionId, sessionBase = base) => {
     const { d, h, dow } = localParts(m.ts);
     if (m.ts > now - RECENT_MS && m.ts <= now + RECENT_SHORT_MS) {
@@ -1763,7 +2162,12 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
       p.n += m.count ?? 1;
       if (cost !== null) p.cost += cost;
     }
-    const r = { d, h: d >= hourlyFrom ? h : null, ...base, model: m.model, sub: !!m.sub };
+    // Older Agy rows come from the conversation's merged totals, once below.
+    if (base.agent === 'agy' && savedAgy && d < hourlyFrom) return;
+    addRow(base, m, cost, sessionId, sessionBase, d, d >= hourlyFrom ? h : null);
+  };
+  const addRow = (base, m, cost, sessionId, sessionBase, d, h) => {
+    const r = { d, h, ...base, model: m.model, sub: !!m.sub };
     if (readAt.has(base)) {
       const there = { ...r, project: readAt.get(base) };
       unmapped.rows.add(rowKey(there, false));
@@ -1917,6 +2321,35 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
     tops.push({ ...rest, model, sub: 0, models: useOut(use), ...(byokTok ? { byokTok } : {}) });
   }
 
+  // Agy can use other agents' repository folders to resolve its worktrees. Letting
+  // its folders change the other agents' mapping would rekey their settled rows.
+  const agyDirs = agy.filter(s => s.project).map(s => ({ path: s.project, where: 'host' }));
+  const mapAgy = agyDirs.length ? projectMapper([...raws, ...agyDirs], wt) : mapProject;
+  // Agy keeps a step's complete token counts in the latest PLANNER_RESPONSE with its index.
+  for (const s of agy) {
+    const dir = s.project || '/';
+    const base = { agent: 'agy', where: 'host', box: null, project: mapAgy(dir) };
+    // Keep an already settled day even if its transcript disappears while
+    // other conversations are still reported by the hour.
+    for (const [key, row] of s.days ?? []) {
+      if (row.d < hourlyFrom || s.missing?.has(key)) addRow(base, { ...row, count: row.n, sub: s.sub }, null, s.id, base, row.d, null);
+    }
+    const steps = s.steps;
+    if (!steps?.size) continue;
+    const use = new Map();
+    let first = Infinity, last = -Infinity, tok = 0;
+    for (const m of steps.values()) {
+      m.sub = s.sub;
+      add(base, m, null, s.id);
+      used(use, m, null);
+      first = Math.min(first, m.ts);
+      last = Math.max(last, m.ts);
+      tok += tokSum(m);
+    }
+    tops.push({ ...base, title: s.title, sessionId: s.id, first, last, n: steps.size, tok, cost: null,
+      model: dominantModel(use), sub: s.sub ? 1 : 0, models: useOut(use) });
+  }
+
   // A reply counts in its own folder. Its daily session counts in the root's folder at that
   // time, even if only a child replied. Biggest sessions shows the root's current folder.
   const openCodeDirs = new Set();
@@ -2056,7 +2489,7 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
     for (const win of copilotWindows) Object.assign(win, codexTrail(win.points, now));
     if (newest) {
       const c = latest(cpCache);
-      copilotLimits = { at: newest.ts, entitlement: newest.entitlement, unlimited: newest.unlimited, ...(c?.tb != null && { tb: c.tb }), ...(c?.free && { free: c.free }), month: null, months: [] };
+      copilotLimits = { at: newest.ts, cacheKey: newest.cacheKey, entitlement: newest.entitlement, unlimited: newest.unlimited, ...(c?.tb != null && { tb: c.tb }), ...(c?.free && { free: c.free }), month: null, months: [] };
       const win = newest.pct === null ? null : copilotWindows.find((w) => w.resets === newest.resets);
       if (win) {
         copilotLimits.month = { pct: win.pct, resets: win.resets, start: monthBefore(win.resets), trail: win.trail, restarts: win.restarts, samples: win.samples };
@@ -2320,7 +2753,141 @@ function claudeWeek(l, limits) {
   return { key, changed };
 }
 
-const limitsState = (l) => ({ v: STATE_V, claudeWeeks: l.claudeWeeks ?? {}, claudeChecks: l.claudeChecks ?? {}, codexWeeks: l.codexWeeks ?? {} });
+// Local integrations write one small snapshot each. Only carry quota fields across this
+// boundary. The identifying slugs also keep histories apart when the app links sources.
+const QUOTA_FILES = 32;
+const QUOTA_BYTES = 8192;
+const quotaKey = q => [q.source, q.provider, q.account ?? ''].join(':');
+
+function quotaObservation(q, now) {
+  const slug = s => typeof s === 'string' && /^[a-z][a-z0-9-]{0,23}$/.test(s);
+  if (q?.v !== 1 || !slug(q.provider) || !slug(q.source)) return;
+  if (q.account !== undefined && (typeof q.account !== 'string' || !/^[a-z0-9][a-z0-9-]{0,23}$/.test(q.account))) return;
+  // Epoch milliseconds only. An expired window is a known limit awaiting a new reading.
+  if (!Number.isSafeInteger(q.at) || q.at < 1e12 || q.at > now) return;
+  const reading = { v: 1, source: q.source, provider: q.provider, at: q.at };
+  if (q.account) reading.account = q.account;
+  for (const [name, hours] of [['week', 168], ['fiveHour', 5]]) {
+    const w = q[name];
+    if (w === undefined) continue;
+    if (!Number.isFinite(w?.pct) || w.pct < 0 || w.pct > 100 ||
+        !Number.isSafeInteger(w.resets) || w.resets <= q.at || w.resets > q.at + (hours * 60 + 5) * 60000) return;
+    reading[name] = { pct: w.pct, resets: w.resets };
+  }
+  if (reading.week || reading.fiveHour) return reading;
+}
+
+function readQuotas(dir, now) {
+  const files = [];
+  let handle;
+  try {
+    if (!fs.lstatSync(dir).isDirectory()) return [];
+    handle = fs.opendirSync(dir);
+    for (let i = 0; i < 256; i++) {
+      const e = handle.readSync();
+      if (!e) break;
+      if (e.isFile() && e.name.endsWith('.json') && !e.name.startsWith('.')) files.push(e.name);
+    }
+  } catch { return []; }
+  finally { handle?.closeSync(); }
+  const readings = new Map();
+  const buf = Buffer.alloc(QUOTA_BYTES + 1);
+  for (const name of files.sort().slice(0, QUOTA_FILES)) {
+    let fd;
+    try {
+      const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+      fd = fs.openSync(path.join(dir, name), O_RDONLY | (O_NOFOLLOW || 0) | (O_NONBLOCK || 0));
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.size > QUOTA_BYTES) continue;
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      if (n !== st.size) continue;
+      const q = quotaObservation(JSON.parse(buf.toString('utf8', 0, n)), now);
+      if (!q) continue;
+      const key = quotaKey(q);
+      if (!readings.has(key) || readings.get(key).at < q.at) readings.set(key, q);
+    } catch {} // A malformed or unavailable source doesn't affect the rest.
+    finally { if (fd !== undefined) fs.closeSync(fd); }
+  }
+  return [...readings.values()];
+}
+
+// Keep hourly points for previous weeks. Short-term samples include unconfirmed drops.
+// Keep one pending drop outside the last 90 minutes too, since an agent may be idle
+// for hours. Only a new observation can confirm it, however often the file is polled.
+function sampledTrail(trail, samples, { week, at }, now) {
+  const raw = [...pairs(samples), [at, week.pct]];
+  const { pending, ...merged } = codexTrail([...pairs(trail), ...raw], now, true);
+  const recent = new Map();
+  if (pending) recent.set(Math.floor(pending[0] / 60000), pending);
+  for (const point of raw) if (point[0] >= now - CODEX_SAMPLE_MS) recent.set(Math.floor(point[0] / 60000), point);
+  Object.assign(week, merged);
+  return { trail: merged.trail, samples: [...recent.values()] };
+}
+
+function priorWeeks(weeks, key, now) {
+  const keys = Object.keys(weeks).sort((a, b) => Number(a) - Number(b));
+  while (keys.length > TRAIL_WEEKS) delete weeks[keys.shift()];
+  return earlierWeeks(weeks, key).filter(w => w.resets <= now);
+}
+
+function sampledWeek(weeks, samples, reading, now) {
+  const key = reading.week ? String(reading.week.resets) : null;
+  if (key) {
+    const saved = sampledTrail(weeks[key], samples[key], reading, now);
+    weeks[key] = saved.trail;
+    samples[key] = saved.samples;
+  }
+  reading.weeks = priorWeeks(weeks, key, now);
+  for (const k of Object.keys(samples)) if (!weeks[k] || k !== key) delete samples[k];
+}
+
+// Keep a trail for each live Agy bucket that has led the week, even when two
+// groups reset together. Earlier weeks show just the highest peak per reset.
+// Legacy agyWeeks and agySamples have no bucket identity. Never seed a live
+// reading from them, but keep the peaks when their windows end.
+function agyHistory(l, reading, now) {
+  const weeks = l.agyWeeks ??= {}, buckets = l.agyBuckets ??= {};
+  const { week, at } = reading;
+  const key = week ? String(week.resets) : null;
+  if (week && week.resets > now) {
+    if (!pairs(weeks[key]).some(([, pct]) => pct >= week.pct)) weeks[key] = [[at, week.pct]];
+    const id = reading[AGY_BUCKET];
+    if (id) {
+      const old = buckets[id];
+      if (!old || old.at <= at) {
+        buckets[id] = { at, resets: week.resets, ...sampledTrail(old?.trail, old?.samples, reading, now) };
+      }
+    }
+  }
+  for (const id of Object.keys(buckets)) if (buckets[id].resets <= now) delete buckets[id];
+  for (const id of Object.keys(buckets).sort((a, b) => buckets[b].at - buckets[a].at).slice(AGY_BUCKETS)) delete buckets[id];
+  reading.weeks = priorWeeks(weeks, key, now);
+  if (l.agySamples) for (const k of Object.keys(l.agySamples)) if (!weeks[k] || Number(k) <= now) delete l.agySamples[k];
+}
+
+function extraWeeks(l, agy, quotas, now) {
+  if (!agy && !quotas.length) return false;
+  const snapshot = () => JSON.stringify([l.agyWeeks, l.agySamples, l.agyBuckets, l.quotaHistory]);
+  const before = snapshot();
+  if (agy) agyHistory(l, agy, now);
+  if (quotas.length) {
+    const store = l.quotaHistory ??= {};
+    for (const q of quotas) {
+      const entry = store[quotaKey(q)] ??= { weeks: {}, samples: {} };
+      if (entry.at > q.at) continue; // An overlapping poll already saved a newer reading.
+      entry.at = q.at;
+      sampledWeek(entry.weeks, entry.samples, q, now);
+    }
+    // Bound state even when an integration changes its account slug on every refresh.
+    for (const key of Object.keys(store).sort((a, b) => store[b].at - store[a].at).slice(QUOTA_FILES * 2)) delete store[key];
+  }
+  return before !== snapshot();
+}
+
+const limitsState = (l) => ({
+  v: STATE_V, claudeWeeks: l.claudeWeeks ?? {}, claudeChecks: l.claudeChecks ?? {}, codexWeeks: l.codexWeeks ?? {},
+  agyWeeks: l.agyWeeks, agySamples: l.agySamples, agyBuckets: l.agyBuckets, quotaHistory: l.quotaHistory,
+});
 
 function sleep(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
 
@@ -2343,10 +2910,10 @@ function withLock(dir, fn) {
 function writeAtomic(file, value) {
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
   try {
-    fs.writeFileSync(tmp, JSON.stringify(value));
+    fs.writeFileSync(tmp, JSON.stringify(value), { flag: 'wx', mode: 0o600 });
     fs.renameSync(tmp, file);
   } catch (e) {
-    try { fs.rmSync(tmp, { force: true }); } catch {}
+    if (e.code !== 'EEXIST') try { fs.rmSync(tmp, { force: true }); } catch {}
     throw e;
   }
 }
@@ -2376,7 +2943,7 @@ function readState(file, empty) {
 // for the days it can still read) is put right again and nothing is counted twice.
 // → whether anything changed.
 function remapHistory(h, res) {
-  const made = new Set(res.rows.filter((r) => r.where === 'host').map((r) => r.project)); // a container's project is its label, not mapped
+  const made = new Set(res.rows.filter((r) => r.where === 'host' && r.agent !== 'agy').map((r) => r.project)); // a container's project is its label, not mapped
   const to = (r) => (r.where === 'host' && typeof r.project === 'string' && WIN_PATH.test(r.project) && !made.has(r.project) ? res.mapProject(r.project) : r.project);
   const box = (r) => (r.where === 'container' && typeof r.box === 'string' && WIN_PATH.test(r.box) ? baseName(r.box) : r.box);
   const lists = [h.rows, h.sessions].map((l) => (Array.isArray(l) ? l : []));
@@ -2406,11 +2973,11 @@ function remapHistory(h, res) {
 const bigger = (a, b) => a.n > b.n || (a.n === b.n && a.in + a.out + a.cr + a.cw > b.in + b.out + b.cr + b.cw);
 
 // Merges settled days into history and returns rows and sessions to show.
-function history(stateDir, res, limits, codex, now, copilot = null) {
+function history(stateDir, res, limits, codex, now, copilot, agy, localQuotas) {
   const settled = dayShift(res.today, -SETTLED_DAYS);
   const daily = new Map();
   for (const r of res.rows) {
-    if (r.d > settled) continue;
+    if (r.agent === 'agy' || r.d > settled) continue;
     const k = rowKey(r, false);
     let d = daily.get(k);
     if (!d) { d = { ...r, h: null, n: 0, in: 0, out: 0, cr: 0, cw: 0, cost: null, pr: undefined, aiu: undefined }; daily.set(k, d); }
@@ -2418,7 +2985,7 @@ function history(stateDir, res, limits, codex, now, copilot = null) {
     if (r.cost !== null) d.cost = round6((d.cost ?? 0) + r.cost);
     charge(d, r);
   }
-  const sess = res.sessions.filter((s) => s.d <= settled);
+  const sess = res.sessions.filter((s) => s.agent !== 'agy' && s.d <= settled);
 
   let rowsOut = null;
   let sessOut = null;
@@ -2437,6 +3004,16 @@ function history(stateDir, res, limits, codex, now, copilot = null) {
     for (const s of sess) { const k = sessKey(s); const o = hs.get(k); if (!o || s.n > o.n) { hs.set(k, s); changed = true; } }
     if (changed) writeAtomic(hfile, { v: STATE_V, paths: PATHS_V, rows: [...hr.values()], sessions: [...hs.values()] });
 
+    // Agy has already reconciled its own history by conversation. Fold in any
+    // old aggregate-only records for display without persisting a second copy.
+    for (const r of res.rows) if (r.agent === 'agy' && r.d < res.hourlyFrom) {
+      const k = rowKey(r, false);
+      if (!hr.has(k) || bigger(r, hr.get(k))) hr.set(k, r);
+    }
+    for (const s of res.sessions) if (s.agent === 'agy' && s.d < res.hourlyFrom) {
+      const k = sessKey(s);
+      if (!hs.has(k) || s.n > hs.get(k).n) hs.set(k, s);
+    }
     // Older days come from history (the larger of stored and scanned), recent ones from the scan.
     rowsOut = res.rows.filter((r) => r.d >= res.hourlyFrom);
     for (const r of hr.values()) if (r.d < res.hourlyFrom) rowsOut.push(r);
@@ -2471,6 +3048,8 @@ function history(stateDir, res, limits, codex, now, copilot = null) {
       if (r.changed) lchanged = true;
     }
     l.codexWeeks = xweeks;
+    const { quotas = [], quotasAt = now } = localQuotas();
+    if (extraWeeks(l, agy, quotas, quotasAt)) lchanged = true;
     if (lchanged || ((key !== null || xkey !== null) && !exists(lfile))) writeAtomic(lfile, limitsState(l));
 
     // Copilot: each month's trail, by its reset, in copilot.json.
@@ -2515,7 +3094,7 @@ function cmp(a, b) {
   return 0;
 }
 
-const HELP = `usage: node collect.mjs [--home <dir>] [--state <dir> | --no-state] [--no-rg] [--now <ms>] [--no-devcontainers] [--no-claude] [--no-codex] [--no-copilot] [--no-opencode] [--docker-timeout <ms>] [--pretty] [--limits]\n`;
+const HELP = `usage: node collect.mjs [--home <dir>] [--state <dir> | --no-state] [--no-rg] [--now <ms>] [--no-devcontainers] [--no-claude] [--no-codex] [--no-copilot] [--no-opencode] [--no-agy] [--no-quotas] [--docker-timeout <ms>] [--pretty] [--limits | --agy-limits] [--agy-quota-network] [--copilot-quota-network]\n`;
 
 async function main(argv) {
   const t0 = Date.now();
@@ -2525,27 +3104,50 @@ async function main(argv) {
   const now = opt.now ?? Date.now();
   const stateDir = opt.state === null ? null : opt.state ? path.resolve(opt.state) : path.join(home, '.local', 'state', 'herdr-usage');
 
-  // The sidebar widget's poll: Claude's reading by the same rule as a collection's, from the
-  // statusline's file and limits.json alone.
+  // The widget polls Agy separately. Never let the ordinary --limits poll start its command.
   const on = (agent) => !opt.off.includes(agent);
-  if (opt.limits) {
-    const limits = on('claude') ? claudeLimits(home) : null;
-    if (limits && stateDir) {
+  const customHome = opt.home !== null;
+  // Read once, under the history lock after slow commands and scans. A widget poll
+  // may have saved a newer reading meanwhile. Without state, read at output time.
+  const quotaDir = opt.quotas && !opt.agyLimits && path.join(home, '.local', 'state', 'herdr-usage', 'quotas');
+  let imports;
+  const localQuotas = () => {
+    if (!quotaDir) return {};
+    if (!imports) {
+      const quotasAt = opt.now ?? Date.now();
+      const quotas = readQuotas(quotaDir, quotasAt);
+      imports = { quotasAt, ...(quotas.length && { quotas }) };
+    }
+    return imports;
+  };
+  const [agyLim, freshCopilot] = await Promise.all([
+    on('agy') && opt.agyQuotaNetwork && !opt.limits ? agyLimits(home, now, customHome) : null,
+    on('copilot') && opt.copilotQuotaNetwork && !opt.agyLimits ? refreshCopilotQuota(home, customHome, now) : null,
+  ]);
+  const cpCache = on('copilot') && !opt.agyLimits ? readCopilotCache(copilotCacheFile(home, !customHome)) : [];
+  const online = freshCopilot ? { copilotOnline: freshCopilot } : {};
+  if (opt.limits || opt.agyLimits) {
+    const limits = on('claude') && !opt.agyLimits ? claudeLimits(home) : null;
+    if (stateDir && (limits || agyLim || (quotaDir && exists(quotaDir)))) {
       try {
         fs.mkdirSync(stateDir, { recursive: true });
         withLock(stateDir, () => {
+          const { quotas = [], quotasAt = now } = localQuotas();
+          if (!limits && !agyLim && !quotas.length) return;
           const lfile = path.join(stateDir, 'limits.json');
           const l = readState(lfile, () => ({ v: STATE_V, claudeWeeks: {}, codexWeeks: {} }));
-          const { key, changed } = claudeWeek(l, limits);
-          if (changed || (key !== null && !exists(lfile))) writeAtomic(lfile, limitsState(l));
+          const claude = limits && claudeWeek(l, limits);
+          if (extraWeeks(l, agyLim, quotas, quotasAt) || claude?.changed || (limits && claude.key !== null && !exists(lfile))) {
+            writeAtomic(lfile, limitsState(l));
+          }
         });
       } catch (e) {
         process.stderr.write(`collect: limits not kept: ${e.message}\n`);
       }
     }
     if (limits) delete limits.obs;
-    const copilot = on('copilot') ? copilotReading(readCopilotCache(copilotCacheFile(home, !opt.home)), now, stateDir) : null;
-    process.stdout.write(JSON.stringify({ v: V, at: now, limits: { claude: limits, copilot } }, null, opt.pretty ? 1 : 0) + '\n');
+    const readings = opt.agyLimits ? { agy: agyLim } : { claude: limits, copilot: copilotReading(cpCache, now, stateDir), ...online };
+    process.stdout.write(JSON.stringify({ v: V, at: now, limits: readings, ...localQuotas() }, null, opt.pretty ? 1 : 0) + '\n');
     return;
   }
 
@@ -2587,8 +3189,9 @@ async function main(argv) {
   }
 
   const openCode = on('opencode') ? await readOpenCode(openCodeFile(home, !opt.home)) : null;
+  const agy = on('agy') ? await readAgy(home, stateDir, now) : null;
   const res = finish(col, sources, home, now, on('claude') ? (folders) => readEvals(folders, stateDir) : null,
-    on('copilot') ? readCopilotCache(copilotCacheFile(home, !opt.home)) : [], openCode?.sessions);
+    cpCache, openCode?.sessions, agy?.transcripts);
   const limits = on('claude') ? claudeLimits(home) : null;
   const codex = res.codexLimits;
   if (codex) codex.weeks = earlierCodexWeeks(Object.fromEntries(res.codexWindows.slice(-TRAIL_WEEKS).map((w) => [String(w.resets), w.trail])), codex.week ? String(res.codexWindows.find((w) => w.current).resets) : null);
@@ -2600,7 +3203,7 @@ async function main(argv) {
   let sessions = res.sessions;
   let seen = res.seen;
   if (stateDir) {
-    try { ({ rows, sessions } = history(stateDir, res, limits, codex, now, copilot)); } catch (e) {
+    try { ({ rows, sessions } = history(stateDir, res, limits, codex, now, copilot, agyLim, localQuotas)); } catch (e) {
       process.stderr.write(`collect: history not kept: ${e.message}\n`);
     }
     if (copilot && copilot.at === null && !copilot.months.length) copilot = null;
@@ -2639,20 +3242,23 @@ async function main(argv) {
     took: {
       ms: Date.now() - t0,
       via: useRg ? 'rg' : 'node',
-      files: sources.reduce((a, s) => a + s.files.length, openCode?.source.files ?? 0),
-      bytes: sources.reduce((a, s) => a + s.bytes, openCode?.source.bytes ?? 0),
+      files: sources.reduce((a, s) => a + s.files.length, openCode?.source.files ?? 0) + (agy?.source.files ?? 0),
+      bytes: sources.reduce((a, s) => a + s.bytes, openCode?.source.bytes ?? 0) + (agy?.source.bytes ?? 0),
       lines: col.lines,
       bad: col.bad,
       sources: [
         ...sources.filter((s) => s.files.length).map((s) => ({ agent: s.agent, where: s.where, box: s.box, files: s.files.length, bytes: s.bytes, ...(s.via ? { via: s.via } : {}) })),
         ...(openCode ? [openCode.source] : []),
+        ...(agy ? [agy.source] : []),
         ...(dk?.entries ?? []),
       ],
       // "ok", "absent" (no docker on PATH), "timeout", or the first line of docker's error
       ...(dk ? { docker: dk.status, dockerMs: dk.ms } : {}),
       ...(res.evals ? { evals: res.evals } : {}),
     },
-    limits: { claude: limits, codex, ...(copilot ? { copilot } : {}) },
+    limits: { claude: limits, codex, ...(copilot ? { copilot } : {}), ...(agyLim ? { agy: agyLim } : {}), ...online },
+    ...localQuotas(),
+    ...(opt.quotas && on('claude') && isDir(path.join(home, '.claude', 'projects')) && { claudeInstalled: true }),
     rows,
     sessions,
     older,

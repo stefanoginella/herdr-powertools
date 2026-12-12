@@ -1,98 +1,272 @@
 # Agent Usage
 
-See where Claude Code, Codex, GitHub Copilot CLI and OpenCode spent tokens on this computer and each connected machine. Agent Usage also tracks Claude and Codex weekly limits and Copilot’s monthly quota. Cmd+Shift+U opens it (or "Usage" in the command palette), and a widget above Spaces shows the same readings at a glance.
+Open **Agent Usage** from the command palette, click the widget above Spaces or press Cmd+Shift+U (Alt+Shift+U with the Windows keymap). The dashboard shows how long your limits may last and which projects used tokens on this computer and connected machines.
+
+[Setup by agent](#what-works-out-of-the-box) · [Settings](#settings) · [Forecasts](#will-it-last) · [Sidebar](#the-sidebar-widget) · [Keys](#keys) · [Data sources](#where-the-figures-come-from)
 
 ![The Usage dialog: a forecast and ruler for each agent, two weekly charts and the Copilot monthly chart, then projects, models, sessions and a year calendar](images/usage-whole.webp)
 
 *The Usage dialog. Every project, session and figure in the picture is made up.*
 
-Tokens are the unit everywhere: input, output, cache write and cache read together. Dollars are a side figure: the costs Claude Code and OpenCode report, and an estimate, marked with "≈", from OpenAI's API prices for Codex and from your own prices for [other models](#where-the-figures-come-from). Copilot's side figure is what its calls were charged: AI Credits ("≈ 120 credits") on a plan billed by tokens whose calls record them, else premium requests ("≈ 120 requests"). A credits figure counts only the calls that record them.
+## What works out of the box
 
-## Will it last
+Install Node.js 18 or later on each machine you want to read. Open the dashboard and press `r` to refresh. **Session tracking works without a quota reading.** A provider can report tokens and costs without telling you how much of your subscription is left.
 
-- **Weekly forecasts.** Each agent with a weekly reading gets a note with a colored left border showing how close the limit is to running out. It gives the expected usage at reset, when the limit will run dry, or when a dry limit resets. The second line gives the daily budget or a recent surge in usage. In the week's first usable day, what was used so far counts as a whole day's use, and the second line says so: early in the week the forecast can be far from 100% while the ruler is already past its even-pace line. The two forecasts sit side by side from 900 px and stack on narrower panels; with Copilot's too, the three sit side by side from 1200 px. Copilot's is its month's. Each weekly run-out time is rounded to the same half hour on the ruler, chart and sidebar.
-- **A ruler for each limit:** each agent's together, Claude, then Codex, then Copilot: its week or month, then a shorter window such as five hours when there is a reading (Copilot Free: Chat, then Completions). When the dialog is wide enough, an agent's two rulers sit side by side. Its length is the limit: the colored segments are what each project used, the hatch is what this pace will still burn, the line is where an even pace would be now, and the ticks are the midnights (the hours, in a short window; a month names its Mondays). Copilot's ruler gives its plan's allowance, in AI Credits or premium requests, and always says how old its reading is ("read 2 h ago"): see [where the figures come from](#where-the-figures-come-from).
-- **The weekly charts:** one for each agent with a reading, side by side from 900 px of width and taking turns below it (from 1200 px with Copilot's too). Copilot's chart is its month, a day a step, from the 1st to its reset. Each chart shows the recorded usage, an even pace and the projection at the week's average pace. When recent readings show a rise of at least two percentage points over at least 20 minutes, a second dashed line shows when that pace would hit 100%. It appears when the limit would run out within eight hours of the latest reading and before the weekly reset. The weekly average counts usable time from 08:00 to midnight. Nights are shaded.
-- **Burning now:** under each chart, the projects that used that agent in the last hour, with their tokens and their share of the limit an hour, sessions outside Herdr included. Its heading says what 1% of that week costs; Copilot's, how many credits (or premium requests) 1% of its month is, and its rows' share is what they were charged in the hour.
+| App | Session usage | Where limits come from |
+|---|---|---|
+| Claude Code | Transcripts and reported costs | [Statusline cache](#set-up-claude-code) for weekly and five-hour limits. A helper is included. |
+| Codex | Session files and estimated costs | Account limits in the same session files. No setup needed. |
+| GitHub Copilot CLI | Session files and credits or premium requests | Cached monthly quota or Free balances. An [online check](#online-quota-checks) is optional. |
+| Antigravity CLI | Local planner replies, without prices | Weekly and five-hour limits require an [online check](#online-quota-checks). |
+| OpenCode | Database records and reported costs ([SQLite required](#where-the-figures-come-from)) | No built-in quota source. |
+| Pi | No session import | The [optional extension](#set-up-pi) saves Claude or Codex limits included in replies. |
 
-## Where it went
+Using another app? It can [write a local quota file](#add-a-local-quota-source) without a separate monitoring service. Agent Usage reads these files on this computer only.
 
-- **Range:** 24 hours, 7 days, 30 days or everything on record (`1` to `4`), with the range's tokens, their split, the dollars, and the change against the period before.
-- **Projects:** tokens, cost and share, with a sparkline. Click a row to filter the page to that project; click the name of a project that is open to go to its space. A project keeps one color on the whole page. Two projects of one name each get what tells them apart beside the name: the folders above them as far as they differ on one machine, and the machine when they are on different machines and their parent folders don't tell them apart.
-- **Bars and biggest sessions:** the range by day (or hour, or week), stacked by project, and the sessions at or over the range's average.
-- **Models and machines:** tokens and cost by model, in a group for each agent that folds, and by machine. A machine's dev containers and plugin evals are listed under it. Copilot's models, Claude's and GPT's too, are Copilot's group, with the credits (or premium requests) each was charged. OpenCode has its own model group. **Other models** includes third-party models used through Claude Code or Codex and Copilot calls on your own key, marked **Copilot (BYOK)**.
+## Settings
 
-## The year
+Click **Settings** on the dashboard or open [Power Tools Settings](powertools-settings.md) → **Agent Usage** from the command palette. If Power Tools Settings is absent or lacks the new panel, the dashboard opens the same three tabs in a standalone dialog. The steps below work in either dialog.
 
-A calendar of the last twelve months, the busiest day, the active days and the longest streak, and the highest recorded usage in each earlier week, and in each of Copilot's earlier months (twelve kept), in a row of their own. The bars are green, amber from 85%, and red at 100%. If Codex briefly reports a later reset date and then returns to the original window, that temporary window is left out. A Codex week that ended before its reset date, because OpenAI started the next window early or moved the reset, has a dashed outline. Point at it to see the days it really lasted and how early it reset ("22–28 Nov: ran dry, reset 18 h early").
+**Upgrading?** Update both packages if you have both installed. Your agent switches, devcontainer preference, model rules, custom prices and history carry over. Keep a working Claude statusline. Agent Usage includes local Antigravity transcripts by default when present. Copilot and Antigravity online checks stay off unless you enable them separately. An older Copilot link without a recorded cache and machine needs [confirmation](#online-quota-checks) before the readings combine.
 
-## The sidebar widget
+| Tab | What you can change |
+|---|---|
+| **Subscriptions** | Show or hide limits, link accounts, set up Claude Code and Pi, or allow online quota checks. |
+| **Collection** | Choose which agents to read and whether to look for sessions in devcontainers. |
+| **Models** | Change model classifications and set prices for third-party models. |
 
-Above Spaces, each agent with a quota reading gets a row for its most urgent limit. With three agents the widget grows from 62 to 84 px, and back with two; a widget block you made another height keeps it. The note below the bars shows which agent is forecast to run dry first. A dry limit keeps its 100% bar and gives the note to the next agent with quota left. When all are dry, the default forecast is blank. When every reading is fresh, every agent has room and none shows a recent surge, the note says “both will last” or “all will last”. Hover any row to see its note below the bars. For a dry limit, this shows the reset time or when the agent last reported it dry. Moving the pointer away restores the summary. In the collapsed sidebar, hover a logo and percentage for its reading. Click the readings to open the dialog. The widget updates whenever the dialog finishes collecting. It also checks Claude's and Copilot's limits every minute, and Codex's every five, while Herdr is active. Claude and Copilot readings older than six hours are dimmed. Their notes give the last known percentage or say “dry as of” the reading time. The shared note gives fresh forecasts priority. Click the refresh icon next to the working-agent count at the right end of the bottom row to check them all immediately. An agent turned off in Power Tools Settings is not checked.
+### Subscriptions
 
-## Keys
+![Power Tools Settings showing separate Claude and Pi readings with both online checks off](images/providers.webp)
 
-`1` to `4` choose the range, `r` reads again, `h` [hides names](hide-names.md), and Escape clears the project filter, then closes. `cmd-shift-u` is in `keys.json` under `global` (`mod.open:agent-usage`). More commands can be bound: `agent-usage.refresh`, `agent-usage.day`, `agent-usage.week`, `agent-usage.month`, `agent-usage.all`, `agent-usage.names`, `agent-usage.claude`, `agent-usage.codex` and `agent-usage.copilot`.
+- **Show** controls the dashboard and sidebar. Hidden readings still update. If you hide every available limit, **Manage subscriptions** takes you back here. Usage totals stay visible.
+- **Check online** allows an enabled CLI to contact its provider [here and on connected machines](#online-quota-checks). Hiding a limit leaves this permission unchanged.
+- **Additional sources** lists quota files and Copilot CLI readings found by the dashboard or sidebar. If a source is missing, press `r` in Agent Usage. For Pi, send a message first. Some replies contain no limits.
 
-## Where the figures come from
+#### Link two readings
 
-It only reads, and it asks the network nothing.
+1. Verify that both apps use the same subscription. Leave them **Unlinked** if you’re unsure.
+2. Choose **Link…** beside the additional source. The confirmation page lists eligible destinations. A file can link to another independent file for the same provider, or to the built-in Claude or Codex reading for that provider.
+3. Choose **Same account** beside the destination. For a hidden destination, **Same account · link and show** also makes the combined reading visible. **Back to subscriptions** cancels the change.
 
-- **Usage:** Claude Code's transcripts and cost records (`~/.claude/projects`) and Codex's sessions (`~/.codex/sessions`), read by one Node script, `packages/agent-usage/mods/agent-usage/collect.mjs`. It needs `node` 18 or later, and uses ripgrep when there is one.
-- **Copilot:** GitHub Copilot CLI's sessions (`~/.copilot/session-state/<session>/events.jsonl`, or under `COPILOT_HOME`), each model call with its tokens and what it was charged, in one unit for everything collected. On a plan billed by tokens, which Copilot's cache says (`token_based_billing`), that is the call's AI Credits (`usage.copilotUsage.totalNanoAiu`, a billionth of a credit each), not the model's multiplier, as soon as any call records them; a call whose record carries none, as an older Copilot CLI's, then has no figure, so a model's or the group's credits can be less than it was charged. On any other plan, while the cache doesn't say, and when no call at all records credits, the calls' figures are premium requests (`usage.cost`, the multiplier). In that last case the plan's allowance and "1% ≈" still read in credits, as the cache says, and Burning now gives no rate, since the two units differ. Older CLI versions report output tokens on the reply while a session is open. Agent Usage also includes input and cache tokens, and the request cost, when a one-call shutdown summary can be matched to that reply; a reply it can't match counts its output tokens and no charge. The Chat balance updates when Copilot refreshes its account cache. A session's folder is the one it started or was resumed in. Its limit is the monthly quota (`premium_interactions`) Copilot CLI keeps in its cache, `copilot-user-cache.json` (`%LOCALAPPDATA%\copilot` on Windows, `~/Library/Caches/copilot` on macOS, `$XDG_CACHE_HOME/copilot` or `~/.cache/copilot` on Linux, or `COPILOT_CACHE_HOME`): the percentage used of the month, which ends on its reset (the 1st, 00:00 UTC), and the plan's allowance. Nothing asks the network: the reading is the last one a Copilot client saved. Copilot CLI (1.0.81 or later) and VS Code's Copilot save it when they start and ask GitHub again, and Copilot CLI saves it when you run `/usage`. Sending messages doesn't refresh it: run `/usage` in Copilot CLI to bring it up to date. An older Copilot CLI never saves it. Older Copilot CLI versions also wrote it into some session files, which are read too. That quota is shared with every Copilot client (VS Code, github.com): a reading counts their use up to the moment it was taken, and misses what any client used since, so the ruler always says how old its reading is. Agent Usage sees only Copilot CLI's share of it: the ruler's project segments split the whole percentage by what the CLI's own calls were charged, so use from other clients shows under the CLI's projects. Copilot Free shows the cached **Chat** and **Completions** balances separately, with the amount remaining and the age of each reading. The sidebar shows the percentage of Chat used when the cache has that balance, else the premium reading. An unlimited or zero premium-request allowance has no premium-request chart. Session usage still shows. A call on your own key (BYOK) uses none of the quota: it counts as an other model's, out of Copilot's limit. Copilot's `/usage` limits and Copilot in dev containers are not read.
-- **OpenCode** reads `~/.local/share/opencode/opencode.db` read-only through Node’s built-in `node:sqlite`, or the `sqlite3` command when Node lacks read-only SQLite support. It honors `XDG_DATA_HOME` and `OPENCODE_DB`. If the database is locked or unreadable, or neither SQLite reader is available, Agent Usage skips the OpenCode scan and still collects the other agents. OpenCode 2 assistant replies and compaction usage count toward tokens and reported dollars. Older databases and sessions awaiting migration are supported. A zero or missing cost shows as “no price”. OpenCode has no quota reading of its own. If you use a Claude or ChatGPT subscription through OpenCode, those calls consume the subscription’s quota. Its project breakdown shows only projects recorded by Claude Code or Codex.
-- **Limits:** Codex's come from its own session files, leaving out a sub-agent's copy of its parent's history (old readings, stamped anew) and a model's own limit such as Spark's; a reading 3 points or more lower is believed, as a reset, once another 10 minutes later is as low. Claude's come from the file my statusline writes, `~/.claude/statusline/.usage-cache.json`: without one there is no Claude limit, and the usage still shows ([a few lines of your own are enough](#limits-from-a-statusline-of-your-own)). Every Claude Code session writes that file with the reading of its own last reply, so a session left idle puts an older, lower one back. A reset of the limit inside the week shows as soon as the statusline sees it, when the file keeps each session's last reading (`week.seen`); without that, a lower reading is believed once the file has said it twice, at least ten minutes apart, with nothing higher in between.
-- **Plugin evals:** `claude plugin eval` runs each session with a config folder of its own, so those sessions are not in `~/.claude/projects`. Their cost is read from the result files the harness keeps in the plugin's project (`evals/results`, or the eval folder its manifest names), in every project a session started in, and counted under that project. A run's tokens are known only while its trace is kept (`--keep-temp`), and once read they stay; without one it counts its dollars alone. **Machines** lists them under the machine as **Plugin evals**, with their dollars. Results written elsewhere with `--output-dir` are not found.
-- **Other machines:** Herdr runs the same collector with `sh` and `node` on each connected machine, reusing a copy in that machine’s `~/.cache/herdr-agent-usage`. A machine that fails, or has no `node`, is shown as unreachable.
-- **Other models:** Claude Code and Codex can run models that aren't Anthropic's or OpenAI's: Ollama or LM Studio on your own machine, or DeepSeek, GLM and others, through `ANTHROPIC_BASE_URL` or Codex's model providers. Claude Code has no price for such a model, so it records its default model's price. Agent Usage leaves that price out. Those models are a group of their own in **Models**, **Other models**: each with its tokens and the agent that ran it. Their tokens count in the totals, projects, bars and calendar, and never in a weekly limit, its chart, its ruler or **Burning now**. A session that mostly used them shows the group's icon in **Biggest sessions**. They have no dollars until you give a model its price in [Power Tools Settings](powertools-settings.md) → **Agent Usage**, with **Price…** on the model or on a pattern: its dollars are then an estimate, marked ≈ by the same rule as Codex's, and count in every total. Agent Usage finds most of these models by itself:
-  - **Claude Code:** a model is other when it ran only in sessions where Claude Code had no price for a model, and never in one where it had every price. A model whose name contains `claude` stays Claude's: an older Claude Code has no price for a Claude model released after it.
-  - **Codex:** a model is other when it ran only with a model provider other than OpenAI's and has no price in Agent Usage's table.
+The destination lists its sources. Its **Show** switch controls the combined reading. **Unlink** restores separate visibility settings and also works when a source is unavailable.
 
-  Each machine remembers what it found in `~/.local/state/herdr-usage/models.json`, so a model stays other after Claude Code deletes its transcripts. Two cases can't be told apart from the transcripts. Another vendor's model served under a Claude name is counted as Claude, with a Claude price: some endpoints accept Claude's model names and answer with their own models. A Claude or OpenAI model that a gateway serves under another name is counted as other. A model is also counted as its agent's when it ran in a session where the agent had a price for every model, as with prices your organization sets for Claude Code. When Agent Usage misses a model, choose **Other** for it in Power Tools Settings → **Agent Usage**, or add a pattern such as `qwen*`; choose **Claude** or **Codex** for one it took for other by mistake. The open dialog collects again when a choice or a price changes.
+For example, Claude Code reports 38% and Pi reports 42% a minute later. Once linked, the dashboard shows 42%. It chooses the newest live reading independently for each window. If only Claude Code reported a five-hour limit, that reading stays. When a reading expires, another live reading for the same window takes its place. Codex limits of other lengths, such as a day, stay visible alongside a five-hour limit. Imported, online and linked quotas omit project shares and **Burning now**. The project list below still counts the sessions Agent Usage can read.
 
-  A choice moves a model's usage in Agent Usage's figures, not in the limit itself: the weekly percentage is the one Claude or Codex reports. A model your subscription serves that you choose **Other** for still uses the limit, and leaves only the breakdown under it.
-- **Dev containers:** collected by default through Docker and counted under their projects. If Docker cannot answer, **Machines** shows the error for that machine. If you only run agents on the host, turn off **Collect devcontainer usage** in [Power Tools Settings](powertools-settings.md) → **Agent Usage**. The warning’s **Open settings** link jumps there when the settings mod is installed. On the next refresh, Docker is skipped on this computer and connected machines, and only host usage is shown. Previously collected container history is kept for when you turn collection back on.
-- **History:** Claude Code keeps its transcripts for 30 days, so the day totals are kept in `~/.local/state/herdr-usage/` on each machine, with each weekly window's readings, and Copilot's months in `copilot.json`.
-- **Agents:** Use the switches in **Power Tools Settings → Agent Usage** to choose which agents the panel reads and which quota readings appear in the widget. Turning one off hides it immediately and preserves its history. Turning it back on shows its last known reading while fresh figures load. After a known quota resets, its row says **Awaiting reading** until the agent reports again. Agents that have never reported a quota have no limit row. [Power Tools Settings](powertools-settings.md)
-- **Codex prices:** the table `CODEX_PRICES` in `collect.mjs`, with the day it was fetched. Agent Usage applies the table to saved usage on each refresh, including past GPT-6.3 Astra sessions. A model missing from the table shows "no price".
+### Set up Claude Code
 
-The dialog reads again every 5 minutes while it is open and Herdr is the active app, every 2 while an agent works.
+**If Claude limits already appear, keep your current setup.** Claude Code session history works without a statusline. The built-in quota reader needs a compatible cache. You can use the included helper without writing a script.
 
-### Limits from a statusline of your own
+Open **Subscriptions → Set up Claude**. The dashboard also offers **Set up Claude** when it detects Claude Code projects without a reading. Check the settings file shown, normally `~/.claude/settings.json`, for an existing `statusLine` entry before choosing a path below.
 
-Claude Code gives its limits to any statusline command, as `rate_limits` in the JSON it sends: a percentage and a reset time for the five-hour and the seven-day window. They are there only for subscribers, and only after a session's first reply. This script writes them where Agent Usage reads them and prints the week's reading as the statusline. Save it as `~/.claude/statusline/limits.mjs`:
+- **No statusline yet?** Choose **Copy JSON**. Merge just the `statusLine` entry into your settings, keeping your other entries. Leave the helper at the installed path shown. It displays the weekly percentage, or the five-hour percentage when only that window is available.
+- **Already have a custom display?** If it writes the [compatible cache](#limits-from-a-statusline-of-your-own), leave it in place. Otherwise save your existing command and choose **Custom statusline → Copy example**. Replace `node /path/to/previous.mjs` with your executable and arguments. Keep the helper path and the ` -- ` separator in the copied command, then update the existing `statusLine` entry.
 
-```js
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+For example, a command that keeps a display script in a folder with spaces could look like this.
 
-const { five_hour: five, seven_day: week } = JSON.parse(readFileSync(0, "utf8")).rate_limits ?? {};
-if (five || week) {
-  const dir = join(homedir(), ".claude", "statusline");
-  const file = join(dir, ".usage-cache.json");
-  const reading = {};
-  // Claude Code gives a percentage from 0 to 100 and the reset in seconds; the file wants milliseconds.
-  if (week) Object.assign(reading, { sevenDay: Math.round(week.used_percentage), sevenDayResets: week.resets_at * 1000 });
-  if (five) Object.assign(reading, { fiveHour: Math.round(five.used_percentage), fiveHourResets: five.resets_at * 1000 });
-  try {
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(`${file}.${process.pid}`, JSON.stringify(reading));
-    renameSync(`${file}.${process.pid}`, file);
-  } catch {}
-}
-console.log(week ? `week ${Math.round(week.used_percentage)}%` : "");
+```sh
+node "/path/to/agent-usage/claude-statusline.mjs" -- node "/path/to/My Scripts/status.mjs"
 ```
 
-Then name it in `~/.claude/settings.json`:
+When wrapping a command, the helper saves the quota fields and passes the original input to your command. Your command controls the display. For pipes, redirects or shell functions, put the original command in its own script and pass that script’s interpreter and path after `--`. Agent Usage never edits your Claude settings. To undo the change, restore your previous `statusLine` entry or remove the entry you added.
+
+**Verify either setup.** Restart Claude Code, send a message, then press `r` in Agent Usage. The helper writes `~/.claude/statusline/.usage-cache.json` only when [Claude Code’s statusline input](https://code.claude.com/docs/en/statusline) supplies a valid limit. If neither window is present, it leaves the previous cache alone.
+
+![Custom statusline instructions and cache format in Power Tools Settings](images/claude-statusline.webp)
+
+### Set up Pi
+
+For Pi running on this computer, open **Subscriptions → Set up Pi**. The first path is the file included with Agent Usage. The second is where Pi looks for the copy. The paths in this picture belong to the demo. Use the ones shown on your computer.
+
+![Pi setup showing the source file, destination and reload command](images/pi-setup.webp)
+
+1. Locate the file shown under **Copy this file**. With the default Herdr home, it’s `~/.config/herdr-app/mods/agent-usage/pi-quotas.js`.
+2. Copy the file to `~/.pi/agent/extensions/pi-quotas.js`. Create the folder if needed. **Copy source path** and **Copy destination path** put the addresses on the clipboard. You still need to copy the file. With Hide Names on, the screen conceals private folders and the buttons copy the complete paths.
+3. **Multiple profiles only.** Set the environment variable `PI_HERDR_ACCOUNT` before launching Pi. Give each profile its own label, such as `work` or `personal`. In a shell like Bash or Zsh, `PI_HERDR_ACCOUNT=work pi` sets it for that launch. Use 1–24 lowercase letters, digits or dashes, beginning with a letter or digit. An invalid label stops the extension from saving. Two profiles with the same label, including no label, overwrite each other’s readings and share links for the same provider and source.
+4. Restart Pi if you set a label. Otherwise run `/reload` in Pi. Send a message. Open Agent Usage, press `r`, then check **Subscriptions → Additional sources**. A separate row appears when a reply supplies a supported Claude or Codex limit. After updating the helper, copy the new file and reload Pi again.
+
+**Where to check.** The extension writes to `~/.local/state/herdr-usage/quotas/`. A profile labeled `work` can produce `pi-claude-work.json`, `pi-bridge-claude-work.json` or `pi-codex-work.json`. Direct Claude and Claude Bridge stay separate even with the same label. If no file appears, check the label and whether the reply contained limits.
+
+The extension only observes quota fields already present in responses. It makes no requests, saves no credentials and needs no Claude Code statusline. Availability depends on the provider and transport. A normal API key may supply no subscription reading. This integration does not import Pi sessions, tokens or costs.
+
+### Online quota checks
+
+**Both checks are off by default.** To allow a provider check, enable the agent in **Collection** and turn on its **Check online** switch in **Subscriptions**. This can trigger a check immediately. No extra quota utility is required. Each command uses the installed CLI and its current sign-in on the machine where it runs.
+
+| What triggers a check | Where it runs |
+|---|---|
+| Open Agent Usage, press `r` or let the dashboard refresh | This computer and connected machines |
+| Click the sidebar refresh button or let the widget poll every five minutes while Herdr is active | This computer only |
+| Open Power Tools Settings | No check. Settings displays the latest results. |
+
+The switch shows permission. The text below the provider shows the outcome for each machine. If a check fails, you may still see an older reading and the time of the last success. Check that the CLI is installed and signed in on the named machine, then press `r` on the dashboard to retry.
+
+Turn off **Check online** to prevent new checks. A running command may finish. Turning off the agent in **Collection** pauses checks and keeps the permission for later.
+
+**Copilot.** The built-in row identifies the machine with the newest cache or session reading. The online check asks Copilot CLI for its account quota without starting a chat. Each machine’s **Copilot CLI** reading starts separately because the reply has no verified account ID.
+
+- Confirm a [link](#link-two-readings) only after checking both accounts. A link pairs one machine’s CLI with one cache entry on the machine shown. A session reading alone can’t be linked.
+- If the selected cache entry or machine changes, the CLI reading stays separate. Choose **Review link…** to confirm the new source. **Unlink before changing the CLI login** on the same machine. Agent Usage cannot detect that change from the CLI response.
+- Chat and Completions update independently. A cached balance keeps its original age. The [offline cache](#copilot-quota-and-charges) still works if a check fails or you switch it off.
+
+**Antigravity.** Agent Usage runs `agy usage --json` and shows the most used live model group for each window. Switching off online checks hides the built-in limits. Transcript collection works offline.
+
+**Using different accounts across machines?** The built-in readers still choose readings across machines by agent. That selection cannot verify that every machine uses the same account. Explicit links apply to additional sources.
+
+### Add a local quota source
+
+An app can write a small JSON file in `~/.local/state/herdr-usage/quotas/` on this computer. Use one file per source, provider and account. Write a temporary file and rename it over the previous one after each reply. The following example illustrates the format. Replace the sample times with the observation time and actual reset times before testing it.
 
 ```json
 {
-  "statusLine": { "type": "command", "command": "node ~/.claude/statusline/limits.mjs" }
+  "v": 1,
+  "provider": "example",
+  "source": "client",
+  "account": "work",
+  "at": 1800000000000,
+  "week": { "pct": 42, "resets": 1800259200000 },
+  "fiveHour": { "pct": 11, "resets": 1800007200000 }
 }
 ```
 
-If you already have a statusline, add the same write to it. The file holds `sevenDay` and `fiveHour` as percentages, and `sevenDayResets` and `fiveHourResets` as milliseconds or as a date.
+- Use Unix milliseconds for `at` and `resets`. The observation time cannot be in the future. Each reset must be later than `at` and within the window’s length plus five minutes.
+- Supply `week`, `fiveHour` or both. Use the percentage **used** for `pct`, a number from 0 to 100. Zero is valid. Omit a missing window. An expired window waits for a new reading.
+- Use 1–24 lowercase letters, digits or dashes for each identifier. Start `provider` and `source` with a letter. The optional `account` can also start with a digit. Use distinct, non-sensitive labels. Leave out credentials, access tokens and raw headers.
+- Use a regular, non-hidden `.json` file of at most 8 KiB. Agent Usage checks up to 256 directory entries and reads up to 32 files. It ignores symbolic links. For matching provider, source and account labels, the newest valid observation wins.
+
+Press `r` on the dashboard and look in **Subscriptions → Additional sources**. Removing the file removes that reading on the next successful refresh. Saved links can be removed with **Unlink**.
+
+### Collection
+
+Under **Agents**, choose which apps Agent Usage reads on this computer and connected machines. All five agents are on by default. Turning off an agent skips its files and online checks and preserves its history. Imported subscriptions still work. The dashboard refreshes immediately. The sidebar also checks again when you change an agent with a quota.
+
+**Collect devcontainer usage** is on by default for Claude Code and Codex. If you only run agents on the host, turn it off to skip Docker on every machine at the next refresh. Turning it back on restores saved container usage. A Docker warning’s **Open settings** link takes you straight to this switch.
+
+### Models
+
+The **Other models** list includes third-party models found through Claude Code or Codex, plus models with rules or prices. **Show all** includes the rest. Leave a model on **Auto** to use [automatic classification](#how-automatic-model-classification-works), or choose **Other**, **Claude** or **Codex** to correct its classification. OpenCode and Antigravity stay in their own groups. Copilot calls on your own key count as Other without a custom price.
+
+Choose **Set price…** beside an unpriced third-party model on the dashboard, or **Price…** in **Models**. Enter input and output prices in USD per million tokens. If you leave cached input blank, it uses the input price. Press Enter or **Save**. Switching to another price keeps your unfinished entries under **Resume draft** until you close Settings. **Cancel** discards the current draft. Estimates are marked ≈. A saved price applies only while a model counts as Other.
+
+**Patterns** apply a choice, a price or both to multiple names. Use `*` for any characters, as in `qwen*`. Choose **Other**, **Claude or Codex** or **Price…**. Matching ignores case. An exact name wins over a pattern, then the pattern with the most non-wildcard characters wins. The × removes a pattern and its price. Changes refresh the open dashboard.
+
+## Will it last
+
+**Forecasts** show expected usage at reset, when you may hit the limit or when an exhausted limit resets. Each weekly or monthly forecast has a colored risk indicator. The second line shows the daily budget or a recent surge. The ruler, chart and sidebar round the projected run-out time to the same half hour.
+
+**Why can I be over pace but still have enough left?** The pace line shows how much you’d have used by now if you spread usage evenly. The projection counts at least one full usable day. Early on day one, 8% used projects to 56% for the week even if you’ve already passed the pace line.
+
+- **Rulers** group each subscription’s week or month with shorter limits, such as five hours. Two fit on a row when there’s room. Colored segments estimate project shares where available. Hatching shows projected additional usage. Ticks mark midnights, or hours for a short window. Copilot’s monthly ruler marks Mondays and shows the age of the reading.
+- **Charts** compare recorded usage, even pace and the projection. Weekly averages count 08:00 to midnight as usable time. Nights are shaded. Copilot’s monthly chart uses one step per day. Two charts fit side by side from 900 px, three from 1200 px. When they don’t fit or there are four or more, forecasts stack and you can switch charts using their names or the arrows.
+- **Recent surges** appear as a second dashed projection when usage rises by at least two percentage points over at least 20 minutes and that rate would use up the weekly limit within eight hours of the latest reading and before reset.
+- **Burning now** shows the projects active in the last hour, including sessions outside Herdr. Where project data is available, it estimates hourly usage and the cost of 1% of the limit. Copilot uses credits or premium requests.
+
+## Where it went
+
+- **Range** compares the last 24 hours, 7 days, 30 days or all history (`1` to `4`) with the previous period where available. It shows tokens, their split and costs.
+- The **Projects** list shows tokens, cost and share alongside a sparkline. Click a row to filter the dashboard, or an open project’s name to visit its space. The same color identifies a project throughout. Parent folders or machine names distinguish projects with the same name.
+- **Bars and biggest sessions.** The bars stack usage by project for each hour, day or week. The sessions list includes sessions at or above the range’s average.
+- **Models and machines.** Compare tokens and costs by agent, model and machine. Expand a machine to see devcontainers and plugin evals. Copilot’s group includes its Claude and GPT calls. **Other models** includes third-party models used through Claude Code or Codex and Copilot calls on your own key, marked **Copilot (BYOK)**.
+
+## The year
+
+The calendar shows the last twelve months, busiest day, active days and longest streak. Separate bars show peak usage in earlier weeks and up to twelve earlier Copilot months. Bars turn amber at 85% and red at 100%.
+
+If Codex briefly reports a later reset and then returns to the original window, the temporary window is omitted. A dashed outline marks a week that ended early. Hover to see how long it lasted and how early it reset.
+
+## The sidebar widget
+
+Each subscription gets a row for its most urgent limit. Click the readings to open the dashboard. The widget starts at 62 px, grows to 84 px for three rows and reaches 144 px for six. Extra rows scroll. A custom height stays in place.
+
+- **Forecast.** The footer highlights the limit expected to run out first. Exhausted limits keep their 100% bars. If all are exhausted the forecast stays blank. When all readings are fresh with room to spare and no recent surge, it says “both will last” or “all will last”.
+- **Hover.** Point at a row to preview its forecast or reset time. Move away to restore the summary. In the collapsed sidebar, hover a logo or percentage.
+- **Freshness.** Claude, Copilot, Antigravity and imported readings older than six hours appear dimmed. The footer prioritizes fresh forecasts. After the last known window resets, **Awaiting reading** appears until the next report. An agent that has never reported a quota has no limit row. A fresh 0% is a valid reading.
+- **Refresh.** Click the refresh icon for an immediate local poll. While Herdr is active, the widget checks Claude and Copilot caches and imported files every minute, Codex every five minutes. It also receives dashboard results. The widget skips agents disabled in **Collection**. Imported files remain independent. [Online checks](#online-quota-checks) have separate switches.
+
+## Keys
+
+- **Dashboard** — `1` to `4` select the range, `r` refreshes, and `h` [hides names](hide-names.md). Escape clears a project filter first, then closes the dashboard.
+- **Settings** — Tab and Shift-Tab move between controls. Enter or Space activates a focused button or switch. Escape goes back from setup or link confirmation before closing Settings. The × closes Settings directly.
+
+The default `keys.json` binds `cmd-shift-u` to `mod.open:agent-usage` in `global`. You can also bind `agent-usage.refresh`, `agent-usage.day`, `agent-usage.week`, `agent-usage.month`, `agent-usage.all`, `agent-usage.names`, `agent-usage.claude`, `agent-usage.codex`, `agent-usage.copilot`, `agent-usage.agy` and `agent-usage.settings` (also available as `agent-usage.providers`).
+
+## Where the figures come from
+
+By default the collector reads files on each machine. Only [online quota checks](#online-quota-checks) ask an enabled CLI to contact its provider.
+
+Tokens include input, output, cache writes and cache reads. Claude Code and OpenCode report costs. Agent Usage estimates Codex costs from its price table and other model costs from your [custom prices](#models). The ≈ symbol marks an estimate. Copilot charges appear in [credits or requests](#copilot-quota-and-charges).
+
+- **Claude Code and Codex.** The [collector](../packages/agent-usage/mods/agent-usage/collect.mjs) reads Claude Code transcripts and cost records in `~/.claude/projects` and Codex sessions in `~/.codex/sessions`. It uses ripgrep when available.
+- **GitHub Copilot CLI.** The collector reads `~/.copilot/session-state/<session>/events.jsonl` or the corresponding folder under `COPILOT_HOME`. [Quota and charge details](#copilot-quota-and-charges) explain why project usage can differ from the account balance.
+- **Antigravity CLI.** The collector reads planner responses in `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`, once per step. Session titles, projects and subagent details come from `conversation_summaries.db` when available. The project can also come from `history.jsonl`. Agy models stay in their own group, with no price.
+- **OpenCode.** The collector reads `~/.local/share/opencode/opencode.db` read-only through Node’s built-in `node:sqlite`, or the `sqlite3` command when Node lacks read-only SQLite support. It honors `XDG_DATA_HOME` and `OPENCODE_DB`. If the database is locked or unreadable, or neither SQLite reader is available, Agent Usage skips the OpenCode scan and still collects the other agents. OpenCode 2 assistant replies and compaction usage count toward tokens and reported dollars. Older databases and sessions awaiting migration are supported. A zero or missing cost shows as “no price”. OpenCode has no quota reading of its own. If you use a Claude or ChatGPT subscription through OpenCode, those calls consume the subscription’s quota. The built-in quota breakdown can only attribute that usage to projects recorded by Claude Code or Codex.
+- **Codex limits.** The collector skips copies of a parent session’s readings in subagents and model-specific limits such as Spark. A drop of at least three percentage points within the same window needs a second low reading at least ten minutes later to confirm a reset.
+- **Claude limits.** The built-in reader uses [the statusline cache](#set-up-claude-code) at `~/.claude/statusline/.usage-cache.json`. An idle session can write an older reading over a newer one. A custom statusline that tracks the last reading per session (`week.seen`) can report a reset immediately. Otherwise the reader waits for a second low reading at least ten minutes later, with no intervening higher reading.
+- **Plugin evals.** Each `claude plugin eval` session has its own config folder. Agent Usage reads results from `evals/results` or the folder the plugin manifest specifies. It counts costs under the plugin’s project. Tokens require a retained trace (`--keep-temp`) and stay in history once read. Look under **Machines → Plugin evals**. Results written elsewhere with `--output-dir` are outside the scan.
+- **Other machines.** Herdr runs the same collector with `sh` and `node` on each connected machine, reusing a copy in `~/.cache/herdr-agent-usage`. A machine that fails or lacks Node.js appears as unreachable.
+- **Devcontainers.** Docker discovery is on by default for Claude Code and Codex. The project includes its containers’ usage. If Docker fails, **Machines** shows the error. Change discovery in [Collection](#collection).
+- **History.** Each machine keeps daily totals and window readings in `~/.local/state/herdr-usage/` so usage can outlive the transcripts. Copilot months are in `copilot.json`. Antigravity totals in `agy.json` use conversation IDs so a project identified later counts only once. Older totals without IDs are preserved. Agent Usage can’t reliably repair duplicates in those totals.
+- **Codex prices.** Each refresh applies the dated `CODEX_PRICES` table in `collect.mjs` to saved usage, including past GPT-6.3 Astra sessions. A missing model shows “no price”.
+
+The dashboard refreshes every five minutes while open and Herdr is active, or every two minutes while an agent is working.
+
+### How automatic model classification works
+
+Claude Code and Codex can run third-party models through a gateway or a local service such as Ollama. Some records report the default Claude model’s price for an unfamiliar model. Agent Usage excludes that price when it recognizes a third-party model.
+
+- **Claude Code.** A model counts as Other if it appeared only in sessions with an unknown model price. Names containing `claude` stay in the Claude group to allow for newer Claude models.
+- **Codex.** A model counts as Other if it ran only through providers other than OpenAI and has no price in the built-in table.
+
+Each machine remembers its findings in `~/.local/state/herdr-usage/models.json`. A gateway can disguise a model behind a different name, and a custom price list can affect automatic detection. Correct these cases in [Models](#models).
+
+**Other models** count toward usage totals, projects, bars and the calendar. A session that mostly used them shows the group’s icon in **Biggest sessions**. Their costs require a custom price. Classifying a model as Other removes its tokens from the subscription’s project breakdown. The provider’s reported quota percentage stays unchanged.
+
+### Copilot quota and charges
+
+**How fresh is the balance?** By default Agent Usage uses the newest saved quota across machines, including snapshots in older session files. Sending a message can add tokens without updating that balance. To refresh the cache manually, run `/usage` in Copilot CLI, then press `r` on the dashboard. Agent Usage reads the saved file and never parses the command’s screen output.
+
+Copilot CLI and VS Code’s Copilot can update `copilot-user-cache.json`. Older CLI versions may keep the response in memory only. The collector looks in `COPILOT_CACHE_HOME` if set, otherwise in the platform’s cache folder.
+
+| Platform | Default folder |
+|---|---|
+| macOS | `~/Library/Caches/copilot` |
+| Linux | `$XDG_CACHE_HOME/copilot` or `~/.cache/copilot` |
+| Windows | `%LOCALAPPDATA%\copilot` |
+
+**What counts toward the limit?** The monthly balance (`premium_interactions`) covers all clients, including VS Code and github.com. Agent Usage can only attribute charges to the CLI sessions it reads. It estimates the built-in ruler’s project segments from those sessions, so work done in other clients can appear under CLI projects. Linked and online readings omit that split.
+
+Copilot Free shows **Chat** and **Completions** separately with the amount remaining and the age of each reading. The sidebar prefers live Chat, then Completions, then the premium reading. An unlimited or zero premium allowance has no premium chart. Session usage still appears. Calls billed to your own key appear under **Other models** and stay outside Copilot’s limit.
+
+**Which unit is shown?** Agent Usage uses one unit across machines for the entire collection.
+
+- **AI Credits** appear when the newest built-in reading indicates token-based billing (`token_based_billing`) and at least one call records credits. Each unit of `usage.copilotUsage.totalNanoAiu` is a billionth of a credit. Calls missing this field have no credit figure, so the total can be incomplete.
+- **Premium requests** use the call’s multiplier (`usage.cost`) in all other cases. If the plan lists its allowance in credits but no call records credits, the allowance stays in credits. **Burning now** omits the rate because the units differ.
+
+Older CLI versions may record only output tokens on a reply. Agent Usage adds input, cache tokens and the request charge when a one-call shutdown summary matches that reply. Otherwise it counts the output tokens alone. Copilot sessions in devcontainers are outside the scan.
+
+### Limits from a statusline of your own
+
+The [bundled helper](../packages/agent-usage/mods/agent-usage/claude-statusline.mjs) is a working example. To use your own writer, read [Claude Code’s JSON input](https://code.claude.com/docs/en/statusline) once from stdin. Keep printing your display to stdout. Save only the quota fields in `~/.claude/statusline/.usage-cache.json`. The same instructions are available under **Custom statusline → Copy format guide**.
+
+| Input field | Cache key | Value |
+|---|---|---|
+| `rate_limits.seven_day.used_percentage` | `sevenDay` | Percentage used, 0–100 |
+| `rate_limits.seven_day.resets_at` | `sevenDayResets` | Unix seconds × 1,000 |
+| `rate_limits.five_hour.used_percentage` | `fiveHour` | Percentage used, 0–100 |
+| `rate_limits.five_hour.resets_at` | `fiveHourResets` | Unix seconds × 1,000 |
+
+Example cache with illustrative timestamps in Unix milliseconds
+
+```json
+{
+  "sevenDay": 42,
+  "sevenDayResets": 1800259200000,
+  "fiveHour": 11,
+  "fiveHourResets": 1800007200000
+}
+```
+
+Use the actual reset times. The Claude cache and the [local quota file](#add-a-local-quota-source) have different formats. Only include a Claude window when both fields are present. Zero is valid. If neither window is present, leave the file untouched. Replace the file atomically and keep it private. Agent Usage uses the file’s modification time for the age of the reading. Existing scripts using ISO reset dates or the optional `week` history can keep writing them.
 
 ---
 

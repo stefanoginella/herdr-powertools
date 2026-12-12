@@ -636,7 +636,7 @@ fixture('OpenCode contributes to every usage breakdown while each quota and its 
   for (const id of agents) assert.deepEqual(weekView(full, now, id), weekView(quotas, now, id));
   const widget = d => widgetRows(d.claude?.week, d.codex, now, { ...d.copilot?.month, at: d.copilot?.at });
   assert.deepEqual(widget(full), widget(quotas));
-  assert.deepEqual(widget(full).map(r => r.agent), agents);
+  assert.deepEqual(widget(full).map(r => r.agent), agents.filter(id => id !== 'agy'));
   assert.deepEqual(burning(full.recent, 3, agents), burning(quotas.recent, 3, agents));
   assert.deepEqual(full.models, quotas.models);
   assert.ok(full.recent.some(s => s.agent === 'opencode'));
@@ -693,7 +693,7 @@ const node = new Proxy({}, { get: () => () => node });
 const el = () => node;
 function viewHost() {
   const registry = functionsFrom(new URL('./usage-agents.js', import.meta.url), {},
-    ['AGENTS', 'AGENT_IDS', 'agentOf', 'agentOn', 'hasQuota']);
+    ['AGENTS', 'AGENT_IDS', 'agentOf', 'agentOn', 'hasQuota', 'ONLINE_QUOTAS']);
   return { ...registry, AGENT_LIST: registry.AGENTS, HOUR_MS: 3_600_000, div: el, v_flex: el, shared: () => undefined };
 }
 
@@ -706,11 +706,10 @@ test('the dialog identifies live OpenCode agents and Settings describes their us
   assert.equal(kindOf({ program: { key: 'agent' }, app: 'claude-code' }), 'claude');
 
   const settingsRows = new Map();
-  const rules = functionsFrom(new URL('./model-rules.js', import.meta.url), {}, ['RULES', 'PRICES', 'SEEN', 'cleanRules', 'cleanPrices', 'seen']);
-  const settings = view(new URL('../../../powertools-settings/mods/powertools-settings/main.js', import.meta.url),
-    { ...host, ...rules, seenList: rules.seen, h_flex: el, input: el, button: el, card: el, caption: el, heading: el, toggle: el,
-      row: (_t, name, detail) => { settingsRows.set(name, detail); return node; } });
-  settings.usage({});
+  const { collectionSettings } = functionsFrom(new URL('./settings-collection.js', import.meta.url),
+    { ...host, COLLECT_DEVCONTAINERS: 'agent-usage.collectDevcontainers', section: el, toggle: el,
+      row: (_t, name, detail) => { settingsRows.set(name, detail); return node; } }, ['collectionSettings']);
+  collectionSettings({});
   assert.equal(settingsRows.get('OpenCode'), '~/.local/share/opencode. Usage only, no limit.');
 });
 
