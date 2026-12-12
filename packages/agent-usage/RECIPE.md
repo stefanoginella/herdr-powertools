@@ -14,6 +14,8 @@ See which subscription will run out first and where your tokens went. The sideba
 
 ## How it behaves
 
+When `layoutOptions().agent_usage` is false, hide the widget, cancel polling, close the dashboard and block new collections, remote copies and quota checks. Preserve history and individual preferences. Resume a single poller when the widget returns.
+
 Click the widget or press Cmd+Shift+U to open the dashboard. Use 1 through 4 for 24 hours, 7 days, 30 days or all history. Click a project row to filter or its linked name to open the space. Press R to refresh and H to disguise names. Escape clears a filter before closing.
 
 Show the next forecast to run dry in the widget footer. Keep exhausted bars at 100%. Leave the forecast blank if all are dry. Hover a row to preview its reading and restore the summary on exit. When all readings are fresh, comfortable and without a surge, use “both will last” or “all will last”. Keep the working count and refresh button at the right. Only working agents increase the count and shorten the refresh interval.

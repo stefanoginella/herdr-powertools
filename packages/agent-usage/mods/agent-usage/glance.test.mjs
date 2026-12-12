@@ -11,7 +11,7 @@ const dashboard = "agent-usage.limits";
 
 function widget(state, host = {}) {
   const { cx, settle } = events();
-  const mod = view(source, { mergeAgy, codexFiveHour, settingsSources, beginCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, dur, shared: key => state[key],
+  const mod = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, dur, shared: key => state[key],
     appHome: () => "/fixture", checking: () => true, app: () => ({ active: true }), theme: () => ({}), layout: () => null, ...host });
   mod.init(cx, "side");
   mod.side = (_t, rows) => rows;
@@ -140,9 +140,9 @@ test("inactive init and settings changes only read local data and leave both che
   const state = { "agent-usage.codex": false, [AGY_QUOTA_NETWORK]: true, [COPILOT_QUOTA_NETWORK]: true };
   const calls = [];
   const { cx, settle } = events();
-  cx.timer = { every() {} };
+  cx.timer = { every() { return { cancel() {} }; } };
   // Use the real init path, including its initial automatic poll.
-  const real = view(source, { mergeAgy, codexFiveHour, settingsSources, beginCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, shared: k => state[k],
+  const real = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, shared: k => state[k],
     appHome: () => "/fixture", checking: () => false, app: () => ({ active }), theme: () => ({}), layout: () => null,
     exec: async (_, args) => { calls.push(...args.filter(x => x.endsWith("-quota-network"))); return { code: 0, stdout: '{"limits":{}}' }; } });
   real.side = () => [];
@@ -307,4 +307,36 @@ test("an older dashboard result leaves the next Agy poll due five minutes after 
   now += 240_000;
   await mod.look(cx, false);
   assert.equal(checks, 2);
+});
+
+test("the layout switch stops even independent polls and a hidden timer, then restarts once", async () => {
+  const options = { agent_usage: false }, state = {}, timers = new Set();
+  const { mod, cx, settle } = widget(state, { layoutOptions: () => options });
+  cx.timer = { every(_ms, fn) { timers.add(fn); return { cancel: () => timers.delete(fn) }; } };
+  let release, polls = 0, fallbacks = 0;
+  mod.readLimits = () => { polls++; return new Promise(resolve => { release = resolve; }); };
+  mod.readClaude = async () => { fallbacks++; };
+  mod.readCodex = async () => null;
+  mod.start(cx);
+  await mod.look(cx, true, true);
+  assert.equal(polls, 0);
+  assert.equal(timers.size, 0);
+  options.agent_usage = true;
+  mod.start(cx);
+  assert.equal(polls, 1);
+  options.agent_usage = false;
+  for (const tick of timers) tick(cx);
+  assert.equal(timers.size, 0);
+  release({ quotas: [{ provider: "claude" }] });
+  await settle();
+  assert.equal(state[POLL_SOURCES], undefined);
+  assert.equal(fallbacks, 0);
+  options.agent_usage = true;
+  mod.start(cx);
+  mod.start(cx);
+  assert.equal(timers.size, 1);
+  assert.equal(polls, 2);
+  release({});
+  await settle();
+  assert.equal(fallbacks, 1);
 });

@@ -1,6 +1,7 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
+import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 
 const source = new URL("./stacks.js", import.meta.url);
 const dir = "/work/projects/aicontainer";
@@ -115,4 +116,51 @@ test("a failed ps falls back to the summary, and stopped projects skip ps", asyn
   const stopped = await lists(null, () => assert.fail("published an intermediate summary"));
   assert.equal(stacksFor(dir, "/home/test", stopped)[0].state, "stopped");
   assert.equal(detailCalls, 1);
+});
+
+test("switching off during discovery stops the timer and skips docker ps and queued actions", async () => {
+  const { cx, settle } = events();
+  const timers = new Set(), calls = [], options = { container_discovery: false };
+  cx.timer = { every(_ms, fn) { timers.add(fn); return { cancel: () => timers.delete(fn) }; } };
+  const stacks = functionsFrom(source, {
+    layoutOptions: () => options,
+    sh: async () => { calls.push("find"); return { code: 0, stdout: "" }; },
+    exec: async (cmd, args) => {
+      calls.push(cmd + " " + args[0]);
+      return { code: 0, stdout: cmd === "ddev" ? "{}" : listing(mixed) };
+    },
+  }, ["enabled", "tooWide", "found", "lists", "act"]);
+  const sidebar = view(new URL("main.js", import.meta.url), {
+    stacks, model: {}, spaces: () => [{ id: "s", folder: dir }], panes: () => [], home: () => "/home/test",
+  });
+  Object.assign(sidebar, { shown: new Set(["s"]), folded: new Set(), git: {} });
+  sidebar.resetStacks();
+  sidebar.syncStacks(cx);
+  assert.equal(timers.size, 0);
+  assert.deepEqual(calls, []);
+  options.container_discovery = true;
+  sidebar.syncStacks(cx);
+  assert.equal(timers.size, 1);
+  options.container_discovery = false;
+  for (const tick of timers) tick(cx);
+  sidebar.runStacks("start", [{ kind: "ddev", dir }], null, cx);
+  await settle();
+  assert.equal(timers.size, 0);
+  assert.deepEqual(calls.splice(0), ["find", "ddev list", "docker compose"]);
+  assert.equal(Object.keys(sidebar.stackLists).length, 0);
+  assert.equal(Object.keys(sidebar.stackFiles).length, 0);
+  options.container_discovery = true;
+  sidebar.syncStacks(cx);
+  sidebar.syncStacks(cx);
+  await settle();
+  assert.equal(timers.size, 1);
+  assert.deepEqual(calls, ["find", "ddev list", "docker compose", "docker ps"]);
+});
+
+test("the container_discovery layout switch defaults to on", () => {
+  const layout = JSON.parse(readFileSync(new URL("../../../../layouts/herdr-powertools.json", import.meta.url), "utf8"));
+  const option = layout.options.container_discovery;
+  assert.equal(option.kind, "switch");
+  assert.equal(option.default, true);
+  assert.equal(option.set, undefined, "Spaces itself stays visible");
 });

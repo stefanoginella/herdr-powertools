@@ -211,7 +211,7 @@
     "spotify_mini": {
       "kind": "switch",
       "label": "Spotify Mini",
-      "description": "The player's controls in the status row. Works on macOS only.",
+      "description": "Show the player and listen for playback changes on macOS. Turning this off also disables the player shortcuts.",
       "default": true,
       "set": {
         "off": {
@@ -224,7 +224,7 @@
     "machine_stats": {
       "kind": "switch",
       "label": "Machine stats",
-      "description": "CPU, GPU, RAM, disk, power and temperature under each machine in the sidebar. Off, nothing is read.",
+      "description": "Read and show CPU, GPU, RAM, disk, power and temperature for each machine.",
       "default": true,
       "set": {
         "off": {
@@ -253,6 +253,25 @@
           "label": "60s"
         }
       ]
+    },
+    "agent_usage": {
+      "kind": "switch",
+      "label": "Agent Usage",
+      "description": "Show the sidebar widget and enable the usage dashboard. Turn off to stop quota checks and usage collection on every machine.",
+      "default": true,
+      "set": {
+        "off": {
+          "usage-side": {
+            "hidden": true
+          }
+        }
+      }
+    },
+    "container_discovery": {
+      "kind": "switch",
+      "label": "Docker and DDEV in Spaces",
+      "description": "Find and control Docker Compose stacks and DDEV projects. Agent Usage has its own devcontainer setting.",
+      "default": true
     }
   },
   "titlebar": "none",

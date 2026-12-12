@@ -62,7 +62,7 @@ test("imported quotas have no project split and support an observation right at 
 
 function panel(state, more = {}) {
   const source = new URL("main.js", import.meta.url);
-  const mod = view(source, { ...registry, ...subscriptions, ...limits, ...reduce, ...rules, seenList: rules.seen,
+  const mod = view(source, { layoutOptions: () => ({}), ...registry, ...subscriptions, ...limits, ...reduce, ...rules, seenList: rules.seen,
     HOUR_MS, WEEK_MS, AGENT_LIST: AGENTS, shared: key => state[key], appHome: () => "/fixture",
     setShared: (key, value) => { state[key] = value; }, machines: () => [], publishLimits() {}, ...more });
   Object.assign(mod, { version: 1, pending: new Set(), shapes: new Map(), save: async () => {} });

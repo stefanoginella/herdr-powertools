@@ -12,6 +12,8 @@ A CPU, RAM or SSD figure a machine can't read shows as `–`, and its column sta
 
 ## How it behaves
 
+While `layoutOptions().machine_stats` is false, cancel the timer, clear shared readings and discard pending results. Restart on the next enabled draw.
+
 The figures come every 10 s by default, and only while Herdr is the active window. Settings > Look has two options of the Power Tools layout: **Machine stats** (on by default) and **Stats refresh** (10, 30 or 60 s). Turned off, the row goes and nothing is read. Each machine is read on its own: a slow machine holds no other row back, and a connected machine whose read keeps failing is asked less often, doubling up to 5 minutes, with its last figures dimmed. A machine that isn't connected has no row, since its header already shows its state. The rail draws no row.
 
 ## Built from

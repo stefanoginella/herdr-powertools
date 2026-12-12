@@ -89,6 +89,10 @@ export async function runRemote(exec, on, text, flags, { tz = null, timeout, chu
   };
   const r = await run();
   if (r.code !== MISSING) return r;
-  await copyScript(exec, on, text, path, { chunk });
+  // A copy can take many round trips. Check before each piece and the final rename.
+  await copyScript((...args) => {
+    if (current && !current()) throw new Error("Collection settings changed");
+    return exec(...args);
+  }, on, text, path, { chunk });
   return run();
 }

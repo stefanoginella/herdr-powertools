@@ -1,4 +1,5 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 import { AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENTS, QUOTA_AGENT_IDS, agentKey, agentOf, agentsOn, quotaAgentsOn } from "./usage-agents.js";
@@ -10,7 +11,7 @@ import { mergeAgy, codexFiveHour, settingsSources, POLL_SOURCES, quotaPrefs, col
 
 const source = name => new URL(name, import.meta.url);
 const dashboard = "agent-usage.limits";
-const panel = { codexFiveHour, quotaPrefs, collectionKey, quotaFlags, subscriptionName, linkedViewAt, shared: () => undefined, AGENT_LIST: AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENT_IDS, agentOf, agentsOn, HOUR_MS, WEEK_MS };
+const panel = { layoutOptions: () => ({}), codexFiveHour, quotaPrefs, collectionKey, quotaFlags, subscriptionName, linkedViewAt, shared: () => undefined, AGENT_LIST: AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENT_IDS, agentOf, agentsOn, HOUR_MS, WEEK_MS };
 
 test("the widget applies switches on redraw and ignores a poll for the old selection", async () => {
   const { cx, settle } = events();
@@ -18,7 +19,7 @@ test("the widget applies switches on redraw and ignores a poll for the old selec
   const state = { [dashboard]: { at: now, claude: week, codex: { week }, copilot: { ...week, start: now - WEEK_MS }, agy: week },
     "agent-usage.agyQuotaNetwork": true };
   const shared = key => state[key];
-  const mod = view(source("glance.js"), { shared, mergeAgy, codexFiveHour, settingsSources, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, checking: () => true, app: () => ({ active: true }), AGENTS, quotaAgentsOn, quotaPrefs, widgetRows,
+  const mod = view(source("glance.js"), { layoutOptions: () => ({}), shared, mergeAgy, codexFiveHour, settingsSources, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, checking: () => true, app: () => ({ active: true }), AGENTS, quotaAgentsOn, quotaPrefs, widgetRows,
     theme: () => ({}), layout: () => null });
   mod.init(cx, "side");
   mod.side = (_t, rows) => rows.map(r => r.agent);
@@ -195,4 +196,35 @@ test("Models renders matching version 6 snapshots and scales bars to the largest
   mod.models({}, { byAgent, codex: legacy.codex, xgroup: legacy.xgroup }, {});
   assert.deepEqual(headers, [["claude", "$2"], ["codex", "≈$1"], ["opencode", "$7"]]);
   assert.deepEqual(bars, [[["Claude model"], 0.1 / 0.75], [["Codex model"], 0.2 / 0.75], [["Local model", "no price"], 1]]);
+});
+
+test("Agent Usage off blocks direct opens, refresh and a remote launch pending the script read", async () => {
+  const options = { agent_usage: false };
+  let local = 0, remote = 0, release;
+  const mod = view(source("main.js"), { ...panel, ...rules, props: () => ({ overlay: "test" }),
+    layoutOptions: () => options, appHome: () => "/fixture", machines: () => [{ name: "test", layout: "ready" }],
+    exec: async () => { local++; return { code: 0, stdout: "{}" }; },
+    readTextFile: () => new Promise(resolve => { release = resolve; }),
+    runRemote: async () => { remote++; } });
+  const { cx } = events();
+  mod.init({}, cx);
+  await mod.collect(cx);
+  assert.equal(local, 0);
+  options.agent_usage = true;
+  const pending = mod.collect(cx);
+  assert.equal(local, 1);
+  options.agent_usage = false;
+  release("collector");
+  await pending;
+  assert.equal(remote, 0);
+  assert.equal(mod.snap, undefined);
+  assert.equal(mod.failed, null);
+});
+
+test("the agent_usage layout switch defaults to on", () => {
+  const layout = JSON.parse(readFileSync(new URL("../../../../layouts/herdr-powertools.json", import.meta.url), "utf8"));
+  const option = layout.options.agent_usage;
+  assert.equal(option.kind, "switch");
+  assert.equal(option.default, true);
+  assert.deepEqual(option.set, { off: { "usage-side": { hidden: true } } });
 });

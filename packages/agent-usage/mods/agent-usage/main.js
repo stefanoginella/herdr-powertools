@@ -38,7 +38,7 @@
 
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { exec, readTextFile, writeTextFile, home, appHome, checking, machines, spaces, panes, agents, theme, settings, shared, setShared, run, props, nextCommand, openOverlay, closeOverlay, window as app } from "herdr";
+import { layoutOptions, notify, exec, readTextFile, writeTextFile, home, appHome, checking, machines, spaces, panes, agents, theme, settings, shared, setShared, run, props, nextCommand, openOverlay, closeOverlay, window as app } from "herdr";
 import { prepare, importedViews, onlineViews, weekView, rangeView, yearView, burning, tokens, weekSpan, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
 import { HOUR_MS, localMidnight, nextLocalMidnight, usableStart, WEEK_MS, evenAt, MONTH_MAX_DAYS } from "./pace.js";
 import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, widgetRows, shortWhen as whenShort } from "./limits.js";
@@ -267,6 +267,10 @@ export default class Usage extends View {
     }
     // Kept: after an `await`, props() may answer for another copy.
     this.overlay = p.overlay ?? null;
+    if (!this.active()) {
+      this.disabled = true;
+      return;
+    }
     this.handle = cx.focus_handle();
     this.handle.focus();
     // The lists that scroll inside the body: contain() reads them.
@@ -320,10 +324,11 @@ export default class Usage extends View {
       cx.notify();
       await this.collect(cx);
     });
-    cx.timer.every(TICK, (cx) => this.tick(cx));
+    this.timer = cx.timer.every(TICK, (cx) => this.tick(cx));
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
+        if (!this.active()) continue;
         if (c === "refresh") await this.collect(cx);
         // Not bound: a range, the names or a limit chosen from a shell, for a look at them.
         else if (RANGES.some((r) => r.id === c)) this.range = c;
@@ -335,9 +340,17 @@ export default class Usage extends View {
     });
   }
 
+  active() {
+    return !this.closing && layoutOptions().agent_usage !== false;
+  }
+
   // Every TICK: the age of the figures changes, and they are collected again every EVERY (every
   // EVERY_BUSY while an agent works), only while Herdr is the active app.
   tick(cx) {
+    if (!this.active()) {
+      this.timer.cancel();
+      return;
+    }
     if (app()?.active === false) return;
     const every = agents().some((a) => a.status === "working") ? EVERY_BUSY : EVERY;
     if (!this.busy && Date.now() - this.lastCollect >= every) { cx.spawn(async (cx) => this.collect(cx)); return; }
@@ -348,6 +361,7 @@ export default class Usage extends View {
   async restore(cx) {
     try {
       const text = await readTextFile(SNAPSHOT());
+      if (!this.active()) return;
       this.snapText = text;
       const s = text ? JSON.parse(text) : null;
       if (s?.v !== SNAPSHOT_V || !s.weeks || !s.ranges) return;
@@ -375,7 +389,13 @@ export default class Usage extends View {
     try { await writeTextFile(SNAPSHOT(), text, this.snapText ?? null); this.snapText = text; }
     catch {
       // Written meanwhile by another copy, or there all along: read what is there and try once more.
-      try { const now = await readTextFile(SNAPSHOT()); await writeTextFile(SNAPSHOT(), text, now ?? null); this.snapText = text; } catch {}
+      if (!this.active()) return;
+      try {
+        const now = await readTextFile(SNAPSHOT());
+        if (!this.active()) return;
+        await writeTextFile(SNAPSHOT(), text, now ?? null);
+        this.snapText = text;
+      } catch {}
     }
   }
 
@@ -388,7 +408,7 @@ export default class Usage extends View {
   }
 
   async collect(cx) {
-    if (this.busy) return;
+    if (!this.active() || this.busy) return;
     this.busy = true;
     this.failed = null;
     cx.notify();
@@ -396,6 +416,7 @@ export default class Usage extends View {
     const on = agentsOn(shared);
     const prefs = quotaPrefs(shared);
     const selection = this.triedAgents = collectionKey(on, prefs);
+    const current = () => this.active() && selection === currentKey(agentsOn(shared));
     const checks = new Map();
     const startChecks = machine => {
       const agy = prefs.online && on.includes("agy") && beginCheck(shared, setShared, "agy", machine);
@@ -423,16 +444,16 @@ export default class Usage extends View {
         try {
           script ??= readTextFile(`${dir}/collect.mjs`);
           const text = await script;
-          if (selection !== currentKey(agentsOn(shared))) return { machine: m.name, error: "cancelled" };
+          if (!current()) return { machine: m.name, error: "cancelled" };
           startChecks(m.name);
           const r = await runRemote(exec, m.name, text, [...flags, "--no-quotas"], {
-            tz, timeout: COLLECT_TIMEOUT, current: () => selection === currentKey(agentsOn(shared)),
+            tz, timeout: COLLECT_TIMEOUT, current,
           });
           return { machine: m.name, r };
         } catch (e) { return { machine: m.name, error: String(e?.message ?? e) }; }
       });
       const answers = await Promise.all([local, ...remote]);
-      if (selection !== currentKey(agentsOn(shared))) return;
+      if (!current()) return;
       const tRun = Date.now();
       const docs = [];
       const status = [];
@@ -444,6 +465,7 @@ export default class Usage extends View {
         checks.get(a.machine)?.(doc?.limits);
         checks.delete(a.machine);
         await cx.sleep(0);
+        if (!this.active()) return;
         if (doc) docs.push({ machine: a.machine, doc });
         if (a.machine === null) { if (error) failed = error; }
         else status.push({ name: a.machine, ok: Boolean(doc), error });
@@ -453,6 +475,7 @@ export default class Usage extends View {
       const now = Date.now();
       const data = prepare(docs, now, rules, prices);
       await cx.sleep(0);
+      if (!this.active()) return;
       // One view per agent with a weekly limit; the colors are claimed by the limit most in
       // danger first, then by the others' top projects: those that ate a point or more of it
       // (a limit at 1% would otherwise take colors from the range's biggest projects).
@@ -468,6 +491,7 @@ export default class Usage extends View {
           .map(({ doc, machine }) => ({ ...doc.limits.copilotOnline, machine })) : [];
       const accounts = onlineViews(data.copilot, online, prefs, now);
       await cx.sleep(0);
+      if (!this.active()) return;
       const order = byDanger(Object.values(weeks).map((w) => ({ w, block: w.none ? null : limitBlock(w.pct, w.end, windowOf(w), now) })));
       const claims = [];
       for (const { w } of order) {
@@ -475,7 +499,11 @@ export default class Usage extends View {
         for (const k of tops) if (!claims.includes(k) && claims.length < COLORS) claims.push(k);
       }
       const ranges = {};
-      for (const r of RANGES) { ranges[r.id] = rangeView(data, r.id, null, now, claims); await cx.sleep(0); }
+      for (const r of RANGES) {
+        ranges[r.id] = rangeView(data, r.id, null, now, claims);
+        await cx.sleep(0);
+        if (!this.active()) return;
+      }
       const year = yearView(data, now);
       const tReduce = Date.now();
       // The projects any part names, and nothing of the rows: the snapshot stays small.
@@ -498,7 +526,7 @@ export default class Usage extends View {
         ranges, year, projects, machines: status,
         blocked: data.blocked, docker: data.docker, hasTop: data.top.length > 0, recent: burn, took, folds: this.folds,
       };
-      if (selection !== currentKey(agentsOn(shared))) return;
+      if (!current()) return;
       this.data = data;
       this.localTz = data.tz;
       this.cache = new Map(RANGES.map((r) => [`${r.id}|`, ranges[r.id]]));
@@ -519,9 +547,11 @@ export default class Usage extends View {
     } catch (e) {
       this.failed = String(e?.message ?? e).split("\n")[0];
     } finally {
-      for (const finish of checks.values()) finish(null);
       this.busy = false;
-      cx.notify();
+      if (this.active()) {
+        for (const finish of checks.values()) finish(null);
+        cx.notify();
+      }
     }
   }
 
@@ -2184,6 +2214,18 @@ export default class Usage extends View {
   render(cx) {
     if (this.glance) return this.glance.render(cx);
     if (this.preferences) return this.preferences.render(cx);
+    if (this.disabled || !this.active()) {
+      if (!this.closing && !checking()) {
+        this.closing = true;
+        cx.spawn(async cx => {
+          await cx.sleep(0);
+          this.timer?.cancel();
+          if (this.overlay) closeOverlay(this.overlay);
+          if (this.disabled) notify({ title: "Agent Usage is off", body: "Turn it on in Settings → Look." });
+        });
+      }
+      return div().size_0();
+    }
     const t0 = Date.now();
     const el = this.draw(cx);
     this.drawMost = Math.max(this.drawMost, Date.now() - t0);

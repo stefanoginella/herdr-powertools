@@ -174,12 +174,14 @@ test("utf8Length counts what wc -c counts", () => {
 });
 
 test("revoking permission during a copy stops the remote launch", async () => {
-  let allowed = true, runs = 0;
+  let allowed = true, runs = 0, pieces = 0;
   const exec = async (_cmd, args) => {
     if (args[1].includes("exec node")) { runs++; return { code: 97 }; }
+    pieces++;
     allowed = false;
     return { code: 0 };
   };
-  await assert.rejects(runRemote(exec, "box", "source", ["--agy-quota-network"], { current: () => allowed }), /settings changed/i);
+  await assert.rejects(runRemote(exec, "box", "source", ["--agy-quota-network"], { chunk: 2, current: () => allowed }), /settings changed/i);
   assert.equal(runs, 1);
+  assert.equal(pieces, 1);
 });

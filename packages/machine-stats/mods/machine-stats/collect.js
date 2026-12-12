@@ -22,7 +22,7 @@ const ok = (r) => r && r.code === 0;
  * Throws when it can't tell (the machine is away, or answers neither sh nor cmd): the caller
  * asks again later, and keeps the answer once it has one.
  */
-export async function detect(on) {
+export async function detect(on, current = () => true) {
   let os = null;
   if (!on && window()?.platform === "windows" && !settings()?.wsl) os = "windows";
   if (!os) {
@@ -33,11 +33,13 @@ export async function detect(on) {
   }
   if (!os && on) {
     // No sh on that machine (sh comes with Git for Windows only): Windows if cmd answers.
+    if (!current()) return null;
     const r = await run("cmd", ["/c", "ver"], on);
     if (ok(r) && /Windows/i.test(r.stdout)) os = "windows";
   }
   if (!os) throw new Error("couldn't tell this machine's OS");
   if (os !== "windows") return { os };
+  if (!current()) return null;
   const r = await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", WIN_ONCE], on);
   // Not kept when it failed: the caller asks again later rather than keep a null RAM size.
   if (!ok(r)) throw new Error(`powershell: ${(r?.stderr || r?.stdout || "no answer").trim().slice(0, 150)}`);

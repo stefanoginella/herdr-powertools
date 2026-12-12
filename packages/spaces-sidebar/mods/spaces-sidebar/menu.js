@@ -36,7 +36,7 @@ let lastMenu = 0;
 let adminerLookup;
 export function openMenu(kind, target, keys) {
   const menuId = ++lastMenu;
-  const projects = target.local ? (target.stacks ?? []).filter(s => s.kind === "ddev" && s.state === "running") : [];
+  const projects = stacks.enabled() && target.local ? (target.stacks ?? []).filter(s => s.kind === "ddev" && s.state === "running") : [];
   adminerLookup = projects.length ? Promise.all(projects.map(async s => [s.id, await stacks.adminerUrl(s)])) : null;
   openOverlay({ mod: MOD, kind: "popup", width: 236, height: MAX_HEIGHT, props: { menu: kind, menuId, target, keys } });
 }
@@ -88,7 +88,7 @@ function rows(p, apps, adminer) {
         label, icon: "open", rule: i === 0, act: () => opening.request({ app: id, ...tg.open }),
       })),
       // Keep browser links beside the particular project whose URLs they open.
-      ...(tg.stacks ?? []).flatMap((s, i) => {
+      ...(stacks.enabled() ? tg.stacks ?? [] : []).flatMap((s, i) => {
         const up = s.state !== "stopped";
         const name = names.stack(s);
         const act = (op) => () => stacks.request({ op, on: tg.on ?? null, stacks: [s] });
@@ -156,7 +156,9 @@ export default class Menu {
     this.overlay = p?.overlay;
     const lookup = p?.menuId === lastMenu && adminerLookup;
     if (lookup) cx.spawn(async cx => {
-      this.adminer = new Map(await lookup);
+      const urls = await lookup;
+      if (!stacks.enabled()) return;
+      this.adminer = new Map(urls);
       cx.notify();
     });
     if (p?.menu === "space" && p.target?.open && !p.target.on) cx.spawn(async (cx) => {

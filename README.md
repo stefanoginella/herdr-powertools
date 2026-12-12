@@ -38,6 +38,8 @@ Each feature has a page with everything it does: every key, limit and edge case.
 
 The `herdr-powertools` layout puts Editor, Files, Search and Git together on the tab bar and shows all of the above, with the panes you're not in faded and the dividers lit on hover. The repository also includes my key bindings and settings, notes for coding agents, and the [scripts that take these pictures](docs/screenshots/README.md).
 
+In **Settings → Look**, the Power Tools layout has separate switches for **Spotify Mini**, **Machine stats**, **Agent Usage** and **Docker and DDEV in Spaces**. All four start on. Switching one off stops its background work and disables its controls. An already running command can finish. Herdr keeps your choices for this layout.
+
 ## The tour
 
 ### Agent Usage
@@ -262,11 +264,11 @@ If you use both Agent Usage and Power Tools Settings, update both packages for t
 - The collection was built against Herdr 0.1.21. The layout needs 0.1.19 or later (its options and the program-colored tabs and pane headers).
 - `file-explorer`, `project-search`, `go-to-file`, `editor-links` and `git-panel` open files in `file-editor`. `git-panel` needs `git-diff`, which is what a click on a file opens.
 - `project-search` and `go-to-file` need [ripgrep](https://github.com/BurntSushi/ripgrep) (`brew install ripgrep`), also on another machine whose project is searched. The Git panel's GitHub marks need [`gh`](https://cli.github.com), and its message writer `claude` or `codex`.
-- `agent-usage` needs Node.js 18 or later on each machine it reads. [OpenCode](docs/usage.md#where-the-figures-come-from) needs either Node’s read-only SQLite support or the `sqlite3` command.
+- The layout can load without `agent-usage`. When installed, it needs Node.js 18 or later on each machine it reads. [OpenCode](docs/usage.md#where-the-figures-come-from) needs either Node’s read-only SQLite support or the `sqlite3` command.
 - `editor-links` is turned on by the layout's `"link_handlers": ["editor-links"]` (Herdr adds it to a layout of your own the first time it sees the mod).
 - `go-to-file` and the `agent-usage` dialog are in no layout: their keys open them.
 - `machine-stats` draws nothing itself in the layout: `spaces-sidebar` draws its rows. The layout does without it, as with Spotify Mini: its **Machine stats** switch hides the collector's block. On a Mac, temperature and power need [macmon](https://github.com/vladkens/macmon); GPU figures on Linux and Windows need `nvidia-smi`.
-- `spotify-mini` works on macOS only. The layout does without it: leave the package out and the status row has nothing in its place, with the layout's **Spotify Mini** switch in Settings → Look off. I tried that on a Mac without the package, not on Windows or Linux. On a Mac the same switch takes Spotify Mini out of the status row.
+- `spotify-mini` works on macOS only. The layout does without it: leave the package out and the status row has nothing in its place, with the layout's **Spotify Mini** switch in Settings → Look off. I tried that on a Mac without the package, not on Windows or Linux. On a Mac the same switch also disables the player and its shortcuts.
 - The Hide Names package provides the toggle. Agent Usage, Power Tools Settings and other participating mods [disguise names](docs/hide-names.md) when it’s on.
 
 To place an individual mod in your layout, set the `spaces` block to `{ "mod": "spaces-sidebar" }`, the `agents` block to `{ "mod": "mark-agents-unread" }`, the `files` block to `{ "mod": "file-explorer" }`, or the `changes` block to `{ "mod": "git-panel" }`. The usage widget takes a 62 px block with `{ "mod": "agent-usage", "props": { "role": "side" } }`. Machine stats takes a 0 px block with `{ "mod": "machine-stats", "props": { "headless": true } }`, and `spaces-sidebar` draws the rows. As shown in `herdr-powertools.json`, `project-search` needs the panel and an always-visible block with props `{ "keys": true, "show": { ... } }`. That block can be 0 px tall and handles Cmd+Shift+F. Clone a shipped layout before editing it.

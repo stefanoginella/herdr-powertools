@@ -204,14 +204,7 @@ export default class Spaces extends View {
       for (const state of Object.values(this.reconnecting)) state.busy = false;
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
-    this.stackLists = {}; // machine ("" here) -> { ddev, compose, containers }: what runs there
-    this.listAt = {}; // machine -> when they were last asked
-    this.listing = new Set(); // machines being asked now
-    this.stackFiles = {}; // the key of a project folder -> { at, found }
-    this.finding = new Set(); // those being looked in now
-    this.stackMap = {}; // space -> its stacks, as last drawn
-    this.acting = {}; // stack id -> "starting" | "stopping", while that runs
-    this.hot = null; // "<space>:<stack|dev>": the stack button the pointer is on
+    this.resetStacks();
     this.hotFolder = null; // the folder whose header the pointer is on: its + shows
     // Background work: not in a check, which would run `hc` for real and leave the host calls,
     // timers and loop stranded. What the first draw needs is set above.
@@ -225,8 +218,7 @@ export default class Spaces extends View {
     this.refreshMachines(cx);
     // Only while the window shows (as sheet-side): a hidden window has nothing to draw.
     cx.timer.every(15000, cx => { if (window()?.visible) this.refreshMachines(cx); });
-    this.pollStacks(cx, true);
-    cx.timer.every(2000, (cx) => this.pollStacks(cx));
+    this.syncStacks(cx);
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => { if (window()?.visible) this.checkNew(cx); });
   }
@@ -299,10 +291,35 @@ export default class Spaces extends View {
     return this.git[loc.key]?.top ?? loc.cwd;
   }
 
+  resetStacks() {
+    this.stackTimer?.cancel();
+    this.stackTimer = null;
+    this.stackLists = {}; // machine ("" here) -> { ddev, compose, containers }: what runs there
+    this.listAt = {}; // machine -> when they were last asked
+    this.listing = new Set(); // machines being asked now
+    this.stackFiles = {}; // the key of a project folder -> { at, found }
+    this.finding = new Set(); // those being looked in now
+    this.stackMap = {}; // space -> its stacks, as last drawn
+    this.acting = {}; // stack id -> "starting" | "stopping", while that runs
+    this.hot = null; // "<space>:<stack|dev>": the stack button the pointer is on
+  }
+
+  syncStacks(cx) {
+    if (!stacks.enabled()) {
+      if (this.stackTimer) this.resetStacks();
+    } else if (!this.stackTimer) {
+      this.stackTimer = cx.timer.every(2000, cx => this.pollStacks(cx));
+      this.pollStacks(cx, true);
+    }
+  }
+
   // Asks each shown machine what runs there, and looks in project folders not looked in lately.
   // Only while Herdr is in front, unless `force` (at start, after a start or a stop).
   pollStacks(cx, force = false) {
+    if (!stacks.enabled()) return this.resetStacks();
     if (!force && !window()?.active) return;
+    const timer = this.stackTimer;
+    const current = () => timer === this.stackTimer && stacks.enabled();
     const now = Date.now(), sp = spaces(), on = new Set();
     const { locations } = spaceLocations(sp, panes());
     for (const s of sp) {
@@ -316,6 +333,7 @@ export default class Spaces extends View {
       this.finding.add(k);
       cx.spawn(async (cx) => {
         const found = await stacks.found(folder, m);
+        if (!current()) return;
         // Couldn't look (a machine away): keep what was found, and look again next time.
         if (found) this.stackFiles[k] = { at: Date.now(), found };
         this.finding.delete(k);
@@ -328,10 +346,12 @@ export default class Spaces extends View {
       this.listing.add(k);
       this.listAt[k] = now;
       cx.spawn(async (cx) => {
-        this.stackLists[k] = await stacks.lists(m, (summary) => {
+        const result = await stacks.lists(m, (summary) => {
           this.stackLists[k] = summary;
           cx.notify();
-        });
+        }, current);
+        if (!current()) return;
+        this.stackLists[k] = result;
         this.listAt[k] = Date.now();
         this.listing.delete(k);
         cx.notify();
@@ -349,6 +369,8 @@ export default class Spaces extends View {
 
   // Starts or stops stacks on a machine, one after another, and asks again what runs when done.
   runStacks(op, list, on, cx) {
+    const timer = this.stackTimer;
+    if (!timer || !stacks.enabled()) return;
     const todo = list.filter((s) => !this.acting[s.id]);
     if (!todo.length) return;
     for (const s of todo) this.acting[s.id] = op === "start" ? "starting" : "stopping";
@@ -356,6 +378,7 @@ export default class Spaces extends View {
     cx.spawn(async (cx) => {
       for (const s of todo) {
         const done = await stacks.act(op, s, on);
+        if (timer !== this.stackTimer || !stacks.enabled()) return;
         delete this.acting[s.id];
         if (done.error) notify({ title: `Couldn't ${op} ${names.stack(s)}`, body: done.error, level: "error" });
         this.listAt[on ?? ""] = 0;
@@ -575,7 +598,9 @@ export default class Spaces extends View {
     for (const r of list) keys[r.w.id] = this.projectKey(r.w, loc(r.w));
     this.keys = keys;
     this.stackMap = {};
-    for (const r of list) this.stackMap[r.w.id] = this.stacksOf(r.w, r.g?.top ?? loc(r.w).cwd);
+    if (this.stackTimer && stacks.enabled()) {
+      for (const r of list) this.stackMap[r.w.id] = this.stacksOf(r.w, r.g?.top ?? loc(r.w).cwd);
+    }
 
     const m = model.load();
     // New spaces, once their git is known (or isn't coming): next to their repo's space, else where
@@ -1331,6 +1356,11 @@ export default class Spaces extends View {
     // The tasks begun here first wait `cx.sleep(0)`: out of the draw, and still this sidebar. Not
     // `await null`: that continuation waits in the job queue every mod shares and can run under
     // another mod, which would then own what it makes (a localStorage write, a task).
+    if (stacks.enabled() !== Boolean(this.stackTimer) && !checking()) cx.spawn(async cx => {
+      await cx.sleep(0);
+      this.syncStacks(cx);
+      cx.notify();
+    });
     if (shared(model.CREATE)) cx.spawn(async cx => {
       await cx.sleep(0);
       const request = shared(model.CREATE);
@@ -1351,7 +1381,7 @@ export default class Spaces extends View {
     if (stacks.waiting()) cx.spawn(async (cx) => {
       await cx.sleep(0);
       const r = stacks.take();
-      if (!r) return;
+      if (!r || !stacks.enabled()) return;
       if (r.op === "site") {
         if (!r.on && stacks.webUrl(r.url)) cx.open_url(r.url);
         return;

@@ -226,12 +226,12 @@ test("My Playlists opens Spotify and leaves it focused", () => {
 const viewScript = readFileSync(new URL("./main.js", import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "").replace("export default class SpotifyMini", "class SpotifyMini");
 
-function controlHarness() {
+function controlHarness(options = {}) {
   const calls = [], warnings = [], tasks = [], overlays = [], closed = [];
   const track = { id: "spotify:track:" + id };
   const state = { ok: true, running: true, playing: true, volume: 60, track };
   const viewType = vm.runInNewContext(viewScript + "\nSpotifyMini", {
-    View: class {}, appHome: () => "/demo", statusWidth, run() {},
+    View: class {}, layoutOptions: () => options, appHome: () => "/demo", statusWidth, run() {},
     openOverlay: overlay => overlays.push(overlay),
     closeOverlay: id => closed.push(id),
     notify: n => warnings.push(n.body),
@@ -349,4 +349,42 @@ test("one Pause survives stale playing reports and a duplicate click on the same
   assert.deepEqual(calls.filter(c => c.name !== "state").map(c => c.name), ["pause", "pause"]);
   assert.equal(v.player.track.id, state.track.id);
   assert.equal(v.playIntent, null);
+});
+
+test("switching off during the notification wait drops its answer and ends the loop", async () => {
+  const options = {};
+  const { v, cx, calls, state, tasks } = controlHarness(options);
+  v.marquees = new Map();
+  v.listen(cx);
+  calls[0].reply(state);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls[1].name, "wait");
+  options.spotify_mini = false;
+  calls[1].reply(state);
+  await Promise.all(tasks);
+  assert.equal(v.listening, false);
+  assert.equal(v.player.track, undefined);
+  v.listen(cx);
+  v.control("play", cx);
+  assert.equal(calls.length, 2);
+  options.spotify_mini = true;
+  v.listen(cx);
+  v.listen(cx);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].name, "state");
+  options.spotify_mini = false;
+  calls[2].reply(state);
+  await Promise.all(tasks);
+});
+
+test("switching off drops queued transport commands and their readback", async () => {
+  const options = {};
+  const { v, cx, calls, tasks } = controlHarness(options);
+  v.control("next", cx);
+  v.control("previous", cx);
+  options.spotify_mini = false;
+  calls[0].reply();
+  await Promise.all(tasks);
+  assert.deepEqual(calls.map(c => c.name), ["next"]);
+  assert.equal(v.requests.length, 0);
 });

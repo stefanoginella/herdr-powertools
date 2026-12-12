@@ -1,4 +1,4 @@
-import { View } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { InputState, SliderState } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, layout, layoutOptions, nextCommand, notify, openOverlay, props, readTextFile, run, shared, theme, window, writeTextFile } from "herdr";
 import * as fs from "fs/promises";
@@ -8,6 +8,7 @@ import { coverAsset, hasStatus, statusWidth } from "./display.js";
 import { likedSongMenu, panel, statusBar } from "./views.js";
 
 const MOD = "spotify-mini";
+const enabled = () => layoutOptions().spotify_mini !== false;
 const directory = () => appHome() + "/data/" + MOD;
 const pinFile = () => directory() + "/playlists.json";
 const message = e => String(e?.message ?? e);
@@ -29,6 +30,10 @@ export default class SpotifyMini extends View {
     const p = props() ?? {};
     this.block = p.statusBlock;
     this.overlay = p.overlay;
+    if (!enabled() && !this.block) {
+      this.disabled = true;
+      return;
+    }
     // The status block can initialize before Herdr's first window snapshot exists.
     const localOS = platform();
     this.mac = localOS === "darwin" || localOS === "macos";
@@ -46,48 +51,77 @@ export default class SpotifyMini extends View {
       this.volume.on("change", (v, cx) => { this.dragVolume = Number(v); cx.notify(); });
       this.volume.on("release", (v, cx) => { this.dragVolume = null; this.control("volume", cx, Number(v)); });
     }
-    if (checking()) return;
+    if (checking() || !enabled()) return;
     if (!this.block) {
       this.focus.focus();
       cx.spawn(async cx => {
-        try { this.pins = readPins(await readTextFile(pinFile())); }
+        try {
+          const text = await readTextFile(pinFile());
+          if (!enabled()) return;
+          this.pins = readPins(text);
+        }
         catch (e) { this.pinError = message(e); }
         cx.notify();
       });
     }
-    if (!this.mac) return;
+    if (this.mac) this.start(cx);
+  }
+
+  start(cx) {
+    if (!enabled()) return;
+    this.listen(cx);
+    // Keep a single passive command receiver across status block hide/show cycles.
+    if (this.commands) return;
+    this.commands = true;
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
         // Herdr broadcasts to shown copies. The mounted status block owns the
         // global binding; a dialog handles it too where no status block shows:
         // a layout without one, or one whose option hides it.
-        if (transportKeys.includes(command) && (this.block || !hasStatus(layout(), layoutOptions(), MOD)))
+        if (enabled() && transportKeys.includes(command) && (this.block || !hasStatus(layout(), layoutOptions(), MOD)))
           this.control(command, cx);
       }
     });
+  }
+
+  // A hidden status copy gets no redraw on switch-off. End its loop as soon as the
+  // current helper or sleep returns. The next shown render can start one new loop.
+  listen(cx) {
+    if (this.listening || !enabled()) return;
+    this.listening = true;
     cx.spawn(async cx => {
-      await this.refresh(cx);
-      for (;;) {
-        if (this.block && !this.player.error) {
-          // The helper sleeps on Spotify's playback notification and rereads on timeout.
-          await this.refresh(cx, "wait");
-        } else {
-          await cx.sleep(this.player.error ? 10000 : 3500);
-          if (window()?.active !== false) await this.refresh(cx);
+      try {
+        await this.refresh(cx);
+        while (enabled()) {
+          if (this.block && !this.player.error) {
+            await this.refresh(cx, "wait");
+          } else {
+            await cx.sleep(this.player.error ? 10000 : 3500);
+            if (window()?.active !== false) await this.refresh(cx);
+          }
         }
+      } finally {
+        this.listening = false;
+        this.player = {};
+        this.playIntent = null;
+        this.requests.length = 0;
+        this.revision++;
+        for (const m of this.marquees.values()) m.motion = null;
+        this.marquees.clear();
       }
     });
   }
 
   async refresh(cx, command = "state") {
+    if (!enabled()) return;
     const revision = this.revision;
     const started = Date.now();
     let state;
     try { state = await spotify(command); }
     catch (e) { state = { error: message(e) }; }
     const observed = state.observed ?? (state.error ? started : Date.now());
-    if (this.sending || revision !== this.revision || observed < this.observed) return;
+    if (!enabled() || this.sending || revision !== this.revision || observed < this.observed) return;
     this.observed = observed;
     if (state.paused && !state.track && this.player.track) state.track = this.player.track;
     const intent = this.playIntent;
@@ -118,9 +152,10 @@ export default class SpotifyMini extends View {
     cx.spawn(async cx => {
       const file = appHome() + "/" + path;
       try {
-        if (!await fs.exists(file)) await spotify("cover", url, file);
+        if (!await fs.exists(file) && enabled()) await spotify("cover", url, file);
+        if (!enabled()) return;
         const available = await fs.exists(file);
-        if (available && this.coverRequest === path) {
+        if (enabled() && available && this.coverRequest === path) {
           this.cover = path;
           cx.notify();
         }
@@ -128,11 +163,11 @@ export default class SpotifyMini extends View {
     });
   }
 
-  openPanel() { run("mod.open", { name: MOD }); }
+  openPanel() { if (enabled()) run("mod.open", { name: MOD }); }
   closePanel() { if (this.overlay) closeOverlay(this.overlay); }
 
   openLikeMenu(track, at, allowToggle = false) {
-    if (!this.mac || !track?.startsWith("spotify:track:")) return;
+    if (!enabled() || !this.mac || !track?.startsWith("spotify:track:")) return;
     openOverlay({
       mod: MOD, kind: "popup", at, width: 242, height: allowToggle ? 66 : 38,
       props: { likeMenu: { track, allowToggle } },
@@ -141,20 +176,20 @@ export default class SpotifyMini extends View {
 
   toggleLikedSong(cx) {
     const menu = this.likeMenu;
-    if (!this.mac || this.desktopAction || !menu?.allowToggle || !menu.track?.startsWith("spotify:track:")) return;
+    if (!enabled() || !this.mac || this.desktopAction || !menu?.allowToggle || !menu.track?.startsWith("spotify:track:")) return;
     this.desktopAction = "toggle-liked-song";
     cx.notify();
     cx.spawn(async () => {
       try {
         await spotify("toggle-liked-song", menu.track);
-        notify({ title: "Spotify", body: "Sent Like / Unlike to Spotify.", timeout: 1800 });
-      } catch (e) { notify({ title: "Spotify", body: message(e), level: "warning" }); }
+        if (enabled()) notify({ title: "Spotify", body: "Sent Like / Unlike to Spotify.", timeout: 1800 });
+      } catch (e) { if (enabled()) notify({ title: "Spotify", body: message(e), level: "warning" }); }
       finally { this.closePanel(); }
     });
   }
 
   control(command, cx, value) {
-    if (!this.mac) return;
+    if (!enabled() || !this.mac) return;
     const s = this.player;
     if (command === "like") {
       this.openLikeMenu(value ?? s.track?.id);
@@ -177,7 +212,7 @@ export default class SpotifyMini extends View {
       cx.spawn(async cx => {
         try {
           await spotify(command, ...args);
-        } catch (e) { notify({ title: "Spotify", body: message(e), level: "warning" }); }
+        } catch (e) { if (enabled()) notify({ title: "Spotify", body: message(e), level: "warning" }); }
         finally { this.desktopAction = null; cx.notify(); }
       });
       return;
@@ -211,19 +246,25 @@ export default class SpotifyMini extends View {
     if (this.sending) return;
     this.sending = true;
     cx.spawn(async cx => {
-      while (this.requests.length) {
+      while (this.requests.length && enabled()) {
         const request = this.requests.shift();
         this.pressed = request.button;
         cx.notify();
         try {
           await spotify(request.command, ...request.args);
         } catch (e) {
+          if (!enabled()) break;
           if (request.intent && this.playIntent === request.intent) this.playIntent = null;
           notify({ title: "Spotify", body: message(e), level: "warning" });
         }
       }
       this.pressed = null;
       this.sending = false;
+      if (!enabled()) {
+        this.requests.length = 0;
+        this.playIntent = null;
+        return;
+      }
       cx.notify();
       // A readback is independent of the next press.
       await this.confirmPlayback(cx);
@@ -236,7 +277,7 @@ export default class SpotifyMini extends View {
     let matches = 0;
     for (let attempt = 0; attempt < 5; attempt++) {
       const state = await this.refresh(cx);
-      if (this.playIntent !== intent || revision !== this.revision) return;
+      if (!enabled() || this.playIntent !== intent || revision !== this.revision) return;
       if (state) matches = state.playing === intent.playing ? matches + 1 : 0;
       if (matches === 2) { this.playIntent = null; return; }
       // Spotify can report its old state just after an Apple event. If a Pause
@@ -248,7 +289,7 @@ export default class SpotifyMini extends View {
         return;
       }
       await cx.sleep(150);
-      if (this.playIntent !== intent || revision !== this.revision) return;
+      if (!enabled() || this.playIntent !== intent || revision !== this.revision) return;
     }
     this.playIntent = null;
     const state = await this.refresh(cx);
@@ -257,12 +298,12 @@ export default class SpotifyMini extends View {
   }
 
   openUri(uri, cx) {
-    if (!this.mac) return;
+    if (!enabled() || !this.mac) return;
     cx.spawn(async () => {
       try {
         const result = await exec("open", ["-b", "com.spotify.client", uri]);
         if (result.code !== 0) throw new Error("Could not open the Spotify desktop app.");
-      } catch (e) { notify({ title: "Spotify", body: message(e), level: "warning" }); }
+      } catch (e) { if (enabled()) notify({ title: "Spotify", body: message(e), level: "warning" }); }
       finally { if (this.likeMenu) this.closePanel(); }
     });
   }
@@ -291,14 +332,17 @@ export default class SpotifyMini extends View {
   }
 
   updatePins(cx, change) {
-    if (this.saving) return;
+    if (!enabled() || this.saving) return;
     this.saving = true;
     cx.spawn(async cx => {
       try {
         await fs.mkdir(directory(), { recursive: true });
+        if (!enabled()) return;
         const text = await readTextFile(pinFile());
+        if (!enabled()) return;
         const pins = change(readPins(text));
         await writeTextFile(pinFile(), JSON.stringify(pins, null, 2) + "\n", text);
+        if (!enabled()) return;
         this.pins = pins;
         this.endEdit(cx);
       } catch (e) { this.pinError = message(e); }
@@ -323,6 +367,21 @@ export default class SpotifyMini extends View {
   }
 
   render(cx) {
+    if (!enabled() || this.disabled) {
+      if (this.overlay && !this.closing && !checking()) {
+        this.closing = true;
+        cx.spawn(async cx => {
+          await cx.sleep(0);
+          this.closePanel();
+          if (this.disabled) notify({ title: "Spotify Mini is off", body: "Turn it on in Settings → Look." });
+        });
+      }
+      return div().size_0();
+    }
+    if (this.block && this.mac && !this.listening && !checking()) cx.spawn(async cx => {
+      await cx.sleep(0);
+      this.start(cx);
+    });
     const t = theme();
     if (this.likeMenu) return likedSongMenu(this, t);
     return this.block ? statusBar(this, t, shared("names.hidden") === true, cx) : panel(this, t);

@@ -14,7 +14,7 @@
 // - Nothing runs while the layout's "machine_stats" switch is off, or while Herdr isn't the active window.
 // - Each machine has its own schedule: a slow or unreachable one holds no other row back, and one
 //   that keeps failing is asked less often (doubling, up to 5 minutes).
-// - A machine's OS is decided once; then it's asked with that OS's commands only (collect.js).
+// - A machine's OS is decided once per enabled period; then it's asked with that OS's commands only (collect.js).
 // - Shared state is written only when a number as drawn changes (every write redraws every mod),
 //   and once a minute besides: each machine's figures carry when they were published, and a row
 //   drops figures older than three minutes (stats-row.js, currentStats). Shared state is saved with
@@ -48,18 +48,31 @@ export default class MachineStats extends View {
     // props() may answer for another copy after an await: keep what it says now.
     this.propSec = Number(props()?.interval) || 0;
     if (checking()) return;
+    this.start(cx);
+  }
+
+  start(cx) {
+    if (this.timer || !this.on()) return;
+    this.timer = cx.timer.every(1000, cx => this.tick(cx));
     this.tick(cx);
-    // Each second: cheap unless a machine is due. A timer's period can't change, and the
-    // interval can (the layout option), so each machine keeps its own time.
-    cx.timer.every(1000, (cx) => this.tick(cx));
+  }
+
+  stop() {
+    this.timer?.cancel();
+    this.timer = null;
+    this.gen++;
+    this.live.clear();
+    this.machines.clear();
+    this.data = {};
+    this.shown = {};
+    if (collector === this) {
+      collector = null;
+      if (shared(STATS_KEY) != null) setShared(STATS_KEY, null);
+    }
   }
 
   async close() {
-    if (collector !== this) return;
-    collector = null;
-    // Removed or quitting: no figures left behind to show as current. (Best-effort on quit; the
-    // stamp covers the rest.)
-    setShared(STATS_KEY, null);
+    this.stop();
   }
 
   on() {
@@ -84,6 +97,8 @@ export default class MachineStats extends View {
   }
 
   tick(cx) {
+    // A hidden block need not draw again. Stop the timer on its first wake while off.
+    if (!this.on()) return this.stop();
     if (collector && collector !== this) return;
     if (!collector) {
       collector = this;
@@ -91,18 +106,6 @@ export default class MachineStats extends View {
       // nothing shows until its own first read.
       if (shared(STATS_KEY) != null) setShared(STATS_KEY, null);
     }
-    if (!this.on()) {
-      this.gen += 1;
-      this.live = new Set();
-      // Off: forget what was read, so turning it back on shows nothing old as current.
-      if (Object.keys(this.data).length || shared(STATS_KEY) != null) {
-        this.data = {};
-        this.shown = {};
-        setShared(STATS_KEY, null);
-      }
-      return;
-    }
-
     // Before the active check: a machine that leaves while Herdr is in the background loses its
     // figures then, so they can't come back as current when it reconnects. Writes only on a change.
     const names = [null, ...machines().filter((m) => m.name && m.layout !== "unavailable").map((m) => m.name)];
@@ -134,9 +137,9 @@ export default class MachineStats extends View {
       cx.spawn(async () => {
         let s;
         try {
-          st.info ??= await detect(m);
+          st.info ??= await detect(m, () => !stale() && this.allowed());
           // detect() can take a while: don't start a read that is no longer wanted.
-          if (stale() || !this.allowed()) return;
+          if (!st.info || stale() || !this.allowed()) return;
           s = await read(m, st.info);
           if (stale()) return;
           st.fails = 0;
@@ -161,7 +164,15 @@ export default class MachineStats extends View {
     }
   }
 
-  render() {
+  render(cx) {
+    // Reading the option here makes Herdr redraw the retained copy on re-enable.
+    const on = this.on();
+    if (!checking() && on !== Boolean(this.timer)) cx.spawn(async cx => {
+      await cx.sleep(0);
+      if (this.on()) this.start(cx);
+      else this.stop();
+    });
+    if (!on) return div().size_0();
     const p = props() ?? {};
     if (p.headless) return div().id("machine-stats").size_0();
     const t = theme();

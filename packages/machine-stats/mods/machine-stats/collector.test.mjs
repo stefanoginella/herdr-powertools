@@ -40,23 +40,27 @@ const LINUX = "os=linux\ncpu=10\nram=20\ndisk=30\n";
 const flush = () => new Promise((r) => setImmediate(r));
 
 // One collector with a clock of its own. `answer(cmd, args, on)` gives a command's result.
-async function start(answer, machineNames, saved = {}) {
+async function start(answer, machineNames, saved = {}, options = {}) {
   const calls = [];
   globalThis.__herdr = {
     machines: machineNames.map((name) => ({ name, layout: "ready" })),
-    shared: { ...saved }, writes: 0, options: {},
+    shared: { ...saved }, writes: 0, options,
     exec: (cmd, args, { on }) => { calls.push({ cmd, args, on: on ?? null }); return answer(cmd, args, on ?? null); },
   };
   let now = 1_000_000;
   const realNow = Date.now;
   Date.now = () => now;
   const tasks = [];
-  const cx = { timer: { every() {} }, spawn: (fn) => tasks.push(fn()) };
+  const timers = new Set();
+  const cx = {
+    timer: { every(_ms, fn) { timers.add(fn); return { cancel: () => timers.delete(fn) }; } },
+    sleep: flush, spawn: (fn) => tasks.push(fn(cx)),
+  };
   const view = new MachineStats();
   view.init({}, cx);
   const settle = async () => { for (let i = 0; i < 5; i++) await flush(); await Promise.all(tasks); };
   return {
-    h: globalThis.__herdr, calls, cx, view, settle,
+    h: globalThis.__herdr, calls, cx, view, settle, timers,
     tick: () => view.tick(cx),
     advance: (ms) => { now += ms; },
     stop: async () => { await view.close(); Date.now = realNow; },
@@ -179,4 +183,38 @@ test("unchanged figures are published again each minute, so they stay current", 
   } finally {
     await c.stop();
   }
+});
+
+test("off has no timer, stops a hidden copy and rejects old results after re-enable", async () => {
+  const options = { machine_stats: false }, pending = deferred();
+  let first = true;
+  const c = await start((_cmd, args) => {
+    if (args[1] === UNAME) return ok("Linux\n");
+    if (first) { first = false; return pending.promise; }
+    return ok(LINUX);
+  }, [], {}, options);
+  try {
+    assert.equal(c.timers.size, 0);
+    assert.equal(c.calls.length, 0);
+    options.machine_stats = true;
+    c.view.render(c.cx);
+    await flush(); await flush();
+    assert.equal(c.timers.size, 1);
+    assert.equal(c.calls.length, 2);
+    options.machine_stats = false;
+    for (const tick of c.timers) tick(c.cx);
+    assert.equal(c.timers.size, 0);
+    options.machine_stats = true;
+    c.view.render(c.cx);
+    c.view.render(c.cx);
+    await flush(); await flush();
+    pending.resolve({ code: 0, stdout: LINUX.replace("cpu=10", "cpu=99") });
+    await c.settle();
+    assert.equal(c.timers.size, 1);
+    assert.equal(c.h.shared[STATS_KEY].machines[""].cpu, 10);
+    options.machine_stats = false;
+    c.tick();
+    assert.equal(c.h.shared[STATS_KEY], undefined);
+    assert.equal(c.timers.size, 0);
+  } finally { await c.stop(); }
 });

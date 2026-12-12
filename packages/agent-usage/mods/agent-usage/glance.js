@@ -18,7 +18,7 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { readTextFile, exec, home, appHome, theme, settings, layout, run, checking, agents, shared, setShared, window as app } from "herdr";
+import { layoutOptions, readTextFile, exec, home, appHome, theme, settings, layout, run, checking, agents, shared, setShared, window as app } from "herdr";
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, widgetForecast, levelColor, dur } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
 import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
@@ -26,6 +26,7 @@ import { quotaPrefs, beginCheck, POLL_SOURCES, settingsSources, mergeAgy, codexF
 import { WEEK_MS } from "./pace.js";
 import { sh } from "./sh.js";
 
+const usageOn = () => layoutOptions().agent_usage !== false;
 const CACHE = () => `${home()}/.claude/statusline/.usage-cache.json`;
 const COLLECT = () => `${appHome()}/mods/agent-usage/collect.mjs`;
 // The state lock can take up to 15 s after any online request has finished.
@@ -138,12 +139,25 @@ export default class Glance {
     this.sig = null;
     this.hoverAgent = null;
     this.shown = null;     // what render() draws: one forecast per agent with a reading
-    if (checking()) return;
-    cx.spawn(async (cx) => { await this.look(cx, true); });
-    cx.timer.every(TICK, (cx) => {
+    if (!checking()) this.start(cx);
+  }
+
+  start(cx) {
+    if (this.timer || !usageOn()) return;
+    this.timer = cx.timer.every(TICK, (cx) => {
+      // The hidden widget can miss the redraw that switched it off.
+      if (!usageOn()) return this.stop();
       if (app()?.active === false || this.refreshing) return;
       cx.spawn(async (cx) => this.look(cx, false));
     });
+    cx.spawn(async cx => this.look(cx, true));
+  }
+
+  stop() {
+    this.timer?.cancel();
+    this.timer = null;
+    this.pollId++;
+    this.refreshing = false;
   }
 
   // The sidebar and Settings use the same winner when a full scan overlaps
@@ -205,6 +219,7 @@ export default class Glance {
   }
 
   async look(cx, force, manual = false) {
+    if (!usageOn()) return;
     const id = ++this.pollId;
     if (manual) {
       this.refreshing = true;
@@ -224,10 +239,11 @@ export default class Glance {
       const step = this.readLimits(on, onlineCopilot);
       const [doc, local, codex, agy] = await Promise.all([
         step,
-        on("claude") ? step.then((d) => this.readClaude(d?.limits)) : null,
+        on("claude") ? step.then((d) => usageOn() && id === this.pollId ? this.readClaude(d?.limits) : null) : null,
         !on("codex") ? null : checkCodex ? this.readCodex(id) : this.codex,
         checkAgy ? this.readAgy() : this.agy,
       ]);
+      if (!usageOn()) return this.stop();
       if (this.syncDashboard(Date.now())) cx.notify();
       // A dashboard collection or a manual refresh can finish while a poll is in flight.
       if (id !== this.pollId) return;
@@ -256,7 +272,7 @@ export default class Glance {
       }
       if (this.updateShown(Date.now())) cx.notify();
     } finally {
-      if (manual) {
+      if (manual && usageOn()) {
         this.refreshing = false;
         cx.notify();
       }
@@ -287,7 +303,7 @@ export default class Glance {
       }
       const r = await exec("node", [COLLECT(), "--limits", ...flags], { timeout: onlineCopilot ? ONLINE_TIMEOUT : LIMITS_TIMEOUT });
       if (r.code === 0) doc = JSON.parse(r.stdout);
-    } catch {} finally { finish?.(doc?.limits?.copilotOnline); }
+    } catch {} finally { if (usageOn()) finish?.(doc?.limits?.copilotOnline); }
     return doc;
   }
 
@@ -304,7 +320,7 @@ export default class Glance {
     } catch {}
     let reading, at = null;
     try { reading = fromCache(await readTextFile(CACHE())); } catch {}
-    if (!reading) return null;
+    if (!reading || !usageOn()) return null;
     try {
       const mac = app()?.platform !== "linux";
       const r = await exec("stat", mac ? ["-f", "%m", CACHE()] : ["-c", "%Y", CACHE()], { timeout: 5000 });
@@ -321,10 +337,11 @@ export default class Glance {
       const r = await sh(["-c", CODEX_READ, "sh", CODEX_SESSIONS()], { timeout: 5000 });
       if (r.code === 0 && r.stdout.trim()) file = codexLast(r.stdout);
     } catch {}
+    if (!usageOn()) return null;
     if (!snap) {
       try { snap = snapshotCodex(JSON.parse(await readTextFile(SNAPSHOT()) ?? "null")); } catch {}
     }
-    if (id !== this.pollId) return null;
+    if (!usageOn() || id !== this.pollId) return null;
     if (!file?.week && !file?.short && (!snap?.at || this.codex?.week?.at > snap.at)) return this.codex;
     const pick = (k, a, b) => {
       const x = codexPick(a && { at: file.at, r: a }, b && { at: snap.at, r: b }, this.codexKeep[k]);
@@ -357,7 +374,8 @@ export default class Glance {
       if (a?.week?.pct != null || a?.fiveHour?.pct != null) {
         reading = { pct: a.week?.pct ?? null, resets: a.week?.resets ?? null, samples: a.week?.samples ?? [], fiveHour: a.fiveHour ?? null, at: a.at };
       }
-    } catch {} finally { finish(reading); }
+    } catch {} finally { if (usageOn()) finish(reading); }
+    if (!usageOn()) return null;
     if (reading) return reading;
     if (this.agy) return this.agy;
     try { return snapshotWeek(JSON.parse(await readTextFile(SNAPSHOT()))?.weeks?.agy); } catch { return null; }
@@ -378,6 +396,14 @@ export default class Glance {
   }
 
   render(cx) {
+    const on = usageOn();
+    const restarting = !checking() && on && !this.timer;
+    if (restarting || (!on && this.timer)) cx.spawn(async cx => {
+      await cx.sleep(0);
+      if (usageOn()) this.start(cx);
+      else this.stop();
+    });
+    if (!on) return div().size_0();
     const now = Date.now();
     this.syncDashboard(now);
     const enabled = quotaAgentsOn(shared);
@@ -394,7 +420,7 @@ export default class Glance {
       }
       this.updateShown(now);
     }
-    if (repoll) {
+    if (repoll && !restarting) {
       const id = ++this.pollId;
       cx.spawn(async (cx) => {
         await cx.sleep(0);
@@ -404,7 +430,7 @@ export default class Glance {
     const rows = this.shown ?? [];
     if (this.rowCount !== rows.length && !checking()) {
       this.rowCount = rows.length;
-      cx.spawn(async (cx) => { await cx.sleep(0); this.fitBlock(this.rowCount); });
+      cx.spawn(async (cx) => { await cx.sleep(0); if (usageOn()) this.fitBlock(this.rowCount); });
     }
     const t = theme(), width = sidebarWidth();
     return width < 160
