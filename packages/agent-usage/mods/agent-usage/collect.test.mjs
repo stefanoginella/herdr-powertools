@@ -1029,12 +1029,14 @@ test('Codex estimates: priced when printed, from history too, never kept there',
   put(path.join(C, '10', 'r-old.jsonl'), file('old', 'gpt-6.2-sol', '2026-11-10T11:30:00Z', 1_100_000, u(1_000_000, 0, 100_000, 400_000)));
   put(path.join(C, '23', 'r-none.jsonl'), file('none', 'gpt-unknown', '2026-11-23T11:30:00Z', 10, u(5, 0, 5)));
   put(path.join(C, '22', 'r-astra.jsonl'), file('astra', 'gpt-6.2-astra', '2026-11-22T11:30:00Z', 1_300_000, u(1_000_000, 0, 100_000, 200_000)));
+  put(path.join(C, '21', 'r-astra63.jsonl'), file('astra63', 'gpt-6.3-astra', '2026-11-21T11:30:00Z', 1_800_000, u(1_500_000, 500_000, 100_000, 200_000)));
   const d = run(home, ['--state', state]);
   const cost = (dd) => pick(d.rows, { agent: 'codex', d: dd })[0];
   close(cost('2026-11-24').cost, (1 * 5 + 2 * 0.5 + 0.5 * 30) , 'gpt-5.5, cache write priced as input');
   close(cost('2026-11-10').cost, (1 * 2 + 0.1 * 10 + 0.4 * 2.5), 'gpt-6.2-sol with a cache-write price');
   assert.equal(cost('2026-11-23').cost, null);
   close(cost('2026-11-22').cost, (1 * 8 + 0.1 * 40 + 0.2 * 10), 'gpt-6.2-astra');
+  close(cost('2026-11-21').cost, (1 * 8 + 0.5 * 0.40 + 0.1 * 40 + 0.2 * 10), 'gpt-6.3-astra');
   assert.ok(d.rows.every((r) => r.est === true));
   const hist = JSON.parse(fs.readFileSync(path.join(state, 'history.json'), 'utf8'));
   assert.ok(hist.rows.length > 0);
