@@ -329,7 +329,7 @@ test('Copilot\'s user cache: the month\'s reading, newest login first, its time 
   assert.match(l.cacheKey, /^[a-f0-9]{64}$/);
   assert.equal(limitsStep(home).copilot.cacheKey, l.cacheKey);
   assert.notEqual(limitsStep(cacheHome([entry(iso(NOW - MIN), 60, RESETS)])).copilot.cacheKey, l.cacheKey);
-  assert.deepEqual(l.month.trail.map((p) => p[1]), [40, 45.2]);
+  assert.deepEqual(l.month.trail.map((p) => p[1]), [45.2]); // Never mix the older login into this trail.
   assert.equal(cop(d).length, 0);
   assert.equal(l.tb, true); // the quota's own word, as entry() writes it
   // An answer that says nothing of it.
@@ -561,7 +561,7 @@ test('the agent switches: --no-<agent> reads nothing of it, and prints the agent
   fs.cpSync(fx.home, bare, { recursive: true, preserveTimestamps: true });
   fs.rmSync(path.join(bare, '.copilot'), { recursive: true });
   const none = run(bare, ['--no-state', '--no-devcontainers']);
-  const norm = (d) => JSON.parse(JSON.stringify({ ...stable(d), off: undefined }).split(JSON.stringify(bare).slice(1, -1)).join('H').split(JSON.stringify(fx.home).slice(1, -1)).join('H'));
+  const norm = (d) => JSON.parse(JSON.stringify({ ...stable(d), off: undefined, cacheAt: undefined }).split(JSON.stringify(bare).slice(1, -1)).join('H').split(JSON.stringify(fx.home).slice(1, -1)).join('H'));
   assert.equal(none.off, undefined);
   assert.equal(none.limits.copilot, undefined);
   assert.deepEqual(norm(off), norm(none));
@@ -810,4 +810,61 @@ test('each registered agent has a usage switch, with separate quota and Other mo
   assert.equal(agentOn(shared, 'codex'), false);
   assert.equal(agentOn(shared, 'copilot'), true);
   assert.deepEqual(agentsOn(shared), AGENT_IDS.filter(id => id !== 'codex'));
+});
+
+test('cache trails isolate logins across scans, old state, session snapshots and switches back', t => {
+  const home = cacheHome([], true);
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const state = path.join(home, 'history');
+  const file = path.join(state, 'copilot.json');
+  put(file, JSON.stringify({ v: 1, months: { [RESETS]: [[NOW - H, 99]], [OLD_RESETS]: [[OLD_RESETS - H, 80]] } }));
+  const first = entry(iso(NOW - 18 * MIN), 10, RESETS);
+  const second = entry(iso(NOW - 17 * MIN), 90, RESETS);
+  const scan = (poll, saved = true) => run(home, [...(poll ? ['--limits'] : []), '--no-devcontainers',
+    ...(saved ? ['--state', state] : ['--no-state'])]).limits.copilot;
+  put(cacheFile(home), cacheText([first]));
+  const a = scan(false);
+  assert.equal(a.month.pct, 90);
+  assert.deepEqual(a.months, [{ resets: OLD_RESETS, peak: 80 }]);
+  assert.deepEqual(a.cacheMonths, []);
+  put(cacheFile(home), cacheText([first, second]));
+  for (const saved of [false, true]) {
+    const light = scan(true, saved), full = scan(false, saved);
+    assert.notEqual(full.cacheKey, a.cacheKey);
+    assert.equal(light.cacheKey, full.cacheKey);
+    assert.equal(light.pct, 10);
+    assert.deepEqual(full.month.trail, [[NOW - 17 * MIN, 10]]);
+  }
+  put(cacheFile(home), cacheText([entry(iso(NOW - 14 * MIN), 20, RESETS)]));
+  const held = scan(false);
+  assert.equal(held.cacheKey, a.cacheKey);
+  assert.equal(held.month.pct, 90);
+  assert.equal(scan(true).pct, 90);
+  put(cacheFile(home), cacheText([entry(iso(NOW - 3 * MIN), 20, RESETS)]));
+  assert.equal(scan(true).pct, 80);
+  assert.equal(scan(false).month.pct, 80);
+  assert.equal(JSON.parse(fs.readFileSync(file)).entries.length, 2);
+  assert.equal(fs.readFileSync(file, 'utf8').includes('v1:0'), false);
+  put(cacheFile(home), cacheText([]));
+  const session = scan(false);
+  assert.equal(session.cacheKey, undefined);
+  assert.equal(scan(true), null);
+});
+
+test('both collectors date a cache observation separately from startup, including deletion', t => {
+  const home = cacheHome([entry(iso(NOW - MIN), 70, RESETS)]);
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const hook = path.join(home, 'clock.cjs');
+  put(hook, `let clock = ${NOW}; Date.now = () => ++clock;`);
+  for (const exists of [true, false]) {
+    if (!exists) fs.unlinkSync(cacheFile(home));
+    for (const mode of [[], ['--limits']]) {
+      const r = spawnSync(process.execPath, ['--require', hook, SCRIPT, '--home', home, '--no-state',
+        '--no-devcontainers', '--no-rg', ...mode], { encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      const doc = JSON.parse(r.stdout);
+      assert.ok(doc.cacheAt > doc.at);
+      assert.equal(Boolean(doc.limits.copilot), exists);
+    }
+  }
 });

@@ -48,7 +48,7 @@ import * as alias from "./alias.js";
 import { runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
 import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, COLLECT_DEVCONTAINERS } from "./usage-agents.js";
-import { beginCheck, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt } from "./subscriptions.js";
+import { beginCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt } from "./subscriptions.js";
 import UsageSettings from "./settings.js";
 
 const currentKey = enabled => collectionKey(enabled, quotaPrefs(shared));
@@ -361,7 +361,8 @@ export default class Usage extends View {
       // Nor one whose other models were sorted or priced by other rules (none: no rules then).
       if ((s.rules ?? "[]") !== rulesNow()) return;
       if (JSON.stringify(s.links ?? {}) !== JSON.stringify(quotaPrefs(shared).links)) return;
-      // Versions with unscoped CLI links may have combined a different cache.
+      // Before cacheAt, snapshots could contain a different login’s trail.
+      if (s.weeks.copilot?.cacheKey && !s.cacheAt) return;
       if (s.accounts?.copilot && !s.weeks.copilot?.cacheKey) return;
       this.snap = s;
       this.version++;
@@ -492,7 +493,7 @@ export default class Usage extends View {
       // `agents`: the agents that were on (usage-agents.js), so the next open shows no other's.
       const snap = {
         v: SNAPSHOT_V, at: now, tz: data.tz, collectDevcontainers: withDevcontainers, agents: on, rules: rulesSig(rules, prices), weeks, claims,
-        quotas, quotasAt: docs[0].doc.quotasAt, imports, online, scanAt: t0, accounts, links: prefs.links, claudeInstalled: docs[0].doc.claudeInstalled === true,
+        quotas, quotasAt: docs[0].doc.quotasAt, imports, online, scanAt: t0, cacheAt: docs[0].doc.cacheAt, accounts, links: prefs.links, claudeInstalled: docs[0].doc.claudeInstalled === true,
         codex: lx ? { at: lx.at, plan: lx.plan ?? null, primary: lx.primary ?? null, secondary: lx.secondary ?? null } : null,
         ranges, year, projects, machines: status,
         blocked: data.blocked, docker: data.docker, hasTop: data.top.length > 0, recent: burn, took, folds: this.folds,
@@ -797,8 +798,10 @@ export default class Usage extends View {
       if (b) rulers.push({ id: `${agent}-short`, agent, week: false, name: `${displayName(agent)} ${label}`, plan: null, block: b, windowMs: ms });
     }
     // Only the five-hour ruler can already be present through a linked import.
-    for (const x of [lx?.primary, lx?.secondary]) {
-      if (x?.windowMinutes === 300 && weeks.codex?.fiveHour) continue;
+    const slots = [lx?.primary, lx?.secondary];
+    const five = lx && !weeks.codex?.fiveHour && codexFiveHour(slots, wallTime);
+    for (const x of slots) {
+      if (x?.windowMinutes === 300 && x !== five) continue;
       if (!x || x.pct == null || !x.windowMinutes || x.windowMinutes >= 10080 || !current("codex", x.resets)) continue;
       const b = limitBlock(x.pct, x.resets, x.windowMinutes * 60_000, now);
       if (b) rulers.push({ id: `codex-${x.windowMinutes}`, agent: "codex", week: false, name: x.windowMinutes === 300 ? "Codex 5 hours" : `Codex ${dur(x.windowMinutes * 60_000)}`, plan: null, block: b, windowMs: x.windowMinutes * 60_000 });
@@ -1227,6 +1230,8 @@ export default class Usage extends View {
     if (required > (this.dims?.width ?? 1280)) {
       const i = list.indexOf(f);
       const step = (n, arrow) => div().id(`usage-chart-${n}`).cursor_pointer().px(5).text_size(18)
+        .tab_index(0).role("button").accessibility_label(n < 0 ? "Previous chart" : "Next chart")
+        .focus(st => st.border_1().border_color(t.accent))
         .hover(st => st.text_color(t.accent)).on_click((_e, cx) => {
           this.focus = list[(i + n + list.length) % list.length];
           cx.notify();
@@ -1238,6 +1243,7 @@ export default class Usage extends View {
     for (const agent of list) {
       const on = agent === f;
       el.child(h_flex().id(`usage-focus-${agent}`).gap(7).items_center().cursor_pointer().text_color(on ? t.foreground : t.muted)
+        .tab_index(0).role("button").accessibility_label(label(agent)).focus(st => st.border_1().border_color(t.accent))
         .when(on, (d) => d.font_semibold())
         .when(!on, (d) => d.hover((st) => st.text_color(t.foreground)))
         .on_click((_e, cx) => { this.focus = agent; cx.notify(); })
@@ -2177,7 +2183,7 @@ export default class Usage extends View {
 
   render(cx) {
     if (this.glance) return this.glance.render(cx);
-    if (this.preferences) return this.preferences.render();
+    if (this.preferences) return this.preferences.render(cx);
     const t0 = Date.now();
     const el = this.draw(cx);
     this.drawMost = Math.max(this.drawMost, Date.now() - t0);

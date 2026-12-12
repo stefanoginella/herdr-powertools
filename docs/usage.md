@@ -49,7 +49,7 @@ Click **Settings** on the dashboard or open [Power Tools Settings](powertools-se
 2. Choose **Link…** beside the additional source. The confirmation page lists eligible destinations. A file can link to another independent file for the same provider, or to the built-in Claude or Codex reading for that provider.
 3. Choose **Same account** beside the destination. For a hidden destination, **Same account · link and show** also makes the combined reading visible. **Back to subscriptions** cancels the change.
 
-The destination lists its sources. Its **Show** switch controls the combined reading. **Unlink** restores separate visibility settings and also works when a source is unavailable.
+The destination lists its sources. Its **Show** switch controls the combined reading. If a file’s old destination is unavailable, you can choose that file as a destination for another reading. Confirmation removes the unavailable link so it won’t return later. **Unlink** restores separate visibility settings and also works when a source is unavailable.
 
 For example, Claude Code reports 38% and Pi reports 42% a minute later. Once linked, the dashboard shows 42%. It chooses the newest live reading independently for each window. If only Claude Code reported a five-hour limit, that reading stays. When a reading expires, another live reading for the same window takes its place. Codex limits of other lengths, such as a day, stay visible alongside a five-hour limit. Imported, online and linked quotas omit project shares and **Burning now**. The project list below still counts the sessions Agent Usage can read.
 
@@ -68,7 +68,7 @@ For example, a command that keeps a display script in a folder with spaces could
 node "/path/to/agent-usage/claude-statusline.mjs" -- node "/path/to/My Scripts/status.mjs"
 ```
 
-When wrapping a command, the helper saves the quota fields and passes the original input to your command. Your command controls the display. For pipes, redirects or shell functions, put the original command in its own script and pass that script’s interpreter and path after `--`. Agent Usage never edits your Claude settings. To undo the change, restore your previous `statusLine` entry or remove the entry you added.
+When wrapping a command, the helper saves the quota fields and passes the original input to your command. Your command controls the display. For pipes, redirects or shell functions, put the original command in its own script and pass that script’s interpreter and path after `--`. On Windows, pass a native executable or `node` followed by the script path. The wrapper cannot start `.cmd` or `.bat` launchers directly. Agent Usage never edits your Claude settings. To undo the change, restore your previous `statusLine` entry or remove the entry you added.
 
 **Verify either setup.** Restart Claude Code, send a message, then press `r` in Agent Usage. The helper writes `~/.claude/statusline/.usage-cache.json` only when [Claude Code’s statusline input](https://code.claude.com/docs/en/statusline) supplies a valid limit. If neither window is present, it leaves the previous cache alone.
 
@@ -99,17 +99,19 @@ The extension only observes quota fields already present in responses. It makes 
 | Click the sidebar refresh button or let the widget poll every five minutes while Herdr is active | This computer only |
 | Open Power Tools Settings | No check. Settings displays the latest results. |
 
-The switch shows permission. The text below the provider shows the outcome for each machine. If a check fails, you may still see an older reading and the time of the last success. Check that the CLI is installed and signed in on the named machine, then press `r` on the dashboard to retry.
+The switch shows permission. The text below the provider shows the outcome for each machine. A check with no completion report changes to **Check interrupted** after 2½ minutes. If a check fails, you may still see an older reading and the time of the last success. Check that the CLI is installed and signed in on the named machine, then press `r` on the dashboard to retry.
 
 Turn off **Check online** to prevent new checks. A running command may finish. Turning off the agent in **Collection** pauses checks and keeps the permission for later.
+
+On Windows the optional online checks use Windows PowerShell to keep each command and its child processes together. If the system prevents that setup, Agent Usage skips the command. Local usage collection still works.
 
 **Copilot.** The built-in row identifies the machine with the newest cache or session reading. The online check asks Copilot CLI for its account quota without starting a chat. Each machine’s **Copilot CLI** reading starts separately because the reply has no verified account ID.
 
 - Confirm a [link](#link-two-readings) only after checking both accounts. A link pairs one machine’s CLI with one cache entry on the machine shown. A session reading alone can’t be linked.
 - If the selected cache entry or machine changes, the CLI reading stays separate. Choose **Review link…** to confirm the new source. **Unlink before changing the CLI login** on the same machine. Agent Usage cannot detect that change from the CLI response.
-- Chat and Completions update independently. A cached balance keeps its original age. The [offline cache](#copilot-quota-and-charges) still works if a check fails or you switch it off.
+- Chat and Completions update independently. A missing premium reset date leaves valid Free balances available. A cached balance keeps its original age. The [offline cache](#copilot-quota-and-charges) still works if a check fails or you switch it off.
 
-**Antigravity.** Agent Usage runs `agy usage --json` and shows the most used live model group for each window. Switching off online checks hides the built-in limits. Transcript collection works offline.
+**Antigravity.** Agent Usage runs `agy usage --json` and takes the most used live model group for each window on each machine. It chooses the newest live weekly and five-hour readings independently, so a partial reply on one machine keeps the other machine’s remaining window visible. Switching off online checks hides the built-in limits. Transcript collection works offline.
 
 **Using different accounts across machines?** The built-in readers still choose readings across machines by agent. That selection cannot verify that every machine uses the same account. Explicit links apply to additional sources.
 
@@ -157,7 +159,7 @@ Choose **Set price…** beside an unpriced third-party model on the dashboard, o
 **Why can I be over pace but still have enough left?** The pace line shows how much you’d have used by now if you spread usage evenly. The projection counts at least one full usable day. Early on day one, 8% used projects to 56% for the week even if you’ve already passed the pace line.
 
 - **Rulers** group each subscription’s week or month with shorter limits, such as five hours. Two fit on a row when there’s room. Colored segments estimate project shares where available. Hatching shows projected additional usage. Ticks mark midnights, or hours for a short window. Copilot’s monthly ruler marks Mondays and shows the age of the reading.
-- **Charts** compare recorded usage, even pace and the projection. Weekly averages count 08:00 to midnight as usable time. Nights are shaded. Copilot’s monthly chart uses one step per day. Two charts fit side by side from 900 px, three from 1200 px. When they don’t fit or there are four or more, forecasts stack and you can switch charts using their names or the arrows.
+- **Charts** compare recorded usage, even pace and the projection. Weekly averages count 08:00 to midnight as usable time. Nights are shaded. Copilot’s monthly chart uses one step per day. Two charts fit side by side from 900 px, three from 1200 px. When they don’t fit or there are four or more, forecasts stack and you can switch charts using their names or the arrows. Press Tab to focus a chart control, then Enter or Space to activate it.
 - **Recent surges** appear as a second dashed projection when usage rises by at least two percentage points over at least 20 minutes and that rate would use up the weekly limit within eight hours of the latest reading and before reset.
 - **Burning now** shows the projects active in the last hour, including sessions outside Herdr. Where project data is available, it estimates hourly usage and the cost of 1% of the limit. Copilot uses credits or premium requests.
 
@@ -223,7 +225,7 @@ Each machine remembers its findings in `~/.local/state/herdr-usage/models.json`.
 
 ### Copilot quota and charges
 
-**How fresh is the balance?** By default Agent Usage uses the newest saved quota across machines, including snapshots in older session files. Sending a message can add tokens without updating that balance. To refresh the cache manually, run `/usage` in Copilot CLI, then press `r` on the dashboard. Agent Usage reads the saved file and never parses the command’s screen output.
+**How fresh is the balance?** By default Agent Usage uses the newest saved quota across machines, including snapshots in older session files. Each cache entry keeps a separate monthly history, even when two accounts reset at the same time. Sending a message can add tokens without updating that balance. To refresh the cache manually, run `/usage` in Copilot CLI, then press `r` on the dashboard. Agent Usage reads the saved file and never parses the command’s screen output.
 
 Copilot CLI and VS Code’s Copilot can update `copilot-user-cache.json`. Older CLI versions may keep the response in memory only. The collector looks in `COPILOT_CACHE_HOME` if set, otherwise in the platform’s cache folder.
 

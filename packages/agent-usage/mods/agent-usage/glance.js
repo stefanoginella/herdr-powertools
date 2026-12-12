@@ -22,7 +22,7 @@ import { readTextFile, exec, home, appHome, theme, settings, layout, run, checki
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, widgetForecast, levelColor, dur } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
 import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
-import { quotaPrefs, beginCheck, POLL_SOURCES, settingsSources } from "./subscriptions.js";
+import { quotaPrefs, beginCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour } from "./subscriptions.js";
 import { WEEK_MS } from "./pace.js";
 import { sh } from "./sh.js";
 
@@ -82,7 +82,7 @@ function snapshotCopilot(s) {
 }
 
 function snapshotWeek(w) {
-  return w?.at != null ? { at: w.at, pct: w.pct ?? null, resets: w.end ?? w.stale ?? null, samples: w.samples ?? [], fiveHour: w.fiveHour ?? null } : null;
+  return w?.at != null ? { at: w.at, shortAt: w.shortAt, weekMachine: w.weekMachine, shortMachine: w.shortMachine, pct: w.pct ?? null, resets: w.end ?? w.stale ?? null, samples: w.samples ?? [], fiveHour: w.fiveHour ?? null } : null;
 }
 
 function compactQuotas(files) {
@@ -96,7 +96,7 @@ function compactQuotas(files) {
 
 function snapshotLimits(s) {
   const quotas = compactQuotas(s.quotas);
-  return { at: s.at, agents: s.agents, scanAt: s.scanAt, claude: snapshotWeek(s.weeks.claude), codex: snapshotCodex(s),
+  return { at: s.at, agents: s.agents, scanAt: s.scanAt, cacheAt: s.cacheAt, claude: snapshotWeek(s.weeks.claude), codex: snapshotCodex(s),
     copilot: snapshotCopilot(s), agy: snapshotWeek(s.weeks.agy), quotas, quotasAt: s.quotasAt, online: s.online ?? [] };
 }
 
@@ -107,6 +107,10 @@ export function publishLimits(s) {
   if ((previous?.quotasAt ?? 0) > (limits.quotasAt ?? s.at)) {
     limits.quotas = previous.quotas;
     limits.quotasAt = previous.quotasAt;
+  }
+  if ((previous?.cacheAt ?? 0) > (limits.cacheAt ?? 0) && !previous.copilot?.cacheMachine && !limits.copilot?.cacheMachine) {
+    limits.copilot = previous.copilot;
+    limits.cacheAt = previous.cacheAt;
   }
   // Keep the last reading across off/on, including limits collected on other machines.
   for (const { id } of QUOTA_AGENTS) if (!s.agents.includes(id)) limits[id] = previous?.[id] ?? null;
@@ -151,8 +155,9 @@ export default class Glance {
       next.quotasAt = at;
       next.quotas = compactQuotas(doc.quotas);
     }
-    if (doc?.limits?.copilot !== undefined && now >= (next.cacheAt ?? 0) && this.enabled.includes("copilot")) {
-      next.cacheAt = now;
+    const cacheAt = doc?.cacheAt ?? now;
+    if (doc?.limits?.copilot !== undefined && cacheAt >= (next.cacheAt ?? 0) && this.enabled.includes("copilot")) {
+      next.cacheAt = cacheAt;
       next.copilot = doc.limits.copilot;
     }
     if (onlineCopilot && now >= (next.onlineAt ?? 0)) {
@@ -170,6 +175,15 @@ export default class Glance {
     this.online = this.prefs.copilotOnline ? update.online ?? [] : [];
   }
 
+  acceptAgy(reading, now) {
+    if (!reading) return;
+    const windows = r => r && { ...r, week: r.resets ? { pct: r.pct, resets: r.resets, samples: r.samples } : null };
+    const merged = mergeAgy(windows(this.agy), windows(reading), now);
+    if (!merged) return;
+    const { week, at, fiveHour, shortAt, weekMachine, shortMachine } = merged;
+    this.agy = { ...week, at, fiveHour, shortAt, weekMachine, shortMachine };
+  }
+
   syncDashboard(now) {
     const update = shared(DASHBOARD_LIMITS);
     if (!update || update.at <= this.dashboardAt) return false;
@@ -179,9 +193,9 @@ export default class Glance {
       this.codex = update.codex;
       this.codexAt = update.at;
     }
-    if (this.prefs.online && update.agy && update.agy.at >= (this.agy?.at ?? 0)) {
-      this.agy = update.agy;
-      this.agyAt = update.at;
+    if (this.prefs.online && update.agy) {
+      this.acceptAgy(update.agy, now);
+      this.agyAt = Math.max(this.agyAt, update.at);
     }
     this.syncSources(settingsSources(shared));
     return this.updateShown(now);
@@ -214,6 +228,10 @@ export default class Glance {
       if (this.syncDashboard(Date.now())) cx.notify();
       // A dashboard collection or a manual refresh can finish while a poll is in flight.
       if (id !== this.pollId) return;
+      if (checkAgy && quotaPrefs(shared).online && quotaAgentsOn(shared).includes("agy")) {
+        this.acceptAgy(agy, Date.now());
+        this.agyAt = Math.max(this.agyAt, now);
+      }
       this.publishSources(doc, now, onlineCopilot);
       if (dashboardAt !== this.dashboardAt) {
         if (this.updateShown(Date.now())) cx.notify();
@@ -232,10 +250,6 @@ export default class Glance {
       if (on("codex")) {
         this.codex = codex;
         if (checkCodex) this.codexAt = now;
-      }
-      if (checkAgy) {
-        this.agy = agy;
-        this.agyAt = now;
       }
       if (this.updateShown(Date.now())) cx.notify();
     } finally {
@@ -317,7 +331,13 @@ export default class Glance {
       if (k !== "week") return { ...x.r, at };
       return sampledCodexWeek(x.r, at, [snap?.week, this.codex?.week], x.keep?.cut);
     };
-    const byDuration = r => new Map((r?.shorts ?? (r?.short ? [r.short] : [])).map(x => [x.windowMs, x]));
+    const byDuration = r => {
+      const shorts = r?.shorts ?? (r?.short ? [r.short] : []);
+      const result = new Map(shorts.map(x => [x.windowMs, x]));
+      const five = codexFiveHour(shorts, Date.now());
+      if (five) result.set(five.windowMs, five);
+      return result;
+    };
     const a = byDuration(file), b = byDuration(snap);
     const shorts = [...new Set([...a.keys(), ...b.keys()])].map(ms => pick(ms, a.get(ms), b.get(ms))).filter(Boolean);
     return { week: pick("week", file?.week, snap?.week), shorts, short: shorts[0] ?? null };

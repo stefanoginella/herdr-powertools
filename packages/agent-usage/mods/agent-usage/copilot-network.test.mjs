@@ -150,3 +150,20 @@ test('Copilot RPC times out even when the CLI ignores termination', t => {
   const { run } = fixture(t);
   assert.equal(run(poll, {}, 'hang'), null);
 });
+
+test('invalid premium data falls through to Free and month starts clamp at the prior UTC month end', t => {
+  const { read } = fixture(t);
+  const chat = { ...premium, resetDate: '2027-03-31T23:59:58.123Z' };
+  const expected = Date.parse('2027-02-28T23:59:58.123Z');
+  for (const premium_interactions of [{ ...premium, resetDate: undefined }, { ...premium, resetDate: 'bad' },
+    { ...premium, resetDate: '2026-10-01' }, { ...premium, remainingPercentage: -1 }]) {
+    const result = read(poll, { premium_interactions, chat }).copilotOnline;
+    assert.equal(result.free.chat.start, expected);
+    assert.equal(result.free.chat.remaining, 723);
+  }
+  for (const [end, start] of [['2027-03-31', '2027-02-28'], ['2028-03-30', '2028-02-29'],
+    ['2027-03-28', '2027-02-28'], ['2027-01-31', '2026-12-31']]) {
+    const result = read([online], { premium_interactions: { ...premium, resetDate: end + 'T09:10:11Z' } });
+    assert.equal(result.copilotOnline.start, Date.parse(start + 'T09:10:11Z'));
+  }
+});

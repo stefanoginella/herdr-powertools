@@ -57,6 +57,7 @@
 //             codexTrail) and the earlier weeks' peaks (weeks)
 //             agy: optional Antigravity five-hour and weekly windows
 //             copilotOnline: optional CLI snapshot, isolated from the cache and its history
+//   cacheAt   local Copilot cache scan time, including scans that find no entry
 //   quotas    additional readings from local files, by source, provider and optional account
 //   quotasAt  time of that directory scan, even when it found no readings
 //   claudeInstalled  true when Claude Code's projects directory is present locally
@@ -102,6 +103,7 @@ const RECENT_SHORT_MS = 15 * 60000;
 const HOURLY_DAYS = 8; // the days (today included) whose rows keep their hour
 const SETTLED_DAYS = 2; // a day at least this old is merged into history
 const TRAIL_WEEKS = 12; // weekly-limit trails kept
+const CACHE_WINDOWS = 64; // bounded across login entries and resets
 const TRAIL_MONTHS = 13; // Copilot's monthly ones, the current month and 12 earlier
 // A weekly reading this many points under the believed one can be a reset of the limit, not
 // noise (two servers a tick apart). Claude's (claudeStep) and Codex's (codexTrail) are believed
@@ -681,20 +683,76 @@ function quotaCommand(name, home, customHome) {
   return null;
 }
 
-// Only fixed CLI flags go through cmd.exe. Never interpolate caller-supplied arguments.
-function spawnQuota(cmd, args, stdin = 'ignore') {
-  // On Unix a separate group lets us stop the command behind a wrapper too.
-  const options = { stdio: [stdin, 'pipe', 'ignore'], windowsHide: true, detached: process.platform !== 'win32' };
-  if (process.platform === 'win32' && /\.cmd$/i.test(cmd[0])) {
-    if (cmd.length !== 1 || /["%\r\n]/.test(cmd[0])) return null;
-    return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/v:off', '/s', '/c', `""${cmd[0]}" "${args.join('" "')}""`],
-      { ...options, windowsVerbatimArguments: true });
-  }
-  return spawn(cmd[0], [...cmd.slice(1), ...args], options);
+// The launcher can exit while a descendant still owns the output pipe.
+// On Windows put the supervisor itself into a kill-on-close job before
+// starting anything. Its non-inheritable handle lives until the supervisor
+// exits, so cleanup never needs a lookup by a possibly recycled process id.
+const WINDOWS_QUOTA = String.raw`
+$ErrorActionPreference = 'Stop'
+Add-Type -Namespace Usage -Name QuotaJob -MemberDefinition @'
+[DllImport("kernel32.dll")]
+static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+[DllImport("kernel32.dll")]
+static extern bool SetInformationJobObject(IntPtr job, int type, ref Limits info, int size);
+[DllImport("kernel32.dll")]
+static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+[StructLayout(LayoutKind.Sequential)]
+struct Limits {
+    // JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    public long processTime, jobTime;
+    public uint flags;
+    public UIntPtr minWorkingSet, maxWorkingSet;
+    public uint activeProcesses;
+    public UIntPtr affinity;
+    public uint priority, scheduling;
+    public ulong reads, writes, other, readBytes, writtenBytes, otherBytes;
+    public UIntPtr processMemory, jobMemory, peakProcessMemory, peakJobMemory;
 }
 
-// On failure stop the tree before closing the pipes. In particular cmd.exe must
-// still be alive when taskkill looks up the CLI started by a Windows .cmd shim.
+public static void Enter() {
+    IntPtr job = CreateJobObject(IntPtr.Zero, null);
+    var info = new Limits { flags = 0x2000 }; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if (job == IntPtr.Zero ||
+        !SetInformationJobObject(job, 9, ref info, Marshal.SizeOf(info)) ||
+        !AssignProcessToJobObject(job, System.Diagnostics.Process.GetCurrentProcess().Handle))
+        throw new InvalidOperationException("Cannot contain the quota command");
+}
+'@
+[Usage.QuotaJob]::Enter()
+$start = New-Object System.Diagnostics.ProcessStartInfo
+$start.UseShellExecute = $false
+$start.FileName = $env:HERDR_QUOTA_EXE
+$start.Arguments = $env:HERDR_QUOTA_ARGS
+$start.RedirectStandardOutput = $true
+$process = [System.Diagnostics.Process]::Start($start)
+# Pass binary RPC frames unchanged. Wait for EOF even if the launcher exits.
+$process.StandardOutput.BaseStream.CopyTo([Console]::OpenStandardOutput())
+$process.WaitForExit()
+exit $process.ExitCode
+`;
+
+// ProcessStartInfo on Windows PowerShell takes a single argument string.
+// Quote each native argument separately, including trailing backslashes.
+const winArg = value => '"' + value.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, s => s + s) + '"';
+
+function spawnQuota(cmd, args, stdin = 'ignore') {
+  const options = { stdio: [stdin, 'pipe', 'ignore'], windowsHide: true };
+  if (process.platform !== 'win32') {
+    return spawn(cmd[0], [...cmd.slice(1), ...args], { ...options, detached: true });
+  }
+  let exe = cmd[0], line = [...cmd.slice(1), ...args].map(winArg).join(' ');
+  if (/\.cmd$/i.test(exe)) {
+    // Only the two fixed lists of CLI flags are eligible for a command shim.
+    if (cmd.length !== 1 || /["%\r\n]/.test(exe)) return null;
+    line = `/d /v:off /s /c ""${exe}" "${args.join('" "')}""`;
+    exe = process.env.ComSpec || 'cmd.exe';
+  }
+  const shell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  return spawn(shell, ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_QUOTA],
+    { ...options, env: { ...process.env, HERDR_QUOTA_EXE: exe, HERDR_QUOTA_ARGS: line } });
+}
+
 function watchQuota(child, timeout, closed) {
   let stopping = false;
   const timer = setTimeout(stop, timeout);
@@ -706,10 +764,7 @@ function watchQuota(child, timeout, closed) {
       if (process.platform !== 'win32') {
         try { process.kill(-pid, 'SIGKILL'); } catch { /* group already gone */ }
       } else if (child.exitCode === null && child.signalCode === null) {
-        const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
-        const result = spawnSync(taskkill, ['/PID', String(pid), '/T', '/F'],
-          { stdio: 'ignore', windowsHide: true, timeout: 2000 });
-        if (result.status !== 0) child.kill('SIGKILL');
+        child.kill('SIGKILL');
       }
     }
     child.stdin?.destroy();
@@ -950,8 +1005,10 @@ function keepAgy(file, transcripts, meta) {
     s.sub ??= old?.sub ?? false;
     for (const row of old?.days ?? []) {
       const key = agyDayKey(row);
-      if (!s.days.has(key)) (s.missing ??= new Set()).add(key);
-      if (!s.days.has(key) || bigger(row, s.days.get(key))) s.days.set(key, row);
+      if (!s.days.has(key) || bigger(row, s.days.get(key))) {
+        (s.savedDays ??= new Set()).add(key);
+        s.days.set(key, row);
+      }
     }
     const entry = { id: s.id, project: s.project, dbProject: s.dbProject, sub: s.sub, days: [...s.days.values()] };
     if (JSON.stringify(entry) !== JSON.stringify(old)) {
@@ -1799,7 +1856,11 @@ function codexTrail(points, now = Infinity, keepPending = false) {
 // GitHub gives the reset).
 function monthBefore(resets) {
   const t = new Date(resets);
-  t.setUTCMonth(t.getUTCMonth() - 1);
+  // Day zero is the final day of the preceding month. Starting there
+  // avoids carrying March 31 into March again when February is shorter.
+  const day = t.getUTCDate();
+  t.setUTCDate(0);
+  t.setUTCDate(Math.min(day, t.getUTCDate()));
   return t.getTime();
 }
 
@@ -1950,8 +2011,8 @@ async function refreshCopilotQuota(home, customHome, now) {
     const unlimited = q?.isUnlimitedEntitlement === true || q?.entitlementRequests === -1;
     const reset = Date.parse(q?.resetDate);
     if (unlimited) return { at: now, unlimited: true, pct: null };
-    if (Number.isFinite(q?.entitlementRequests) && q.entitlementRequests > 0) {
-      if (!valid(q.remainingPercentage) || !(reset > now)) return null;
+    if (Number.isFinite(q?.entitlementRequests) && q.entitlementRequests > 0 &&
+        valid(q.remainingPercentage) && reset > now) {
       const point = premiumReading(now, reset, q.remainingPercentage, q.entitlementRequests, false, q.hasQuota);
       return { ...copilotReading([point], now), ...(typeof q.tokenBasedBilling === 'boolean' && { tb: q.tokenBasedBilling }) };
     }
@@ -1971,6 +2032,31 @@ async function refreshCopilotQuota(home, customHome, now) {
   } catch { return null; }
 }
 
+// A cache key identifies one login entry. Session snapshots and old unscoped
+// trails have no such identity, even when their reset times match exactly.
+function cacheTrail(entries, key, resets, points, now) {
+  const prior = key && Array.isArray(entries) && entries.find(e => e?.key === key && e.resets === resets);
+  const input = pairs(prior?.trail);
+  if (prior?.pending) input.push(...pairs([prior.pending]));
+  return codexTrail([...input, ...points], now, true);
+}
+
+function setCopilotPeaks(copilot, months, entries, now) {
+  // Native history keeps completed legacy months. When linking to a CLI,
+  // only peaks attributable to this exact cache entry can travel with it.
+  const scoped = {};
+  for (const e of entries) {
+    if (copilot.cacheKey && e.key !== copilot.cacheKey) continue;
+    if (e.resets > now || !e.trail.length) continue;
+    const previous = scoped[e.resets];
+    if (!previous || previous.at(-1)[0] < e.trail.at(-1)[0]) scoped[e.resets] = e.trail;
+  }
+  const current = copilot.month ? String(copilot.month.resets) : null;
+  const peaks = trails => earlierWeeks(trails, current).filter(w => w.resets <= now).slice(0, TRAIL_MONTHS - 1);
+  copilot.months = peaks({ ...months, ...scoped });
+  if (copilot.cacheKey) copilot.cacheMonths = peaks(scoped);
+}
+
 // The widget applies the same trail rules as the dialog, reading copilot.json without writing it.
 const latest = (l) => l.reduce((a, b) => (!a || b.ts > a.ts ? b : a), null);
 function copilotReading(points, now, stateDir = null) {
@@ -1980,8 +2066,7 @@ function copilotReading(points, now, stateDir = null) {
   let pct = q.pct;
   if (pct !== null && q.resets !== null) {
     const kept = stateDir ? readJson(path.join(stateDir, 'copilot.json')) : null;
-    const same = points.filter((p) => p.resets === q.resets && p.pct !== null).map((p) => [p.ts, p.pct]);
-    const win = codexTrail([...pairs(kept?.months?.[String(q.resets)]), ...same], now);
+    const win = cacheTrail(kept?.entries, q.cacheKey, q.resets, [[q.ts, q.pct]], now);
     if (win.pct != null) pct = win.pct;
   }
   return { at: q.ts, cacheKey: q.cacheKey, unlimited: q.unlimited, resets: q.resets, start: q.resets === null ? null : monthBefore(q.resets), pct, entitlement: q.entitlement, ...(q.free && { free: q.free }) };
@@ -2332,7 +2417,7 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
     // Keep an already settled day even if its transcript disappears while
     // other conversations are still reported by the hour.
     for (const [key, row] of s.days ?? []) {
-      if (row.d < hourlyFrom || s.missing?.has(key)) addRow(base, { ...row, count: row.n, sub: s.sub }, null, s.id, base, row.d, null);
+      if (row.d < hourlyFrom || s.savedDays?.has(key)) addRow(base, { ...row, count: row.n, sub: s.sub }, null, s.id, base, row.d, null);
     }
     const steps = s.steps;
     if (!steps?.size) continue;
@@ -2340,7 +2425,8 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
     let first = Infinity, last = -Infinity, tok = 0;
     for (const m of steps.values()) {
       m.sub = s.sub;
-      add(base, m, null, s.id);
+      // The daily fallback already includes any surviving hourly steps.
+      if (!s.savedDays?.has(agyDayKey({ d: localParts(m.ts).d, model: m.model }))) add(base, m, null, s.id);
       used(use, m, null);
       first = Math.min(first, m.ts);
       last = Math.max(last, m.ts);
@@ -2465,9 +2551,8 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
     }
   }
 
-  // --- Copilot's limit: the premium_interactions readings of its user cache and session files, by
-  // the month they reset at, each month's trail as Codex's week's (codexTrail). The newest says the
-  // plan's entitlement.
+  // Keep the premium_interactions trail per cache entry and reset. Session
+  // snapshots have their own unkeyed trail. The newest point sets the plan.
   let copilotLimits = null;
   const copilotWindows = [];
   const noQuotaPoints = [];
@@ -2476,13 +2561,13 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
     let newest = null;
     for (const q of [...cpCache, ...pfiles.flatMap((st) => st.quota)]) {
       if (q.entitlement === 0) noQuotaPoints.push(q);
-      const k = q.ts + SEP + q.pct + SEP + q.resets;
+      const k = [q.cacheKey, q.ts, q.pct, q.resets].join(SEP);
       if (once.has(k)) continue;
       once.add(k);
       if (!newest || q.ts > newest.ts) newest = q;
       if (q.pct === null) continue;
-      let win = copilotWindows.find((w) => w.resets === q.resets);
-      if (!win) { win = { resets: q.resets, points: [] }; copilotWindows.push(win); }
+      let win = copilotWindows.find(w => w.resets === q.resets && w.cacheKey === q.cacheKey);
+      if (!win) { win = { resets: q.resets, cacheKey: q.cacheKey, points: [] }; copilotWindows.push(win); }
       win.points.push([q.ts, q.pct]);
     }
     copilotWindows.sort((a, b) => a.resets - b.resets);
@@ -2490,7 +2575,7 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
     if (newest) {
       const c = latest(cpCache);
       copilotLimits = { at: newest.ts, cacheKey: newest.cacheKey, entitlement: newest.entitlement, unlimited: newest.unlimited, ...(c?.tb != null && { tb: c.tb }), ...(c?.free && { free: c.free }), month: null, months: [] };
-      const win = newest.pct === null ? null : copilotWindows.find((w) => w.resets === newest.resets);
+      const win = newest.pct === null ? null : copilotWindows.find(w => w.resets === newest.resets && w.cacheKey === newest.cacheKey);
       if (win) {
         copilotLimits.month = { pct: win.pct, resets: win.resets, start: monthBefore(win.resets), trail: win.trail, restarts: win.restarts, samples: win.samples };
         win.current = true;
@@ -3059,9 +3144,16 @@ function history(stateDir, res, limits, codex, now, copilot, agy, localQuotas) {
       const pfile = path.join(stateDir, 'copilot.json');
       const p = readState(pfile, () => ({ v: STATE_V, months: {} }));
       const months = p.months && typeof p.months === 'object' ? p.months : {};
-      let pchanged = !exists(pfile) && res.copilotWindows.length > 0, pkey = null;
+      const entries = Array.isArray(p.entries) ? p.entries.filter(e => e?.key && Number.isFinite(e.resets))
+        .map(e => ({ ...e, trail: pairs(e.trail) })) : [];
+      let pchanged = false;
       // Older versions saved zero-allowance readings as 100%. Remove only a matching sample.
       for (const q of res.noQuotaPoints) {
+        const own = q.cacheKey && entries.find(e => e.key === q.cacheKey && e.resets === q.resets);
+        if (own) {
+          own.trail = own.trail.filter(([ts, pct]) => ts !== q.ts || pct !== 100);
+          if (own.pending?.[0] === q.ts) delete own.pending;
+        }
         const k = String(q.resets), trail = months[k];
         if (!Array.isArray(trail)) continue;
         const kept = trail.filter(([ts, pct]) => ts !== q.ts || pct !== 100);
@@ -3071,15 +3163,29 @@ function history(stateDir, res, limits, codex, now, copilot, agy, localQuotas) {
         pchanged = true;
       }
       for (const win of res.copilotWindows) {
+        if (win.cacheKey) {
+          const { cacheKey: key, resets } = win;
+          const { pending, ...merged } = cacheTrail(entries, key, resets, win.points, now);
+          const prior = entries.find(e => e.key === key && e.resets === resets);
+          const entry = { key, resets, trail: merged.trail, pending };
+          if (prior) Object.assign(prior, entry);
+          else entries.push(entry);
+          if (win.current && copilot?.month) Object.assign(copilot.month, merged);
+          continue;
+        }
         const k = String(win.resets);
         const merged = win.current ? codexTrail([...pairs(months[k]), ...win.points], now) : codexTrail([...pairs(months[k]), ...win.trail]);
         if (JSON.stringify(merged.trail) !== JSON.stringify(months[k])) { months[k] = merged.trail; pchanged = true; }
-        if (win.current) { pkey = k; if (copilot?.month) Object.assign(copilot.month, merged); }
+        if (win.current && copilot?.month) Object.assign(copilot.month, merged);
       }
       const keys = Object.keys(months).sort((a, b) => Number(a) - Number(b));
       while (keys.length > TRAIL_MONTHS) { delete months[keys.shift()]; pchanged = true; }
-      if (copilot) copilot.months = earlierWeeks(months, pkey).filter((w) => w.resets <= now);
-      if (pchanged) writeAtomic(pfile, { v: STATE_V, months });
+      entries.sort((a, b) => b.resets - a.resets || (b.trail.at(-1)?.[0] ?? 0) - (a.trail.at(-1)?.[0] ?? 0));
+      entries.splice(CACHE_WINDOWS);
+      if (copilot) setCopilotPeaks(copilot, months, entries, now);
+      if (pchanged || JSON.stringify(entries) !== JSON.stringify(p.entries ?? [])) {
+        writeAtomic(pfile, { v: STATE_V, months, ...(entries.length && { entries }) });
+      }
     }
   });
   return { rows: rowsOut, sessions: sessOut };
@@ -3124,7 +3230,9 @@ async function main(argv) {
     on('agy') && opt.agyQuotaNetwork && !opt.limits ? agyLimits(home, now, customHome) : null,
     on('copilot') && opt.copilotQuotaNetwork && !opt.agyLimits ? refreshCopilotQuota(home, customHome, now) : null,
   ]);
-  const cpCache = on('copilot') && !opt.agyLimits ? readCopilotCache(copilotCacheFile(home, !customHome)) : [];
+  const readCache = on('copilot') && !opt.agyLimits;
+  const cacheAt = readCache ? opt.now ?? Date.now() : undefined;
+  const cpCache = readCache ? readCopilotCache(copilotCacheFile(home, !customHome)) : [];
   const online = freshCopilot ? { copilotOnline: freshCopilot } : {};
   if (opt.limits || opt.agyLimits) {
     const limits = on('claude') && !opt.agyLimits ? claudeLimits(home) : null;
@@ -3147,7 +3255,7 @@ async function main(argv) {
     }
     if (limits) delete limits.obs;
     const readings = opt.agyLimits ? { agy: agyLim } : { claude: limits, copilot: copilotReading(cpCache, now, stateDir), ...online };
-    process.stdout.write(JSON.stringify({ v: V, at: now, limits: readings, ...localQuotas() }, null, opt.pretty ? 1 : 0) + '\n');
+    process.stdout.write(JSON.stringify({ v: V, at: now, cacheAt, limits: readings, ...localQuotas() }, null, opt.pretty ? 1 : 0) + '\n');
     return;
   }
 
@@ -3198,7 +3306,14 @@ async function main(argv) {
   // Copilot on with no reading at all: an empty one, so history() still gives its earlier months;
   // left out again when there are none.
   let copilot = res.copilotLimits ?? (on('copilot') && stateDir ? { at: null, entitlement: null, unlimited: false, month: null, months: [] } : null);
-  if (res.copilotLimits) copilot.months = earlierWeeks(Object.fromEntries(res.copilotWindows.slice(-TRAIL_MONTHS).map((w) => [String(w.resets), w.trail])), copilot.month ? String(copilot.month.resets) : null).filter((w) => w.resets <= now);
+  if (res.copilotLimits) {
+    const months = {}, entries = [];
+    for (const w of res.copilotWindows) {
+      if (w.cacheKey) entries.push({ key: w.cacheKey, resets: w.resets, trail: w.trail });
+      else months[w.resets] = w.trail;
+    }
+    setCopilotPeaks(copilot, months, entries, now);
+  }
   let rows = res.rows;
   let sessions = res.sessions;
   let seen = res.seen;
@@ -3256,6 +3371,7 @@ async function main(argv) {
       ...(dk ? { docker: dk.status, dockerMs: dk.ms } : {}),
       ...(res.evals ? { evals: res.evals } : {}),
     },
+    cacheAt,
     limits: { claude: limits, codex, ...(copilot ? { copilot } : {}), ...(agyLim ? { agy: agyLim } : {}), ...online },
     ...localQuotas(),
     ...(opt.quotas && on('claude') && isDir(path.join(home, '.claude', 'projects')) && { claudeInstalled: true }),

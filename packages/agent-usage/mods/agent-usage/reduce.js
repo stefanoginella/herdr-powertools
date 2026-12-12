@@ -37,7 +37,7 @@
 
 import { pace, verdict, burn, evenAt, bends, usableMsBetween, WEEK_MS, HOUR_MS, MONTH_MAX_DAYS } from "./pace.js";
 import { isOther, priceFor, priceOf } from "./model-rules.js";
-import { subscriptionReadings, copilotReadings } from "./subscriptions.js";
+import { subscriptionReadings, copilotReadings, mergeAgy, codexFiveHour } from "./subscriptions.js";
 import { AGENT_IDS, QUOTA_AGENT_IDS, usesOtherRules } from "./usage-agents.js";
 
 export const DAY_MS = 86_400_000;
@@ -220,7 +220,9 @@ export function prepare(docs, now, rules = {}, prices = {}) {
     if (typeof doc.took?.docker === "string") docker[machine ?? ""] = doc.took.docker;
     for (const id of QUOTA_AGENT_IDS) {
       const reading = doc.limits?.[id];
-      if (reading && (!limits[id] || reading.at > limits[id].at)) {
+      if (id === "agy" && reading) {
+        limits[id] = mergeAgy(limits[id], { ...reading, weekMachine: machine, shortMachine: machine }, now);
+      } else if (reading && (!limits[id] || reading.at > limits[id].at)) {
         limits[id] = id === "copilot" ? { ...reading, cacheMachine: machine } : reading;
       }
     }
@@ -414,6 +416,7 @@ export function weekView(data, now, agent = "claude") {
   const month = agent === "copilot";
   const lim = data[agent];
   const week = month ? lim?.month : lim?.week;
+  const origin = agent === "agy" ? { shortAt: lim?.shortAt, weekMachine: lim?.weekMachine, shortMachine: lim?.shortMachine } : {};
   const SLOT = month ? DAY_MS : HOUR_MS;
   const len = month ? (week?.resets && week?.start && week.start < week.resets ? week.resets - week.start : 30 * DAY_MS) : WEEK_MS;
   const days = month ? MONTH_MAX_DAYS : undefined;
@@ -435,7 +438,7 @@ export function weekView(data, now, agent = "claude") {
   // Without a reading the projects of the last seven days still get their colors.
   if (!week || week.pct == null || !week.resets || week.resets <= now) {
     const rows = windowRows(data, agent, now - (month ? len : WEEK_MS), now, month);
-    return { agent, none: true, stale: week?.resets && week.resets <= now ? week.resets : null, top: rank(rows, weigher(rows)).slice(0, TOP).map(([k]) => k), fiveHour: lim?.fiveHour ?? null, at: lim?.at ?? null, earlier,
+    return { agent, none: true, stale: week?.resets && week.resets <= now ? week.resets : null, top: rank(rows, weigher(rows)).slice(0, TOP).map(([k]) => k), fiveHour: lim?.fiveHour ?? null, at: lim?.at ?? null, ...origin, earlier,
       ...(month ? { ...more, pr: round2(rows.reduce((a, r) => a + (r.pr ?? 0), 0)), tok: rows.reduce((a, r) => a + r.T, 0) } : {}) };
   }
   const end = week.resets, upto = Math.min(now, end);
@@ -537,7 +540,7 @@ export function weekView(data, now, agent = "claude") {
     projection = bends(now, to, days).map((t) => [t, Math.min(100, week.pct + rate * usableMsBetween(now, t, days))]);
   }
   return {
-    agent, none: false, start, end, now: upto, pct: week.pct, at: lim.at, fiveHour: lim.fiveHour ?? null,
+    agent, none: false, start, end, now: upto, pct: week.pct, at: lim.at, fiveHour: lim.fiveHour ?? null, ...origin,
     samples, pace: p, verdict: v, burst: burn(week, lim.at, now), top, times, tops, even, projection,
     cost: round2(cost), tok, est: round2(est), earlier, points, pts: share.slice(0, POINTS_MOST), ptsRest,
     readings: pts.slice(1).map(([t, v]) => [t, v]),
@@ -862,8 +865,8 @@ export function importedViews(data, quotas, prefs, now) {
   if (!quotas.length) return {};
   const native = { ...data };
   if (data.codex) {
-    const short = [data.codex.primary, data.codex.secondary].find(x => x?.pct != null && x.windowMinutes === 300);
-    if (short) native.codex = { ...data.codex, fiveHour: { ...short, windowMs: short.windowMinutes * 60_000 } };
+    const short = codexFiveHour([data.codex.primary, data.codex.secondary], now);
+    if (short) native.codex = { ...data.codex, fiveHour: { ...short, windowMs: short.windowMinutes * 60_000 }, shortAt: short.at ?? data.codex.at };
   }
   const views = {};
   // Keep hidden views so that showing a subscription requires no rescan.
@@ -888,7 +891,7 @@ export function onlineViews(cached, online, prefs, now) {
   const at = time => copilotReadings(cache, online, { ...prefs, hidden: {} }, time);
   function build(q) {
     const month = q.pct == null ? null : { pct: q.pct, resets: q.resets, start: q.start };
-    const lim = { ...q, month, months: q.id === "copilot" ? cached?.months : [] };
+    const lim = { ...q, month, months: q.id === "copilot" ? cached?.cacheMonths ?? [] : [] };
     const w = weekView({ rows: [], copilot: lim }, now, "copilot");
     return { ...w, agent: q.id, source: q.source, tb: q.tb };
   }

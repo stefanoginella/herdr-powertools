@@ -18,7 +18,7 @@ Under **File Explorer**, enter the extensions to open in their system default ap
 |---|---|
 | [Subscriptions](usage.md#subscriptions) | Show or hide limits, [link readings](usage.md#link-two-readings), set up [Claude Code](usage.md#set-up-claude-code) or [Pi](usage.md#set-up-pi), and manage [online checks](usage.md#online-quota-checks). |
 | [Collection](usage.md#collection) | Choose which agents to read here and on connected machines. Enable or disable Docker discovery for Claude Code and Codex. |
-| [Models](usage.md#models) | Classify third-party models and set prices. **Resume draft** restores unfinished prices while Settings stays open. |
+| [Models](usage.md#models) | Classify third-party models and set prices. **Resume draft** restores unfinished prices while Settings stays open, including models opened from a saved dashboard. |
 
 **Show** only changes visibility. Copilot and Antigravity each have a separate **Check online** switch, off by default. Enabling one allows that CLI to contact its provider here and on connected machines.
 

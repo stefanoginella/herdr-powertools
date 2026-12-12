@@ -252,7 +252,7 @@ export default class PowerToolsSettings extends View {
       toggle(t, "toolbar-labels", on ? "Show the toolbar as icons" : "Show the toolbar's labels", on, () => setShared(TOOLBAR_LABELS, !on)))]));
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     // Herdr 0.1.19's Settings: as tall as 620 px or 85% of the window, and a
     // narrower navigation when the window is under 700 px.
@@ -281,7 +281,7 @@ export default class PowerToolsSettings extends View {
     const body = v_flex().px(compact ? 14 : 28).py(compact ? 16 : 22).gap(18);
     if (!usage) body.child(header);
     if (this.section === "quick") body.child(this.quick(t));
-    else if (usage) body.child(this.usage.content(t));
+    else if (usage) body.child(this.usage.content(t, cx));
     else if (this.section === "tabs") body.child(this.tabBar(t));
     else {
       if (this.error) body.child(card(t, [row(t, "External apps could not be saved or loaded", this.error,

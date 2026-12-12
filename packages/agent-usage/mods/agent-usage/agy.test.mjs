@@ -28,7 +28,7 @@ function run(home, extra = [], envExtra = {}) {
   const out = execFileSync(process.execPath, [SCRIPT, '--home', home, '--now', String(NOW), ...extra], {
     encoding: 'utf8',
     timeout: 19_000,
-    env: { ...process.env, HERDR_USAGE_AGY: '[]', TZ: 'Europe/Rome', ...envExtra },
+    env: { ...process.env, HERDR_USAGE_SQLITE: '', HERDR_USAGE_AGY: '[]', TZ: 'Europe/Rome', ...envExtra },
   });
   return JSON.parse(out);
 }
@@ -376,4 +376,22 @@ test('Windows: an agy.cmd path with spaces is launched through the command proce
   });
   assert.equal(fs.readFileSync(marker, 'utf8').trim(), 'called');
   assert.equal(doc.limits.agy, null);
+});
+
+test('a partial settled Agy day keeps the saved total only for the affected conversation and model', t => {
+  const home = homeOf(t);
+  const file = path.join(home, '.gemini', 'antigravity-cli', 'brain', 'demo', '.system_generated', 'logs', 'transcript.jsonl');
+  const step = (index, model, input) => ({ step_index: index, type: 'PLANNER_RESPONSE', model,
+    created_at: new Date(NOW - (72 + index) * H).toISOString(), input_tokens: input });
+  const a = step(1, 'one', 10), b = step(2, 'one', 20), c = step(3, 'two', 40);
+  const scan = () => run(home, ['--no-devcontainers', '--no-rg']);
+  put(file, jl(a, b, c));
+  const before = scan();
+  assert.ok(before.rows.every(r => r.h !== null));
+  put(file, jl(a, c));
+  const partial = scan();
+  assert.deepEqual(partial.rows.map(r => [r.model, r.n, r.in, r.h]), [['one', 2, 30, null], ['two', 1, 40, 8]]);
+  assert.deepEqual(partial.sessions, before.sessions);
+  put(file, jl(a, b, c));
+  assert.deepEqual(scan().rows, before.rows);
 });

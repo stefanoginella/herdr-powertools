@@ -101,7 +101,7 @@ export default class ModelSettings {
     const draft = this.drafts.get(key.toLowerCase());
     this.drafts.delete(key.toLowerCase());
     const initial = draft?.initial ?? { in: String(own?.in ?? ""), cached: String(own?.cached ?? ""), out: String(own?.out ?? "") };
-    this.pricing = { row, key, initial };
+    this.pricing = { row, key, initial, target: draft?.row === row ? draft.target : undefined };
     for (const [field, input] of Object.entries(this.price)) input.set_value((draft?.values ?? initial)[field]);
     this.usageError = "";
     this.price.in.focus();

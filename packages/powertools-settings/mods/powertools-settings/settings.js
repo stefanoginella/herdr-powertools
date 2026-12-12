@@ -51,12 +51,12 @@ export default class UsageSettings {
     return segmented(t, "usage-tab", tabs, this.tab, (id, cx) => this.select(id, cx));
   }
 
-  content(t) {
+  content(t, cx) {
     return this.tab === "models" ? this.models.render(t)
-      : this.tab === "collection" ? collectionSettings(t, this.setup) : subscriptionSettings(this, t);
+      : this.tab === "collection" ? collectionSettings(t, this.setup) : subscriptionSettings(this, t, cx);
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     const height = (globalThis.window?.viewport_size?.().height ?? 900) / (settings()?.zoom || 1);
     const close = () => closeOverlay(this.overlay);
@@ -72,6 +72,6 @@ export default class UsageSettings {
         .child(this.tabs(t))
         .child(button(t, "close-usage-settings", "Close settings", close, "x")))
       .child(div().id("usage-tab-body-" + this.pageId()).flex_1().min_h(0).overflow_y_scrollbar()
-        .child(v_flex().px(22).pt(4).pb(24).child(this.content(t))));
+        .child(v_flex().px(22).pt(4).pb(24).child(this.content(t, cx))));
   }
 }

@@ -1,5 +1,7 @@
 // Optional Claude Code statusLine command. Append -- PROGRAM [ARGS ...] to keep
 // using an existing statusline that doesn't already write Agent Usage's cache.
+// The command is launched directly. On Windows pass an executable (e.g.
+// node and a script path) rather than a .cmd or .bat shell launcher.
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';

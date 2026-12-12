@@ -25,6 +25,26 @@ function age(at, now) {
     : minutes >= 60 ? `${Math.floor(minutes / 60)} h ago` : minutes ? `${minutes} min ago` : "just now";
 }
 
+const CHECK_DEADLINE = 150_000;
+
+// The settings view may be the only overlay still alive after a check was
+// interrupted. Wake it once at the next deadline, without starting a poll.
+function scheduleCheckDeadline(view, cx, now) {
+  const deadlines = (shared(ONLINE_CHECKS) ?? []).filter(c => c.ok == null)
+    .map(c => c.started + CHECK_DEADLINE).filter(end => end > now);
+  const next = deadlines.length ? Math.min(...deadlines) : null;
+  if (next === view.checkDeadline) return;
+  view.checkDeadline = next;
+  if (!next) return;
+  cx.spawn(async task => {
+    await task.sleep(next - now);
+    if (view.checkDeadline === next) {
+      view.checkDeadline = null;
+      task.notify();
+    }
+  });
+}
+
 function checkStatus(online, enabled, masked, now) {
   if (shared(online.key) !== true) return "Online checks off.";
   if (!enabled) return "Online checks are paused.";
@@ -34,7 +54,7 @@ function checkStatus(online, enabled, masked, now) {
   const lines = checks.map(c => {
     const host = hostName(c.host, masked);
     if (c.ok) return `${host} · quota received ${age(c.success, now)}`;
-    const pending = c.ok == null && now - c.started < 150_000;
+    const pending = c.ok == null && now - c.started < CHECK_DEADLINE;
     if (!pending) retry = true;
     const status = pending ? "Checking…" : (c.ok == null ? "Check interrupted" : "No quota returned") + " " + age(c.started, now);
     return `${host} · ${status}${c.success ? " · last success " + age(c.success, now) : ""}`;
@@ -63,24 +83,42 @@ function linkPage(view, t, source, targets, cache, prefs, name) {
     const host = isCli(id) ? `Cache · ${hostName(cache.cacheMachine, prefs.masked)}. ` : "";
     const detail = hidden ? "Hidden. Linking will turn Show on for the combined subscription."
       : "Show here controls both sources after linking.";
-    page.child(row(t, name(target), host + detail,
+    const replaces = prefs.links[target];
+    const warning = replaces ? " Linking here removes this source’s unavailable link." : "";
+    page.child(row(t, name(target), host + detail + warning,
       button(t, "confirm-" + target, hidden ? "Same account · link and show" : "Same account", cx => {
-        if (isCli(id) && cacheTarget !== copilotTarget(settingsSources(shared).copilot)) return back(cx);
+        // The confirmation may outlive a file scan or a change in permissions.
+        const current = settingsSources(shared);
+        const live = quotaPrefs(shared);
+        if (live.links[target] !== replaces || live.links[id] !== prefs.links[id] ||
+            (live.hidden[target] === true) !== hidden) return back(cx);
+        if (isCli(id)) {
+          if (!live.copilotOnline || !agentOn(shared, "copilot") || cacheTarget !== copilotTarget(current.copilot) ||
+              !current.online?.some(q => cliId(q) === id)) return back(cx);
+        } else {
+          const files = current.quotas ?? [];
+          const q = files.find(item => quotaId(item) === id);
+          if (!q || !linkTargets(q, files, live.links).includes(target) ||
+              files.some(item => live.links[quotaId(item)] === id)) return back(cx);
+        }
+        const links = { ...live.links, [id]: cacheTarget ?? target };
+        if (replaces) delete links[target];
         if (hidden) change(HIDDEN_QUOTAS, target, false);
-        change(QUOTA_LINKS, id, cacheTarget ?? target);
+        setShared(QUOTA_LINKS, links);
         back(cx);
       }), target));
   }
   return page;
 }
 
-export function subscriptionSettings(view, t) {
+export function subscriptionSettings(view, t, cx) {
   if (view.guide || view.setup === "claude" || view.setup === "pi") return localSetup(view, t);
   const prefs = quotaPrefs(shared);
   const name = id => subscriptionName(id, prefs.masked);
   const limits = settingsSources(shared);
   const quotas = limits.quotas ?? [];
   const now = Date.now();
+  if (cx) scheduleCheckDeadline(view, cx, now);
   const cliRows = prefs.copilotOnline && agentOn(shared, "copilot") ? limits.online ?? [] : [];
   const value = id => agentOn(shared, id) ? limits[id] : null;
   const cache = value("copilot");
@@ -226,6 +264,7 @@ function localSetup(view, t) {
     return v_flex().w_full().gap(14)
       .child(h_flex().child(guide))
       .child(section(t, "Keep your current display", "If your statusline already writes the Agent Usage cache, keep it as it is.")
+        .when(paths.windows, el => el.child(caption(t, "On Windows, use an .exe or node with a script path. The wrapper can’t run .cmd or .bat files directly.")))
         .child(row(t, "Wrap your command",
           "Replace node /path/to/previous.mjs in the example with your executable and arguments. Put pipes or redirects in a separate script. Merge statusLine into ~/.claude/settings.json. The helper forwards the original input.",
           copy("claude-example", "Copy example", JSON.stringify(example, null, 2)))))

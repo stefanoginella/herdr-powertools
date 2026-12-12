@@ -134,6 +134,19 @@ test("the standalone controls use the settings keys and require a second click t
   click("back-subscriptions");
   click("unlink-" + missing);
   assert.deepEqual(Object.keys(state[QUOTA_LINKS]), []);
+  const receiver = { ...pi, account: "receiver" }, dest = quotaId(receiver);
+  const former = { ...pi, source: "other" };
+  state[QUOTA_LINKS] = { [dest]: missing };
+  state[dashboard].quotas = [pi, receiver, former];
+  assert.ok(!subscriptions.linkTargets(pi, state[dashboard].quotas, state[QUOTA_LINKS]).includes(dest));
+  state[dashboard].quotas = [pi, receiver];
+  click("link-" + id);
+  click("confirm-" + dest);
+  assert.match(details.get("Claude · Pi · receiver"), /removes.*unavailable link/);
+  assert.deepEqual({ ...state[QUOTA_LINKS] }, { [id]: dest });
+  state[dashboard].quotas.push(former);
+  assert.equal(subscriptionReadings({}, state[dashboard].quotas, quotaPrefs(k => state[k]), now).length, 2);
+  click("unlink-" + id);
   state[COPILOT_QUOTA_NETWORK] = true;
   state[dashboard].copilot = { cacheKey: "test", at: now };
   state[dashboard].online = [{ machine: null, at: now, pct: 21, resets }];
@@ -183,12 +196,16 @@ test("setup shows and copies each path, protects private roots, and keeps the fi
     { platform: "windows", root: "\\\\files\\team", user: "C:\\People\\fixture", sep: "\\" },
   ];
   for (const { platform, root, user, sep } of cases) {
-    const node = new Proxy({}, { get: () => () => node });
+    const node = new Proxy({}, { get: (_, method) => (a, b) => {
+      if (method === "when" && a) b(node);
+      return node;
+    } });
     const el = () => node;
     const actions = new Map(), shown = [], prefs = {}, viewState = {};
     let copied;
     const { subscriptionSettings } = functionsFrom(new URL("settings-subscriptions.js", import.meta.url), {
-      ...subscriptions, ...registry, h_flex: el, v_flex: el, toggle: el, section: el, caption: el,
+      ...subscriptions, ...registry, h_flex: el, v_flex: el, toggle: el, section: el,
+      caption: (_t, text) => { shown.push(text); return node; },
       app: () => ({ platform }), appHome: () => root, home: () => user,
       shared: key => prefs[key],
       row: el, pathRow: (_t, name, detail) => { shown.push(name, detail); return node; },
@@ -243,6 +260,7 @@ test("setup shows and copies each path, protects private roots, and keeps the fi
     if (platform === "windows") assert.equal(command, 'node "' + helper.replaceAll("\\", "/") + '"');
     else assert.equal(command, "node '" + helper.replaceAll("'", "'\\''") + "'");
     click("claude-guide");
+    assert.equal(shown.some(x => x.includes(".cmd or .bat")), platform === "windows");
     assert.ok(actions.has("claude-format"));
     click("claude-guide");
     assert.equal(viewState.setup, "claude");
@@ -293,7 +311,7 @@ test("online Copilot stays separate per host until linked, including in restored
   const cache = { cacheKey: "test", at: now - HOUR_MS, tb: true, entitlement: 1000, month: { pct: 90, resets, start } };
   const cli = { at: now, pct: 10, resets, start, entitlement: 1000 };
   const state = { [COPILOT_QUOTA_NETWORK]: true };
-  const answer = pct => ({ code: 0, stdout: JSON.stringify({ rows: [], limits: { copilot: cache, copilotOnline: { ...cli, pct } } }) });
+  const answer = pct => ({ code: 0, stdout: JSON.stringify({ rows: [], cacheAt: now, limits: { copilot: cache, copilotOnline: { ...cli, pct } } }) });
   const mod = panel(state, { machines: () => [{ name: "test-machine", layout: "ready" }],
     exec: async () => answer(10), readTextFile: async () => "collector", runRemote: async () => answer(20) });
   await mod.collect(events().cx);
@@ -482,4 +500,93 @@ test("no charts or forecast space with hidden or short-only limits, and one way 
   assert.equal(mod.reading().rulers.length, 1);
   assert.equal(mod.fit().chart, 0);
   assert.equal(mod.fit().headlineH, 0);
+});
+
+test("Agy keeps separate live windows and timestamps when another machine has only a partial reading", () => {
+  const data = (machine, agy) => ({ machine, doc: { rows: [], limits: { agy } } });
+  const a = data("one", { at: now - 10_000, week: { pct: 12, resets }, fiveHour: { pct: 9, resets: now - 1 } });
+  const b = data("two", { at: now - 5000, fiveHour: { pct: 77, resets: now + HOUR_MS } });
+  const expired = data(null, { at: now, week: { pct: 100, resets: now - 50 }, fiveHour: { pct: 100, resets: now - 20 } });
+  for (const docs of [[a, b, expired], [expired, b, a]]) {
+    const merged = reduce.prepare(docs, now);
+    const w = reduce.weekView(merged, now, "agy");
+    assert.deepEqual([w.pct, w.at, w.weekMachine], [12, now - 10_000, "one"]);
+    assert.deepEqual([w.fiveHour.pct, w.shortAt, w.shortMachine], [77, now - 5000, "two"]);
+    const newer = data(null, { at: now, week: { pct: 31, resets }, fiveHour: { pct: 5, resets: now + HOUR_MS } });
+    const updated = reduce.prepare([...docs, newer], now).agy;
+    assert.deepEqual([updated.week.pct, updated.fiveHour.pct, updated.at, updated.shortAt], [31, 5, now, now]);
+  }
+});
+
+test("duplicate Codex five-hour slots choose the live slot in Settings, widget and both dashboard paths", () => {
+  const live = { pct: 41, resets: now + HOUR_MS, windowMinutes: 300 };
+  const old = { ...live, pct: 100, resets: now - 10 };
+  for (const [primary, secondary] of [[old, live], [live, old]]) {
+    const codex = { at: now, primary, secondary };
+    const shorts = [primary, secondary].map(x => ({ ...x, windowMs: 300 * 60_000 }));
+    const [row] = subscriptions.pollReadings(null, { shorts }, now, null, null, [], {}, []);
+    assert.equal(row.fiveHour.pct, 41);
+    assert.equal(limits.widgetRows(null, { shorts }, now)[0].pct, 41);
+    const data = { rows: [], codex };
+    const q = { ...pi, provider: "codex" };
+    const links = { [quotaId(q)]: "codex" };
+    assert.equal(reduce.importedViews(data, [q], { links }, now).codex.fiveHour.pct, 41);
+    const mod = panel({});
+    mod.snap = { at: now, codex, weeks: { codex: reduce.weekView(data, now, "codex") } };
+    assert.deepEqual(Array.from(mod.reading().rulers, r => r.block.pct), [41]);
+  }
+});
+
+test("narrow chart controls expose focus, names, and wrap in both directions", () => {
+  const controls = new Map();
+  const el = () => {
+    const props = {};
+    const node = new Proxy({}, { get: (_, method) => arg => {
+      if (method === "id") controls.set(arg, props);
+      props[method] = arg;
+      return node;
+    } });
+    return node;
+  };
+  const mod = panel({}, { h_flex: el, div: el, agentIcon: el });
+  mod.dims = { width: 250 };
+  mod.weekly = () => ["claude", "codex", "agy"];
+  mod.focused = () => mod.focus ?? "claude";
+  mod.reading = () => ({ weeks: {} });
+  for (const [n, label, expected] of [[-1, "Previous chart", "agy"], [1, "Next chart", "claude"]]) {
+    mod.switcher({});
+    const props = controls.get("usage-chart-" + n);
+    assert.equal(props.tab_index, 0);
+    assert.equal(props.role, "button");
+    assert.equal(props.accessibility_label, label);
+    assert.equal(typeof props.focus, "function");
+    props.on_click({}, events().cx);
+    assert.equal(mod.focus, expected);
+  }
+});
+
+test("settings schedule one redraw per pending check deadline and ignore superseded wakeups", async () => {
+  const checks = [{ id: "copilot", host: null, started: now - 10_000 }];
+  const { scheduleCheckDeadline } = functionsFrom(new URL("settings-subscriptions.js", import.meta.url),
+    { ...subscriptions, shared: () => checks }, ["scheduleCheckDeadline"]);
+  const view = {}, pending = [], waits = [];
+  let updates = 0;
+  const cx = { spawn: fn => waits.push(fn({ sleep: ms => new Promise(resolve => pending.push({ ms, resolve })),
+    notify: () => updates++ })) };
+  const schedule = at => scheduleCheckDeadline(view, cx, at);
+  schedule(now);
+  schedule(now);
+  assert.deepEqual(pending.map(x => x.ms), [140_000]);
+  checks.push({ id: "agy", started: now - 100_000 });
+  schedule(now);
+  assert.equal(pending[1].ms, 50_000);
+  pending[1].resolve();
+  await waits[1];
+  assert.equal(updates, 1);
+  checks[0].ok = true;
+  schedule(now + 50_000);
+  pending[0].resolve();
+  await waits[0];
+  assert.equal(updates, 1);
+  assert.equal(pending.length, 2);
 });

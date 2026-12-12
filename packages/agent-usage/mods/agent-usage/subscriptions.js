@@ -40,10 +40,14 @@ export function subscriptionName(id, masked = false) {
 // the same provider. A missing destination leaves the source usable on its own.
 export function linkTargets(q, quotas, links) {
   const targets = [];
-  if (agentOf(q.provider)?.window === "week" && q.provider !== "agy") targets.push(q.provider);
+  const native = agentOf(q.provider)?.window === "week" && q.provider !== "agy";
+  if (native) targets.push(q.provider);
+  const present = new Set(quotas.filter(r => r.provider === q.provider).map(quotaId));
   for (const other of quotas) {
     const id = quotaId(other);
-    if (other.provider === q.provider && id !== quotaId(q) && !links[id]) targets.push(id);
+    const outgoing = links[id];
+    if (other.provider === q.provider && id !== quotaId(q) &&
+        !(native && outgoing === q.provider) && !present.has(outgoing)) targets.push(id);
   }
   return targets;
 }
@@ -97,6 +101,25 @@ function freshest(rows, key, now) {
     if (!best || (live !== (best[key].resets > now) ? live : at(r) > at(best))) best = r;
   }
   return best;
+}
+
+// Agy can return only one window on a machine. Compare each window with
+// its own timestamp, including when merging a previous merged result.
+export function mergeAgy(a, b, now) {
+  const rows = [a, b].filter(Boolean);
+  const week = freshest(rows, "week", now), short = freshest(rows, "fiveHour", now);
+  if (!week && !short) return null;
+  const shortAt = short?.shortAt ?? short?.at;
+  return { ...(week ?? short), at: week?.at ?? shortAt, week: week?.week ?? null,
+    fiveHour: short?.fiveHour ?? null, shortAt,
+    weekMachine: week?.weekMachine, shortMachine: short?.shortMachine };
+}
+
+// Codex may report the same duration in both slots during a reset.
+export function codexFiveHour(windows, now) {
+  const five = windows.filter(x => x?.pct != null && x.resets &&
+    (x.windowMs ?? x.windowMinutes * 60_000) === 300 * 60_000);
+  return five.find(x => x.resets > now) ?? five[0];
 }
 
 // Both views pass built-in readings keyed by id, before linking. Native Copilot
@@ -163,9 +186,9 @@ export function subscriptionReadings(native, quotas = [], prefs = {}, now = Date
 // chart calculations out of the settings package.
 export function pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online) {
   const fiveHours = 300 * 60_000;
-  const weekly = (r) => r && { at: r.at, week: r.resets ? r : null, fiveHour: r.fiveHour };
+  const weekly = (r) => r && { at: r.at, shortAt: r.shortAt, week: r.resets ? r : null, fiveHour: r.fiveHour };
   const shorts = codex?.shorts ?? (codex?.short ? [codex.short] : []);
-  const five = shorts.find(x => x.windowMs === fiveHours);
+  const five = codexFiveHour(shorts, now);
   const native = {
     claude: weekly(claude), copilot, agy: weekly(agy),
     codex: codex && { at: codex.week?.at ?? codex.at, week: codex.week, fiveHour: five, shortAt: five?.at ?? codex.at },
@@ -216,7 +239,7 @@ export function settingsSources(shared) {
     limits.quotas = poll.quotas;
   }
   const scanAt = limits.scanAt ?? limits.at ?? 0;
-  if (poll.cacheAt > scanAt) {
+  if (poll.cacheAt > (limits.cacheAt ?? scanAt)) {
     // A changed or removed local cache supersedes that cache even if the
     // new login has an older reading. A remote or session reading competes by age.
     const native = limits.copilot;

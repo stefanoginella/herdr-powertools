@@ -213,3 +213,20 @@ test("actions and unselected tabs expose native keyboard activation and visible 
   }
   assert.deepEqual(clicks, ["copy", "opt", "b"]);
 });
+
+test("resuming an unseen model from a saved range keeps its price editor attached", () => {
+  const state = {}, h = host(state), { cx } = events();
+  const models = view(moduleOf("settings-models"), h);
+  models.init();
+  models.openModel("codex", "unseen", cx);
+  models.price.in.set_value("1.5");
+  models.startPrice("pattern-test-*", "test-*", {}, cx);
+  models.render({});
+  h.clicks.get("model-codex-unseen-price")(cx);
+  h.clicks.clear();
+  models.render({});
+  assert.equal(models.price.in.value(), "1.5");
+  models.price.out.set_value("5");
+  h.clicks.get("model-codex-unseen-price-save")(cx);
+  assert.deepEqual(plain(state[rules.PRICES]), { unseen: { in: 1.5, out: 5 } });
+});

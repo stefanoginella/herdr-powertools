@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { events, view } from "../../../../docs/tests/mod-view.mjs";
 import { AGENTS, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, quotaAgentsOn } from "./usage-agents.js";
-import { beginCheck, POLL_SOURCES, settingsSources, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId } from "./subscriptions.js";
+import { mergeAgy, codexFiveHour, beginCheck, POLL_SOURCES, settingsSources, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId } from "./subscriptions.js";
 import { widgetRows, dur } from "./limits.js";
 import { WEEK_MS, HOUR_MS } from "./pace.js";
 
@@ -11,7 +11,7 @@ const dashboard = "agent-usage.limits";
 
 function widget(state, host = {}) {
   const { cx, settle } = events();
-  const mod = view(source, { settingsSources, beginCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, dur, shared: key => state[key],
+  const mod = view(source, { mergeAgy, codexFiveHour, settingsSources, beginCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, dur, shared: key => state[key],
     appHome: () => "/fixture", checking: () => true, app: () => ({ active: true }), theme: () => ({}), layout: () => null, ...host });
   mod.init(cx, "side");
   mod.side = (_t, rows) => rows;
@@ -142,7 +142,7 @@ test("inactive init and settings changes only read local data and leave both che
   const { cx, settle } = events();
   cx.timer = { every() {} };
   // Use the real init path, including its initial automatic poll.
-  const real = view(source, { settingsSources, beginCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, shared: k => state[k],
+  const real = view(source, { mergeAgy, codexFiveHour, settingsSources, beginCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, shared: k => state[k],
     appHome: () => "/fixture", checking: () => false, app: () => ({ active }), theme: () => ({}), layout: () => null,
     exec: async (_, args) => { calls.push(...args.filter(x => x.endsWith("-quota-network"))); return { code: 0, stdout: '{"limits":{}}' }; } });
   real.side = () => [];
@@ -223,4 +223,45 @@ test("settings and sidebar retire a replaced login even if its cache is older", 
   state[dashboard] = { at: now + 100, scanAt: now - 50, copilot: { ...cache, cacheMachine: "other" } };
   await poll({ ...cache, at: now - 120_000, cacheKey: "different" });
   assert.equal(mod.copilot.cacheMachine, "other");
+});
+
+test("a pending Agy poll keeps its newer week when a dashboard with a live short window publishes", async () => {
+  const now = Date.now(), state = { [AGY_QUOTA_NETWORK]: true, "agent-usage.codex": false, "agent-usage.claude": false };
+  const { mod, cx } = widget(state);
+  mod.readLimits = async () => ({ limits: {} });
+  let finish;
+  mod.readAgy = () => new Promise(resolve => { finish = resolve; });
+  const pending = mod.look(cx, true, true);
+  state[dashboard] = { at: now + 10, agy: { at: now - 3000, pct: 35, resets: now + WEEK_MS,
+    shortAt: now - 500, fiveHour: { pct: 11, resets: now + HOUR_MS }, shortMachine: "other" } };
+  finish({ at: now, pct: 56, resets: now + WEEK_MS });
+  await pending;
+  assert.equal(mod.agy.pct, 56);
+  assert.equal(mod.agy.at, now);
+  assert.equal(mod.agy.fiveHour.pct, 11);
+  assert.equal(mod.agy.shortAt, now - 500);
+  assert.equal(mod.agy.shortMachine, "other");
+  state[dashboard] = { at: now + 20, agy: { at: now - 1000, pct: 15, resets: now + WEEK_MS } };
+  mod.render(cx);
+  assert.equal(mod.agy.pct, 56);
+});
+
+test("Copilot cache scan time orders overlapping cache reads and deletions independently of quota age", () => {
+  const now = Date.now(), previous = { at: now - 1, cacheKey: "a" }, next = { at: now - 200, cacheKey: "b" };
+  const state = { [dashboard]: { at: now + 40, scanAt: now, cacheAt: now + 30, copilot: next } };
+  const { mod } = widget(state);
+  const poll = (time, copilot) => mod.publishSources({ cacheAt: now + time, limits: { copilot } }, now + 5, false);
+  poll(10, previous);
+  assert.equal(mod.copilot.cacheKey, "b");
+  state[dashboard].copilot = null;
+  poll(20, previous);
+  assert.equal(mod.copilot, null);
+  poll(35, previous);
+  assert.equal(mod.copilot.cacheKey, "a");
+  poll(36, next);
+  assert.equal(mod.copilot.cacheKey, "b");
+  poll(35, previous);
+  assert.equal(mod.copilot.cacheKey, "b");
+  poll(38, null);
+  assert.equal(mod.copilot, null);
 });
