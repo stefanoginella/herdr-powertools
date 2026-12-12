@@ -392,6 +392,7 @@ test('a partial settled Agy day keeps the saved total only for the affected conv
   const partial = scan();
   assert.deepEqual(partial.rows.map(r => [r.model, r.n, r.in, r.h]), [['one', 2, 30, null], ['two', 1, 40, 8]]);
   assert.deepEqual(partial.sessions, before.sessions);
+  assert.deepEqual(partial.punch, before.punch.filter(p => p.h !== 9)); // only step b disappeared
   put(file, jl(a, b, c));
   assert.deepEqual(scan().rows, before.rows);
 });

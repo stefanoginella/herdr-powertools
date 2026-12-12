@@ -265,3 +265,46 @@ test("Copilot cache scan time orders overlapping cache reads and deletions indep
   poll(38, null);
   assert.equal(mod.copilot, null);
 });
+
+test("Copilot compares local CLI observation times and keeps remote readings through failed polls", () => {
+  const now = Date.now(), remote = { machine: "remote", at: now - 100 };
+  const full = { machine: null, at: now + 30, pct: 42 };
+  const state = { [COPILOT_QUOTA_NETWORK]: true, [dashboard]: { at: now + 60, scanAt: now, online: [full, remote] } };
+  const { mod } = widget(state);
+  const poll = (started, at, expected) => {
+    const copilotOnline = at && { at: now + at, pct: 11 };
+    mod.publishSources({ limits: { copilotOnline } }, now + started, true);
+    for (const readings of [mod.online, settingsSources(k => state[k]).online]) {
+      assert.deepEqual(Array.from(readings, r => r.pct), [...expected, undefined]);
+      assert.equal(readings.at(-1).machine, "remote");
+    }
+  };
+  poll(10, 20, [42]);
+  poll(15, null, [42]);
+  poll(20, 40, [11]);
+  poll(50, null, []);
+  state[dashboard].scanAt = now + 70;
+  state[dashboard].online = [remote];
+  poll(60, 80, [11]);
+});
+
+test("an older dashboard result leaves the next Agy poll due five minutes after the sidebar poll", async () => {
+  let now = Date.now(), checks = 0;
+  const state = { [AGY_QUOTA_NETWORK]: true, "agent-usage.codex": false, "agent-usage.claude": false };
+  const { mod, cx } = widget(state, { Date: class extends Date { static now() { return now; } } });
+  mod.readLimits = async () => ({ limits: {} });
+  mod.readAgy = async () => {
+    checks++;
+    return { at: now, pct: 42, resets: now + WEEK_MS, fiveHour: { pct: 15, resets: now + HOUR_MS } };
+  };
+  await mod.look(cx, false);
+  const first = now;
+  now += 60_000;
+  state[dashboard] = { at: now, agy: { ...mod.agy, at: first - 1, shortAt: first - 1, pct: 12 } };
+  await mod.look(cx, false);
+  assert.equal(mod.agy.pct, 42);
+  assert.equal(checks, 1);
+  now += 240_000;
+  await mod.look(cx, false);
+  assert.equal(checks, 2);
+});

@@ -900,7 +900,7 @@ export function onlineViews(cached, online, prefs, now) {
     const w = views[q.id] = build(q);
     if (q.id !== "copilot") continue;
     let current = q, time = now;
-    while (!current.unlimited) {
+    while (true) {
       const resets = [current.resets, current.free?.chat?.resets, current.free?.completions?.resets];
       time = Math.min(...resets.filter(t => t > time));
       if (!Number.isFinite(time)) break;

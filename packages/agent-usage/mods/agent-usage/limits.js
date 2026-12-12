@@ -272,12 +272,12 @@ function subscriptionRows(subscriptions, now) {
   };
   for (const q of subscriptions) {
     if (q.id === "copilot" || q.monthly) {
-      if (q.unlimited) continue;
       const chat = q.free?.chat;
       const completions = q.free?.completions;
       // Free balances reset independently. Prefer Chat, then any live Completions
       // reading. Keep a past reset for "Awaiting reading" when neither is live.
       const live = [chat, completions].find(x => x?.pct != null && x.resets > now);
+      if (q.unlimited && !live) continue;
       const quota = live ?? (q.pct != null ? q : chat ?? completions ?? q);
       if (quota.resets && (quota.pct != null || !quota.start)) {
         const label = quota === chat ? `${q.name} Chat` : quota === completions ? `${q.name} Completions` : q.name;

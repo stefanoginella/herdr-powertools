@@ -1969,10 +1969,10 @@ function copilotRequest(cmd) {
     const child = spawnQuota(cmd, ['--headless', '--stdio', '--no-auto-update'], 'pipe');
     if (!child) return resolve(null);
     const bytes = Buffer.alloc(256 * 1024);
-    let size = 0, offset = 0, snapshots;
-    const stop = watchQuota(child, 10_000, ok => resolve(ok ? snapshots : null));
+    let size = 0, offset = 0, reply;
+    const stop = watchQuota(child, 10_000, ok => resolve(ok ? reply : null));
     child.stdout.on('data', chunk => {
-      if (snapshots !== undefined) return;
+      if (reply !== undefined) return;
       if (size + chunk.length > bytes.length) return stop();
       size += chunk.copy(bytes, size);
       // Frames may span chunks or arrive together with unrelated notifications.
@@ -1988,7 +1988,8 @@ function copilotRequest(cmd) {
         let frame;
         try { frame = JSON.parse(bytes.toString('utf8', start, offset)); } catch { return stop(); }
         if (frame?.jsonrpc !== '2.0' || frame.id !== 1 || frame.method) continue;
-        snapshots = frame.error ? null : frame.result?.quotaSnapshots ?? null;
+        // Timestamp the reply before waiting for a potentially slow CLI exit.
+        reply = frame.error ? null : { at: Date.now(), snapshots: frame.result?.quotaSnapshots };
         child.stdin.end(); // EOF shuts down the headless CLI.
         return;
       }
@@ -2001,20 +2002,22 @@ function copilotRequest(cmd) {
 // The CLI can be signed into a different account from any cached login. Keep
 // its observation out of the cache, billing decisions and stored month trails.
 // The views may combine sources only after an explicit same-account choice.
-async function refreshCopilotQuota(home, customHome, now) {
+async function refreshCopilotQuota(home, customHome, fixedTime) {
   try {
     const cmd = quotaCommand('copilot', home, customHome);
-    const snapshots = cmd && await copilotRequest(cmd);
-    if (!snapshots) return null;
+    const reply = cmd && await copilotRequest(cmd);
+    if (!reply?.snapshots) return null;
+    const { snapshots } = reply;
+    const now = fixedTime ?? reply.at;
     const valid = pct => Number.isFinite(pct) && pct >= 0 && pct <= 100;
     const q = snapshots.premium_interactions;
     const unlimited = q?.isUnlimitedEntitlement === true || q?.entitlementRequests === -1;
     const reset = Date.parse(q?.resetDate);
-    if (unlimited) return { at: now, unlimited: true, pct: null };
-    if (Number.isFinite(q?.entitlementRequests) && q.entitlementRequests > 0 &&
+    let reading = unlimited ? { at: now, unlimited: true, pct: null } : null;
+    if (!unlimited && Number.isFinite(q?.entitlementRequests) && q.entitlementRequests > 0 &&
         valid(q.remainingPercentage) && reset > now) {
       const point = premiumReading(now, reset, q.remainingPercentage, q.entitlementRequests, false, q.hasQuota);
-      return { ...copilotReading([point], now), ...(typeof q.tokenBasedBilling === 'boolean' && { tb: q.tokenBasedBilling }) };
+      reading = { ...copilotReading([point], now), ...(typeof q.tokenBasedBilling === 'boolean' && { tb: q.tokenBasedBilling }) };
     }
     // A partial reply can still have a valid balance. Never treat a missing
     // window as zero or give a cached balance the timestamp of this request.
@@ -2028,7 +2031,11 @@ async function refreshCopilotQuota(home, customHome, now) {
       const remaining = round6(entitlement * balance.remainingPercentage / 100);
       free[kind] = { at: now, resets, start: monthBefore(resets), remaining, entitlement, pct: 100 - balance.remainingPercentage };
     }
-    return Object.keys(free).length ? { at: now, entitlement: 0, pct: null, free } : null;
+    if (Object.keys(free).length) {
+      reading ??= { at: now, entitlement: 0, pct: null };
+      reading.free = free;
+    }
+    return reading;
   } catch { return null; }
 }
 
@@ -2223,8 +2230,7 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
   const readAt = new Map(); // base -> the folder it was read at
   const unmapped = { rows: new Set(), sessions: new Set() };
   const from = (base, raw) => { if (base.where === 'host' && raw !== base.project) readAt.set(base, raw); return base; };
-  const savedAgy = agy.some(s => s.days);
-  const add = (base, m, cost, sessionId, sessionBase = base) => {
+  const add = (base, m, cost, sessionId, sessionBase = base, agySession) => {
     const { d, h, dow } = localParts(m.ts);
     if (m.ts > now - RECENT_MS && m.ts <= now + RECENT_SHORT_MS) {
       const k = JSON.stringify([base.agent, base.where, base.box, base.project, m.model, !!base.byok]);
@@ -2247,8 +2253,9 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
       p.n += m.count ?? 1;
       if (cost !== null) p.cost += cost;
     }
-    // Older Agy rows come from the conversation's merged totals, once below.
-    if (base.agent === 'agy' && savedAgy && d < hourlyFrom) return;
+    // Daily totals replace rows and sessions only. Each surviving step
+    // still contributes activity at its original time.
+    if (agySession?.days && (d < hourlyFrom || agySession.savedDays?.has(agyDayKey({ d, model: m.model })))) return;
     addRow(base, m, cost, sessionId, sessionBase, d, d >= hourlyFrom ? h : null);
   };
   const addRow = (base, m, cost, sessionId, sessionBase, d, h) => {
@@ -2425,8 +2432,7 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
     let first = Infinity, last = -Infinity, tok = 0;
     for (const m of steps.values()) {
       m.sub = s.sub;
-      // The daily fallback already includes any surviving hourly steps.
-      if (!s.savedDays?.has(agyDayKey({ d: localParts(m.ts).d, model: m.model }))) add(base, m, null, s.id);
+      add(base, m, null, s.id, base, s);
       used(use, m, null);
       first = Math.min(first, m.ts);
       last = Math.max(last, m.ts);
@@ -3228,7 +3234,7 @@ async function main(argv) {
   };
   const [agyLim, freshCopilot] = await Promise.all([
     on('agy') && opt.agyQuotaNetwork && !opt.limits ? agyLimits(home, now, customHome) : null,
-    on('copilot') && opt.copilotQuotaNetwork && !opt.agyLimits ? refreshCopilotQuota(home, customHome, now) : null,
+    on('copilot') && opt.copilotQuotaNetwork && !opt.agyLimits ? refreshCopilotQuota(home, customHome, opt.now) : null,
   ]);
   const readCache = on('copilot') && !opt.agyLimits;
   const cacheAt = readCache ? opt.now ?? Date.now() : undefined;

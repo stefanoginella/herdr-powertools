@@ -178,10 +178,13 @@ export default class Glance {
   acceptAgy(reading, now) {
     if (!reading) return;
     const windows = r => r && { ...r, week: r.resets ? { pct: r.pct, resets: r.resets, samples: r.samples } : null };
-    const merged = mergeAgy(windows(this.agy), windows(reading), now);
+    const incoming = windows(reading);
+    const merged = mergeAgy(windows(this.agy), incoming, now);
     if (!merged) return;
     const { week, at, fiveHour, shortAt, weekMachine, shortMachine } = merged;
     this.agy = { ...week, at, fiveHour, shortAt, weekMachine, shortMachine };
+    // Only an observation that won its window can postpone a local poll.
+    return Math.max(week && week === incoming.week ? at : 0, fiveHour && fiveHour === incoming.fiveHour ? shortAt : 0);
   }
 
   syncDashboard(now) {
@@ -194,8 +197,8 @@ export default class Glance {
       this.codexAt = update.at;
     }
     if (this.prefs.online && update.agy) {
-      this.acceptAgy(update.agy, now);
-      this.agyAt = Math.max(this.agyAt, update.at);
+      const observed = this.acceptAgy(update.agy, now);
+      if (observed) this.agyAt = Math.max(this.agyAt, Math.min(observed, update.at));
     }
     this.syncSources(settingsSources(shared));
     return this.updateShown(now);

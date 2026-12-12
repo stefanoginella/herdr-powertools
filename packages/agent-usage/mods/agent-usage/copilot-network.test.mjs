@@ -151,6 +151,17 @@ test('Copilot RPC times out even when the CLI ignores termination', t => {
   assert.equal(run(poll, {}, 'hang'), null);
 });
 
+test('a single CLI reply can carry a premium balance and finite Free balances together', t => {
+  const { read } = fixture(t);
+  const chat = { ...premium, entitlementRequests: 200, remainingPercentage: 75 };
+  for (const flags of [poll, [online]]) {
+    const result = read(flags, { premium_interactions: premium, chat }).copilotOnline;
+    assert.equal(result.pct, 27.7);
+    assert.equal(result.free?.chat.remaining, 150);
+    assert.equal(result.free.completions, undefined);
+  }
+});
+
 test('invalid premium data falls through to Free and month starts clamp at the prior UTC month end', t => {
   const { read } = fixture(t);
   const chat = { ...premium, resetDate: '2027-03-31T23:59:58.123Z' };

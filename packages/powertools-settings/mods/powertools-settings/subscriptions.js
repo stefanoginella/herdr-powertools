@@ -67,9 +67,10 @@ export function copilotReadings(cache, online, prefs, now) {
     return out;
   }
   const sources = [...linked, ...(cache ? [cache] : [])].sort((a, b) => b.at - a.at);
-  const latest = sources.find(q => q.unlimited || q.resets > now || Object.values(q.free ?? {}).some(b => b.resets > now)) ?? sources[0];
+  const latest = sources.find(q => q.unlimited || (q.pct != null && q.resets > now))
+    ?? sources.find(q => Object.values(q.free ?? {}).some(b => b.resets > now)) ?? sources[0];
   const result = { ...latest, id: "copilot", name: "Copilot", source: latest === cache ? "Cache" : "CLI" };
-  if (latest.free) {
+  if (sources.some(q => q.free)) {
     const free = {};
     for (const kind of ["chat", "completions"]) {
       // A partial response has no authority over a different balance. Prefer
@@ -85,7 +86,8 @@ export function copilotReadings(cache, online, prefs, now) {
       free[kind] = { ...selected, source: selected === old ? "Cache" : "CLI" };
     }
     result.free = free;
-  } else if (cache && latest.resets === cache.resets && latest.entitlement === cache.entitlement) {
+  }
+  if (cache && latest.resets === cache.resets && latest.entitlement === cache.entitlement) {
     result.tb ??= cache.tb;
   }
   out.unshift(result);
@@ -247,7 +249,10 @@ export function settingsSources(shared) {
       limits.copilot = poll.copilot;
     }
   }
-  if (poll.onlineAt > scanAt) {
+  // A slow collector can read last even when its scan started first.
+  // A failed attempt has no reading, so only then use its start time.
+  const local = limits.online?.find(q => q.machine == null);
+  if ((poll.cli?.at ?? poll.onlineAt) > (local?.at ?? scanAt)) {
     const remote = (limits.online ?? []).filter(q => q.machine != null);
     limits.online = poll.cli ? [poll.cli, ...remote] : remote;
   }

@@ -352,6 +352,29 @@ test("explicit Copilot links select Free balances independently with original pr
   assert.equal(limits.widgetRows(null, null, now, cache, null, [], opts, [cli])[0].source, "Cache");
 });
 
+test("a linked premium reading keeps live Free balances and their original source until reset", () => {
+  const start = now - 24 * HOUR_MS;
+  const chat = { at: now - HOUR_MS, resets: now + 60_000, start, pct: 25, remaining: 150, entitlement: 200 };
+  const cache = { cacheKey: "test", at: chat.at, free: { chat, completions: { ...chat, resets: now + 120_000 } } };
+  const cli = { at: now, pct: 42, resets, start };
+  const opts = { copilotOnline: true, links: { [subscriptions.cliId(cli)]: subscriptions.copilotTarget(cache) } };
+  const view = reduce.onlineViews(cache, [cli], opts, now).copilot;
+  assert.equal(view.pct, 42);
+  assert.equal(view.source, "CLI");
+  assert.deepEqual(view.free?.chat, { ...chat, source: "Cache" });
+  assert.equal(view.free.completions.at, chat.at);
+  const row = time => limits.widgetRows(null, null, time, cache, null, [], opts, [cli])[0];
+  assert.equal(row(now).label, "Copilot Chat");
+  assert.equal(row(now + 60_000).label, "Copilot Completions");
+  assert.equal(row(now + 120_000).pct, 42);
+  assert.equal(subscriptions.copilotReadings(cache, [cli], { copilotOnline: true }, now)[1].free, undefined);
+  const freeOnly = { ...cache, at: now + 1, resets: chat.resets, pct: null };
+  assert.equal(subscriptions.copilotReadings(freeOnly, [cli], opts, now)[0].pct, 42);
+  const unlimited = [{ at: now, unlimited: true }];
+  assert.equal(limits.widgetRows(null, null, now, cache, null, [], opts, unlimited)[0].label, "Copilot Chat");
+  assert.deepEqual(limits.widgetRows(null, null, now + 120_000, cache, null, [], opts, unlimited), []);
+});
+
 test("linked Copilot falls back to the remaining live balance on expiry", () => {
   let wall = now;
   const start = now - 27 * 24 * HOUR_MS;
