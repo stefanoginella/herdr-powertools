@@ -39,9 +39,20 @@ async function checkWrappers(t, earlyExit) {
       process.on('SIGTERM', () => {});
       writeFileSync(join(process.env.HOME, name), String(process.pid));
       setTimeout(() => {}, 25000); // also exit if the test fails
+      process.send?.('ready');
     } else {
-      const worker = spawn(process.execPath, [process.argv[1], 'worker', ...process.argv.slice(2)], { stdio: 'inherit' });
-      if (process.env.QUOTA_EARLY_EXIT === '1') worker.unref();
+      const early = process.env.QUOTA_EARLY_EXIT === '1';
+      // A Windows Node launcher may take its ordinary children down on
+      // exit. Detach from that launcher, keeping the inherited output pipe.
+      const worker = spawn(process.execPath, [process.argv[1], 'worker', ...process.argv.slice(2)], {
+        detached: early && process.platform === 'win32',
+        stdio: early ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit',
+      });
+      if (early) worker.once('message', () => {
+        worker.disconnect();
+        worker.unref();
+        process.on('exit', () => writeFileSync(join(process.env.HOME, name + '-exited'), 'yes'));
+      });
     }
   `);
   let command = [process.execPath, wrapper];
@@ -60,6 +71,7 @@ async function checkWrappers(t, earlyExit) {
   assert.equal(doc.limits.copilotOnline, undefined);
   for (const name of ['agy', 'copilot']) {
     assert.equal(doc.limits[name], undefined);
+    if (earlyExit) assert.equal(fs.readFileSync(path.join(home, name + '-exited'), 'utf8'), 'yes');
     const pid = Number(fs.readFileSync(path.join(home, name), 'utf8'));
     for (let i = 0; i < 40 && alive(pid); i++) await sleep(50);
     assert.equal(alive(pid), false, name + ' survived its timeout');
