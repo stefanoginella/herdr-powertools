@@ -135,7 +135,7 @@ export default class Glance {
     this.dashboardAt = 0;
     this.enabled = quotaAgentsOn(shared);
     this.pollId = 0;
-    this.refreshing = false;
+    this.refreshing = null;
     this.sig = null;
     this.hoverAgent = null;
     this.shown = null;     // what render() draws: one forecast per agent with a reading
@@ -157,7 +157,7 @@ export default class Glance {
     this.timer?.cancel();
     this.timer = null;
     this.pollId++;
-    this.refreshing = false;
+    this.refreshing = null;
   }
 
   // The sidebar and Settings use the same winner when a full scan overlaps
@@ -222,7 +222,7 @@ export default class Glance {
     if (!usageOn()) return;
     const id = ++this.pollId;
     if (manual) {
-      this.refreshing = true;
+      this.refreshing = id; // Only this manual poll may end its spinner.
       cx.notify();
     }
     const now = Date.now();
@@ -272,8 +272,8 @@ export default class Glance {
       }
       if (this.updateShown(Date.now())) cx.notify();
     } finally {
-      if (manual && usageOn()) {
-        this.refreshing = false;
+      if (manual && this.refreshing === id) {
+        this.refreshing = null;
         cx.notify();
       }
     }

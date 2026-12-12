@@ -164,3 +164,37 @@ test("the container_discovery layout switch defaults to on", () => {
   assert.equal(option.default, true);
   assert.equal(option.set, undefined, "Spaces itself stays visible");
 });
+
+test("a completion during a brief disable retires its scan before the timer wakes", async () => {
+  const { cx, settle } = events();
+  cx.timer = { every: () => ({ cancel() {} }) };
+  let enabled = true;
+  const folders = [], lists = [];
+  const stacks = {
+    enabled: () => enabled, tooWide: () => false,
+    found: () => new Promise(resolve => folders.push(resolve)),
+    lists: () => new Promise(resolve => lists.push(resolve)),
+  };
+  const sidebar = view(new URL("main.js", import.meta.url), {
+    stacks, model: {}, spaces: () => [{ id: "s", folder: dir }], panes: () => [], home: () => "/home/test",
+  });
+  Object.assign(sidebar, { shown: new Set(["s"]), folded: new Set(), git: {} });
+  sidebar.resetStacks();
+  sidebar.syncStacks(cx);
+  enabled = false;
+  folders[0]([]);
+  await new Promise(resolve => setImmediate(resolve));
+  enabled = true;
+  sidebar.syncStacks(cx);
+  assert.equal(folders.length, 2);
+  assert.equal(lists.length, 2);
+  lists[0]({ old: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sidebar.listing.size, 1);
+  assert.equal(sidebar.stackLists[""], undefined);
+  lists[1]({ fresh: true });
+  folders[1]([]);
+  await settle();
+  assert.equal(sidebar.stackLists[""].fresh, true);
+  assert.equal(sidebar.finding.size + sidebar.listing.size, 0);
+});

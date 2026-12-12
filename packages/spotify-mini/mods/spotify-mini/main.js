@@ -41,6 +41,7 @@ export default class SpotifyMini extends View {
     if (this.likeMenu) return;
     this.player = {};
     this.revision = 0;
+    this.generation = shared("spotify-mini.generation") ?? 0;
     this.observed = 0;
     this.requests = [];
     this.pins = [];
@@ -113,6 +114,19 @@ export default class SpotifyMini extends View {
     });
   }
 
+  // The status row records a disable even when Herdr skips the hidden block's draw.
+  // Retire pending work before accepting new input or continuing the old queue.
+  syncTransport() {
+    const generation = shared("spotify-mini.generation") ?? 0;
+    if (this.generation !== generation) {
+      this.generation = generation;
+      this.requests.length = 0;
+      this.playIntent = null;
+      this.revision++;
+    }
+    return generation;
+  }
+
   async refresh(cx, command = "state") {
     if (!enabled()) return;
     const revision = this.revision;
@@ -121,6 +135,7 @@ export default class SpotifyMini extends View {
     try { state = await spotify(command); }
     catch (e) { state = { error: message(e) }; }
     const observed = state.observed ?? (state.error ? started : Date.now());
+    this.syncTransport();
     if (!enabled() || this.sending || revision !== this.revision || observed < this.observed) return;
     this.observed = observed;
     if (state.paused && !state.track && this.player.track) state.track = this.player.track;
@@ -190,6 +205,7 @@ export default class SpotifyMini extends View {
 
   control(command, cx, value) {
     if (!enabled() || !this.mac) return;
+    this.syncTransport();
     const s = this.player;
     if (command === "like") {
       this.openLikeMenu(value ?? s.track?.id);
@@ -247,6 +263,7 @@ export default class SpotifyMini extends View {
     this.sending = true;
     cx.spawn(async cx => {
       while (this.requests.length && enabled()) {
+        const generation = this.generation;
         const request = this.requests.shift();
         this.pressed = request.button;
         cx.notify();
@@ -254,9 +271,11 @@ export default class SpotifyMini extends View {
           await spotify(request.command, ...request.args);
         } catch (e) {
           if (!enabled()) break;
+          if (generation !== this.syncTransport()) continue;
           if (request.intent && this.playIntent === request.intent) this.playIntent = null;
           notify({ title: "Spotify", body: message(e), level: "warning" });
         }
+        this.syncTransport();
       }
       this.pressed = null;
       this.sending = false;
@@ -289,6 +308,7 @@ export default class SpotifyMini extends View {
         return;
       }
       await cx.sleep(150);
+      this.syncTransport();
       if (!enabled() || this.playIntent !== intent || revision !== this.revision) return;
     }
     this.playIntent = null;
@@ -378,6 +398,7 @@ export default class SpotifyMini extends View {
       }
       return div().size_0();
     }
+    if (!this.likeMenu) this.syncTransport();
     if (this.block && this.mac && !this.listening && !checking()) cx.spawn(async cx => {
       await cx.sleep(0);
       this.start(cx);

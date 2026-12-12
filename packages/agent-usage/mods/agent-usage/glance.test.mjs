@@ -340,3 +340,22 @@ test("the layout switch stops even independent polls and a hidden timer, then re
   await settle();
   assert.equal(fallbacks, 1);
 });
+
+test("an old manual poll cannot end the new refresh after switching off and back on", async () => {
+  const options = {};
+  const { mod, cx } = widget({}, { layoutOptions: () => options });
+  const pending = [];
+  mod.readLimits = () => new Promise(resolve => pending.push(resolve));
+  mod.readClaude = mod.readCodex = async () => null;
+  const old = mod.look(cx, true, true);
+  options.agent_usage = false;
+  mod.stop();
+  options.agent_usage = true;
+  const fresh = mod.look(cx, true, true);
+  pending[0]({});
+  await old;
+  assert.ok(mod.refreshing);
+  pending[1]({});
+  await fresh;
+  assert.ok(!mod.refreshing);
+});

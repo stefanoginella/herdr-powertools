@@ -10,7 +10,7 @@ Place a 32 px resting equalizer before the workspace navigation arrows in the 28
 
 ## How it behaves
 
-When `layoutOptions().spotify_mini` is false, stop the listener after its pending call, discard its result and queued commands, close the player and block shortcuts. Leave Spotify and saved pins alone. Resume once when enabled.
+When `layoutOptions().spotify_mini` is false, stop the listener after its pending call, discard its result and queued commands, close the player and block shortcuts. Leave Spotify and saved pins alone. Resume once when enabled. The neighboring status block increments shared `spotify-mini.generation` on switch-off. Check it before queuing or resuming commands so a quick off/on also discards pending skips.
 
 Ctrl+Cmd+M or the status title opens the player. Space toggles playback, Left and Right change tracks and Up and Down change the app volume. The heart and L open a popup with a link to the current song in Spotify so the user can save it. Right-click the heart to also get Toggle Like / Unlike. Long labels scroll only when clipped. The status title moves slowly with ease-in-out and holds for two seconds at each end. Pausing preserves every item and its position. Bind Ctrl+Cmd+P to play/pause, Ctrl+Cmd+Left/Right to previous/next, Ctrl+Cmd+Up/Down to volume and Ctrl+Cmd+L to the song's Save menu throughout Herdr. A pin has a name and a Spotify playlist link. Save it, open it in Spotify or remove it. Saving the same playlist again updates its name.
 

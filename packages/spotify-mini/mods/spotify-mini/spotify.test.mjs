@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
+import { view } from "../../../../docs/tests/mod-view.mjs";
 import { readFileSync } from "node:fs";
 import { pinPlaylist, playlistId, readPins } from "./pins.js";
 import { coverAsset, hasStatus, scrollDistance, statusWidth } from "./display.js";
@@ -226,12 +227,12 @@ test("My Playlists opens Spotify and leaves it focused", () => {
 const viewScript = readFileSync(new URL("./main.js", import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "").replace("export default class SpotifyMini", "class SpotifyMini");
 
-function controlHarness(options = {}) {
+function controlHarness(options = {}, shared = () => null) {
   const calls = [], warnings = [], tasks = [], overlays = [], closed = [];
   const track = { id: "spotify:track:" + id };
   const state = { ok: true, running: true, playing: true, volume: 60, track };
   const viewType = vm.runInNewContext(viewScript + "\nSpotifyMini", {
-    View: class {}, layoutOptions: () => options, appHome: () => "/demo", statusWidth, run() {},
+    View: class {}, shared, layoutOptions: () => options, appHome: () => "/demo", statusWidth, run() {},
     openOverlay: overlay => overlays.push(overlay),
     closeOverlay: id => closed.push(id),
     notify: n => warnings.push(n.body),
@@ -239,7 +240,7 @@ function controlHarness(options = {}) {
       name: bin === "open" ? "open" : args[3], args: bin === "open" ? args : args.slice(4),
       reply: (result = { ok: true }) => resolve({ code: 0, stdout: JSON.stringify(result) }) })),
   });
-  const v = Object.assign(new viewType(), { mac: true, block: "spotify-status", player: state, requests: [], revision: 0, observed: 0 });
+  const v = Object.assign(new viewType(), { mac: true, block: "spotify-status", player: state, requests: [], generation: 0, revision: 0, observed: 0 });
   const cx = { notify() {}, async sleep() {}, spawn(fn) { tasks.push(fn(cx)); } };
   return { v, cx, calls, tasks, warnings, state, overlays, closed };
 }
@@ -387,4 +388,53 @@ test("switching off drops queued transport commands and their readback", async (
   await Promise.all(tasks);
   assert.deepEqual(calls.map(c => c.name), ["next"]);
   assert.equal(v.requests.length, 0);
+});
+
+test("the visible status row invalidates queued skips across a quick off/on while preserving new input", async () => {
+  const options = { spotify_mini: true }, store = {};
+  const shared = key => store[key];
+  const status = view(new URL("../../../hide-names/mods/hide-names/main.js", import.meta.url), {
+    layoutOptions: () => options, shared, setShared: (key, value) => { store[key] = value; },
+  });
+  const { v, cx, calls, state, tasks } = controlHarness(options, shared);
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  status.noteSpotifySwitch();
+  v.control("next", cx);
+  v.control("previous", cx);
+  options.spotify_mini = false;
+  status.noteSpotifySwitch();
+  status.noteSpotifySwitch();
+  options.spotify_mini = true;
+  status.noteSpotifySwitch();
+  assert.equal(store["spotify-mini.generation"], 1);
+  v.control("next", cx);
+  v.control("louder", cx);
+  calls[0].reply();
+  await tick();
+  assert.equal(calls[1].name, "next");
+  calls[1].reply();
+  await tick();
+  assert.equal(calls[2].name, "volume");
+  calls[2].reply();
+  await tick();
+  assert.equal(calls[3].name, "state");
+  calls[3].reply(state);
+  await Promise.all(tasks);
+  assert.equal(calls.length, 4);
+});
+
+test("the old queue expires even if no input follows re-enable", async () => {
+  const options = { spotify_mini: true };
+  let generation = 0;
+  const { v, cx, calls, state, tasks } = controlHarness(options, () => generation);
+  v.control("next", cx);
+  v.control("previous", cx);
+  options.spotify_mini = false;
+  generation++;
+  options.spotify_mini = true;
+  calls[0].reply();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls.map(c => c.name), ["next", "state"]);
+  calls[1].reply(state);
+  await Promise.all(tasks);
 });

@@ -6,7 +6,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, agents, theme, run, window, keys, shared, setShared, nextCommand, exec, checking } from "herdr";
+import { layoutOptions, spaces, agents, theme, run, window, keys, shared, setShared, nextCommand, exec, checking } from "herdr";
 import * as alias from "./alias.js";
 
 // names: the Herdr app's own process (its id and when it started), read through the parent of a
@@ -93,7 +93,20 @@ export default class WorkspaceStatus extends View {
     return key ? `${key}  commands` : "commands";
   }
 
+  // names: this part of the status row stays visible when Spotify Mini is hidden.
+  // Remember each switch-off even if it happens entirely within a Spotify command.
+  noteSpotifySwitch() {
+    const on = layoutOptions().spotify_mini;
+    const turnedOff = this.spotifyOn === true && on === false;
+    this.spotifyOn = on;
+    if (turnedOff) {
+      const key = "spotify-mini.generation";
+      setShared(key, (Number(shared(key)) || 0) + 1);
+    }
+  }
+
   render() {
+    this.noteSpotifySwitch();
     const t = theme();
     const space = spaces().find(s => s.active);
     const list = agents();

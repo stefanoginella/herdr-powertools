@@ -304,6 +304,15 @@ export default class Spaces extends View {
     this.hot = null; // "<space>:<stack|dev>": the stack button the pointer is on
   }
 
+  // A result can be the first callback to see Off, before a redraw or timer tick.
+  // Retire that entire scan, but never clear the next scan's busy entries.
+  currentStacks(timer) {
+    if (!timer || timer !== this.stackTimer) return false;
+    if (stacks.enabled()) return true;
+    this.resetStacks();
+    return false;
+  }
+
   syncStacks(cx) {
     if (!stacks.enabled()) {
       if (this.stackTimer) this.resetStacks();
@@ -319,7 +328,7 @@ export default class Spaces extends View {
     if (!stacks.enabled()) return this.resetStacks();
     if (!force && !window()?.active) return;
     const timer = this.stackTimer;
-    const current = () => timer === this.stackTimer && stacks.enabled();
+    const current = () => this.currentStacks(timer);
     const now = Date.now(), sp = spaces(), on = new Set();
     const { locations } = spaceLocations(sp, panes());
     for (const s of sp) {
@@ -378,7 +387,7 @@ export default class Spaces extends View {
     cx.spawn(async (cx) => {
       for (const s of todo) {
         const done = await stacks.act(op, s, on);
-        if (timer !== this.stackTimer || !stacks.enabled()) return;
+        if (!this.currentStacks(timer)) return;
         delete this.acting[s.id];
         if (done.error) notify({ title: `Couldn't ${op} ${names.stack(s)}`, body: done.error, level: "error" });
         this.listAt[on ?? ""] = 0;
