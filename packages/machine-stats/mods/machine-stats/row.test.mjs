@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 
-// Every element records what it's given: .child and .children.
+// Every element records what it's given: .child, .children, a HoverCard's .trigger and .content.
 // .when(cond, fn) applies fn when cond holds; any other style call returns the element.
 const ELEMENT = `const el = () => {
   const kids = [];
@@ -13,7 +13,7 @@ const ELEMENT = `const el = () => {
     if (k === "then") return undefined;
     if (k === "kids") return kids;
     return (...a) => {
-      if (k === "child") kids.push(a[0]);
+      if (k === "child" || k === "trigger" || k === "content") kids.push(a[0]);
       else if (k === "children") kids.push(...a[0]);
       else if (k === "when" && a[0]) a[1](self);
       return self;
@@ -23,7 +23,7 @@ const ELEMENT = `const el = () => {
 };`;
 const STUBS = {
   "gpui-kit": `${ELEMENT} export const div = el, svg = el; export class View {}`,
-  "gpui-base": `${ELEMENT} export const v_flex = el, h_flex = el;`,
+  "gpui-base": `${ELEMENT} export const v_flex = el, h_flex = el, HoverCard = { new: el };`,
 };
 const hooks = `const STUBS = ${JSON.stringify(STUBS)};
 export async function resolve(spec, ctx, next) {
@@ -32,11 +32,16 @@ export async function resolve(spec, ctx, next) {
 }`;
 register("data:text/javascript," + encodeURIComponent(hooks));
 
-const { statsRow, currentStats, STALE_MS } = await import("./stats-row.js");
-const { parseSh } = await import("./parse.js");
+const { statsRow, currentStats, mountShown, labelShown, STALE_MS } = await import("./stats-row.js");
+const { parseSh, parseTypeperf, parseNvidia, windowsStats } = await import("./parse.js");
+const TYPEPERF_DRIVES = [
+  '"(PDH-CSV 4.0)","\\\\W\\LogicalDisk(C:)\\% Free Space","\\\\W\\LogicalDisk(D:)\\% Free Space","\\\\W\\LogicalDisk(C:)\\Free Megabytes","\\\\W\\LogicalDisk(D:)\\Free Megabytes"',
+  '"12/11/2026 17:40:01.994","50","50","500000","500000"',
+].join("\r\n");
 
 const texts = (node) => (node == null || node === false ? [] : typeof node === "string" ? [node] : node.kids.flatMap(texts));
-const rowTexts = (s) => texts(statsRow(s, {}));
+// The row itself: a HoverCard's trigger (its first child), not the card.
+const rowTexts = (s) => texts(statsRow(s, {}).kids[0]);
 
 test("a cut read that kept the disk shows the disk, with dashes for CPU and RAM", () => {
   const s = parseSh('os=mac\nmacmon={"cpu_usage\ndisk=94\n');
@@ -62,4 +67,53 @@ test("currentStats: a sample with no stamp or an old one isn't current", () => {
   assert.equal(currentStats(value, "saved", now), null);
   assert.equal(currentStats(value, "gone", now), null);
   assert.equal(currentStats(undefined, null, now), null);
+});
+
+test("while names are hidden, the card titles a remote machine \"remote\" and shortens home mounts", () => {
+  const s = parseSh([
+    "os=linux", "cpu=10", "ram=20", "disk=30",
+    "vol=104857600|52428800|SSD|/",
+    "vol=1920000000|1590000000|HDD|/home/alice/Storage/blue",
+  ].join("\n"));
+  const card = (namesHidden) => texts(statsRow(s, {}, { machine: "box", namesHidden }).kids[1]).join(" ");
+  assert.match(card(false), /box/);
+  assert.match(card(false), /\/home\/alice\/Storage\/blue/);
+  assert.doesNotMatch(card(true), /box|alice/);
+  assert.match(card(true), /remote/);
+  assert.match(card(true), /~\/Storage\/blue/);
+  assert.equal(mountShown("/Users/alice", true), "~");
+  assert.equal(mountShown("/homework", true), "/homework");
+  // A disk's own name, and the account in a removable disk's path: made-up, the same each time.
+  const backup = mountShown("/Volumes/Alice Backup", true);
+  assert.match(backup, /^\/Volumes\/[A-Z][A-Za-z ]*$/);
+  assert.doesNotMatch(backup, /Alice/);
+  assert.equal(mountShown("/Volumes/Alice Backup", true), backup);
+  assert.equal(mountShown("/Volumes/Alice Backup/sub", true), `${backup}/…`);
+  for (const root of ["/media", "/run/media"]) {
+    const m = mountShown(`${root}/alice/AliceUSB`, true);
+    assert.match(m, new RegExp(`^${root}/[A-Z][A-Za-z ]*$`));
+    assert.doesNotMatch(m, /alice/i);
+    assert.equal(mountShown(`${root}/alice`, true), root);
+  }
+  assert.equal(mountShown("/media/alice/AliceUSB", false), "/media/alice/AliceUSB");
+  assert.equal(mountShown("/mediaplayer/x", true), "/mediaplayer/x");
+  assert.equal(labelShown("Alice's data", false), "Alice's data");
+  assert.doesNotMatch(labelShown("Alice's data", true), /Alice/);
+  assert.equal(labelShown(null, true), null);
+});
+
+test("while names are hidden, a Windows drive's label is a made-up one", () => {
+  const s = windowsStats(parseTypeperf(TYPEPERF_DRIVES, "C:"), parseNvidia(""), { drive: "C:", ramTotal: 1, kinds: {}, labels: { "D:": "Alice" } });
+  const card = (namesHidden) => texts(statsRow(s, {}, { machine: "pc", namesHidden }).kids[1]).join(" ");
+  assert.match(card(false), /Alice/);
+  assert.doesNotMatch(card(true), /Alice/);
+  assert.match(card(true), /D:/);
+});
+
+test("the card gives the row's disk figure to the system disk only", () => {
+  const s = parseSh(["os=linux", "cpu=10", "ram=20", "disk=90", "vol=1000|500|SSD|/data"].join("\n"));
+  const card = texts(statsRow(s, {}, { machine: "box" }).kids[1]).join(" ");
+  assert.match(card, /\/data/);
+  assert.match(card, /50%/);
+  assert.doesNotMatch(card, /90%/);
 });

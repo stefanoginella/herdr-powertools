@@ -791,7 +791,7 @@ export default class Spaces extends View {
     const statsFor = m => {
       // Not an old sample (stats-row.js, currentStats).
       const s = showStats ? currentStats(shared(STATS_KEY), m) : null;
-      return s ? [statsRow(s, t, { id: m ?? "local", namesHidden: names.hidden() })] : [];
+      return s ? [statsRow(s, t, { machine: m ?? null, id: m ?? "local", namesHidden: names.hidden() })] : [];
     };
     if (!remote.length) {
       const all = this.section(top, t, collapsed);
