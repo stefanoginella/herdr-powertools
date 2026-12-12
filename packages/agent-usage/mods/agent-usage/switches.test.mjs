@@ -1,29 +1,31 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
-import { AGENTS, AGENT_IDS, QUOTA_AGENTS, QUOTA_AGENT_IDS, agentKey, agentOf, agentsOn, quotaAgentsOn } from "./usage-agents.js";
+import { AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENTS, QUOTA_AGENT_IDS, agentKey, agentOf, agentsOn, quotaAgentsOn } from "./usage-agents.js";
 import * as reduce from "./reduce.js";
 import { HOUR_MS, WEEK_MS } from "./pace.js";
 import { byDanger, limitBlock, verdict, widgetRows } from "./limits.js";
 import * as rules from "./model-rules.js";
+import { settingsSources, POLL_SOURCES, quotaPrefs, collectionKey, quotaFlags, subscriptionName, linkedViewAt } from "./subscriptions.js";
 
 const source = name => new URL(name, import.meta.url);
 const dashboard = "agent-usage.limits";
-const panel = { AGENT_LIST: AGENTS, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, HOUR_MS, WEEK_MS };
+const panel = { quotaPrefs, collectionKey, quotaFlags, subscriptionName, linkedViewAt, shared: () => undefined, AGENT_LIST: AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENT_IDS, agentOf, agentsOn, HOUR_MS, WEEK_MS };
 
 test("the widget applies switches on redraw and ignores a poll for the old selection", async () => {
   const { cx, settle } = events();
   const now = Date.now(), week = { at: now, pct: 0, resets: now + WEEK_MS };
-  const state = { [dashboard]: { at: now, claude: week, codex: { week }, copilot: { ...week, start: now - WEEK_MS } } };
+  const state = { [dashboard]: { at: now, claude: week, codex: { week }, copilot: { ...week, start: now - WEEK_MS }, agy: week },
+    "agent-usage.agyQuotaNetwork": true };
   const shared = key => state[key];
-  const mod = view(source("glance.js"), { shared, checking: () => true, AGENTS, quotaAgentsOn, widgetRows,
+  const mod = view(source("glance.js"), { shared, settingsSources, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, checking: () => true, app: () => ({ active: true }), AGENTS, quotaAgentsOn, quotaPrefs, widgetRows,
     theme: () => ({}), layout: () => null });
   mod.init(cx, "side");
   mod.side = (_t, rows) => rows.map(r => r.agent);
   const polls = [];
   mod.readLimits = async on => { polls.push(AGENT_IDS.filter(on)); return {}; };
   mod.readClaude = async () => week;
-  mod.readCopilot = async () => state[dashboard].copilot;
+  mod.readAgy = async () => week;
   let release;
   mod.readCodex = () => new Promise(resolve => { release = resolve; });
   assert.deepEqual(mod.render(cx), QUOTA_AGENT_IDS);
@@ -33,7 +35,8 @@ test("the widget applies switches on redraw and ignores a poll for the old selec
   assert.deepEqual(polls, []);
   const old = mod.look(cx, true);
   state["agent-usage.codex"] = false;
-  assert.deepEqual(mod.render(cx), ["claude", "copilot"]);
+  const withoutCodex = QUOTA_AGENT_IDS.filter(id => id !== "codex");
+  assert.deepEqual(mod.render(cx), withoutCodex);
   await settle();
   release({ week: { ...week, pct: 99 } });
   await old;
@@ -42,20 +45,27 @@ test("the widget applies switches on redraw and ignores a poll for the old selec
   assert.deepEqual(mod.render(cx), QUOTA_AGENT_IDS);
   assert.equal(mod.shown[1].pct, 0);
   await settle();
-  assert.deepEqual(polls, [QUOTA_AGENT_IDS, ["claude", "copilot"], QUOTA_AGENT_IDS]);
+  assert.deepEqual(polls, [QUOTA_AGENT_IDS, withoutCodex, QUOTA_AGENT_IDS]);
 });
 
 test("publishing limits preserves disabled quotas and OpenCode uses a tinted icon", () => {
   let limits = { at: 1, claude: { pct: 12 } };
   const glyph = { text_color(color) { this.color = color; return this; }, w() { return this; }, h() { return this; }, flex_none() { return this; } };
-  const { publishLimits, agentIcon } = functionsFrom(source("glance.js"), { AGENTS, QUOTA_AGENTS, shared: () => limits,
-    setShared: (_key, next) => { limits = next; }, theme: () => ({ foreground: "#abc" }),
-    svg: path => { glyph.path = path; return glyph; } }, ["publishLimits", "agentIcon"]);
-  publishLimits({ at: 2, agents: ["codex"], weeks: {} });
+  const { publishLimits } = functionsFrom(source("glance.js"), { QUOTA_AGENTS, shared: () => limits,
+    setShared: (_key, next) => { limits = next; } }, ["publishLimits"]);
+  const { agentIcon } = functionsFrom(source("usage-icon.js"), { AGENTS, theme: () => ({ foreground: "#abc" }),
+    image: path => { glyph.path = path; return glyph; }, svg: path => { glyph.path = path; return glyph; } }, ["agentIcon"]);
+  const quotas = [{ provider: "claude", source: "pi", week: { pct: 32, resets: 333, samples: [], trail: [[2, 32]] } }];
+  publishLimits({ at: 2, agents: ["codex"], weeks: {}, quotas });
   assert.equal(limits.claude.pct, 12);
+  assert.equal(limits.quotas[0].week.pct, 32);
+  assert.equal(limits.quotas[0].week.trail, undefined);
+  assert.equal(quotas[0].week.trail.length, 1);
   assert.equal(Object.hasOwn(limits, "opencode"), false);
   const icon = agentIcon("opencode", 11);
   assert.deepEqual([icon.path, icon.color], ["icons/opencode.svg", "#abc"]);
+  assert.equal(agentIcon("q:claude:pi:demo", 11).path, "icons/claude.svg");
+  assert.equal(agentIcon("q:unknown:client:demo", 11).path, "mods/agent-usage/other.svg");
 });
 
 test("the open panel discards a superseded collection and refreshes the latest switches once", async () => {
@@ -146,7 +156,7 @@ test("every host runs the collector from a file locally and through runRemote on
     assert.equal(mod.failed, null, platform);
     const flags = ["--no-devcontainers", "--no-opencode"];
     assert.deepEqual(local, [["node", ["/fixture/mods/agent-usage/collect.mjs", ...flags], 120_000]]);
-    assert.deepEqual(remote, [[exec, "box", "collector source", flags, "Asia/Seoul", 120_000]]);
+    assert.deepEqual(remote, [[exec, "box", "collector source", [...flags, "--no-quotas"], "Asia/Seoul", 120_000]]);
     assert.deepEqual(Array.from(mod.snap.machines, m => [m.name, m.ok]), [["box", true], ["offline", false]]);
   }
 });

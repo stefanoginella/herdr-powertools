@@ -1,0 +1,226 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { events, view } from "../../../../docs/tests/mod-view.mjs";
+import { AGENTS, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, quotaAgentsOn } from "./usage-agents.js";
+import { beginCheck, POLL_SOURCES, settingsSources, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId } from "./subscriptions.js";
+import { widgetRows, dur } from "./limits.js";
+import { WEEK_MS, HOUR_MS } from "./pace.js";
+
+const source = new URL("glance.js", import.meta.url);
+const dashboard = "agent-usage.limits";
+
+function widget(state, host = {}) {
+  const { cx, settle } = events();
+  const mod = view(source, { settingsSources, beginCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, dur, shared: key => state[key],
+    appHome: () => "/fixture", checking: () => true, app: () => ({ active: true }), theme: () => ({}), layout: () => null, ...host });
+  mod.init(cx, "side");
+  mod.side = (_t, rows) => rows;
+  return { mod, cx, settle };
+}
+
+test("online polls require each opt-in, respect the five-minute cadence and refresh on demand", async () => {
+  let now = Date.now();
+  const state = { "agent-usage.claude": false, "agent-usage.codex": false };
+  const calls = [];
+  const { mod, cx, settle } = widget(state, {
+    Date: class extends Date { static now() { return now; } },
+    exec: async (cmd, args) => {
+      assert.equal(cmd, "node");
+      calls.push(args.slice(1).join(" "));
+      const agy = { at: now, week: { pct: 10, resets: now + WEEK_MS } };
+      return { code: 0, stdout: JSON.stringify({ limits: args.includes("--agy-limits") ? { agy } : {} }) };
+    },
+  });
+  const local = "--limits --no-claude", online = local + " --copilot-quota-network", agy = "--agy-limits --agy-quota-network";
+  await mod.look(cx, true);
+  assert.deepEqual(calls.splice(0), [local]);
+  state[AGY_QUOTA_NETWORK] = true;
+  mod.render(cx);
+  await settle();
+  assert.deepEqual(calls.splice(0), [local, agy]);
+  assert.equal(mod.shown[0].agent, "agy");
+  state[COPILOT_QUOTA_NETWORK] = true;
+  mod.render(cx);
+  await settle();
+  assert.deepEqual(calls.splice(0), [online]);
+  now += 60_000;
+  await mod.look(cx, false);
+  assert.deepEqual(calls.splice(0), [local]);
+  now += 240_000;
+  await mod.look(cx, false);
+  assert.deepEqual(calls.splice(0), [online, agy]);
+  await mod.look(cx, true, true);
+  assert.deepEqual(calls.splice(0), [online, agy]);
+  state[AGY_QUOTA_NETWORK] = false;
+  state["agent-usage.copilot"] = false;
+  assert.deepEqual(mod.render(cx), []);
+  await settle();
+  assert.deepEqual(calls, [local + " --no-copilot"]);
+});
+
+test("revoking Agy permission hides its snapshot and ignores an in-flight reply", async () => {
+  const now = Date.now(), week = { at: now, pct: 75, resets: now + WEEK_MS };
+  const state = { [AGY_QUOTA_NETWORK]: true, [dashboard]: { at: now, agy: week },
+    "agent-usage.claude": false, "agent-usage.codex": false, "agent-usage.copilot": false };
+  const { mod, cx, settle } = widget(state);
+  let release;
+  mod.readAgy = () => new Promise(resolve => { release = resolve; });
+  mod.readLimits = async () => ({ limits: {} });
+  assert.equal(mod.render(cx)[0].pct, 75);
+  const pending = mod.look(cx, true, true);
+  state[AGY_QUOTA_NETWORK] = false;
+  assert.deepEqual(mod.render(cx), []);
+  await settle();
+  release({ ...week, pct: 80 });
+  await pending;
+  assert.deepEqual(mod.render(cx), []);
+  assert.equal(mod.agy, null);
+});
+
+test("independent files are polled with every agent off and disappear on deletion", async () => {
+  const now = Date.now();
+  const q = { provider: "claude", source: "pi", account: "demo", at: now, week: { pct: 0, resets: now + WEEK_MS } };
+  const state = Object.fromEntries(AGENTS.map(a => ["agent-usage." + a.id, false]));
+  const { mod, cx } = widget(state);
+  mod.readLimits = async () => ({ quotas: [q] });
+  await mod.look(cx, true);
+  const [row] = mod.render(cx);
+  assert.equal(row.pct, 0);
+  assert.equal(row.agent, quotaId(q));
+  assert.match(mod.tip(row), /demo/);
+  state["names.hidden"] = true;
+  assert.doesNotMatch(mod.tip(mod.render(cx)[0]), /demo/);
+  state[HIDDEN_QUOTAS] = { [quotaId(q)]: true };
+  assert.deepEqual(mod.render(cx), []);
+  state[HIDDEN_QUOTAS] = {};
+  assert.equal(mod.render(cx).length, 1);
+  mod.readLimits = async () => undefined;
+  await mod.look(cx, false);
+  assert.equal(mod.shown.length, 1);
+  mod.readLimits = async () => ({ limits: {} });
+  await mod.look(cx, false);
+  assert.deepEqual(mod.shown, []);
+});
+
+test("linking and unlinking dashboard readings never overwrites the original values", () => {
+  const now = Date.now(), resets = now + WEEK_MS;
+  const q = { provider: "claude", source: "pi", at: now, week: { pct: 32, resets } };
+  const state = { [dashboard]: { at: now, quotas: [q], claude: { at: now - HOUR_MS, pct: 20, resets } } };
+  const { mod, cx } = widget(state);
+  const rows = () => mod.render(cx).map(row => [row.agent, row.pct]);
+  const separate = [["claude", 20], [quotaId(q), 32]];
+  assert.deepEqual(rows(), separate);
+  state[QUOTA_LINKS] = { [quotaId(q)]: "claude" };
+  assert.deepEqual(rows(), [["claude", 32]]);
+  state[QUOTA_LINKS] = {};
+  assert.deepEqual(rows(), separate);
+});
+
+test("the sidebar scrolls past six readings, remembers automatic heights and respects custom ones", () => {
+  const block = { id: "usage-side", size: { px: 62 } };
+  const store = new Map();
+  const host = { layout: () => block, run: (_cmd, { px }) => { block.size.px = px; },
+    localStorage: { setItem: (k, v) => store.set(k, v), getItem: k => store.get(k), removeItem: k => store.delete(k) } };
+  const { mod } = widget({}, host);
+  for (const [rows, height] of [[3, 84], [4, 104], [5, 124], [6, 144], [9, 144]]) {
+    mod.fitBlock(rows);
+    assert.equal(block.size.px, height);
+    assert.equal(mod.scrollRows(Array(rows)), rows > 6);
+  }
+  widget({}, host).mod.fitBlock(2);
+  assert.equal(block.size.px, 62);
+  block.size.px = 104;
+  mod.fitBlock(5);
+  assert.equal(block.size.px, 104);
+  assert.equal(mod.scrollRows(Array(5)), true);
+});
+
+test("inactive init and settings changes only read local data and leave both checks due", async () => {
+  let active = false;
+  const state = { "agent-usage.codex": false, [AGY_QUOTA_NETWORK]: true, [COPILOT_QUOTA_NETWORK]: true };
+  const calls = [];
+  const { cx, settle } = events();
+  cx.timer = { every() {} };
+  // Use the real init path, including its initial automatic poll.
+  const real = view(source, { settingsSources, beginCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, shared: k => state[k],
+    appHome: () => "/fixture", checking: () => false, app: () => ({ active }), theme: () => ({}), layout: () => null,
+    exec: async (_, args) => { calls.push(...args.filter(x => x.endsWith("-quota-network"))); return { code: 0, stdout: '{"limits":{}}' }; } });
+  real.side = () => [];
+  real.fitBlock = () => {};
+  real.init(cx, "side");
+  await settle();
+  state["agent-usage.claude"] = false;
+  real.render(cx);
+  await settle();
+  assert.deepEqual(calls, []);
+  active = true;
+  await real.look(cx, false);
+  assert.deepEqual(calls.splice(0), ["--copilot-quota-network", "--agy-quota-network"]);
+  active = false;
+  await real.look(cx, true, true);
+  assert.deepEqual(calls, ["--copilot-quota-network", "--agy-quota-network"]);
+});
+
+test("a slow dashboard cannot roll back newer files or resurrect a deleted source", async () => {
+  const now = Date.now(), state = { "agent-usage.codex": false };
+  const q = (at, pct) => ({ provider: "claude", source: "pi", at, week: { pct, resets: now + WEEK_MS } });
+  const { mod, cx } = widget(state);
+  mod.readLimits = async () => ({ quotasAt: now, quotas: [q(now, 42)] });
+  await mod.look(cx, false);
+  state[dashboard] = { at: now + 100, quotasAt: now - 100, quotas: [q(now - 100, 12)] };
+  assert.equal(mod.render(cx)[0].pct, 42);
+  mod.readLimits = async () => ({ quotasAt: now + 200 });
+  await mod.look(cx, false);
+  state[dashboard] = { at: now + 300, quotasAt: now + 150, quotas: [q(now, 42)] };
+  assert.deepEqual(mod.render(cx), []);
+  let finish;
+  mod.readLimits = () => new Promise(resolve => { finish = resolve; });
+  const poll = mod.look(cx, false);
+  state[dashboard] = { at: now + 400, quotasAt: now + 250, quotas: [q(now, 50)] };
+  finish({ quotasAt: now + 350, quotas: [q(now + 320, 70)] });
+  await poll;
+  assert.equal(mod.render(cx)[0].pct, 70);
+});
+
+test("settings follow sidebar-only discoveries and deletions while preserving remote CLI sources", async () => {
+  const now = Date.now(), state = { "agent-usage.claude": false, "agent-usage.codex": false,
+    [COPILOT_QUOTA_NETWORK]: true, [dashboard]: { at: now - 500, online: [{ machine: "remote", at: now - 500 }] } };
+  const q = { provider: "claude", source: "pi", at: now, week: { pct: 42, resets: now + WEEK_MS, trail: [[now, 42]] } };
+  const cli = { at: now, pct: 42, resets: now + WEEK_MS, start: now - WEEK_MS };
+  let doc = { at: now, quotasAt: now, quotas: [q], limits: { copilotOnline: cli } };
+  const { mod, cx } = widget(state, { exec: async () => ({ code: 0, stdout: JSON.stringify(doc) }) });
+  const sources = () => settingsSources(k => state[k]);
+  await mod.look(cx, true, true);
+  assert.equal(state[ONLINE_CHECKS][0].ok, true);
+  assert.equal(sources().quotas[0].week.pct, 42);
+  assert.equal(sources().quotas[0].week.trail, undefined);
+  assert.deepEqual(sources().online.map(x => x.machine), [null, "remote"]);
+  state[HIDDEN_QUOTAS] = { [quotaId(q)]: true, "cli:copilot:": true, "cli:copilot:remote": true };
+  mod.render(cx);
+  assert.equal(mod.allHidden, true);
+  doc = { at: now + 1, quotasAt: now + 1, limits: {} };
+  await mod.look(cx, true, true);
+  assert.equal(state[ONLINE_CHECKS][0].ok, false);
+  assert.equal(state[ONLINE_CHECKS][0].success, now);
+  assert.equal(sources().quotas.length, 0);
+  assert.deepEqual(sources().online.map(x => x.machine), ["remote"]);
+  assert.equal(mod.allHidden, false);
+});
+
+test("settings and sidebar retire a replaced login even if its cache is older", async () => {
+  const now = Date.now(), cache = { at: now - 60_000, resets: now + WEEK_MS, start: now - WEEK_MS, cacheKey: "original", pct: 40 };
+  const state = { "agent-usage.codex": false, "agent-usage.claude": false, [dashboard]: { at: now - 100, copilot: cache } };
+  const { mod, cx } = widget(state);
+  const poll = async reading => {
+    mod.readLimits = async () => ({ limits: { copilot: reading } });
+    await mod.look(cx, false);
+    assert.equal(settingsSources(k => state[k]).copilot?.cacheKey, mod.copilot?.cacheKey);
+  };
+  await poll({ ...cache, at: now - 120_000, cacheKey: "different" });
+  assert.equal(mod.copilot.cacheKey, "different");
+  await poll(null);
+  assert.equal(mod.copilot, null);
+  state[dashboard] = { at: now + 100, scanAt: now - 50, copilot: { ...cache, cacheMachine: "other" } };
+  await poll({ ...cache, at: now - 120_000, cacheKey: "different" });
+  assert.equal(mod.copilot.cacheMachine, "other");
+});

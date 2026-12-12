@@ -13,7 +13,9 @@ What stays as it is:
 - `main`, `master`, `develop`, `dev`, `staging`, `production`, `trunk`, `HEAD` and a branch's prefix (`feat/`, `fix/`, …).
 - What is Herdr's own: its menus and dialogs, and the window's title where the system shows it.
 
-Only what is drawn changes: a rename dialog still holds the real name, and copying a machine's login command copies the real one.
+In [Agent Usage](usage.md#subscriptions), Hide Names disguises account labels and remote machine names in the dashboard, sidebar and settings. The Claude and Pi setup guides hide private folders while keeping filenames visible. Copy buttons still put the full paths and commands on the clipboard.
+
+Only what is drawn changes. A rename dialog still holds the real name, and copying a machine’s login command copies the real one.
 
 Notifications show in a card of one size, names shown or hidden: a title or a text too long for it is cut to its first line, and resting the pointer on the card shows all of it. Herdr's own notification card grows with its text, but Herdr gives that card only to its own notifications mod.
 

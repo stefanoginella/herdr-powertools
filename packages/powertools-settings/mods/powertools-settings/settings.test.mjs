@@ -1,33 +1,73 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as apps from "./apps.js";
+import * as registry from "./usage-agents.js";
 import * as rules from "./model-rules.js";
-import { AGENTS, agentKey, agentOn, hasQuota } from "./usage-agents.js";
 import { config } from "./app-config.js";
-import { view, events } from "../../../../docs/tests/mod-view.mjs";
+import { view, events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
 const custom = { id: "studio", label: "Studio", targets: ["file"], extensions: [".js"],
   launch: { linux: { command: "studio", args: ["{path}"] }, macos: { bundle: "app.studio" } } };
 
-test("the OpenCode usage switch describes its files and toggles independently of quotas", () => {
-  const state = new Map(), rows = new Map();
-  const node = new Proxy({}, { get: () => () => node });
-  const el = () => node;
-  const mod = view(new URL("./main.js", import.meta.url), { ...rules, seenList: rules.seen, AGENTS, agentKey, agentOn, hasQuota,
-    shared: k => state.get(k), setShared: (k, v) => state.set(k, v),
-    v_flex: el, h_flex: el, div: el, input: el, button: el, card: el, caption: el, heading: el,
-    row: (_t, name, detail, control) => { rows.set(name, { detail, control }); return node; },
-    toggle: (_t, id, label, on, click) => ({ id, label, on, click }) });
-  mod.usage({});
-  const { detail, control } = rows.get("OpenCode");
-  assert.equal(detail, "~/.local/share/opencode. Usage only, no limit.");
-  assert.equal(control.on, true);
-  control.click();
-  mod.usage({});
-  assert.deepEqual([...state], [["agent-usage.opencode", false]]);
-  assert.equal(rows.get("OpenCode").control.label, "Read OpenCode");
-  assert.equal(rows.get("Codex").control.on, true);
-  assert.match(rows.get("Codex").detail, /by the week\.$/);
+test("Agent Usage renders inside the existing dialog with the saved preferences and no new overlay", async () => {
+  const state = {
+    "agent-usage.codex": false, "agent-usage.collectDevcontainers": false,
+    "agent-usage.modelRules": { "local-*": "other" },
+    "agent-usage.modelPrices": { "local-chat": { in: 1.5, out: 3 } },
+    "agent-usage.models": [{ agent: "claude", model: "local-chat", auto: true }],
+  };
+  const initial = JSON.stringify(state);
+  const clicks = new Map(), paths = [];
+  const node = () => {
+    let key;
+    const el = new Proxy({}, { get: (_, method) => (a, b) => {
+      if (method === "id") key = a;
+      if (method === "on_click") clicks.set(key, a);
+      if (method === "when" && a) b(el);
+      return el;
+    } });
+    return el;
+  };
+  const h = {
+    ...rules, ...registry, seenList: rules.seen, apps, shared: key => state[key], checking: () => false,
+    theme: () => ({}), settings: () => ({}), window: () => null, appHome: () => "/demo",
+    props: () => ({ overlay: "o1", section: "usage", tab: "models", agent: "claude", model: "local-chat" }),
+    div: node, h_flex: node, v_flex: node, icon: node, button: node, caption: node, segmented: node, input: node, row: node, section: node,
+    InputState: { new: ({ value }) => ({ on() {}, focus() {}, value: () => value, set_value: v => { value = v; } }) },
+    readTextFile: async path => { paths.push(path); return path.endsWith("mod.json") ? "{}" : null; },
+  };
+  const { ModelSettings } = functionsFrom(new URL("./settings-models.js", import.meta.url), { ...h }, ["ModelSettings"]);
+  const { UsageSettings } = functionsFrom(new URL("./settings.js", import.meta.url), { ...h, ModelSettings }, ["UsageSettings"]);
+  const mod = view(new URL("./main.js", import.meta.url), { ...h, UsageSettings });
+  const { cx, settle } = events();
+  cx.focus_handle = () => ({ focus() {} });
+  mod.init({}, cx);
+  await settle();
+  assert.equal(mod.section, "usage");
+  assert.equal(mod.usage.tab, "models");
+  assert.equal(mod.usage.models.price.in.value(), "1.5");
+  assert.equal(mod.usage.models.price.out.value(), "3");
+  assert.equal(mod.usage.helpers.claude, false); // Old installed mod without helpers.
+  assert.ok(paths.includes("/demo/mods/agent-usage/mod.json"));
+  mod.render();
+  mod.usage.models.price.in.set_value("2");
+  clicks.get("section-quick")({}, cx);
+  assert.equal(mod.section, "quick");
+  clicks.get("section-usage")({}, cx);
+  assert.equal(mod.section, "usage");
+  assert.equal(mod.usage.models.price.in.value(), "2");
+  assert.equal(JSON.stringify(state), initial);
+});
+
+test("Settings without Agent Usage falls back to External Apps on an old section link", async () => {
+  const mod = view(new URL("./main.js", import.meta.url), { appHome: () => "/demo", readTextFile: async () => null });
+  const { cx, settle } = events();
+  mod.section = "usage";
+  mod.usage = {};
+  mod.findUsage(cx);
+  await settle();
+  assert.equal(mod.hasUsage, false);
+  assert.equal(mod.section, "apps");
 });
 
 test("the menus read the order saved by settings and skip disabled launchers", () => {

@@ -1,0 +1,252 @@
+// A subscription can be reported by several apps. Keep every file source independent
+// until the owner explicitly links it. Never add account percentages together.
+import { AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
+import { project, machine } from "./alias.js";
+
+export const HIDDEN_QUOTAS = "agent-usage.hiddenQuotas";
+export const QUOTA_LINKS = "agent-usage.quotaLinks";
+export const quotaPrefs = shared => ({
+  online: shared(AGY_QUOTA_NETWORK) === true,
+  copilotOnline: shared(COPILOT_QUOTA_NETWORK) === true,
+  hidden: shared(HIDDEN_QUOTAS) ?? {},
+  links: shared(QUOTA_LINKS) ?? {},
+  masked: shared("names.hidden") === true,
+});
+
+export const quotaId = q => `q:${q.provider}:${q.source}:${q.account ?? ""}`;
+const title = s => s.charAt(0).toUpperCase() + s.slice(1);
+const CLI = "cli:copilot:";
+export const cliId = q => CLI + (q.machine ?? "");
+export const isCli = id => id.startsWith(CLI);
+export const hostName = (host, masked) => !host ? "This computer" : masked ? machine(host) : host;
+
+// A CLI reports no account id. A confirmation covers one CLI host and one
+// particular native cache. Session-only readings and old links stay separate.
+export const copilotTarget = cache => cache?.cacheKey
+  ? JSON.stringify(["copilot", cache.cacheMachine ?? null, cache.cacheKey]) : null;
+
+export function subscriptionName(id, masked = false) {
+  if (isCli(id)) {
+    const host = id.slice(CLI.length);
+    return `Copilot CLI · ${hostName(host, masked)}`;
+  }
+  if (!id.startsWith("q:")) return agentOf(id)?.name ?? id;
+  const [, provider, source, account] = id.split(":");
+  const name = agentOf(provider)?.name ?? title(provider);
+  return [name, title(source), account && (masked ? project(account) : account)].filter(Boolean).join(" · ");
+}
+
+// A link targets the built-in subscription or another independent reading of
+// the same provider. A missing destination leaves the source usable on its own.
+export function linkTargets(q, quotas, links) {
+  const targets = [];
+  if (agentOf(q.provider)?.window === "week" && q.provider !== "agy") targets.push(q.provider);
+  for (const other of quotas) {
+    const id = quotaId(other);
+    if (other.provider === q.provider && id !== quotaId(q) && !links[id]) targets.push(id);
+  }
+  return targets;
+}
+
+// The RPC carries no verified account id. Each host's CLI is its own source.
+// Only a user link permits mixing it with the cache, even on the same host.
+export function copilotReadings(cache, online, prefs, now) {
+  const out = [], linked = [], target = copilotTarget(cache);
+  if (prefs?.copilotOnline) for (const q of online ?? []) {
+    const id = cliId(q);
+    if (target && prefs.links?.[id] === target) linked.push(q);
+    else if (!prefs.hidden?.[id]) out.push({ ...q, id, name: subscriptionName(id, prefs.masked), source: "CLI" });
+  }
+  if (prefs?.hidden?.copilot) return out;
+  if (!linked.length) {
+    if (cache) out.unshift({ ...cache, id: "copilot", name: "Copilot" });
+    return out;
+  }
+  const sources = [...linked, ...(cache ? [cache] : [])].sort((a, b) => b.at - a.at);
+  const latest = sources.find(q => q.unlimited || q.resets > now || Object.values(q.free ?? {}).some(b => b.resets > now)) ?? sources[0];
+  const result = { ...latest, id: "copilot", name: "Copilot", source: latest === cache ? "Cache" : "CLI" };
+  if (latest.free) {
+    const free = {};
+    for (const kind of ["chat", "completions"]) {
+      // A partial response has no authority over a different balance. Prefer
+      // exact cache figures to an RPC value rounded down in the same window.
+      const options = sources.map(q => q.free?.[kind]).filter(Boolean)
+        .sort((a, b) => Number(b.resets > now) - Number(a.resets > now) || b.at - a.at);
+      const best = options[0];
+      if (!best) continue;
+      const old = cache?.free?.[kind];
+      const rounded = old?.resets === best.resets && old.entitlement === best.entitlement &&
+        Math.floor(old.remaining) === best.remaining && old.remaining !== best.remaining;
+      const selected = rounded ? old : best;
+      free[kind] = { ...selected, source: selected === old ? "Cache" : "CLI" };
+    }
+    result.free = free;
+  } else if (cache && latest.resets === cache.resets && latest.entitlement === cache.entitlement) {
+    result.tb ??= cache.tb;
+  }
+  out.unshift(result);
+  return out;
+}
+
+function freshest(rows, key, now) {
+  const at = r => key === "fiveHour" ? r.shortAt ?? r.at : r.at;
+  let best;
+  for (const r of rows) {
+    if (!r[key]) continue;
+    const live = r[key].resets > now;
+    if (!best || (live !== (best[key].resets > now) ? live : at(r) > at(best))) best = r;
+  }
+  return best;
+}
+
+// Both views pass built-in readings keyed by id, before linking. Native Copilot
+// keeps its monthly and Free plan representation. Other windows use pct/resets.
+export function subscriptionReadings(native, quotas = [], prefs = {}, now = Date.now(), withFallbacks = false) {
+  const { hidden = {}, links = {}, masked = false } = prefs;
+  const groups = new Map();
+  for (const { id } of QUOTA_AGENTS) {
+    const r = native[id];
+    if (r && (id !== "agy" || prefs.online)) groups.set(id, [r]);
+  }
+  for (const q of quotas) {
+    const key = quotaId(q);
+    const dest = links[key];
+    const id = dest && linkTargets(q, quotas, links).includes(dest) ? dest : key;
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(q);
+  }
+  const out = [];
+  for (const [id, rows] of groups) {
+    if (hidden[id] === true) continue;
+    const name = subscriptionName(id, masked);
+    if (rows.length === 1 && !rows[0].source) {
+      out.push({ ...rows[0], id, name });
+      continue;
+    }
+    const label = r => r.source ? title(r.source) : agentOf(id)?.long;
+    const select = at => {
+      const long = freshest(rows, "week", at), short = freshest(rows, "fiveHour", at);
+      const main = long ?? short;
+      return main && { source: label(main), at: main.at, week: long?.week, fiveHour: short?.fiveHour,
+        shortAt: short?.shortAt ?? short?.at, shortSource: short && label(short),
+        weekFrom: long?.source ? quotaId(long) : id, shortFrom: short?.source ? quotaId(short) : id };
+    };
+    const selected = select(now);
+    if (!selected) continue;
+    // Past peaks belong to windows. Linking a new source must not drop earlier
+    // weeks from the previous source, nor count the same week twice.
+    const earlier = new Map();
+    for (const r of rows) for (const w of r.weeks ?? []) {
+      if (!earlier.has(w.resets) || earlier.get(w.resets).peak < w.peak) earlier.set(w.resets, w);
+    }
+    const reading = { id, name, ...selected, weeks: [...earlier.values()] };
+    // Prepare alternate choices during collection, never build a chart in render().
+    // Only the chosen window expiring can change a choice between collections.
+    if (withFallbacks && rows.length > 1) {
+      let current = selected, time = now;
+      for (;;) {
+        time = Math.min(...[current.week?.resets, current.fiveHour?.resets].filter(t => t > time));
+        if (!Number.isFinite(time)) break;
+        const next = select(time);
+        if (next.week !== current.week || next.fiveHour !== current.fiveHour) {
+          (reading.fallbacks ??= []).push({ time, next });
+        }
+        current = next;
+      }
+    }
+    out.push(reading);
+  }
+  return out;
+}
+
+// Readings shared by the widget and the settings panel. Keep forecasts and
+// chart calculations out of the settings package.
+export function pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online) {
+  const fiveHours = 300 * 60_000;
+  const weekly = (r) => r && { at: r.at, week: r.resets ? r : null, fiveHour: r.fiveHour };
+  const shorts = codex?.shorts ?? (codex?.short ? [codex.short] : []);
+  const five = shorts.find(x => x.windowMs === fiveHours);
+  const native = {
+    claude: weekly(claude), copilot, agy: weekly(agy),
+    codex: codex && { at: codex.week?.at ?? codex.at, week: codex.week, fiveHour: five, shortAt: five?.at ?? codex.at },
+  };
+  const rows = subscriptionReadings(native, quotas, prefs, now);
+  const x = rows.find(row => row.id === "codex");
+  if (x) x.shorts = shorts.filter(s => s.windowMs !== fiveHours);
+  if (online.length && prefs?.copilotOnline) {
+    const index = rows.findIndex(row => row.id === "copilot");
+    const accounts = copilotReadings(copilot, online, prefs, now).map(q => ({ ...q, monthly: true }));
+    rows.splice(index < 0 ? rows.length : index, index < 0 ? 0 : 1, ...accounts);
+  }
+  return rows;
+}
+
+// Select the precomputed alternative when a linked source expires between scans.
+export function linkedViewAt(view, now) {
+  for (const change of view?.fallbacks ?? []) {
+    if (change.time > now) break;
+    view = change.view;
+  }
+  return view;
+}
+
+// Online permission is independent of visibility. If a collector was started with
+// different permissions or links, its answer must not replace the current one.
+export function collectionKey(agents, prefs) {
+  return JSON.stringify([agents, prefs.online, prefs.copilotOnline, prefs.links]);
+}
+
+export function quotaFlags(agents, prefs) {
+  return [
+    ...(prefs.online && agents.includes("agy") ? ["--agy-quota-network"] : []),
+    ...(prefs.copilotOnline && agents.includes("copilot") ? ["--copilot-quota-network"] : []),
+  ];
+}
+
+// Keep settings passive. The widget can finish a file scan (including a
+// deletion) before the dashboard, and only polls the CLI on this computer.
+export const POLL_SOURCES = "agent-usage.pollSources";
+export const ONLINE_CHECKS = "agent-usage.onlineChecks";
+export function settingsSources(shared) {
+  const limits = { ...shared("agent-usage.limits") };
+  const poll = shared(POLL_SOURCES);
+  if (!poll) return limits;
+  if (poll.quotasAt > (limits.quotasAt ?? limits.at ?? 0)) {
+    limits.quotasAt = poll.quotasAt;
+    limits.quotas = poll.quotas;
+  }
+  const scanAt = limits.scanAt ?? limits.at ?? 0;
+  if (poll.cacheAt > scanAt) {
+    // A changed or removed local cache supersedes that cache even if the
+    // new login has an older reading. A remote or session reading competes by age.
+    const native = limits.copilot;
+    if ((native?.cacheKey && !native.cacheMachine) || poll.copilot?.at > (native?.at ?? 0)) {
+      limits.copilot = poll.copilot;
+    }
+  }
+  if (poll.onlineAt > scanAt) {
+    const remote = (limits.online ?? []).filter(q => q.machine != null);
+    limits.online = poll.cli ? [poll.cli, ...remote] : remote;
+  }
+  return limits;
+}
+
+// Status is about the actual attempt, independent of any previous quota the
+// widget still displays. Never persist command output or error text. A slower
+// collector must not complete a newer check, even in the same millisecond.
+export function beginCheck(shared, setShared, id, host = null) {
+  const read = () => shared(ONLINE_CHECKS) ?? [];
+  const matches = c => c.id === id && c.host === host;
+  const previous = read().find(matches);
+  const started = Math.max(Date.now(), (previous?.started ?? 0) + 1);
+  const entry = { id, host, started, success: previous?.success ?? null };
+  setShared(ONLINE_CHECKS, [entry, ...read().filter(c => !matches(c))].slice(0, 64));
+  return reading => {
+    const list = read();
+    const current = list.find(matches);
+    if (current?.started !== started) return;
+    const ok = Boolean(reading);
+    const done = { ...entry, ok, success: ok ? reading.at ?? started : entry.success };
+    setShared(ONLINE_CHECKS, list.map(c => matches(c) ? done : c));
+  };
+}

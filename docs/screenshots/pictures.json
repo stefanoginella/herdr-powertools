@@ -56,6 +56,21 @@
         {"src": "raw/usage-whole.png", "crop": [406, 49, 1408, 1311], "at": [136, 80], "radius": 10}
       ]
     },
+    "providers": {
+      "cards": [
+        {"src": "raw/providers.png", "crop": [450, 239, 1320, 932], "at": "center"}
+      ]
+    },
+    "pi-setup": {
+      "cards": [
+        {"src": "raw/pi-setup.png", "crop": [450, 239, 1320, 932], "at": "center"}
+      ]
+    },
+    "claude-statusline": {
+      "cards": [
+        {"src": "raw/claude-statusline.png", "crop": [450, 239, 1320, 932], "at": "center"}
+      ]
+    },
     "spaces-sidebar": {
       "cards": [
         {"src": "raw/side-spaces.png", "crop": [0, 270, 725, 680], "at": [80, 185]},

@@ -8,7 +8,7 @@ It is not an IDE. It covers what a session with an agent needs: reading the code
 
 ![Herdr Power Tools showing a weekly usage forecast, project folders and a Git graph](docs/images/power-tools.webp)
 
-**Agent support.** Agent Usage reads Claude Code, Codex, GitHub Copilot CLI and OpenCode, and the optional Git commit-message writer can use Claude or Codex. The file editor, search, Git tools and the Spaces sidebar work with ordinary terminals. You can mark agents unread when Herdr recognizes their status.
+**Agent support.** Agent Usage reads Claude Code, Codex, GitHub Copilot CLI, OpenCode and Antigravity CLI. Pi can supply quota readings. The optional Git commit-message writer can use Claude or Codex. The file editor, search, Git tools and the Spaces sidebar work with ordinary terminals. You can mark agents unread when Herdr recognizes their status.
 
 [See the whole window](docs/images/overview.webp) · [Install and update](#install) · [Upgrading an earlier install](#upgrading-an-earlier-install)
 
@@ -20,7 +20,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 
 | Feature | In short | Mod IDs |
 |---|---|---|
-| [Agent Usage](docs/usage.md) | Whether the agents' limits last the week, and where the usage went | `agent-usage` |
+| [Agent Usage](docs/usage.md) | Track subscription limits, token use and costs across machines | `agent-usage` |
 | [Spaces Sidebar](docs/spaces-sidebar.md) | Group spaces, see agent activity and open local DDEV services | `spaces-sidebar` |
 | [Machine Stats](docs/machine-stats.md) | CPU, GPU, RAM, disk, power and temperature of every machine, under its name in the sidebar | `machine-stats` |
 | [Mark Agents Unread](docs/unread-agents.md) | Flag idle agents to come back to later | `mark-agents-unread` |
@@ -29,7 +29,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 | [File Editor](docs/file-editor.md) | Edit and preview files in a pane, also from a path Cmd-clicked in a terminal | `file-editor`, `editor-links` |
 | [Project Search](docs/project-search.md) | Search and replace in every file of the project | `project-search` |
 | [Back and Forward](docs/back-forward.md) | Return to the tab and pane you left | `back-and-forward` |
-| [Power Tools Settings](docs/powertools-settings.md) | Configure external apps, Quick Actions and Agent Usage from the command palette | `powertools-settings` |
+| [Power Tools Settings](docs/powertools-settings.md) | Configure external apps, Quick Actions, Agent Usage and tab labels | `powertools-settings` |
 | [Quick Actions](docs/quick-actions.md) | Run saved commands for the current project | `quick-actions` |
 | [Spotify Mini](docs/spotify-mini.md) | Control the Mac's Spotify player, open a song to save it and open pinned playlists | `spotify-mini` |
 | [Go to File](docs/go-to-file.md) | Any file of the project, by some of its name | `go-to-file` |
@@ -42,7 +42,7 @@ The `herdr-powertools` layout puts Editor, Files, Search and Git together on the
 
 ### Agent Usage
 
-**Will the weekly limit last?** Claude and Codex each get a forecast, and Copilot one for its month. Their rulers show which projects are spending each limit.
+**Will your limits last?** Follow weekly and monthly forecasts. Open **Settings** on the dashboard to choose subscriptions, link readings for the same account, control collection and set model prices. [See what each agent reports](docs/usage.md#what-works-out-of-the-box) and how to set up [Claude Code](docs/usage.md#set-up-claude-code) or [Pi](docs/usage.md#set-up-pi). Online checks for Copilot and Antigravity are off by default.
 
 ![The Usage dialog: a forecast and ruler for each agent split by project, and the Claude and Codex weekly charts and Copilot monthly chart, with the sidebar widget over it](docs/images/usage.webp)
 
@@ -242,8 +242,6 @@ python3 "$pkg" install "$repo/packages/agent-usage" --yes
 
 The feature recipes explain where to place the mods and which companion tools they open. Resolve any shortcut conflicts the manager reports.
 
-Open **Packages** and choose **Update all** to update installed mods and layouts. Newly added tools and future shortcut changes are handled separately. To see daily update status, add a layout block with `{"mod":"pkg","props":{"bar":true}}`.
-
 **On Windows.** These notes come from a report on Windows 11 with Herdr 0.1.20 ([#14](https://github.com/stefanoginella/herdr-powertools/issues/14)); I have no Windows machine to try them on. Run the scripts above in Git Bash, with `py -3` in place of `python3`, which on Windows is often only the Microsoft Store's alias. `jq` and ripgrep install with winget (`jqlang.jq`, `BurntSushi.ripgrep.MSVC`). The `file-explorer` package takes about ten minutes, because its roughly 1,280 files are fetched one by one. Spotify Mini works on macOS only, and the layout does without its package (see the dependencies below).
 
 **On Windows, from a clone.** Install [Git for Windows](https://git-scm.com/download/win), Node.js and ripgrep (`rg.exe` on the PATH; winget's `BurntSushi.ripgrep.MSVC`, or the zip from its releases where there is no winget), start Herdr once, then from a clone of this repository run `py -3 docs\install-windows.py`. It copies every mod but Spotify Mini into the Herdr home, adds `keys.windows.json`'s shortcuts where your `keys.json` has the key free (the old file is kept as `keys.json.bak-powertools`), checks each mod and switches to the layout. Run it again after a `git pull`. On Windows:
@@ -253,16 +251,23 @@ Open **Packages** and choose **Update all** to update installed mods and layouts
 - The shortcuts are `keys.windows.json`: Alt+O Go to File, Alt+E Editor, Alt+G Git, Alt+Shift+F Search (F4 and Shift+F4 step through matches), Alt+Shift+U Usage, Ctrl+Shift+H hide names, Alt+Shift+Left and Right Back and Forward, Alt+Shift+Z undo in Files, Alt+Shift+C and Alt+Shift+R Copy Path and Copy Relative Path in Files, Delete to move the selected entries to the Recycle Bin in Files, Alt+Shift+1 to 9 an agent, Alt+Q Quick Actions; in the editor Ctrl+S, Ctrl+F, Ctrl+H, F3, Ctrl+D and the rest as in VS Code. Ctrl+Enter commits in the Git panel. Herdr's own Windows keys are left as they are.
 - Not on Windows yet: the editor's image and PDF previews and the pictures in Markdown previews (they run `mktemp`, `rm`, `find` and `sh` directly), and Hide Names showing names again when Herdr starts (its check uses `ps`): names hidden when Herdr closed stay hidden until you switch them back.
 
+### Upgrading an earlier install
+
+Open **Packages** and choose **Update all** to update installed mods and layouts. Newly added tools and future shortcut changes are handled separately. To see daily update status, add a layout block with `{"mod":"pkg","props":{"bar":true}}`.
+
+If you use both Agent Usage and Power Tools Settings, update both packages for the integrated [Agent Usage settings](docs/usage.md#settings). Agent Usage also works on its own. Your history, saved preferences and working Claude statusline carry over.
+
 ### Dependencies and layout placement
 
 - The collection was built against Herdr 0.1.21. The layout needs 0.1.19 or later (its options and the program-colored tabs and pane headers).
 - `file-explorer`, `project-search`, `go-to-file`, `editor-links` and `git-panel` open files in `file-editor`. `git-panel` needs `git-diff`, which is what a click on a file opens.
-- `project-search` and `go-to-file` need [ripgrep](https://github.com/BurntSushi/ripgrep) (`brew install ripgrep`), also on another machine whose project is searched. `agent-usage` needs `node`. The Git panel's GitHub marks need [`gh`](https://cli.github.com), and its message writer `claude` or `codex`.
+- `project-search` and `go-to-file` need [ripgrep](https://github.com/BurntSushi/ripgrep) (`brew install ripgrep`), also on another machine whose project is searched. The Git panel's GitHub marks need [`gh`](https://cli.github.com), and its message writer `claude` or `codex`.
+- `agent-usage` needs Node.js 18 or later on each machine it reads. [OpenCode](docs/usage.md#where-the-figures-come-from) needs either Node’s read-only SQLite support or the `sqlite3` command.
 - `editor-links` is turned on by the layout's `"link_handlers": ["editor-links"]` (Herdr adds it to a layout of your own the first time it sees the mod).
 - `go-to-file` and the `agent-usage` dialog are in no layout: their keys open them.
 - `machine-stats` draws nothing itself in the layout: `spaces-sidebar` draws its rows. The layout does without it, as with Spotify Mini: its **Machine stats** switch hides the collector's block. On a Mac, temperature and power need [macmon](https://github.com/vladkens/macmon); GPU figures on Linux and Windows need `nvidia-smi`.
 - `spotify-mini` works on macOS only. The layout does without it: leave the package out and the status row has nothing in its place, with the layout's **Spotify Mini** switch in Settings → Look off. I tried that on a Mac without the package, not on Windows or Linux. On a Mac the same switch takes Spotify Mini out of the status row.
-- The four hide names mods, `spaces-sidebar`, `mark-agents-unread`, `agent-usage` and `machine-stats` share the mode: with only some of them, only those hide their names. `hide-names` holds the command that switches it.
+- The Hide Names package provides the toggle. Agent Usage, Power Tools Settings and other participating mods [disguise names](docs/hide-names.md) when it’s on.
 
 To place an individual mod in your layout, set the `spaces` block to `{ "mod": "spaces-sidebar" }`, the `agents` block to `{ "mod": "mark-agents-unread" }`, the `files` block to `{ "mod": "file-explorer" }`, or the `changes` block to `{ "mod": "git-panel" }`. The usage widget takes a 62 px block with `{ "mod": "agent-usage", "props": { "role": "side" } }`. Machine stats takes a 0 px block with `{ "mod": "machine-stats", "props": { "headless": true } }`, and `spaces-sidebar` draws the rows. As shown in `herdr-powertools.json`, `project-search` needs the panel and an always-visible block with props `{ "keys": true, "show": { ... } }`. That block can be 0 px tall and handles Cmd+Shift+F. Clone a shipped layout before editing it.
 

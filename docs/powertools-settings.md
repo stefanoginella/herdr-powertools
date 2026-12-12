@@ -1,6 +1,6 @@
 # Power Tools Settings
 
-Open **Power Tools Settings…** from the command palette. Choose a section on the left. Escape or the close button dismisses the dialog.
+Open **Power Tools Settings…** from the command palette. Choose a section on the left. Tab and Shift-Tab move between controls. Space or Enter activates a focused button or switch. The × closes Settings. Escape goes back from an Agent Usage setup or link confirmation page first, then closes Settings.
 
 ![Power Tools Settings showing the External Apps section](images/powertools-settings.webp)
 
@@ -12,12 +12,14 @@ Under **File Explorer**, enter the extensions to open in their system default ap
 
 **Quick Actions** lets you choose where agents save new scripts and how long a new background job can run. **Reset** restores the default script directory. Enter the timeout in minutes and click **Apply** or press Enter. The initial timeout is 30 minutes. The gear in the Quick Actions picker opens this section directly. [Quick Actions](quick-actions.md)
 
-**Agent Usage** has a switch for each agent it reads, under **Agents**: Claude Code, Codex, GitHub Copilot CLI and OpenCode, each on by default. The OpenCode switch reads “~/.local/share/opencode. Usage only, no limit.” The open Usage panel refreshes as soon as any agent switch changes. Only the Claude Code, Codex and GitHub Copilot CLI switches also make the sidebar widget poll again. Turning an agent off skips its files on every machine and keeps its history. Turning it back on starts a fresh reading. It also lets you turn off Docker discovery with **Collect devcontainer usage**. It is on by default and applies to this computer and all connected machines on the next Agent Usage refresh. Docker warnings in Agent Usage link directly to this section.
+**Agent Usage** appears when that mod is installed. Click **Settings** on the Agent Usage dashboard to open this section directly. If you use Agent Usage alone, the same tabs open in a standalone dialog.
 
-OpenCode models stay in their OpenCode group. Under **Other models** are the models that aren't Anthropic's through Claude Code or OpenAI's through Codex (Copilot's calls on your own key are other models too, and need no choice), as Agent Usage's last collection found them, and the models you made a choice for. Each has **Auto**, **Other** and **Claude** (**Codex** on a model Codex ran), and its line says which agent ran it and what Auto decided. Choose **Other** for another vendor's model served under a Claude or OpenAI name: its tokens then leave that agent's dollars and weekly limit. Choose **Claude** or **Codex** for one of their models that a gateway serves under another name: it then counts under its agent, with the agent's cost and in its limit. **Show all** lists the models counted as Claude's or Codex's too.
+| Tab | What to do here |
+|---|---|
+| [Subscriptions](usage.md#subscriptions) | Show or hide limits, [link readings](usage.md#link-two-readings), set up [Claude Code](usage.md#set-up-claude-code) or [Pi](usage.md#set-up-pi), and manage [online checks](usage.md#online-quota-checks). |
+| [Collection](usage.md#collection) | Choose which agents to read here and on connected machines. Enable or disable Docker discovery for Claude Code and Codex. |
+| [Models](usage.md#models) | Classify third-party models and set prices. **Resume draft** restores unfinished prices while Settings stays open. |
 
-**Price…** on a model counted as Other gives it its dollars. Enter the input and output price in USD per million tokens, and the cached input price when the vendor has one: without it, cached input costs the input price. The dollars are estimates, marked ≈ in Agent Usage. A model without a price shows its tokens and "no price". A price on a model counted as Claude's or Codex's is not used.
-
-**Patterns** apply a choice, a price or both to every model whose name matches, with `*` for any characters, as in `qwen*` or `deepseek-*`. Type the pattern, then click **Other**, **Claude or Codex** or **Price…**. A pattern with only a price keeps **Auto** and prices the models Agent Usage finds. Matching ignores case. A model's own choice and price win over a pattern, and a longer pattern wins over a shorter one. Remove a pattern with its ×. An open Agent Usage collects again under new choices and prices. [Agent Usage](usage.md#where-the-figures-come-from)
+**Show** only changes visibility. Copilot and Antigravity each have a separate **Check online** switch, off by default. Enabling one allows that CLI to contact its provider here and on connected machines.
 
 **Tab Bar** has **Toolbar labels**: on, the Editor, Files, Search and Git buttons on the Power Tools tab bar show their names; off, the default, they are icons, each named when you point at it. The tab bar changes at once. A window too narrow for the names shows the icons either way, and one too narrow for the icons hides the buttons, as before.

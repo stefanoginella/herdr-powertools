@@ -1,10 +1,20 @@
 """Check the helpers shipped in more than one standalone mod."""
 from pathlib import Path
+import argparse
 import sys
 
 PACKAGES = Path(__file__).resolve().parents[1] / "packages"
+# Herdr imports only from the current mod. Author the shared panel once
+# in agent-usage, then ship the same modules with Power Tools Settings.
+USAGE_PANEL = (
+    "usage-agents.js", "model-rules.js", "usage-icon.js", "subscriptions.js",
+    "settings.js", "settings-ui.js", "settings-collection.js",
+    "settings-models.js", "settings-subscriptions.js",
+)
+
 COPIES = {
-    "alias.js": {"hide-names", "tabs-names", "pane-names", "toast-names", "spaces-sidebar", "mark-agents-unread", "agent-usage", "back-and-forward", "side-names", "machine-stats"},
+    **{file: {"agent-usage", "powertools-settings"} for file in USAGE_PANEL},
+    "alias.js": {"powertools-settings", "hide-names", "tabs-names", "pane-names", "toast-names", "spaces-sidebar", "mark-agents-unread", "agent-usage", "back-and-forward", "side-names", "machine-stats"},
     "fieldkeys.js": {"file-editor", "project-search", "go-to-file"},
     "remote.js": {"file-editor", "project-search"},
     "external-apps.js": {"file-explorer", "project-search", "spaces-sidebar"},
@@ -13,8 +23,6 @@ COPIES = {
     "sh.js": {"agent-usage", "file-explorer", "git-diff", "git-panel", "go-to-file", "project-search", "spaces-sidebar", "machine-stats"},
     "stats-row.js": {"machine-stats", "spaces-sidebar"},
     "shortcut.js": {"spaces-sidebar", "mark-agents-unread", "file-editor", "file-explorer", "spotify-mini"},
-    "model-rules.js": {"agent-usage", "powertools-settings"},
-    "usage-agents.js": {"agent-usage", "powertools-settings"},
 }
 
 
@@ -32,6 +40,16 @@ def check():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sync-usage", action="store_true", help="refresh the packaged Agent Usage panel in Power Tools Settings")
+    if parser.parse_args().sync_usage:
+        source = PACKAGES / "agent-usage/mods/agent-usage"
+        target = PACKAGES / "powertools-settings/mods/powertools-settings"
+        for name in (*USAGE_PANEL, "alias.js"):
+            data = (source / name).read_bytes()
+            dest = target / name
+            if not dest.exists() or dest.read_bytes() != data:
+                dest.write_bytes(data)
     problems = check()
     for problem in problems:
         print(problem, file=sys.stderr)
