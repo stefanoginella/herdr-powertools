@@ -270,7 +270,10 @@ export default class Usage extends View {
     }
     if (role === "side") {
       sidebar = this.glance = new Glance();
-      this.glance.init(cx, role, () => compact?.releasePoll());
+      this.glance.init(cx, role, {
+        onStart: () => compact?.releasePoll(),
+        hasDialog: () => sidebar === this.glance && compact?.currentMode(),
+      });
       return;
     }
     // Kept: after an `await`, props() may answer for another copy.

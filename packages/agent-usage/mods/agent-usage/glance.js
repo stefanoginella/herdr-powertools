@@ -119,9 +119,10 @@ export function publishLimits(s) {
 }
 
 export default class Glance {
-  init(cx, role, onStart) {
+  init(cx, role, { onStart, hasDialog } = {}) {
     this.role = role;
     this.onStart = onStart;
+    this.hasDialog = hasDialog;
     this.reading = null;   // Claude's limits and the time of their reading
     this.codex = null;     // { week, short }: the session file's or the snapshot's, by codexPick
     this.codexKeep = {}; // codexPick's held readings and resets, keyed by "week" or duration in ms
@@ -275,6 +276,12 @@ export default class Glance {
         if (checkCodex) this.codexAt = now;
       }
       if (this.updateShown(Date.now())) cx.notify();
+      // Without a collector reply, publishSources made no shared write.
+      // Wake both views after applying the local fallbacks, including changes
+      // to windows that aren't the sidebar's most urgent one.
+      if (!doc && !onlineCopilot && this.hasDialog?.()) {
+        setShared(POLL_SOURCES, { ...shared(POLL_SOURCES), fallbackAt: now });
+      }
     } finally {
       if (this.inFlight === id) this.inFlight = null;
       if (manual && this.refreshing === id) {

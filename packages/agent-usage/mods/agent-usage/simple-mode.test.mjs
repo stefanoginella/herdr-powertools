@@ -123,3 +123,27 @@ test("switching back closes only the old dialog and leaves no refresh owner behi
   assert.equal(timers.size, 1);
   side.close();
 });
+
+test("a sidebar cache fallback wakes the compact view without replacing shared sources", async () => {
+  const { open, cx, settle, state, timers, calls } = setup();
+  const side = open({ role: "side" });
+  const dialog = open({ role: "limits", overlay: "small" });
+  await settle();
+  assert.equal(dialog.render(cx)[0].pct, 13);
+  const previous = state[sources.POLL_SOURCES];
+  side.glance.readLimits = async () => undefined;
+  side.glance.readClaude = async () => ({ pct: 39, resets: Date.now() + WEEK_MS });
+  for (const tick of timers) tick(cx);
+  await settle();
+  const { fallbackAt, ...kept } = state[sources.POLL_SOURCES];
+  assert.ok(fallbackAt > 0);
+  assert.deepEqual(kept, { ...previous });
+  assert.equal(dialog.render(cx)[0].pct, 39);
+  assert.equal(calls.length, 1);
+  dialog.close();
+  const after = state[sources.POLL_SOURCES];
+  for (const tick of timers) tick(cx);
+  await settle();
+  assert.equal(state[sources.POLL_SOURCES], after);
+  side.close();
+});
