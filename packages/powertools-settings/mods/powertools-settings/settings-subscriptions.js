@@ -2,6 +2,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { appHome, home, shared, setShared, window as app } from "herdr";
 import { QUOTA_AGENTS, ONLINE_QUOTAS, agentOn } from "./usage-agents.js";
 import { settingsSources, ONLINE_CHECKS, copilotTarget, hostName, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, subscriptionName, linkTargets, cliId, isCli, isCodexCli, pollReadings } from "./subscriptions.js";
+import { simpleMode } from "./usage-mode.js";
 import { button, caption, pathRow, row, section, toggle } from "./settings-ui.js";
 
 function change(key, id, value) {
@@ -151,15 +152,18 @@ export function subscriptionSettings(view, t, cx) {
     return linkPage(view, t, sources.get(id), sources.has(id) && !incoming.has(id) ? targets(id) : [], cache, prefs, name);
   }
   const content = v_flex().w_full().gap(22);
-  const visibility = id => labeledSwitch(t, "visible-" + id, "Show", "Show " + name(id) + " on the dashboard and sidebar",
+  const simple = view.helpers?.simple !== false && simpleMode(shared);
+  const views = simple ? "limits dialog and sidebar" : "dashboard and sidebar";
+  const visibility = id => labeledSwitch(t, "visible-" + id, "Show", "Show " + name(id) + " on the " + views,
     prefs.hidden[id] !== true, () => change(HIDDEN_QUOTAS, id, !prefs.hidden[id]));
   const setupLink = (id, label) => button(t, "setup-" + id, label, cx => {
     view.setup = id;
     view.handle?.focus();
     cx.notify();
   });
-  const subs = section(t, "Dashboard and sidebar",
-    "Hidden limits still update. Online checks run here and on connected machines. They’re off by default.",
+  const subs = section(t, simple ? "Limits dialog and sidebar" : "Dashboard and sidebar", simple
+    ? "Hidden limits still update. Simple mode checks only this computer. Returning to the dashboard also allows online checks on connected machines."
+    : "Hidden limits still update. Online checks run here and on connected machines. They’re off by default.",
     controls([setupLink("claude", "Set up Claude"), setupLink("pi", "Set up Pi")]));
   for (const a of QUOTA_AGENTS) {
     const reading = readings.find(r => r.id === a.id);
@@ -188,7 +192,8 @@ export function subscriptionSettings(view, t, cx) {
     subs.child(row(t, online?.name ?? a.name, detail, controls(actions), a.id));
   }
   const accounts = section(t, "Additional sources",
-    "To refresh, press R in Agent Usage. Link only sources for the same account.");
+    simple ? "To refresh local limits, open Agent Usage and press R. Link only apps that use the same account."
+      : "To refresh, press R in Agent Usage. Link only sources for the same account.");
   if (!sources.size) accounts.child(caption(t, "No additional readings yet. For Pi, send a message after setup. Some replies contain no limits."));
   for (const [id, q] of sources) {
     const saved = prefs.links[id];

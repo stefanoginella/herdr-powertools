@@ -61,6 +61,11 @@
         {"src": "raw/usage-whole.png", "crop": [406, 49, 1408, 1311], "at": [136, 80], "radius": 10}
       ]
     },
+    "usage-simple": {
+      "cards": [
+        {"src": "raw/usage-simple.png", "crop": [651, 222, 918, 965], "at": "center"}
+      ]
+    },
     "providers": {
       "cards": [
         {"src": "raw/providers.png", "crop": [450, 239, 1320, 932], "at": "center"}

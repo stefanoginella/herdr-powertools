@@ -16,7 +16,9 @@ See which subscription will run out first and where your tokens went. The sideba
 
 When `shared("powertools.features")?.agent_usage` is false, hide the widget, cancel polling, close the dashboard and block new collections, remote copies and quota checks. Preserve history and individual preferences. Resume a single poller when the widget returns.
 
-Click the widget or press Cmd+Shift+U to open the dashboard. Use 1 through 4 for 24 hours, 7 days, 30 days or all history. Click a project row to filter or its linked name to open the space. Press R to refresh and H to disguise names. Escape clears a filter before closing.
+In Collection, offer **Simple mode**, off by default. Keep the widget and open a compact, scrollable list of all live windows with percentages, forecasts and resets. Include Settings, refresh and close. Share the widget’s local checks or run them only while the list is open if there is no widget. Skip full scans and connected machines. Keep history and preferences. Close only the usage view when the mode changes.
+
+By default, click the widget or press Cmd+Shift+U to open the dashboard. Use 1 through 4 for 24 hours, 7 days, 30 days or all history. Click a project row to filter or its linked name to open the space. Press R to refresh and H to disguise names. Escape clears a filter before closing.
 
 Show the next forecast to run dry in the widget footer. Keep exhausted bars at 100%. Leave the forecast blank if all are dry. Hover a row to preview its reading and restore the summary on exit. When all readings are fresh, comfortable and without a surge, use “both will last” or “all will last”. Keep the working count and refresh button at the right. Only working agents increase the count and shorten the refresh interval.
 
@@ -31,7 +33,7 @@ While Herdr is active, refresh the dashboard every five minutes, or every two wh
 
 ## Built from
 
-Install `mods/agent-usage/` and merge the package keys. Use `mod.open:agent-usage` for the dashboard and `{"mod":"agent-usage","props":{"role":"side"}}` in the `usage-side` block. Use `openOverlay` at width 880 with `section: "usage"` for `powertools-settings` or `role: "settings"` for the standalone view. Both use the same controls and shared preferences.
+Install `mods/agent-usage/` and merge the package keys. Use `mod.open:agent-usage` for the dashboard or a 510 px dialog with `role: "limits"` when shared `agent-usage.simpleMode` is true and `{"mod":"agent-usage","props":{"role":"side"}}` in the `usage-side` block. Use `openOverlay` at width 880 with `section: "usage"` for `powertools-settings` or `role: "settings"` for the standalone view. Both use the same controls and shared preferences.
 
 Run `collect.mjs` with Node.js 18+ via Herdr’s `exec` here and on connected machines. Use `sh` to reuse a remote copy. Keep history in `~/.local/state/herdr-usage/` on each machine. The widget uses lightweight polls. Settings reads shared results without launching a collector.
 
@@ -60,6 +62,7 @@ Preserve shared `agent-usage.<id>` switches, `agent-usage.collectDevcontainers`,
 ## Done when
 
 - A fresh install reads sessions without contacting quota providers. A failed Docker scan leaves host totals visible. An unavailable remote machine leaves the others usable.
+- In Simple mode, the compact list and widget share projections. A late full scan cannot publish after a mode change.
 - The widget and dashboard agree after refresh. Hiding every limit keeps totals available. Switching off an agent leaves imported readings usable.
 - Claude and Pi appear separately until linked. Linking 38% to a newer 42% shows 42%. Unlinking restores both sources. A change of Copilot cache leaves the CLI separate.
 - A failed online check reports the failure and the age of the previous success when available. Disabling checks leaves cached Copilot readings and Antigravity transcripts usable.

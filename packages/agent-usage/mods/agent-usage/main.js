@@ -1,7 +1,8 @@
 // Usage: will the agents' limits last, and what is eating them; then where the usage went over
 // 24 hours, 7 days, 30 days or everything on record; then the year. Opened as a dialog
 // (`mod.open {name: "agent-usage"}`, the palette's "Usage", Cmd+Shift+U). The same mod is the sidebar
-// widget (props `{ role: "side" }`, glance.js). Tokens are the unit; dollars
+// widget (props `{ role: "side" }`, glance.js) and its limits dialog in Simple mode (compact.js).
+// Tokens are the unit; dollars
 // are a side figure (Codex's an estimate, marked "≈").
 //
 //   collect()   runs collect.mjs here and on every other machine that is connected, then
@@ -49,6 +50,8 @@ import { runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
 import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, COLLECT_DEVCONTAINERS } from "./usage-agents.js";
 import { beginCheck, beginCodexCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt } from "./subscriptions.js";
+import { simpleMode, modeRevision } from "./usage-mode.js";
+import { compactView } from "./compact.js";
 import UsageSettings from "./settings.js";
 
 const currentKey = enabled => collectionKey(enabled, quotaPrefs(shared));
@@ -250,6 +253,11 @@ const STEPS = [0.22, 0.4, 0.58, 0.78, 1];
 
 // ---------------------------------------------------------------- the view
 
+// Copies of this mod share a module. Only live views are registered here.
+// A layout without a sidebar can still open limits and reach Settings.
+let sidebar, compact;
+const usageOn = () => (shared("powertools.features") ?? layoutOptions()).agent_usage !== false;
+
 export default class Usage extends View {
   init(_props, cx) {
     // The sidebar widget is this mod too.
@@ -261,18 +269,44 @@ export default class Usage extends View {
       return;
     }
     if (role === "side") {
-      this.glance = new Glance();
-      this.glance.init(cx, role);
+      sidebar = this.glance = new Glance();
+      this.glance.init(cx, role, {
+        onStart: () => compact?.releasePoll(),
+        hasDialog: () => sidebar === this.glance && compact?.currentMode(),
+      });
       return;
     }
     // Kept: after an `await`, props() may answer for another copy.
     this.overlay = p.overlay ?? null;
-    if (!this.active()) {
+    if (!usageOn()) {
       this.disabled = true;
+      return;
+    }
+    this.revision = modeRevision(shared);
+    this.simple = simpleMode(shared);
+    if (this.simple && this.overlay && role !== "limits") {
+      // mod.open fixes the dashboard's size before init. Queue both requests
+      // together so a shortcut never paints or starts the full dashboard.
+      this.redirect = true;
+      if (!checking()) {
+        closeOverlay(this.overlay);
+        if (compact) closeOverlay(compact.overlay);
+        else openOverlay({ mod: "agent-usage", kind: "dialog", width: 510, props: { role: "limits" } });
+      }
+      return;
+    }
+    if (role === "limits" && !this.simple) {
+      this.obsolete = true;
       return;
     }
     this.handle = cx.focus_handle();
     this.handle.focus();
+    if (this.simple) {
+      compact = this;
+      if (!sidebar?.timer) this.startPoll(cx);
+      if (!checking()) this.listen(cx);
+      return;
+    }
     // The lists that scroll inside the body: contain() reads them.
     this.projectsScroll = ScrollHandle.new();
     this.modelsScroll = ScrollHandle.new();
@@ -313,35 +347,84 @@ export default class Usage extends View {
     this.memo = null;       // reading()
     if (checking()) return;
     cx.timer.after(300, () => { if (!this.settingsOpened) this.handle.focus(); });
-    // Older Settings releases have a partial usage section. Keep the local
-    // controls available until that package also has the three-tab panel.
-    cx.spawn(async cx => {
-      this.hasSettings = await this.settingsInstalled();
-      cx.notify();
-    });
+    this.listen(cx);
     cx.spawn(async (cx) => {
       await this.restore(cx);
       cx.notify();
       await this.collect(cx);
     });
     this.timer = cx.timer.every(TICK, (cx) => this.tick(cx));
+  }
+
+  listen(cx) {
+    cx.spawn(async cx => {
+      this.hasSettings = await this.settingsInstalled();
+      cx.notify();
+    });
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        if (!this.active()) continue;
-        if (c === "refresh") await this.collect(cx);
+        if (!this.currentMode()) continue;
+        if (c === "settings" || c === "providers") this.openSettings();
+        else if (c === "names") this.flipNames();
+        else if (this.simple) {
+          if (c === "refresh") this.refreshLimits(cx);
+        } else if (c === "refresh") await this.collect(cx);
         // Not bound: a range, the names or a limit chosen from a shell, for a look at them.
         else if (RANGES.some((r) => r.id === c)) this.range = c;
-        else if (c === "settings" || c === "providers") this.openSettings();
-        else if (c === "names") this.flipNames();
         else if (QUOTA_AGENT_IDS.includes(c)) this.focus = c;
         cx.notify();
       }
     });
   }
 
-  active() {
-    return !this.closing && (shared("powertools.features") ?? layoutOptions()).agent_usage !== false;
+  currentMode() {
+    return !this.closing && usageOn() && Boolean(this.simple) === simpleMode(shared)
+      && (this.revision == null || this.revision === modeRevision(shared));
+  }
+
+  active() { return !this.simple && this.currentMode(); }
+
+  startPoll(cx) {
+    this.localPoll = new Glance();
+    this.localPoll.init(cx, "limits");
+  }
+
+  refreshLimits(cx) {
+    const poll = this.localPoll ?? sidebar;
+    if (!this.currentMode() || !poll || poll.inFlight) return;
+    cx.spawn(async cx => {
+      const job = poll.look(cx, true, true);
+      const manual = this.manual = { poll, id: poll.refreshing };
+      await job;
+      if (this.manual === manual) this.manual = null;
+    });
+  }
+
+  releasePoll() {
+    this.localPoll?.stop();
+    this.localPoll = null;
+    // A task started by a dialog dies with that dialog. Free its spinner
+    // without disturbing a later refresh owned by the sidebar.
+    if (this.manual) {
+      const { poll, id } = this.manual;
+      if (poll.refreshing === id) poll.refreshing = null;
+      if (poll.inFlight === id) poll.inFlight = null;
+      if (poll.pollId === id) poll.pollId++;
+    }
+    this.manual = null;
+  }
+
+  close() {
+    this.closing = true;
+    if (this.glance && sidebar === this.glance) {
+      this.glance.stop();
+      sidebar = null;
+    }
+    if (compact === this) {
+      this.releasePoll();
+      compact = null;
+    }
   }
 
   // Every TICK: the age of the figures changes, and they are collected again every EVERY (every
@@ -386,6 +469,7 @@ export default class Usage extends View {
   }
 
   async save(snap) {
+    if (!this.active()) return;
     const text = JSON.stringify(snap);
     try { await writeTextFile(SNAPSHOT(), text, this.snapText ?? null); this.snapText = text; }
     catch {
@@ -615,7 +699,7 @@ export default class Usage extends View {
       const { range, filter, data } = this;
       cx.spawn(async (cx) => {
         await cx.sleep(0);
-        if (data !== this.data) return;
+        if (!this.active() || data !== this.data) return;
         this.cache.set(k, rangeView(data, range, filter, data.now, this.snap.claims ?? []));
         this.pending.delete(k);
         cx.notify();
@@ -635,7 +719,7 @@ export default class Usage extends View {
     this.linkSig = sig;
     cx.spawn(async (cx) => {
       await cx.sleep(0);
-      if (sig !== this.linkSig) return;
+      if (!this.active() || sig !== this.linkSig) return;
       const tabSpace = new Map();
       for (const s of sp) for (const t of s.tabs) tabSpace.set(t.id, s);
       const links = new Map();
@@ -897,7 +981,8 @@ export default class Usage extends View {
   async settingsInstalled() {
     const dir = `${appHome()}/mods/${SETTINGS_MOD}`;
     try {
-      return (await readTextFile(dir + "/mod.json")) != null && (await readTextFile(dir + "/settings.js")) != null;
+      return (await readTextFile(dir + "/mod.json")) != null && (await readTextFile(dir + "/settings.js")) != null
+        && (await readTextFile(dir + "/usage-mode.js")) != null;
     } catch { return false; }
   }
 
@@ -1228,6 +1313,7 @@ export default class Usage extends View {
       await cx.sleep(0);
       try {
         for (const [k, f] of jobs) {
+          if (!this.active()) return;
           if (!this.shapes.has(k)) this.shapes.set(k, f());
           await cx.sleep(0);
         }
@@ -2250,7 +2336,8 @@ export default class Usage extends View {
   render(cx) {
     if (this.glance) return this.glance.render(cx);
     if (this.preferences) return this.preferences.render(cx);
-    if (this.disabled || !this.active()) {
+    if (this.redirect) return div().size_0();
+    if (this.disabled || this.obsolete || !this.currentMode()) {
       if (!this.closing && !checking()) {
         this.closing = true;
         cx.spawn(async cx => {
@@ -2261,6 +2348,21 @@ export default class Usage extends View {
         });
       }
       return div().size_0();
+    }
+    if (this.simple) {
+      const poll = this.localPoll ?? (sidebar?.timer ? sidebar : null);
+      if (!poll) {
+        cx.spawn(async cx => {
+          await cx.sleep(0);
+          if (!sidebar?.timer && !this.localPoll && this.currentMode()) {
+            this.startPoll(cx);
+            cx.notify();
+          }
+        });
+        return div().size_0();
+      }
+      this.localPoll?.follow(cx);
+      return compactView(this, poll);
     }
     const t0 = Date.now();
     const el = this.draw(cx);

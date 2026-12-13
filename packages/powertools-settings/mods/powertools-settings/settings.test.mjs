@@ -49,6 +49,8 @@ test("Agent Usage renders inside the existing dialog with the saved preferences 
   assert.equal(mod.usage.models.price.out.value(), "3");
   assert.equal(mod.usage.helpers.claude, false); // Old installed mod without helpers.
   assert.ok(paths.includes("/demo/mods/agent-usage/mod.json"));
+  assert.equal(mod.usage.helpers.simple, false);
+  assert.ok(paths.includes("/demo/mods/agent-usage/compact.js"));
   mod.render();
   mod.usage.models.price.in.set_value("2");
   clicks.get("section-quick")({}, cx);
@@ -206,4 +208,19 @@ test("Features switches share choices across layouts and keep the interval throu
   assert.equal(controls.has("feature-agent_usage"), false);
   assert.equal(controls.get("stats-refresh").value, "30");
   assert.equal(state["powertools.features"].container_discovery, false);
+});
+
+test("the embedded Collection switch uses the same mode preference as Agent Usage", async () => {
+  const mode = await import("./usage-mode.js");
+  const state = {};
+  const el = new Proxy({}, { get: () => () => el });
+  let flip;
+  const { collectionSettings } = functionsFrom(new URL("./settings-collection.js", import.meta.url), {
+    ...mode, ...registry, section: () => el, row: () => el, v_flex: () => el,
+    shared: key => state[key], setShared: (key, value) => { state[key] = value; },
+    toggle: (_t, id, label, on, click) => { if (id === "simple-mode") flip = click; },
+  }, ["collectionSettings"]);
+  collectionSettings({});
+  flip();
+  assert.equal(state["agent-usage.simpleMode"], true);
 });

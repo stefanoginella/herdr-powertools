@@ -255,8 +255,13 @@ export function widgetRows(claude, codex, now, copilot = null, agy = null, quota
   return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online), now);
 }
 
-// One row per subscription in display order, showing its most urgent window.
-function subscriptionRows(subscriptions, now) {
+// Both views use the same live windows, pace and stale-reading rules. The
+// sidebar picks one per subscription. The compact list keeps all of them.
+export function limitRows(claude, codex, now, copilot = null, agy = null, quotas = [], prefs, online = []) {
+  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online), now, true);
+}
+
+function subscriptionRows(subscriptions, now, all = false) {
   const blocks = [];
   const expired = new Map();
   const add = (agent, label, x, windowMs, at, source) => {
@@ -278,8 +283,9 @@ function subscriptionRows(subscriptions, now) {
       // reading. Keep a past reset for "Awaiting reading" when neither is live.
       const live = [chat, completions].find(x => x?.pct != null && x.resets > now);
       if (q.unlimited && !live) continue;
-      const quota = live ?? (q.pct != null ? q : chat ?? completions ?? q);
-      if (quota.resets && (quota.pct != null || !quota.start)) {
+      const preferred = live ?? (q.pct != null ? q : chat ?? completions ?? q);
+      for (const quota of all ? [chat, completions, q] : [preferred]) {
+        if (!quota?.resets || (quota.pct == null && quota.start) || (quota === q && q.unlimited)) continue;
         const label = quota === chat ? `${q.name} Chat` : quota === completions ? `${q.name} Completions` : q.name;
         add(q.id, label, quota, quota.resets - quota.start, quota.at, quota.source ?? q.source);
       }
@@ -292,24 +298,26 @@ function subscriptionRows(subscriptions, now) {
       add(q.id, `${q.name} ${dur(ms)}`, q.fiveHour, ms, q.shortAt ?? q.at, q.shortSource ?? q.source);
     }
   }
-  const ranked = blocks.sort((a, b) => b.rank - a.rank || b.priority - a.priority);
+  const ranked = blocks.slice().sort((a, b) => b.rank - a.rank || b.priority - a.priority);
   const rows = [];
   for (const q of subscriptions) {
     const { id: agent, name, week } = q;
-    const worst = ranked.find((x) => x.agent === agent);
-    if (!worst) {
+    const windows = (all ? blocks : ranked).filter(x => x.agent === agent);
+    if (!windows.length) {
       if (expired.has(agent)) rows.push({ agent, label: name,
         reset: expired.get(agent), pct: null, level: "none", words: "Awaiting reading" });
       continue;
     }
-    const { label, weekly, b, at, source } = worst;
-    // Codex's own replies refresh its reading on use. A second source can age independently.
-    const stale = (agent !== "codex" || Boolean(source)) && at != null && now - at > 6 * HOUR_MS;
-    const bu = weekly && !stale ? burn(week, at ?? now, now) : null;
-    const pct = Math.round(b.pct);
-    const words = stale ? `${b.level === "out" ? "dry" : pct + "% used"} as of ${WEEKDAYS[new Date(at).getDay()]} ${clock(at)}` : short(b, now);
-    rows.push({ agent, label, weekly, ...(agent === "copilot" || q.monthly ? { month: true } : {}), order: ranked.indexOf(worst), pct, even: Math.round(b.even * 2) / 2,
-      ...(source && { source, at }), level: b.level, old: stale, words, rate: bu ? `${formatRate(bu.perHour)}%/h` : null });
+    for (const item of all ? windows : [windows[0]]) {
+      const { label, weekly, b, at, source } = item;
+      // Codex's own replies refresh its reading on use. A second source can age independently.
+      const stale = (agent !== "codex" || Boolean(source)) && at != null && now - at > 6 * HOUR_MS;
+      const bu = weekly && !stale ? burn(week, at ?? now, now) : null;
+      const pct = Math.round(b.pct);
+      const words = stale ? `${b.level === "out" ? "dry" : pct + "% used"} as of ${WEEKDAYS[new Date(at).getDay()]} ${clock(at)}` : short(b, now);
+      rows.push({ agent, label, weekly, ...(agent === "copilot" || q.monthly ? { month: true } : {}), order: ranked.indexOf(item), pct, even: Math.round(b.even * 2) / 2,
+        ...(source && { source, at }), ...(all && { at, resets: b.resets }), level: b.level, old: stale, words, rate: bu ? `${formatRate(bu.perHour)}%/h` : null });
+    }
   }
   return rows;
 }

@@ -707,7 +707,7 @@ test('the dialog identifies live OpenCode agents and Settings describes their us
 
   const settingsRows = new Map();
   const { collectionSettings } = functionsFrom(new URL('./settings-collection.js', import.meta.url),
-    { ...host, COLLECT_DEVCONTAINERS: 'agent-usage.collectDevcontainers', section: el, toggle: el,
+    { ...host, simpleMode: () => false, COLLECT_DEVCONTAINERS: 'agent-usage.collectDevcontainers', section: el, toggle: el,
       row: (_t, name, detail) => { settingsRows.set(name, detail); return node; } }, ['collectionSettings']);
   collectionSettings({});
   assert.equal(settingsRows.get('OpenCode'), '~/.local/share/opencode. Usage only, no limit.');

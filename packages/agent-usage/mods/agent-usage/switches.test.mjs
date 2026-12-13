@@ -1,3 +1,4 @@
+import * as mode from "./usage-mode.js";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -11,7 +12,7 @@ import { mergeAgy, codexFiveHour, settingsSources, POLL_SOURCES, quotaPrefs, col
 
 const source = name => new URL(name, import.meta.url);
 const dashboard = "agent-usage.limits";
-const panel = { layoutOptions: () => ({}), codexFiveHour, quotaPrefs, collectionKey, quotaFlags, subscriptionName, linkedViewAt, shared: () => undefined, AGENT_LIST: AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENT_IDS, agentOf, agentsOn, HOUR_MS, WEEK_MS };
+const panel = { ...mode, layoutOptions: () => ({}), codexFiveHour, quotaPrefs, collectionKey, quotaFlags, subscriptionName, linkedViewAt, shared: () => undefined, AGENT_LIST: AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENT_IDS, agentOf, agentsOn, HOUR_MS, WEEK_MS };
 
 test("the widget applies switches on redraw and ignores a poll for the old selection", async () => {
   const { cx, settle } = events();
@@ -226,4 +227,32 @@ test("the Agent Usage block starts hidden until the status row checks the saved 
   const find = node => node.id === "usage-side" ? node : node.children?.map(find).find(Boolean);
   assert.equal(find(layout).hidden, true);
   assert.equal(layout.options.agent_usage, undefined);
+});
+
+test("a fast mode round trip invalidates remote preparation and pending full results", async () => {
+  for (const stage of ["copy", "reduce"]) {
+    const { cx } = events();
+    const state = {};
+    const shared = key => state[key], setShared = (key, value) => { state[key] = value; };
+    let remote = 0, saves = 0, published = 0, release, started;
+    const pending = new Promise(resolve => { release = resolve; });
+    const waiting = new Promise(resolve => { started = resolve; });
+    const answer = { code: 0, stdout: '{"rows":[]}' };
+    const mod = view(source("main.js"), { ...panel, ...rules, ...reduce, shared, setShared,
+      appHome: () => "/fixture", machines: () => stage === "copy" ? [{ name: "test", layout: "ready" }] : [],
+      exec: async () => answer, readTextFile: () => { started(); return pending; },
+      runRemote: async () => { remote++; return answer; }, publishLimits: () => { published++; } });
+    mod.revision = mode.modeRevision(shared);
+    mod.save = async () => { saves++; };
+    if (stage === "reduce") cx.sleep = () => { started(); return pending; };
+    const old = mod.collect(cx);
+    await waiting;
+    mode.toggleMode(shared, setShared);
+    mode.toggleMode(shared, setShared);
+    release("script");
+    await old;
+    assert.equal(mod.failed, null);
+    assert.equal(mod.snap, undefined);
+    assert.deepEqual([remote, saves, published], [0, 0, 0]);
+  }
 });

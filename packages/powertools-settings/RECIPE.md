@@ -20,13 +20,13 @@ Open **Power Tools Settings…** from the palette. Tab and Shift-Tab move focus.
 
 Enable, disable and reorder apps, edit a custom launcher or restore presets after confirmation. Pick the script folder with the system picker. Apply a new timeout to future jobs.
 
-The Agent Usage dashboard’s **Settings** button opens its section directly. Show the same setup instructions, quota sources, account confirmations and online status as standalone Agent Usage. Keep **Show**, **Check online** and agent collection independent. Preserve price drafts when switching models, tabs or sections until the dialog closes.
+The **Settings** button in either Agent Usage view opens its section directly. Show the same setup instructions, quota sources, account confirmations and online status as standalone Agent Usage. Keep **Show**, **Check online** and agent collection independent. Preserve price drafts when switching models, tabs or sections until the dialog closes.
 
 ## Built from
 
 Install `mods/powertools-settings/` as a palette dialog. Read `props()` at initialization. Use the host’s theme, native fields, `pickFolder` and expected-text writes to `external-apps.json`. Share `file-explorer.externalExtensions`, `quick-actions.scriptDir`, `quick-actions.timeoutMin` and `tabs-names.toolbarLabels` with their consumers.
 
-Check for the `agent-usage` manifest and each installed helper. Render the shared panel in `section: "usage"` with the parent focus handle. Accept `tab`, `setup`, `agent` and `model` to open a specific guide, the devcontainer switch or a model price. Use a fresh scroll area for each guide and link confirmation.
+Check for the `agent-usage` manifest and each installed helper. Show the Simple mode switch in Collection when `compact.js` is installed. It keeps local quota checks and pauses dashboard scans. Render the shared panel in `section: "usage"` with the parent focus handle. Accept `tab`, `setup`, `agent` and `model` to open a specific guide, the devcontainer switch or a model price. Use a fresh scroll area for each guide and link confirmation.
 
 ## Watch out
 

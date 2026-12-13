@@ -1,3 +1,4 @@
+import * as mode from "./usage-mode.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { events, view, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
@@ -26,7 +27,7 @@ function host(state) {
     },
   };
   return {
-    ...rules, ...registry, HOUR_MS: 3600000, AGENT_LIST: registry.AGENTS, seenList: rules.seen, InputState, rows, clicks,
+    ...mode, ...rules, ...registry, HOUR_MS: 3600000, AGENT_LIST: registry.AGENTS, seenList: rules.seen, InputState, rows, clicks,
     shared: key => state[key], setShared: (key, value) => { state[key] = value; },
     v_flex: element, h_flex: element, div: element, svg: element, input: element, section: element,
     segmented: element, caption: element, agentIcon: element,
@@ -145,6 +146,8 @@ test("an installed settings panel receives every dashboard destination, older or
   installed.add("/demo/mods/powertools-settings/mod.json");
   assert.equal(await dashboard.settingsInstalled(), false);
   installed.add("/demo/mods/powertools-settings/settings.js");
+  assert.equal(await dashboard.settingsInstalled(), false);
+  installed.add("/demo/mods/powertools-settings/usage-mode.js");
   dashboard.hasSettings = await dashboard.settingsInstalled();
   assert.equal(dashboard.hasSettings, true);
   dashboard.openSettings();
@@ -229,4 +232,22 @@ test("resuming an unseen model from a saved range keeps its price editor attache
   models.price.out.set_value("5");
   h.clicks.get("model-codex-unseen-price-save")(cx);
   assert.deepEqual(plain(state[rules.PRICES]), { unseen: { in: 1.5, out: 5 } });
+});
+
+test("Simple mode is opt-in and keeps the existing collection preferences", () => {
+  const state = { "agent-usage.codex": false, "agent-usage.simpleMode": "true" };
+  const h = host(state);
+  const { collectionSettings } = functionsFrom(moduleOf("settings-collection"), h, ["collectionSettings"]);
+  collectionSettings({}, null, false);
+  assert.equal(h.rows.has("Simple mode"), false);
+  collectionSettings({});
+  const toggle = h.rows.get("Simple mode").control;
+  assert.equal(toggle.on, false);
+  toggle.click();
+  collectionSettings({});
+  assert.equal(h.rows.get("Simple mode").control.on, true);
+  toggle.click();
+  assert.equal(state["agent-usage.simpleMode"], false);
+  assert.equal(state["agent-usage.codex"], false);
+  assert.equal(state["agent-usage.modeRevision"], 2);
 });
