@@ -32,7 +32,12 @@ function fixture(t) {
       if (method === 'initialize') assert.ok(params.clientInfo.name);
       if (method === 'account/read') assert.equal(params.refreshToken, false);
       if (method === 'account/rateLimits/read') {
-        assert.equal(params.excludeResetCreditDetails, true);
+        if (id === 3) assert.equal(params.excludeResetCreditDetails, true);
+        else assert.equal(params, null);
+        if (result.reject && (id === 3 || result.always)) {
+          console.log(JSON.stringify({id, error:{code:result.reject, message:'invalid type: map, expected unit'}}));
+          continue;
+        }
         if (result === 'oversize') { console.log('x'.repeat(270000)); continue; }
         if (result === 'error') { console.log(JSON.stringify({id, error:{message:'private-failure'}})); continue; }
       }
@@ -70,6 +75,20 @@ test('Codex is opt-in and reads both account windows over stdio in the poll and 
     rateLimits: { limitId: 'spark', primary: five }, rateLimitsByLimitId: { codex: bucket } });
   assert.deepEqual(remote.codexOnline, poll.codexOnline);
   assert.equal(remote.codex, null);
+});
+
+test('Codex retries legacy parameter errors once with null and leaves other errors alone', t => {
+  const read = fixture(t), flags = [flag, '--limits'];
+  for (const reject of [-32600, -32602]) {
+    const reply = read(flags, { reject, rateLimits: bucket });
+    assert.equal(reply.codexOnline.week.pct, 21);
+    assert.deepEqual(reply.calls.slice(2), ['account/read', 'account/rateLimits/read', 'account/rateLimits/read']);
+  }
+  for (const [reject, count] of [[-32602, 2], [-32603, 1]]) {
+    const reply = read(flags, { reject, always: true });
+    assert.equal(reply.codexOnline, undefined);
+    assert.equal(reply.calls.filter(method => method === 'account/rateLimits/read').length, count);
+  }
 });
 
 test('Codex skips other logins, model limits and malformed data, keeping genuine zero and partial replies', t => {

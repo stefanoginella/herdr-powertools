@@ -571,7 +571,8 @@ export default class Usage extends View {
     const codex = this.data?.codex ?? (snap.codex && { ...snap.codex, weeks: w?.earlier,
       week: w?.end ? { pct: w.pct, resets: w.end, samples: w.samples } : null });
     const files = (snap.quotas ?? []).filter(q => q.provider === "codex");
-    this.codexViews = importedViews({ codex }, [...files, ...prefs.codexSources], prefs, Date.now());
+    this.codexViewAt = Date.now();
+    this.codexViews = importedViews({ codex }, [...files, ...prefs.codexSources], prefs, this.codexViewAt);
   }
 
   followCodex(cx) {
@@ -821,7 +822,10 @@ export default class Usage extends View {
     const rulers = [];
     const resets = new Map();
     let expires = Infinity;
-    // Keep forecasts at collection time, but retire a quota at its actual reset.
+    // The CLI view can be newer than a restored or still-open snapshot.
+    // A linked subscription can have a different source for each window.
+    const forecastTime = (agent, source) => codex?.[agent] && source === "CLI" ? this.codexViewAt : now;
+    // Retire a quota at its actual reset.
     const current = (agent, reset) => {
       if (!(reset > 0)) return false;
       resets.set(agent, Math.max(reset, resets.get(agent) ?? 0));
@@ -832,11 +836,12 @@ export default class Usage extends View {
     for (const agent of ids) {
       const w = weeks[agent];
       if (!w || !current(agent, w.end ?? w.stale) || w.none) continue;
-      const b = limitBlock(w.pct, w.end, windowOf(w), now);
+      const forecastAt = forecastTime(agent, w.source);
+      const b = limitBlock(w.pct, w.end, windowOf(w), forecastAt);
       if (!b) continue;
-      verdicts.push({ agent, level: b.level, ...verdict(displayName(agent), b, w.burst, now) });
+      verdicts.push({ agent, level: b.level, ...verdict(displayName(agent), b, w.burst, forecastAt) });
       const pl = agent === "codex" ? plan(lx?.plan) : w.month && w.entitlement && (!w.source || w.tb != null) ? charge(w.entitlement, w.tb) : null;
-      rulers.push({ id: `${agent}-week`, agent, week: true, name: windowName(agent, w), plan: pl, block: b, view: w });
+      rulers.push({ id: `${agent}-week`, agent, week: true, name: windowName(agent, w), plan: pl, block: b, forecastAt, view: w });
     }
     // Free balances describe account usage across clients, independently of CLI session costs.
     for (const [agent, w] of Object.entries(weeks)) {
@@ -857,9 +862,10 @@ export default class Usage extends View {
       const fh = w?.fiveHour;
       if (fh?.pct == null || !current(agent, fh.resets)) continue;
       const ms = fh.windowMs ?? 5 * HOUR_MS;
-      const b = limitBlock(fh.pct, fh.resets, ms, now);
+      const forecastAt = forecastTime(agent, w.shortSource);
+      const b = limitBlock(fh.pct, fh.resets, ms, forecastAt);
       const label = ms === 5 * HOUR_MS ? "5 hours" : dur(ms);
-      if (b) rulers.push({ id: `${agent}-short`, agent, week: false, name: `${displayName(agent)} ${label}`, plan: null, block: b, windowMs: ms });
+      if (b) rulers.push({ id: `${agent}-short`, agent, week: false, name: `${displayName(agent)} ${label}`, plan: null, block: b, forecastAt, windowMs: ms });
     }
     // Only the five-hour ruler can already be present through a linked import.
     const slots = [lx?.primary, lx?.secondary];
@@ -1039,7 +1045,7 @@ export default class Usage extends View {
   // leaves out how old its reading is, when the ruler beside it says it.
   ruler(t, r, W, quiet = false) {
     const b = r.block;
-    const now = this.snap.at;
+    const now = r.forecastAt ?? this.snap.at;
     // Claude's and Copilot's readings are not their own use's: old ones say so, and Copilot's
     // always says how old it is.
     const view = this.reading().weeks[r.agent];

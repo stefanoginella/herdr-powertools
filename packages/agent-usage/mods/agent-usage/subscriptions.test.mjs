@@ -709,3 +709,22 @@ test("Codex keeps window ages on partial replies, rejects late and revoked check
   state["agent-usage.codex"] = true;
   assert.equal(read(), undefined);
 });
+
+test("restored CLI forecasts use the current view time while native forecasts stay at the snapshot", () => {
+  const at = now - 4 * HOUR_MS;
+  const fiveHour = { pct: 20, resets: now + 5 * HOUR_MS };
+  const cli = { provider: "codex", source: "CLI", key: "login", at: now, fiveHour };
+  const state = { [registry.CODEX_QUOTA_NETWORK]: true, [subscriptions.CODEX_SOURCES]: [cli] };
+  const mod = panel(state, { Date: class extends Date { static now() { return now; } } });
+  mod.snap = { at, weeks: { claude: { none: true, fiveHour } } };
+  for (const week of [undefined, { pct: 30, resets }]) {
+    cli.week = week;
+    mod.buildCodexViews(mod.snap, quotaPrefs(k => state[k]));
+    const { rulers } = mod.reading();
+    const short = rulers.find(r => r.agent === quotaId(cli) && !r.week);
+    assert.equal(short.block.pace.runsOutAt, now + 2 * HOUR_MS);
+    assert.equal(short.forecastAt, now);
+    assert.equal(rulers.find(r => r.agent === "claude").block.pace.runsOutAt, at + 2 * HOUR_MS);
+    if (week) assert.deepEqual(rulers.find(r => r.week).block, limits.limitBlock(30, resets, WEEK_MS, now));
+  }
+});

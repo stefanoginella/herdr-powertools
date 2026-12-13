@@ -806,6 +806,12 @@ function codexRequest(cmd, fixedTime) {
         let msg;
         try { msg = JSON.parse(line); } catch { continue; } // Startup diagnostics.
         if (msg?.id !== expected || msg.method) continue;
+        // Older app-servers expect null parameters for this account read.
+        // Use a new request id and keep the original deadline and byte cap.
+        if (expected === 3 && (msg.error?.code === -32600 || msg.error?.code === -32602)) {
+          send('account/rateLimits/read', null, ++expected);
+          continue;
+        }
         if (msg.error || !msg.result) return stop();
         if (expected === 1) {
           send('initialized', {});
