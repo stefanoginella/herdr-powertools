@@ -159,13 +159,121 @@ MOUNTS
 esac
 `;
 
-// Windows, asked once per machine: the system drive and the installed RAM (typeperf has
-// available memory but no total), what the row needs.
+// Windows, every poll: typeperf (one sample, ~0.3 s of CPU) and nvidia-smi (~0.05 s), not
+// PowerShell (~0.75 s, whose own start shows up in the CPU load and power it reads).
+// typeperf takes counter names only in the Windows display language, and rejects them all when it
+// knows none ("No valid counters"). These are the English names: WIN_ONCE asks Windows for each
+// one's local name (PdhAddEnglishCounter), and winCounters() hands typeperf those.
+export const WIN_COUNTERS = [
+  // Every core and the total: "(0,3)" is group 0, core 3; "(_Total)" is the whole CPU.
+  "\\Processor Information(*)\\% Processor Utility",
+  // The base clock, and the share of it the cores run at now (over 100 under turbo).
+  "\\Processor Information(_Total)\\Processor Frequency",
+  "\\Processor Information(_Total)\\% Processor Performance",
+  "\\Memory\\Available Bytes",
+  // Every drive: the system drive for the row, every lettered one for the card.
+  "\\LogicalDisk(*)\\% Free Space",
+  "\\LogicalDisk(*)\\Free Megabytes",
+  "\\Paging File(_Total)\\% Usage",
+  "\\System\\System Up Time",
+  // Intel RAPL, CPU package, in mW. No admin needed; absent on most AMD CPUs.
+  "\\Energy Meter(RAPL_Package0_PKG)\\Power",
+];
+
+// The local names, by Windows itself: PdhAddEnglishCounter takes an English path on any language,
+// and after a first collection PdhGetCounterInfo gives the path as this Windows names it. Not a
+// table of our own: it knows every language and every counter set, and the names that read the
+// same in English across counter sets ("Power"). A counter this machine doesn't have comes back
+// empty. A path with "(*)" that PDH won't take is asked with "(_Total)" and given its "*" back.
+// About 0.4 s, once per enabled period (compiling the C#); in a try, so a PowerShell that can't load it
+// (Constrained Language Mode) keeps the English names, as before.
+//
+// typeperf then names its columns by those local names, but not in an encoding Herdr reads: to a
+// pipe it writes each name with WideCharToMultiByte in the OEM code page (850 on a German
+// Windows, 932 on a Japanese one), a look-alike where that code page has one and "_" for a
+// letter it doesn't have (tried on Windows 11 with names of each kind, before and after
+// `chcp 65001`, which changed nothing). Herdr reads a program's output as UTF-8, so
+// such a name arrives mangled: "ü" as U+FFFD, a Japanese letter as one or two of them, sometimes
+// with a stray "\" (0x5C is the second byte of many). What it was can't be told from that. So
+// Seen() makes the same call for a local path's object and counter names and writes those bytes
+// straight to the pipe ("seen_<i>=<object><tab><counter>"): they reach the parser through the
+// same reading, mangled the very same way, and are compared with typeperf's header as they are.
+// No single quote in the C#: it sits in a PowerShell string.
+const PDH_LOCAL = String.raw`using System; using System.Runtime.InteropServices;
+public static class HerdrPdh {
+  [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern uint PdhOpenQueryW(string s, IntPtr u, out IntPtr q);
+  [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern uint PdhAddEnglishCounterW(IntPtr q, string p, IntPtr u, out IntPtr c);
+  [DllImport("pdh.dll")] static extern uint PdhCollectQueryData(IntPtr q);
+  [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern uint PdhGetCounterInfoW(IntPtr c, bool e, ref uint n, IntPtr b);
+  [DllImport("pdh.dll")] static extern uint PdhCloseQuery(IntPtr q);
+  static string Ask(string path) {
+    IntPtr q, c;
+    if (PdhOpenQueryW(null, IntPtr.Zero, out q) != 0) return null;
+    try {
+      if (PdhAddEnglishCounterW(q, path, IntPtr.Zero, out c) != 0) return null;
+      PdhCollectQueryData(q);
+      uint n = 0;
+      PdhGetCounterInfoW(c, false, ref n, IntPtr.Zero);
+      if (n == 0) return null;
+      IntPtr b = Marshal.AllocHGlobal((int)n);
+      try {
+        if (PdhGetCounterInfoW(c, false, ref n, b) != 0) return null;
+        /* PDH_COUNTER_INFO_W: six 4-byte fields, two DWORD_PTRs, then szFullPath. */
+        return Marshal.PtrToStringUni(Marshal.ReadIntPtr(b, 24 + 2 * IntPtr.Size));
+      } finally { Marshal.FreeHGlobal(b); }
+    } finally { PdhCloseQuery(q); }
+  }
+  public static string Local(string path) {
+    string p = Ask(path);
+    if (p == null && path.Contains("(*)")) { p = Ask(path.Replace("(*)", "(_Total)")); if (p != null) p = p.Replace("(_Total)", "(*)"); }
+    return p;
+  }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int WideCharToMultiByte(uint cp, uint flags, string s, int n, byte[] b, int nb, byte[] d, IntPtr u);
+  /* A name as typeperf writes it to a pipe: code page 1 is CP_OEMCP, no flags (best fit), "_" (95) where the code page has no such letter. An OEM code page that is UTF-8 (65001) refuses a stand-in letter and needs none: asked again without one. */
+  static byte[] Oem(string s) {
+    byte[] b = new byte[s.Length * 4 + 1];
+    int n = WideCharToMultiByte(1, 0, s, s.Length, b, b.Length, new byte[] { 95, 0 }, IntPtr.Zero);
+    if (n <= 0) n = WideCharToMultiByte(1, 0, s, s.Length, b, b.Length, null, IntPtr.Zero);
+    if (n <= 0) return null;
+    Array.Resize(ref b, n);
+    return b;
+  }
+  /* "seen_<i>=<object><tab><counter>" for a local path, shaped as the English one it was asked by: "\Object(instance)\Counter" or "\Object\Counter". */
+  public static void Seen(int i, string english, string local) {
+    if (string.IsNullOrEmpty(local)) return;
+    int c = local.LastIndexOf((char)92);
+    if (c < 1) return;
+    int o = local.LastIndexOf((char)92, c - 1) + 1;
+    string obj = local.Substring(o, c - o);
+    if (english.Contains("(")) { int p = obj.LastIndexOf((char)40); if (p < 1) return; obj = obj.Substring(0, p); }
+    byte[] a = Oem(obj), z = Oem(local.Substring(c + 1));
+    if (a == null || z == null) return;
+    byte[] k = System.Text.Encoding.ASCII.GetBytes("seen_" + i + "=");
+    byte[] line = new byte[k.Length + a.Length + 1 + z.Length + 2];
+    k.CopyTo(line, 0); a.CopyTo(line, k.Length); line[k.Length + a.Length] = 9; z.CopyTo(line, k.Length + a.Length + 1);
+    line[line.Length - 2] = 13; line[line.Length - 1] = 10;
+    Console.Out.Flush();
+    System.IO.Stream s = Console.OpenStandardOutput();
+    s.Write(line, 0, line.Length);
+    s.Flush();
+  }
+}`;
+
+// Windows, asked once per machine, what the row needs: the system drive, the installed RAM
+// (typeperf has available memory but no total), the local name of each of WIN_COUNTERS, and
+// that name as typeperf will write it (PDH_LOCAL).
 // -ErrorAction Stop: without it a failed Get-CimInstance still exits 0 (tried on Windows 11),
 // and the RAM size would be kept empty; with it the exit code is 1 and the call is asked again.
 export const WIN_ONCE = [
+  // Windows PowerShell writes to a pipe in the console's OEM code page (850 on a German one),
+  // which turns the "ü" of a local counter name or a drive label into U+FFFD: UTF-8 instead,
+  // with no BOM to stick to the first key.
+  "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false",
   'Write-Output "drive=$env:SystemDrive"',
   'Write-Output ("ram_total=" + (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory)',
+  // counter_0= ... the local name of each of WIN_COUNTERS, in order (empty when it has none),
+  // each followed by its seen_ line (PDH_LOCAL), in a try of its own: the names matter more.
+  `try { Add-Type -TypeDefinition '${PDH_LOCAL.replace(/\n\s*/g, " ")}' -ErrorAction Stop; $i = 0; foreach ($p in @(${WIN_COUNTERS.map((c) => `'${c}'`).join(", ")})) { $l = [HerdrPdh]::Local($p); Write-Output ("counter_" + $i + "=" + $l); try { [HerdrPdh]::Seen($i, $p, $l) } catch {}; $i++ } } catch {}`,
 ].join("; ");
 
 // The hover card's extras, a call of their own after WIN_ONCE, allowed to fail: the CPU's name,
@@ -190,25 +298,12 @@ export const WIN_EXTRA = [
   part("swap", 'Write-Output ("swap_total_mb=" + (Get-CimInstance Win32_PageFileUsage -ErrorAction Stop | Measure-Object AllocatedBaseSize -Sum).Sum)'),
 ].join("; ");
 
-// Windows, every poll: typeperf (one sample, ~0.3 s of CPU) and nvidia-smi (~0.05 s), not
-// PowerShell (~0.75 s, whose own start shows up in the CPU load and power it reads).
-// Counter names are the English ones: a Windows in another language names them otherwise, and
-// typeperf drops a counter it doesn't know, so those values stay null.
-export const winCounters = () => [
-  // Every core and the total: "(0,3)" is group 0, core 3; "(_Total)" is the whole CPU.
-  "\\Processor Information(*)\\% Processor Utility",
-  // The base clock, and the share of it the cores run at now (over 100 under turbo).
-  "\\Processor Information(_Total)\\Processor Frequency",
-  "\\Processor Information(_Total)\\% Processor Performance",
-  "\\Memory\\Available Bytes",
-  // Every drive: the system drive for the row, every lettered one for the card.
-  "\\LogicalDisk(*)\\% Free Space",
-  "\\LogicalDisk(*)\\Free Megabytes",
-  "\\Paging File(_Total)\\% Usage",
-  "\\System\\System Up Time",
-  // Intel RAPL, CPU package, in mW. No admin needed; absent on most AMD CPUs.
-  "\\Energy Meter(RAPL_Package0_PKG)\\Power",
-];
+/**
+ * The counters for typeperf: the local names WIN_ONCE found (`once.counters`), less those this
+ * machine doesn't have; the English names when it found none (an older answer, or PDH failed).
+ */
+export const winCounters = (once) => (once?.counters ? once.counters.filter(Boolean) : WIN_COUNTERS);
+
 export const TYPEPERF_TAIL = ["-sc", "1"];
 export const NVIDIA_ARGS = ["--query-gpu=utilization.gpu,temperature.gpu,power.draw,name,clocks.gr,memory.used,memory.total", "--format=csv,noheader,nounits"];
 
@@ -324,15 +419,24 @@ export function parseSh(text) {
 }
 
 /**
- * WIN_ONCE's answer, and WIN_EXTRA's: { drive: "C:", ramTotal, cpuName, diskKind, swapTotal, kinds, labels, sizes, got }
+ * WIN_ONCE's answer, and WIN_EXTRA's: { drive: "C:", ramTotal, cpuName, diskKind, swapTotal, kinds, labels, sizes, got, counters, seen }
  * (null for what's missing; kinds, labels and sizes in bytes by "D:"; got the parts of
- * EXTRA_PARTS that got through).
+ * EXTRA_PARTS that got through; counters the local name of each of WIN_COUNTERS, null for one
+ * this machine doesn't have; seen each one's object and counter names as typeperf's header will
+ * read, { object, counter }, or null).
  */
 export function parseWinOnce(text) {
-  const kv = {};
+  const kv = {}, seenAs = {};
   for (const line of String(text ?? "").split(/\r?\n/)) {
     const i = line.indexOf("=");
-    if (i > 0) kv[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    if (i <= 0) continue;
+    const key = line.slice(0, i).trim();
+    // seen_N=<object><tab><counter>, kept as it came: it is compared with typeperf's header as that came.
+    const n = /^seen_(\d+)$/.exec(key);
+    if (n) {
+      const [object, counter, ...more] = line.slice(i + 1).split("\t");
+      if (object && counter && !more.length) seenAs[n[1]] = { object, counter };
+    } else kv[key] = line.slice(i + 1).trim();
   }
   const drive = /^[A-Za-z]:$/.test(kv.drive ?? "") ? kv.drive.toUpperCase() : null;
   // kind_D=HDD, label_D=Backup, size_D=<bytes>: each lettered drive's.
@@ -344,7 +448,11 @@ export function parseWinOnce(text) {
     if (m && m[1] === "label" && name(v)) labels[`${m[2].toUpperCase()}:`] = name(v);
   }
   const got = Object.keys(EXTRA_PARTS).filter((p) => kv[`got_${p}`] === "1");
-  return { drive, ramTotal: num(kv.ram_total), cpuName: name(kv.cpu_name), diskKind: kind(kv.disk_kind), swapTotal: bytes(kv.swap_total_mb, MB), kinds, labels, sizes, got };
+  // counter_N=<local path>, one per WIN_COUNTERS; all of them or none.
+  const counters = WIN_COUNTERS.map((_, i) => kv[`counter_${i}`]);
+  const found = counters.every((c) => c != null) && counters.some(Boolean) ? counters.map((c) => c || null) : null;
+  const seen = found && WIN_COUNTERS.map((_, i) => (found[i] && seenAs[i]) || null);
+  return { drive, ramTotal: num(kv.ram_total), cpuName: name(kv.cpu_name), diskKind: kind(kv.disk_kind), swapTotal: bytes(kv.swap_total_mb, MB), kinds, labels, sizes, got, counters: found, seen: seen?.some(Boolean) ? seen : null };
 }
 
 // One CSV line, quoted fields.
@@ -355,20 +463,115 @@ function csv(line) {
   return out;
 }
 
+// An English path of WIN_COUNTERS: "\Object(instance)\Counter" -> { object, instance (or null), counter }.
+function split(path) {
+  const m = /^\\([^\\(]+)(?:\(([^)]*)\))?\\(.+)$/.exec(path);
+  return m && { object: m[1], instance: m[2] ?? null, counter: m[3] };
+}
+// A local path's object and counter names, cut the way its English path is shaped (`instance`:
+// whether it has one), since a local name can hold "(" itself ("Freier Speicherplatz (%)"). As
+// Seen() cuts it in PDH_LOCAL.
+function splitLocal(path, instance) {
+  const c = path.lastIndexOf("\\");
+  if (c < 1) return null;
+  let object = path.slice(path.lastIndexOf("\\", c - 1) + 1, c);
+  if (instance) {
+    const p = object.lastIndexOf("(");
+    if (p < 1) return null;
+    object = object.slice(0, p);
+  }
+  return object && c + 1 < path.length ? { object, counter: path.slice(c + 1) } : null;
+}
+/**
+ * What typeperf was asked for, in the order asked (winCounters()): each counter's English parts,
+ * and the names its columns can carry (`forms`): as this Windows has them (`local`, an intact
+ * header), and as typeperf writes them to a pipe and Herdr reads them (`seen`, parseWinOnce).
+ */
+function asked(local, seen) {
+  return WIN_COUNTERS.map((path, i) => {
+    const en = split(path), l = local[i] ? splitLocal(local[i], en.instance != null) : null;
+    if (!l) return null;
+    const s = seen?.[i];
+    return { en, forms: s && !(s.object === l.object && s.counter === l.counter) ? [l, s] : [l] };
+  }).filter(Boolean);
+}
+
+// The instance a header column has when it is this counter's ("" for a counter without one), else
+// undefined. The column is "\\HOST\<object>(<instance>)\<counter>": read from its end, since a
+// mangled name (and a mangled HOST) can hold a "\" that isn't one. Names are compared whole and
+// exactly as they came, never by what a mangled letter looks like, and not in another case
+// either: two letters of code page 932 can differ by their second byte being "A" or "a".
+function instanceIn(column, { en, forms }) {
+  for (const f of forms) {
+    if (!column.endsWith(`\\${f.counter}`)) continue;
+    const rest = column.slice(0, column.length - f.counter.length - 1);
+    if (en.instance == null) {
+      if (rest.endsWith(`\\${f.object}`)) return "";
+      continue;
+    }
+    const open = `\\${f.object}(`, at = rest.endsWith(")") ? rest.lastIndexOf(open, rest.length - open.length - 1) : -1;
+    if (at < 0) continue;
+    const instance = rest.slice(at + open.length, -1);
+    if (en.instance === "*" || instance.toLowerCase() === en.instance.toLowerCase()) return instance;
+  }
+  return undefined;
+}
+
+// typeperf's header names columns as this Windows does ("\\HOST\Arbeitsspeicher\Verfügbare
+// Bytes"), and to a pipe not in an encoding Herdr reads (PDH_LOCAL): each back to its English
+// name, so the parser reads every language alike. The instance stays: "_Total", "C:" and core
+// numbers aren't translated.
+//
+// A column is a counter's when it carries one of that counter's names, whole (`instanceIn`).
+// Mostly that is one counter. But two counters' names can read the same once mangled (every
+// letter "_" on a Windows whose OEM code page has none of its display language's letters), and
+// then the columns that read alike, with the same instance, are one each of the counters they
+// fit, in the order asked: typeperf gives its columns in the order of its arguments. When there
+// aren't as many such columns as counters (typeperf left one out), which is which can't be told,
+// and none of them is read: a figure missing, never a wrong one. A column that fits no counter
+// is left as it is.
+function english(names, local, seen) {
+  if (!local) return names;
+  const list = asked(local, seen), out = [...names];
+  const alike = new Map(); // the counters some columns fit, and with which instance -> those columns
+  for (let i = 1; i < names.length; i++) {
+    const fits = [];
+    list.forEach((a, j) => {
+      const instance = instanceIn(names[i], a);
+      if (instance !== undefined) fits.push({ j, instance });
+    });
+    if (!fits.length) continue;
+    const key = fits.map((f) => `${f.j}:${f.instance.toLowerCase()}`).join("|");
+    if (!alike.has(key)) alike.set(key, []);
+    alike.get(key).push({ i, fits });
+  }
+  for (const columns of alike.values()) {
+    if (columns.length !== columns[0].fits.length) continue;
+    columns.forEach(({ i, fits }, n) => {
+      const { en } = list[fits[n].j];
+      out[i] = `\\${en.object}${en.instance == null ? "" : `(${fits[n].instance})`}\\${en.counter}`;
+    });
+  }
+  return out;
+}
+
 /**
  * typeperf's answer: the header names each column ("\\HOST\Memory\Available Bytes"), and the
  * first data line holds the sample. Columns are matched by their counter's name, since typeperf
- * leaves out counters it doesn't know. Returns { cpu, availBytes, diskFree, cpuW }.
+ * leaves out counters it doesn't know. `local` and `seen` are parseWinOnce's `counters` and
+ * `seen`: the names a Windows in another language gives its columns. Returns { cpu, availBytes,
+ * diskFree, cpuW }.
  */
-export function parseTypeperf(text, drive = "C:") {
+export function parseTypeperf(text, drive = "C:", local = null, seen = null) {
   const lines = String(text ?? "").split(/\r?\n/).filter((l) => l.startsWith('"'));
   const head = lines.findIndex((l) => l.startsWith('"(PDH-CSV'));
   const none = { cpu: null, availBytes: null, diskFree: null, cpuW: null, cores: null, cpuMHz: null, diskFreeMB: null, pagingPct: null, uptime: null, drives: null };
   if (head < 0 || !lines[head + 1]) return none;
-  const names = csv(lines[head]);
+  const names = english(csv(lines[head]), local, seen);
+  // A Windows that writes "19,4" for 19.4 (typeperf follows the regional format on some).
   // typeperf writes -1 for a counter that has no valid data just then (and ends with an error,
   // the rest of its sample good): no figure, not a figure of -1. None of these goes below zero.
-  const values = csv(lines[head + 1]).map((v) => { const n = num(v); return n == null || n < 0 ? null : n; });
+  const values = csv(lines[head + 1]).map((v) => { const n = num(/^-?\d+,\d+$/.test(v) ? v.replace(",", ".") : v); return n == null || n < 0 ? null : n; });
   const pick = (re) => {
     const i = names.findIndex((n) => re.test(n));
     return i > 0 ? values[i] : null;

@@ -1,12 +1,12 @@
 // node --test packages/machine-stats/mods/machine-stats/parse.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  SH, WIN_ONCE, WIN_EXTRA, EXTRA_PARTS, osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats, parts, shownKey,
+  SH, WIN_ONCE, WIN_EXTRA, EXTRA_PARTS, TYPEPERF_TAIL, WIN_COUNTERS, winCounters, osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats, parts, shownKey,
 } from "./parse.js";
 
 test("osFromUname", () => {
@@ -118,11 +118,11 @@ test("the Storage module and the card's other extras are in WIN_EXTRA, not WIN_O
 test("parseWinOnce", () => {
   assert.deepEqual(
     parseWinOnce("drive=c:\r\nram_total=68634124288\r\ncpu_name=Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz\r\ndisk_kind=SSD\r\nswap_total_mb=9728\r\n"),
-    { drive: "C:", ramTotal: 68634124288, cpuName: "Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz", diskKind: "SSD", swapTotal: 9728 * 2 ** 20, kinds: {}, labels: {}, sizes: {}, got: [] });
+    { drive: "C:", ramTotal: 68634124288, cpuName: "Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz", diskKind: "SSD", swapTotal: 9728 * 2 ** 20, kinds: {}, labels: {}, sizes: {}, got: [], counters: null, seen: null });
   // A disk Windows can't classify, and no page file: no kind, no swap.
   assert.deepEqual(parseWinOnce("drive=C:\r\nram_total=1\r\ndisk_kind=Unspecified\r\nswap_total_mb=\r\n"),
-    { drive: "C:", ramTotal: 1, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {}, sizes: {}, got: [] });
-  assert.deepEqual(parseWinOnce(""), { drive: null, ramTotal: null, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {}, sizes: {}, got: [] });
+    { drive: "C:", ramTotal: 1, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {}, sizes: {}, got: [], counters: null, seen: null });
+  assert.deepEqual(parseWinOnce(""), { drive: null, ramTotal: null, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {}, sizes: {}, got: [], counters: null, seen: null });
   // Each lettered drive's kind and label; an unnamed volume and an unknown kind are left out.
   const o = parseWinOnce("drive=C:\r\nram_total=1\r\nkind_C=SSD\r\nkind_d=HDD\r\nkind_E=Unspecified\r\nlabel_C=\r\nlabel_D=Backup\r\n");
   assert.deepEqual([o.kinds, o.labels], [{ "C:": "SSD", "D:": "HDD" }, { "D:": "Backup" }]);
@@ -581,4 +581,303 @@ test("Windows: every lettered drive, its size from free MB and % free, its kind 
   assert.deepEqual(disks.map((d) => [d.mount, d.label, d.kind, d.total / 2 ** 20, d.free / 2 ** 20]), [
     ["C:", null, "SSD", 400000, 100000], ["D:", "Backup", "HDD", 1000000, 500000],
   ]);
+});
+
+// Windows in four languages. The German names are the ones the reporter of issue #74 gave, and
+// the rest are made up to look the part: what matters is how each is written, not what it says.
+const LOCAL = {
+  de: [
+    "\\Prozessorinformationen(*)\\Prozessorauslastung", "\\Prozessorinformationen(_Total)\\Prozessorfrequenz", "\\Prozessorinformationen(_Total)\\Prozessorleistung (%)",
+    "\\Arbeitsspeicher\\Verfügbare Bytes", "\\Logischer Datenträger(*)\\Freier Speicherplatz (%)", "\\Logischer Datenträger(*)\\MB frei",
+    "\\Auslagerungsdatei(_Total)\\Belegung (%)", "\\System\\Systembetriebszeit", "\\Energiemessung(RAPL_Package0_PKG)\\Leistung",
+  ],
+  ja: [
+    "\\プロセッサ情報(*)\\プロセッサ使用率", "\\プロセッサ情報(_Total)\\プロセッサ周波数", "\\プロセッサ情報(_Total)\\プロセッサ性能の割合",
+    "\\メモリ\\利用可能なバイト数", "\\論理ディスク(*)\\空き領域の割合", "\\論理ディスク(*)\\空きメガバイト数",
+    "\\ページング ファイル(_Total)\\使用率", "\\システム\\システムの稼働時間", "\\エネルギー メーター(RAPL_Package0_PKG)\\電力",
+  ],
+  zh: [
+    "\\处理器信息(*)\\处理器利用率", "\\处理器信息(_Total)\\处理器频率", "\\处理器信息(_Total)\\处理器性能百分比",
+    "\\内存\\可用字节数", "\\逻辑磁盘(*)\\可用空间百分比", "\\逻辑磁盘(*)\\可用兆字节数",
+    "\\分页文件(_Total)\\使用率", "\\系统\\系统运行时间", "\\能量计(RAPL_Package0_PKG)\\功率",
+  ],
+  ru: [
+    "\\Сведения о процессоре(*)\\% загруженности процессора", "\\Сведения о процессоре(_Total)\\Частота процессора", "\\Сведения о процессоре(_Total)\\% производительности процессора",
+    "\\Память\\Доступно байт", "\\Логический диск(*)\\% свободного места", "\\Логический диск(*)\\Свободно мегабайт",
+    "\\Файл подкачки(_Total)\\% использования", "\\Система\\Время работы системы", "\\Счетчик энергии(RAPL_Package0_PKG)\\Мощность",
+  ],
+};
+// Each language's OEM code page, as far as these names go: a letter, then its bytes in hex. 850
+// and 866 give a letter one byte; 932 and 936 two, the second often an ASCII one ("能" ends in
+// 0x5C, a backslash).
+const OEM = {
+  de: "ä84ü81",
+  ja: "き82abな82c8の82ccァ8340ィ8342イ8343エ8347ガ834bギ834dク834eグ834fサ8354シ8356ジ8357ス8358セ835aタ835eッ8362テ8365デ8366ト8367ネ836cバ836fフ8374プ8376ペ8379ム8380メ8381モ8382リ838aル838bロ838dン8393ー815b使8e67働93ad利9798割8a84力97cd可89c2合8d87周8efc域88e6報95f1性90ab情8fee数9094時8e9e波9467率97a6理979d用9770稼89d2空8bf3能945c論985f間8ad4電9364領97cc",
+  zh: "件bcfe使cab9信d0c5兆d5d7内c4da分b7d6利c0fb功b9a6可bfc9器c6f7处b4a6字d7d6存b4e6性d0d4息cfa2数cafd文cec4时cab1比b1c8率c2ca理c0ed用d3c3百b0d9盘c5cc磁b4c5空bfd5系cfb5统cdb3能c4dc节bdda行d0d0计bcc6辑bcad运d4cb逻c2df量c1bf间bce4页d2b3频c6b5",
+  ru: "В82Д84Л8bМ8cП8fС91Ф94Ч97аa0бa1вa2гa3дa4еa5жa6зa7иa8йa9кaaлabмacнadоaeпafрe0сe1тe2уe3цe6чe7щe9ыebьecэedяef",
+  // A Windows whose OEM code page has none of its display language's letters (English, say, with a Japanese display).
+  none: "",
+};
+const codePage = (map) => new Map([...map.matchAll(/([^\x00-\x7f])([0-9a-f]+)/g)].map((m) => [m[1], Buffer.from(m[2], "hex")]));
+// A name as typeperf writes it to a pipe: each letter's bytes in the OEM code page, "_" for one it doesn't have.
+const oem = (text, page) => Buffer.concat([...text].map((ch) => (ch.charCodeAt(0) < 0x80 ? Buffer.from(ch, "latin1") : page.get(ch) ?? Buffer.from("_".repeat(ch.length)))));
+// What Herdr makes of a program's output: its bytes read as UTF-8.
+const asRead = (...parts) => Buffer.concat(parts.map((p) => (typeof p === "string" ? Buffer.from(p, "utf8") : p))).toString("utf8");
+const cut = (path) => { const m = /^\\([^\\]+?)(\([^()]*\))?\\([^\\]+)$/.exec(path); return { object: m[1], instance: m[2] ?? "", counter: m[3] }; };
+
+// WIN_ONCE's answer on such a Windows: each local name in UTF-8 (counter_), and its object and
+// counter names as typeperf will write them, in the OEM code page (seen_). `have`: the counters
+// this machine has (all of them unless told).
+function onceOn(lang, page, have = WIN_COUNTERS.map((_, i) => i)) {
+  const out = [Buffer.from("drive=C:\r\nram_total=68634124288\r\n")];
+  WIN_COUNTERS.forEach((_, i) => {
+    const local = have.includes(i) ? LOCAL[lang][i] : "";
+    out.push(Buffer.from(`counter_${i}=${local}\r\n`, "utf8"));
+    if (local) out.push(Buffer.from(`seen_${i}=`), oem(cut(local).object, page), Buffer.from("\t"), oem(cut(local).counter, page), Buffer.from("\r\n"));
+  });
+  return parseWinOnce(asRead(...out));
+}
+// typeperf's answer there: a column for each instance of each counter it was asked, in the order
+// asked, named in the OEM code page; a decimal comma in every figure.
+const SAMPLE = [
+  [["0,0", "10,5"], ["0,1", "30,5"], ["0,_Total", "20,5"], ["_Total", "20,5"]], [["_Total", "2904"]], [["_Total", "97,848825"]],
+  [["", "32186875904,000000"]], [["C:", "25,000000"], ["D:", "50"], ["HarddiskVolume1", "100"], ["_Total", "40"]],
+  [["C:", "100000"], ["D:", "500000"], ["HarddiskVolume1", "196"], ["_Total", "600196"]],
+  [["_Total", "10"]], [["", "56489"]], [["RAPL_Package0_PKG", "17959,197988"]],
+];
+function typeperfOn(names, page, have = WIN_COUNTERS.map((_, i) => i), host = "PC") {
+  const head = [Buffer.from('"(PDH-CSV 4.0) (W. Europe Standard Time)(-60)"')], row = ['"12.11.2026 09:12:01.157"'];
+  for (const i of have) {
+    const { object, counter } = cut(names[i]);
+    for (const [instance, value] of SAMPLE[i]) {
+      head.push(Buffer.from(',"\\\\'), oem(host, page), Buffer.from("\\"), oem(object, page), Buffer.from(instance ? `(${instance})\\` : "\\"), oem(counter, page), Buffer.from('"'));
+      row.push(`"${value}"`);
+    }
+  }
+  return asRead(...head, `\r\n${row.join(",")}\r\nExiting, please wait...\r\n`);
+}
+// What the sample reads as, whatever the language.
+const READ = {
+  cpu: 20.5, availBytes: 32186875904, diskFree: 25, cpuW: 17.959197988, cores: [10.5, 30.5], cpuMHz: (2904 * 97.848825) / 100, diskFreeMB: 100000,
+  drives: [{ letter: "C:", pct: 25, mb: 100000 }, { letter: "D:", pct: 50, mb: 500000 }], pagingPct: 10, uptime: 56489,
+};
+
+test("the fixtures' code pages are the real ones", (t) => {
+  // Node has decoders for three of them (not for 850): each name's bytes read back as the name.
+  for (const [lang, label] of [["ja", "shift_jis"], ["zh", "gbk"], ["ru", "ibm866"]]) {
+    let decoder;
+    try { decoder = new TextDecoder(label); } catch { t.diagnostic(`this Node has no ${label} decoder: ${lang} not checked`); continue; }
+    for (const path of LOCAL[lang]) assert.equal(decoder.decode(oem(path, codePage(OEM[lang]))), path);
+  }
+  assert.deepEqual([...oem("Verfügbare Datenträger", codePage(OEM.de))].filter((b) => b > 127), [0x81, 0x84]);
+});
+
+test("WIN_ONCE asks Windows for each counter's local name, and how typeperf will write it, in a try", () => {
+  assert.match(WIN_ONCE, /try \{ Add-Type -TypeDefinition '[^']*PdhAddEnglishCounterW[^']*' -ErrorAction Stop;/);
+  for (const c of WIN_COUNTERS) assert.ok(WIN_ONCE.includes(`'${c}'`), c);
+  assert.doesNotMatch(WIN_ONCE.slice(WIN_ONCE.indexOf("Add-Type")), /\n/, "one line");
+  // typeperf's own call: the OEM code page (1), best fit (no flags), "_" (95) for a letter it lacks.
+  assert.match(WIN_ONCE, /WideCharToMultiByte\(1, 0, s, s\.Length, b, b\.Length, new byte\[\] \{ 95, 0 \}, IntPtr\.Zero\)/);
+  // Written as bytes, past PowerShell's own encoding of what it prints.
+  assert.match(WIN_ONCE, /Console\.OpenStandardOutput\(\)/);
+  // Each name is printed before its seen_ line is tried, and that try is its own: the names matter more.
+  assert.match(WIN_ONCE, /\$l = \[HerdrPdh\]::Local\(\$p\); Write-Output \("counter_" \+ \$i \+ "=" \+ \$l\); try \{ \[HerdrPdh\]::Seen\(\$i, \$p, \$l\) \} catch \{\}; \$i\+\+/);
+});
+
+test("WIN_ONCE has PowerShell answer in UTF-8, before anything it prints", () => {
+  assert.ok(WIN_ONCE.startsWith("[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false"));
+});
+
+test("parseWinOnce keeps each counter's names as typeperf will write them", () => {
+  const once = onceOn("de", codePage(OEM.de));
+  assert.deepEqual(once.counters, LOCAL.de);
+  assert.deepEqual(once.seen[3], { object: "Arbeitsspeicher", counter: "Verf\uFFFDgbare Bytes" });
+  assert.deepEqual(once.seen[4], { object: "Logischer Datentr\uFFFDger", counter: "Freier Speicherplatz (%)" });
+  // Not trimmed, and none without its counter's local name or with a part missing.
+  const odd = parseWinOnce(["drive=C:", ...WIN_COUNTERS.map((_, i) => `counter_${i}=${i === 3 ? "\\Mem\\Avail " : i === 7 ? "\\Sys\\Up" : ""}`),
+    "seen_3=Mem\tAvail ", "seen_7=Sys", "seen_8=Energy\tPower", ""].join("\r\n"));
+  assert.deepEqual(odd.seen, [null, null, null, { object: "Mem", counter: "Avail " }, null, null, null, null, null]);
+  assert.equal(parseWinOnce("drive=C:\r\nram_total=1\r\n").seen, null);
+});
+
+test("a non-English Windows: typeperf gets the local names, less the ones it doesn't have", () => {
+  const once = onceOn("de", codePage(OEM.de), [0, 3, 4, 8]);
+  assert.equal(once.counters.length, WIN_COUNTERS.length);
+  assert.deepEqual(winCounters(once), [LOCAL.de[0], LOCAL.de[3], LOCAL.de[4], LOCAL.de[8]]);
+  // No local names (PDH failed, or an English machine's older answer): the English ones.
+  assert.deepEqual(winCounters(parseWinOnce("drive=C:\r\nram_total=1\r\n")), WIN_COUNTERS);
+  assert.deepEqual(winCounters(undefined), WIN_COUNTERS);
+});
+
+test("a non-English Windows: typeperf's local columns and decimal commas read as English ones", () => {
+  // A header that arrives intact, should one ever: the local names themselves.
+  const once = onceOn("de", codePage(OEM.de));
+  const text = typeperfOn(LOCAL.de, { get: (ch) => Buffer.from(ch, "utf8") });
+  assert.match(text, /\\\\PC\\Arbeitsspeicher\\Verfügbare Bytes/);
+  assert.deepEqual(parseTypeperf(text, "C:", once.counters, once.seen), READ);
+  assert.deepEqual(parseTypeperf(text, "C:", once.counters), READ, "and without the seen_ lines");
+  const s = windowsStats(parseTypeperf(text, "C:", once.counters, once.seen), parseNvidia(""), once);
+  assert.equal(Math.round(s.ram), 53);
+  assert.equal(s.disk, 75);
+});
+
+// The header as typeperf writes it to a pipe, in each language's OEM code page, read as UTF-8.
+for (const [lang, where] of [["de", "German, code page 850"], ["ja", "Japanese, code page 932"], ["zh", "Chinese, code page 936"], ["ru", "Russian, code page 866"]]) {
+  test(`a non-English Windows: every counter is read from a header in the OEM code page (${where})`, () => {
+    const page = codePage(OEM[lang]);
+    const once = onceOn(lang, page);
+    const text = typeperfOn(LOCAL[lang], page);
+    // The memory counter's name isn't there to read: what came through is what its bytes make as UTF-8.
+    assert.ok(!text.includes(cut(LOCAL[lang][3]).counter));
+    assert.deepEqual(parseTypeperf(text, "C:", once.counters, once.seen), READ);
+    // A machine without some counters (no Energy Meter, no "% Processor Performance"): the rest still.
+    const have = [0, 1, 3, 4, 5, 6, 7];
+    const less = onceOn(lang, page, have);
+    assert.deepEqual(parseTypeperf(typeperfOn(LOCAL[lang], page, have), "C:", less.counters, less.seen), { ...READ, cpuW: null, cpuMHz: 2904 });
+    // A computer's name in that language too (in 932 its bytes can hold a "\").
+    const named = typeperfOn(LOCAL[lang], page, undefined, cut(LOCAL[lang][3]).counter);
+    assert.deepEqual(parseTypeperf(named, "C:", once.counters, once.seen), READ);
+  });
+}
+
+test("a mangled name can hold a backslash that isn't one, and the memory counter is still read", () => {
+  // "利用可能なバイト数": "能" is 0x94 0x5C in code page 932.
+  const page = codePage(OEM.ja), once = onceOn("ja", page);
+  assert.match(once.seen[3].counter, /\\/);
+  assert.equal(parseTypeperf(typeperfOn(LOCAL.ja, page), "C:", once.counters, once.seen).availBytes, 32186875904);
+});
+
+test("names that read the same once mangled go by the order typeperf was asked in", () => {
+  // No letter of these names is in the OEM code page: each is written "_", so the two clock
+  // counters read alike, and so do the two disk ones.
+  const page = codePage(OEM.none), once = onceOn("ja", page);
+  assert.deepEqual(once.seen[1], { object: "_______", counter: "________" });
+  assert.deepEqual(once.seen[2].object, once.seen[1].object);
+  const local = [...LOCAL.ja];
+  local[2] = "\\プロセッサ情報(_Total)\\プロセッサ性能比";      // as long as "プロセッサ周波数"
+  local[5] = "\\論理ディスク(*)\\空きメガの割合";                // as long as "空き領域の割合"
+  const names = { ...LOCAL, x: local };
+  const seen = WIN_COUNTERS.map((_, i) => ({ object: asRead(oem(cut(local[i]).object, page)), counter: asRead(oem(cut(local[i]).counter, page)) }));
+  assert.deepEqual(seen[1], seen[2]);
+  assert.deepEqual(seen[4], seen[5]);
+  assert.deepEqual(parseTypeperf(typeperfOn(names.x, page), "C:", local, seen), READ);
+});
+
+test("names that read the same once mangled, and a column missing: no figure, never another counter's", () => {
+  // As above, every letter "_". Counters 0, 1 and 2 read alike for "_Total", and 4 and 5 for every drive.
+  const page = codePage(OEM.none);
+  const local = [...LOCAL.ja];
+  local[2] = "\\プロセッサ情報(_Total)\\プロセッサ性能比";
+  local[5] = "\\論理ディスク(*)\\空きメガの割合";
+  const seen = WIN_COUNTERS.map((_, i) => ({ object: asRead(oem(cut(local[i]).object, page)), counter: asRead(oem(cut(local[i]).counter, page)) }));
+  const without = (...gone) => parseTypeperf(typeperfOn(local, page, WIN_COUNTERS.map((_, i) => i).filter((i) => !gone.includes(i))), "C:", local, seen);
+  // typeperf was asked for all nine and left one out. The cores have instances of their own, so they are still read.
+  assert.deepEqual(without(1), { ...READ, cpu: null, cpuMHz: null }, "the clock's column gone: not the % read as MHz");
+  assert.deepEqual(without(2), { ...READ, cpu: null, cpuMHz: null });
+  assert.deepEqual(without(0), { ...READ, cpu: null, cores: null, cpuMHz: null }, "the load's columns gone: not the clock read as the load");
+  assert.deepEqual(without(4), { ...READ, diskFree: null, diskFreeMB: null, drives: null }, "% free gone: not the megabytes read as %");
+  assert.deepEqual(without(5), { ...READ, diskFree: null, diskFreeMB: null, drives: null });
+  // What reads like nothing else is still read.
+  assert.deepEqual(without(8), { ...READ, cpuW: null });
+});
+
+test("mangled names are compared exactly: two letters can differ by the case of a byte", () => {
+  // "ア" is 0x83 0x41 and "ヂ" 0x83 0x61 in code page 932: read as UTF-8, U+FFFD then "A" or "a".
+  const page = new Map([["ア", Buffer.from("8341", "hex")], ["ヂ", Buffer.from("8361", "hex")]]);
+  const local = WIN_COUNTERS.map(() => null);
+  local[3] = "\\ア\\ア";       // the memory counter
+  local[7] = "\\ア\\ヂ";       // the uptime
+  const seen = local.map((l) => l && { object: asRead(oem(cut(l).object, page)), counter: asRead(oem(cut(l).counter, page)) });
+  assert.deepEqual([seen[3].counter, seen[7].counter], ["\uFFFDA", "\uFFFDa"]);
+  // typeperf left the memory column out: the uptime's isn't taken for it.
+  const text = asRead('"(PDH-CSV 4.0)","\\\\PC\\', oem("ア", page), "\\", oem("ヂ", page), '"\r\n"x","7200"\r\n');
+  const p = parseTypeperf(text, "C:", local, seen);
+  assert.deepEqual([p.uptime, p.availBytes], [7200, null]);
+});
+
+test("a local name that comes with the computer's name before it is read the same", () => {
+  // PDH gives "\\HOST\Object(instance)\Counter" on some machines.
+  const page = codePage(OEM.ja);
+  const hosted = LOCAL.ja.map((l) => `\\\\PC${l}`);
+  const once = parseWinOnce(asRead("drive=C:\r\n", ...hosted.flatMap((l, i) => [`counter_${i}=${l}\r\n`, `seen_${i}=`, oem(cut(LOCAL.ja[i]).object, page), "\t", oem(cut(LOCAL.ja[i]).counter, page), "\r\n"])));
+  assert.deepEqual(once.counters, hosted);
+  assert.deepEqual(parseTypeperf(typeperfOn(LOCAL.ja, page), "C:", once.counters, once.seen), READ);
+  assert.deepEqual(parseTypeperf(typeperfOn(LOCAL.ja, { get: (ch) => Buffer.from(ch, "utf8") }), "C:", once.counters), READ, "and an intact header by the names alone");
+});
+
+test("a column out of the order asked is still read by its name", () => {
+  const page = codePage(OEM.de), once = onceOn("de", page);
+  const { object, counter } = cut(LOCAL.de[3]);
+  // The memory column last, after the Energy Meter's.
+  const text = asRead('"(PDH-CSV 4.0)","\\\\PC\\', oem(cut(LOCAL.de[8]).object, page), "(RAPL_Package0_PKG)\\", oem(cut(LOCAL.de[8]).counter, page),
+    '","\\\\PC\\', oem(object, page), "\\", oem(counter, page), '"\r\n"x","18000","32186875904"\r\n');
+  const p = parseTypeperf(text, "C:", once.counters, once.seen);
+  assert.deepEqual([p.cpuW, p.availBytes], [18, 32186875904]);
+});
+
+test("a header in the OEM code page isn't read without the names as typeperf writes them", () => {
+  // What the seen_ lines are for: the local names alone don't say how a mangled header reads.
+  const page = codePage(OEM.ja), once = onceOn("ja", page);
+  assert.equal(parseTypeperf(typeperfOn(LOCAL.ja, page), "C:", once.counters).availBytes, null);
+});
+
+// On a Windows machine (the CI's, or a contributor's in any language): the real thing. A program's
+// output is read as Herdr reads it: its bytes as UTF-8. What a machine can't do is a skip that
+// says so, never a pass.
+const onWindows = process.platform === "win32";
+const run = (program, args) => spawnSync(program, args, { timeout: 60_000, windowsHide: true });
+const ps = (command) => run("powershell", ["-NoProfile", "-NonInteractive", "-Command", command]);
+const text = (r) => r.stdout?.toString("utf8") ?? "";
+const said = (r) => `exit ${r.status}: ${(r.stderr?.toString("utf8") || r.error?.message || "").trim()}`;
+const cantLoad = (r) => (r.error ? `no PowerShell to run here: ${r.error.message}` : /language mode/i.test(said(r)) ? "this PowerShell can't load a type (Constrained Language Mode)" : null);
+// WIN_ONCE's own answer here, asked once for the two tests that need it.
+let asked;
+const realOnce = () => (asked ??= ps(WIN_ONCE));
+
+test("on Windows: the C# compiles and writes a name's bytes straight to the pipe", { skip: !onWindows }, (t) => {
+  // By itself, outside WIN_ONCE's try, which would swallow a compile error.
+  const addType = WIN_ONCE.match(/Add-Type -TypeDefinition '[^']*' -ErrorAction Stop/)[0];
+  const compiled = ps(`${addType}; [HerdrPdh]::Seen(7, '\\System\\X', '\\System\\System Up Time'); [HerdrPdh]::Seen(4, '\\LogicalDisk(*)\\X', '\\\\PC\\Disk (old)(*)\\Free (%)'); Write-Output compiled`);
+  if (cantLoad(compiled)) return t.skip(cantLoad(compiled));
+  assert.equal(compiled.status, 0, said(compiled));
+  // Whole lines, in place among PowerShell's own: an object without an instance, and one with.
+  assert.deepEqual(text(compiled).split(/\r?\n/).filter(Boolean), ["seen_7=System\tSystem Up Time", "seen_4=Disk (old)\tFree (%)", "compiled"]);
+});
+
+test("on Windows: WIN_ONCE tells each counter's name here, and how typeperf will write it", { skip: !onWindows }, (t) => {
+  const once = realOnce();
+  if (cantLoad(once)) return t.skip(cantLoad(once));
+  assert.equal(once.status, 0, said(once));
+  const answer = parseWinOnce(text(once));
+  assert.match(answer.drive, /^[A-Z]:$/);
+  assert.ok(answer.ramTotal > 0);
+  // PDH answers on GitHub's runners: there, no names is a failure. Elsewhere it can be the machine.
+  if (!answer.counters && !process.env.GITHUB_ACTIONS) return t.skip("PDH gave no counter names on this machine");
+  assert.ok(answer.counters, `the counters' names, from: ${JSON.stringify(text(once))}`);
+  // Each counter this machine has, with its names as typeperf will write them.
+  answer.counters.forEach((local, i) => assert.equal(Boolean(answer.seen?.[i]), Boolean(local), `counter ${i}: ${local}`));
+  // Where a name is all ASCII, typeperf writes it as it is.
+  answer.counters.forEach((local, i) => {
+    if (local && /^[\x20-\x7e]*$/.test(local)) assert.ok(local.endsWith(`\\${answer.seen[i].counter}`) && local.includes(`\\${answer.seen[i].object}`), local);
+  });
+});
+
+test("on Windows: typeperf's own header is read by the names WIN_ONCE told", { skip: !onWindows }, (t) => {
+  const once = realOnce();
+  const answer = once.status === 0 ? parseWinOnce(text(once)) : null;
+  if (!answer?.counters) return t.skip("no counter names from WIN_ONCE on this machine to ask typeperf by");
+  const perf = run("typeperf", [...winCounters(answer), ...TYPEPERF_TAIL]);
+  const p = parseTypeperf(text(perf), answer.drive, answer.counters, answer.seen);
+  // Its exit code isn't asked: typeperf ends with an error over one counter without valid data
+  // (on GitHub's runners "System Up Time", 0xC0000BC6) with its sample there, and the read takes
+  // that. No sample at all is a failure on those runners, where typeperf gives one, and elsewhere
+  // a skip that says what it wrote.
+  const wrote = `typeperf gave no sample (${said(perf)}); it wrote ${JSON.stringify(text(perf).slice(0, 2000))}`;
+  const sampled = !perf.error && Object.values(p).some((v) => v != null);
+  if (!sampled && !process.env.GITHUB_ACTIONS) return t.skip(wrote);
+  assert.ok(sampled, wrote);
+  // The counter a mangled header loses first: its name is past ASCII in most languages.
+  assert.ok(p.availBytes > 0, `available memory, from: ${text(perf).slice(0, 2000)}`);
+  // On a Windows whose names are all ASCII (English), the names change nothing.
+  if (answer.counters.every((c) => !c || /^[\x20-\x7e]*$/.test(c))) assert.deepEqual(p, parseTypeperf(text(perf), answer.drive));
 });

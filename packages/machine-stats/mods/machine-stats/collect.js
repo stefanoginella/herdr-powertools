@@ -87,14 +87,14 @@ export async function extras(on, info) {
 export async function read(on, info) {
   if (info.os === "windows") {
     const [perf, gpu] = await Promise.all([
-      run("typeperf", [...winCounters(), ...TYPEPERF_TAIL], on),
+      run("typeperf", [...winCounters(info.once), ...TYPEPERF_TAIL], on),
       // No NVIDIA GPU (or no driver): no GPU column, no GPU power.
       run("nvidia-smi", NVIDIA_ARGS, on).catch(() => null),
     ]);
     // typeperf ends with an error when a single counter has no valid data just then ("System Up
     // Time" on a Windows VM, which it writes as -1), with every other figure of its sample there.
     // So its exit code alone doesn't fail the read: no figure at all does.
-    const sample = parseTypeperf(perf.stdout, info.once.drive);
+    const sample = parseTypeperf(perf.stdout, info.once.drive, info.once.counters, info.once.seen);
     if (!ok(perf) && Object.values(sample).every((v) => v == null)) throw new Error(`typeperf exited ${perf.code}`);
     return windowsStats(sample, parseNvidia(ok(gpu) ? gpu.stdout : ""), info.once);
   }

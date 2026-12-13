@@ -560,3 +560,26 @@ test("Herdr on Windows: when the switch goes off while this computer's own Power
     await c.stop();
   }
 });
+
+test("a Windows in another language: the row reads typeperf's header by the names WIN_ONCE said it would carry", async () => {
+  // A German Windows: typeperf writes "ü" and "ä" in code page 850, and they arrive as U+FFFD.
+  const local = { 0: "\\Prozessorinformationen(*)\\Prozessorauslastung", 3: "\\Arbeitsspeicher\\Verfügbare Bytes", 4: "\\Logischer Datenträger(*)\\Freier Speicherplatz (%)" };
+  const seen = { 0: "Prozessorinformationen\tProzessorauslastung", 3: "Arbeitsspeicher\tVerf\uFFFDgbare Bytes", 4: "Logischer Datentr\uFFFDger\tFreier Speicherplatz (%)" };
+  const once = ["drive=C:", "ram_total=68634124288", ...Array.from({ length: 9 }, (_, i) => `counter_${i}=${local[i] ?? ""}${seen[i] ? `\r\nseen_${i}=${seen[i]}` : ""}`), ""].join("\r\n");
+  const typeperf = [
+    '"(PDH-CSV 4.0) (W. Europe Standard Time)(-60)","\\\\W\\Prozessorinformationen(_Total)\\Prozessorauslastung","\\\\W\\Arbeitsspeicher\\Verf\uFFFDgbare Bytes","\\\\W\\Logischer Datentr\uFFFDger(C:)\\Freier Speicherplatz (%)"',
+    '"12.11.2026 09:12:01.157","19,4","32186875904,000000","2,9"',
+  ].join("\r\n");
+  const box = windowsBox({ once: { code: 0, stdout: once, stderr: "" }, typeperf: { code: 0, stdout: typeperf, stderr: "" } });
+  const c = await start(box.answer, ["win"]);
+  try {
+    await c.settle();
+    // typeperf was asked by the local names, less the counters this machine doesn't have.
+    assert.deepEqual(c.calls.find((x) => x.cmd === "typeperf").args.slice(0, -2), [local[0], local[3], local[4]]);
+    const win = winRow(c);
+    assert.equal(win.error, undefined);
+    assert.deepEqual([Math.round(win.cpu), Math.round(win.ram), Math.round(win.disk)], [19, 53, 97]);
+  } finally {
+    await c.stop();
+  }
+});

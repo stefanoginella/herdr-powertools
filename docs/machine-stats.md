@@ -50,7 +50,7 @@ Each machine is read on its own, so a slow one holds no other row back. A read t
 
 ## Limits
 
-- Windows counters are read by their English names. On a Windows in another language, those figures stay empty.
+- When collection starts, Machine Stats asks Windows for counter names in its display language. The current version was tested on English Windows and an earlier version on German Windows. Tests simulate Japanese, Chinese and Russian counter names and encodings.
 - Windows needs admin rights for the CPU's temperature, so the temperature there is the GPU's. The CPU's power comes from Intel's counter, which most AMD processors don't have.
 - Linux CPU power needs `/sys/class/powercap/intel-rapl:0/energy_uj` to be readable by the account (above).
 - The figures are saved with Herdr's state, and a row shows none more than three minutes old: removed, or before a restart's first read, the package leaves no old sample on screen.
