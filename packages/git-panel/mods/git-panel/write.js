@@ -14,12 +14,12 @@ import { READ } from "./git.js";
 // "auto" picks an available model. The button uses Herdr's Copilot icon or the tool's glyph
 // (`claude.svg`, `codex.svg` in this folder). No other agent runner is needed.
 export const WRITERS = [
-  { id: "copilot:auto", tool: "copilot", model: "auto", label: "Copilot · Auto" },
-  { id: "copilot:gpt-5.3-codex", tool: "copilot", model: "gpt-5.3-codex", label: "Copilot · GPT-5.3 Codex" },
   { id: "claude:haiku", tool: "claude", model: "haiku", label: "Claude · Haiku" },
   { id: "claude:sonnet", tool: "claude", model: "sonnet", label: "Claude · Sonnet" },
   { id: "codex:gpt-6-luna", tool: "codex", model: "gpt-6-luna", label: "Codex · GPT-6 Luna" },
   { id: "codex:gpt-6.1-terra", tool: "codex", model: "gpt-6.1-terra", label: "Codex · GPT-6.1 Terra" },
+  { id: "copilot:auto", tool: "copilot", model: "auto", label: "Copilot · Auto" },
+  { id: "copilot:gpt-5.3-codex", tool: "copilot", model: "gpt-5.3-codex", label: "Copilot · GPT-5.3 Codex" },
 ];
 export const writer = (id) => WRITERS.find((w) => w.id === id) ?? WRITERS[0];
 
@@ -139,7 +139,11 @@ export async function write(who, text) {
       // Tool-less writers must not start the user's or plugins' MCP servers.
       const servers = await exec("copilot", ["mcp", "list", "--json"], { cwd: home(), timeout: 10000 });
       if (servers.code !== 0) return { error: `${who.label} could not list MCP servers: ${servers.stderr.trim().slice(0, 200)}` };
-      for (const name of Object.keys(JSON.parse(servers.stdout).mcpServers)) args.push("--disable-mcp-server", name);
+      // Every server must be named to be disabled: without the list of them, don't start.
+      let listed;
+      try { listed = JSON.parse(servers.stdout)?.mcpServers; } catch {}
+      if (!listed || typeof listed !== "object" || Array.isArray(listed)) return { error: `${who.label} could not list MCP servers: unexpected response` };
+      for (const name of Object.keys(listed)) args.push("--disable-mcp-server", name);
     }
     const r = await exec(who.tool, args, { cwd: home(), timeout: TIMEOUT });
     const message = clean(r.stdout);

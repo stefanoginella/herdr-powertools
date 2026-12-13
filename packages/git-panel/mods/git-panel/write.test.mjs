@@ -75,6 +75,23 @@ test("Copilot MCP inventory failure preserves the draft and does not launch gene
   assert.equal(panel.drafts.get(panel.draftKey).suggestion, undefined);
 });
 
+test("a panel with no saved writer uses Claude Haiku", () => {
+  const { writer } = functionsFrom(source("write"), {}, ["writer"]);
+  assert.equal(writer(undefined).id, "claude:haiku");
+});
+
+for (const stdout of ["not JSON", "null", "{}", '{"mcpServers":null}', '{"mcpServers":false}', '{"mcpServers":[]}', '{"mcpServers":["example"]}', '{"mcpServers":"example"}']) {
+  test(`an unexpected Copilot MCP inventory keeps the draft: ${stdout}`, async () => {
+    const { panel, field } = panelWith(async () => assert.fail("Do not generate with an unexpected MCP inventory"), "copilot:auto",
+      { code: 0, stdout, stderr: "" });
+    const { cx, settle } = events();
+    panel.generate(cx); await settle();
+    assert.equal(field(), "My draft");
+    assert.equal(panel.note.error, "Copilot · Auto could not list MCP servers: unexpected response");
+    assert.equal(panel.drafts.get(panel.draftKey).suggestion, undefined);
+  });
+}
+
 async function cliCommand(file) {
   if (!/\.cmd$/i.test(file)) return { file, args: [] };
   // npm's global and project-local shims both resolve their package from here.
@@ -136,6 +153,8 @@ for (const cause of ["timeout", "cancellation"]) for (const forwarded of [false,
     const closed = new Promise(resolve => server.once("connection", connection => {
       socket = connection;
       socket.once("close", resolve);
+      // Windows resets, rather than ends, the connection of a process it kills.
+      socket.on("error", error => assert.equal(error.code, "ECONNRESET"));
       connected();
     }));
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
