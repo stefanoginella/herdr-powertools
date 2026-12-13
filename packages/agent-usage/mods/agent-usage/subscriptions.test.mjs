@@ -46,19 +46,103 @@ test("same-provider files can link without a native agent, keeping the live read
   assert.equal(alone.id, quotaId(alt));
 });
 
-test("imported quotas have no project split and support an observation right at reset", () => {
-  const data = { claude, rows: [{ a: "claude", t: now - HOUR_MS, p: "project", T: 200, cost: 50 }] };
+test("a linked quota is split among its agent's projects, an unlinked one is not, and an observation right at reset counts", () => {
+  const data = { claude, rows: [{ a: "claude", t: now - HOUR_MS, p: "project", T: 200, cost: 50, est: 0 }] };
   const result = reduce.importedViews(data, [pi], prefs, now).claude;
   assert.equal(result.pct, 42);
-  assert.equal(result.tok, 0);
-  assert.deepEqual(result.pts, []);
+  assert.equal(result.source, "Pi");
+  assert.equal(result.split, true);
+  assert.equal(result.tok, 200);
+  assert.deepEqual(result.pts, [["project", 42]]);
   assert.equal(result.tops.at(-1).at(-1), 42);
+  // The built-in reading stays a point of the week, under the linked one.
+  assert.deepEqual(result.readings, [[claude.at, 38], [pi.at, 42]]);
   for (const extra of [0, 1000]) {
     const sample = { ...pi, week: { pct: 41, resets: pi.at + WEEK_MS + extra } };
     const displayed = reduce.importedViews(data, [sample], {}, now + 3 * HOUR_MS)[id];
     assert.equal(displayed.tops.at(-1).at(-1), 41);
     assert.deepEqual(displayed.pts, []);
+    assert.equal(displayed.split, undefined);
+    assert.equal(displayed.tok, 0);
   }
+});
+
+test("a linked reading joins the built-in week: noise keeps the higher, a drop is held ten minutes, then is a reset", () => {
+  const minute = 60_000;
+  const trail = [[now - 20 * HOUR_MS, 20], [now - 10 * HOUR_MS, 31]];
+  const samples = [[now - 50 * minute, 36], [now - 30 * minute, 38]];
+  const native = { at: now - 30 * minute, week: { pct: 38, resets, trail, samples, restarts: [] } };
+  const cli = (pct, at, more = {}) => ({ provider: "codex", source: "CLI", key: "login", at, week: { pct, resets: resets + 4000, ...more } });
+  const links = { [quotaId(cli(0, now))]: "codex" };
+  const read = q => subscriptionReadings({ codex: native }, [q], { links }, now)[0];
+  const rows = [{ a: "codex", t: now - 12 * HOUR_MS, p: "one", T: 300, cost: 3, est: 3 }, { a: "codex", t: now - 2 * HOUR_MS, p: "two", T: 100, cost: 1, est: 1 }];
+  const chart = q => reduce.importedViews({ rows, codex: native }, [q], { links }, now).codex;
+
+  // Newer and higher: the linked reading, on the built-in trail and samples.
+  const up = read(cli(44, now - minute));
+  assert.deepEqual([up.week.pct, up.at, up.source, up.weekFrom], [44, now - minute, "CLI", quotaId(cli(0, now))]);
+  assert.deepEqual(up.week.trail, [...trail, [native.at, 38]]);
+  assert.deepEqual(up.week.samples, samples);
+  const view = chart(cli(44, now - minute));
+  assert.equal(view.split, true);
+  assert.deepEqual(view.readings.map(x => x[1]), [20, 31, 36, 38, 44]);
+  assert.deepEqual(view.pts.map(x => x[0]), ["one", "two"]);
+  assert.equal(view.pts[0][1] + view.pts[1][1], 44);
+  assert.equal(view.cost, 4);
+  assert.equal(native.week.pct, 38);
+  assert.equal(native.week.trail.length, 2);
+
+  // Under it by less than three points: the higher stays, dated by the newer reading.
+  const noise = read(cli(36.5, now - minute));
+  assert.deepEqual([noise.week.pct, noise.at, noise.source], [38, now - minute, "CLI"]);
+  assert.deepEqual(noise.week.restarts, []);
+
+  // Three points or more under it, less than ten minutes after: held, the built-in reading stays.
+  const held = read(cli(12, native.at + 9 * minute));
+  assert.deepEqual([held.week.pct, held.at, held.source, held.weekFrom], [38, native.at, "Codex", "codex"]);
+  assert.deepEqual(held.week.trail, trail);
+  assert.equal(chart(cli(12, native.at + 9 * minute)).pct, 38);
+
+  // Ten minutes after: a reset of the limit. The chart falls there, and no burst is read across it.
+  const at = native.at + 10 * minute;
+  const reset = read(cli(12, at));
+  assert.deepEqual([reset.week.pct, reset.at, reset.source], [12, at, "CLI"]);
+  assert.deepEqual(reset.week.restarts, [[at, 38]]);
+  assert.deepEqual(reset.week.samples, []);
+  const fallen = chart(cli(12, at));
+  assert.deepEqual(fallen.readings.slice(-2), [[at - 1, 38], [at, 12]]);
+  assert.deepEqual(fallen.restarts, [[at, 38]]);
+  assert.equal(fallen.tops.at(-1).at(-1), 12);
+
+  // The same rule when the built-in reading is the newer one.
+  const older = cli(41, native.at - 20 * minute);
+  assert.deepEqual([read(older).week.pct, read(older).at, read(older).source], [38, native.at, "Codex"]);
+  assert.deepEqual(read(older).week.restarts, [[native.at, 41]]);
+  assert.equal(read(cli(40, native.at - 20 * minute)).week.pct, 40);
+  // A reset the built-in row saw itself after the linked reading leaves that reading out.
+  const own = { at: native.at, week: { ...native.week, pct: 4, restarts: [[native.at - 5 * minute, 38]] } };
+  const before = subscriptionReadings({ codex: own }, [cli(41, native.at - 20 * minute)], { links }, now)[0];
+  assert.equal(before.week, own.week);
+  assert.deepEqual([before.at, before.source], [native.at, "Codex"]);
+
+  // The widget's row says what the chart says.
+  const widget = q => limits.widgetRows(null, { at: native.at, week: { ...native.week, at: native.at, windowMs: WEEK_MS } }, now, null, null, [q], { links })[0];
+  assert.equal(widget(cli(12, native.at + 9 * minute)).pct, 38);
+  assert.equal(widget(cli(12, at)).pct, 12);
+  assert.equal(widget(cli(44, now - minute)).pct, 44);
+});
+
+test("a linked reading of another window starts that window, with the projects since its start", () => {
+  const native = { at: now - 30 * HOUR_MS, week: { pct: 80, resets: now + 6 * HOUR_MS, trail: [[now - 40 * HOUR_MS, 70]] } };
+  const cli = { provider: "codex", source: "CLI", key: "login", at: now - 60_000, week: { pct: 5, resets: now + WEEK_MS - 2 * HOUR_MS } };
+  const links = { [quotaId(cli)]: "codex" };
+  const rows = [{ a: "codex", t: now - 20 * HOUR_MS, p: "before", T: 900, cost: 9, est: 9 }, { a: "codex", t: now - HOUR_MS, p: "after", T: 100, cost: 1, est: 1 }];
+  const view = reduce.importedViews({ rows, codex: native }, [cli], { links }, now).codex;
+  assert.deepEqual([view.pct, view.end, view.source, view.split], [5, cli.week.resets, "CLI", true]);
+  assert.deepEqual(view.readings, [[cli.at, 5]]);
+  assert.deepEqual(view.pts, [["after", 5]]);
+  // When that window is over, the built-in one that is still live comes back, whole.
+  assert.equal(subscriptionReadings({ codex: native }, [{ ...cli, week: { pct: 5, resets: now - 1 } }], { links }, now)[0].week, native.week);
 });
 
 function panel(state, more = {}) {
@@ -308,14 +392,15 @@ test("linked Codex keeps the plan and all native limits of other durations", () 
 
 test("linked panel and widget reselect still-live weekly and five-hour windows on expiry", () => {
   let wall = now;
-  const live = { at: now - 60000, week: { pct: 57, resets: now + 120000 }, fiveHour: { pct: 60, resets: now + 180000 } };
-  const q = { ...pi, week: { pct: 56, resets: now + 60000 }, fiveHour: { pct: 98, resets: now + 90000 } };
+  // Weeks whose resets are over three hours apart are two windows: the newest live one wins.
+  const live = { at: now - 60000, week: { pct: 57, resets: now + 8 * HOUR_MS }, fiveHour: { pct: 60, resets: now + 9 * HOUR_MS } };
+  const q = { ...pi, week: { pct: 56, resets: now + 4 * HOUR_MS }, fiveHour: { pct: 98, resets: now + 5 * HOUR_MS } };
   const mod = panel({ [QUOTA_LINKS]: prefs.links }, { Date: class extends Date { static now() { return wall; } } });
   const data = { rows: [], claude: live };
   mod.snap = JSON.parse(JSON.stringify({ at: now, weeks: { claude: reduce.weekView(data, now) },
     imports: reduce.importedViews(data, [q], prefs, now) }));
-  for (const [seconds, values] of [[0, [56, 98]], [60, [57, 98]], [91, [57, 60]], [120, [60]], [180, []]]) {
-    wall = now + seconds * 1000;
+  for (const [hours, values] of [[0, [56, 98]], [4, [57, 98]], [5.01, [57, 60]], [8, [60]], [9, []]]) {
+    wall = now + hours * HOUR_MS;
     const r = mod.reading();
     assert.deepEqual(Array.from(r.rulers, x => x.block.pct), values);
     const [row] = limits.widgetRows({ ...live, ...live.week }, null, wall, null, null, [q], prefs);
@@ -745,4 +830,99 @@ test("a native week linked to a live CLI short window keeps the chart and headli
   assert.deepEqual(week.view.pace, week.block.pace);
   assert.equal(short.forecastAt, now);
   assert.equal(short.block.pace.runsOutAt, now + 2 * HOUR_MS);
+});
+
+test("a linked Copilot reading keeps the cache entry's trail and the CLI's projects", () => {
+  const start = resets - 30 * 24 * HOUR_MS;
+  const month = { pct: 30, resets, start, trail: [[now - 48 * HOUR_MS, 12]], restarts: [], samples: [] };
+  const cache = { cacheKey: "test", at: now - 2 * HOUR_MS, tb: true, entitlement: 1000, month };
+  const cli = { at: now - 60_000, pct: 34, resets, start, entitlement: 1000 };
+  const cliKey = subscriptions.cliId(cli);
+  const opts = { copilotOnline: true, links: { [cliKey]: subscriptions.copilotTarget(cache) } };
+  const rows = [{ a: "copilot", t: now - 3 * HOUR_MS, p: "site", T: 500, cost: 0, est: 0, pr: 40 }];
+  const view = reduce.onlineViews(cache, [cli], opts, now, { rows, credits: true }).copilot;
+  assert.deepEqual([view.pct, view.source, view.split, view.credits, view.tb], [34, "CLI", true, true, true]);
+  assert.deepEqual(view.readings, [[now - 48 * HOUR_MS, 12], [cache.at, 30], [cli.at, 34]]);
+  assert.deepEqual(view.pts, [["site", 34]]);
+  assert.equal(view.pr, 40);
+  // A reading three points or more under the cache's, read within ten minutes of it, is held.
+  const early = { ...cli, at: cache.at + 60_000, pct: 4 };
+  const held = reduce.onlineViews(cache, [early], opts, now, { rows }).copilot;
+  assert.deepEqual([held.pct, held.source, held.at], [30, "Cache", cache.at]);
+  assert.equal(limits.widgetRows(null, null, now, { ...month, at: cache.at, cacheKey: cache.cacheKey }, null, [], opts, [early])[0].pct, 30);
+  // A caller without the rows, and a CLI that is not linked, get no split.
+  const bare = reduce.onlineViews(cache, [cli], opts, now).copilot;
+  assert.deepEqual([bare.pct, bare.split, bare.pts], [34, undefined, []]);
+  const separate = reduce.onlineViews(cache, [cli], { copilotOnline: true }, now, { rows });
+  assert.deepEqual([separate.copilot, separate[cliKey].split, separate[cliKey].pts], [undefined, undefined, []]);
+});
+
+test("a linked Codex reading is drawn with its projects, also from a restored snapshot before the first scan", async () => {
+  const hour = new Date(now - 2 * HOUR_MS);
+  const rows = [{ agent: "codex", project: "/code/app", d: reduce.dayString(hour.getTime()), h: hour.getHours(), model: "gpt-5.4",
+    in: 100, out: 50, cost: 2, est: true, n: 1 }];
+  const native = { at: now - 3 * HOUR_MS, week: { pct: 11, resets, trail: [[now - 30 * HOUR_MS, 6]] } };
+  const local = { provider: "codex", source: "CLI", key: "login", at: now, week: { pct: 21, resets } };
+  const state = { [registry.CODEX_QUOTA_NETWORK]: true, [QUOTA_LINKS]: { [quotaId(local)]: "codex" } };
+  const words = [];
+  const el = () => {
+    const node = new Proxy({}, { get: (_, method) => a => {
+      if (method === "child" && typeof a === "string") words.push(a);
+      return node;
+    } });
+    return node;
+  };
+  const host = { h_flex: el, v_flex: el, div: el };
+  const mod = panel(state, { ...host, exec: async () => ({ code: 0, stdout: JSON.stringify({ rows, limits: { codex: native, codexOnline: local } }) }) });
+  await mod.collect(events().cx);
+  assert.equal(mod.failed, null);
+  const key = Object.keys(mod.snap.projects)[0];
+  const check = view => {
+    assert.deepEqual([view.pct, view.source, view.split, view.tok, view.cost], [21, "CLI", true, 150, 2]);
+    assert.deepEqual(view.pts, [[key, 21]]);
+    assert.deepEqual(view.readings, [[now - 30 * HOUR_MS, 6], [native.at, 11], [now, 21]]);
+  };
+  check(mod.reading().weeks.codex);
+  // The snapshot stays offline for Codex: its own reading, and the rows that split a linked one.
+  assert.equal(mod.snap.weeks.codex.pct, 11);
+  assert.deepEqual(mod.snap.codexRows.keys, [key]);
+  mod.side({}, "codex", 1);
+  assert.ok(words.includes("Burning now") && !words.some(x => x.includes("No project breakdown")));
+  const stored = JSON.stringify(mod.snap);
+  const restored = panel(state, { ...host, home: () => "/fixture", readTextFile: async () => stored });
+  await restored.restore(events().cx);
+  check(restored.reading().weeks.codex);
+  // A snapshot from before the rows were kept shows the reading without them, until the scan.
+  const older = panel(state, { home: () => "/fixture", readTextFile: async () => JSON.stringify({ ...mod.snap, codexRows: undefined }) });
+  await older.restore(events().cx);
+  assert.deepEqual([older.reading().weeks.codex.pct, older.reading().weeks.codex.pts], [21, []]);
+  // Unlinked, the online reading is a row of its own with no projects.
+  state[QUOTA_LINKS] = {};
+  await mod.collect(events().cx);
+  assert.equal(mod.snap.codexRows, undefined);
+  const alone = mod.reading().weeks[quotaId(local)];
+  assert.deepEqual([alone.pct, alone.split, alone.pts], [21, undefined, []]);
+  words.length = 0;
+  mod.side({}, quotaId(local), 1);
+  assert.ok(words.some(x => x.includes("No project breakdown")));
+});
+
+test("the rows kept for a linked chart are the window's, summed by hour and project", () => {
+  const rows = [
+    { a: "codex", t: now - 12 * HOUR_MS, p: "one", T: 300, cost: 1.5, est: 1.5 },
+    { a: "codex", t: now - 12 * HOUR_MS, p: "one", T: 100, cost: 0.5, est: 0.5 },
+    { a: "codex", t: now - 2 * HOUR_MS, p: "two", T: 100, cost: 1, est: 1 },
+    { a: "claude", t: now - 2 * HOUR_MS, p: "two", T: 900, cost: 9, est: 0 },
+    { a: "codex", t: now - 9 * 24 * HOUR_MS, p: "old", T: 5, cost: 5, est: 5 },
+    { a: "codex", t: null, day: now - 24 * HOUR_MS, p: "daily", T: 5, cost: 5, est: 5 },
+  ];
+  const digest = reduce.windowDigest(rows, "codex", now);
+  assert.deepEqual(digest, { keys: ["one", "two"], cells: [[now - 12 * HOUR_MS, 0, 2, 400, 2], [now - 2 * HOUR_MS, 1, 1, 100, 1]] });
+  const native = { at: now - HOUR_MS, week: { pct: 30, resets } };
+  const cli = { provider: "codex", source: "CLI", key: "login", at: now, week: { pct: 40, resets } };
+  const view = from => reduce.importedViews({ rows: from, codex: native }, [cli], { links: { [quotaId(cli)]: "codex" } }, now).codex;
+  assert.deepEqual(view(reduce.digestRows(JSON.parse(JSON.stringify(digest)), "codex")), view(rows));
+  assert.deepEqual(view(rows).pts, [["one", 26.67], ["two", 13.33]]);
+  assert.deepEqual(reduce.digestRows(undefined, "codex"), []);
+  assert.deepEqual(reduce.digestRows({ keys: ["one"], cells: [[now, 3, 1, 1, 1], "x", [null, 0, 1, 1, 1]] }, "codex"), []);
 });

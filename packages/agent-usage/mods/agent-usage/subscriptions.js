@@ -73,6 +73,39 @@ export function linkTargets(q, quotas, links) {
   return targets;
 }
 
+// A linked source reports the built-in reading's own account, so the two are one window's
+// readings and follow the collector's rules for one (collect.mjs, codexTrail()): resets this
+// close are the same window; the reading only rises, so one under the other by fewer than
+// RESET_POINTS is noise and the higher stays; a newer one lower by more is held until it is at
+// least CONFIRM_MS newer than the higher one, then believed as a reset of the limit.
+const JITTER = 3 * 3_600_000;
+const RESET_POINTS = 3;
+const CONFIRM_MS = 10 * 60_000;
+export const sameWindow = (a, b) => Math.abs(a.resets - b.resets) <= JITTER;
+const pairs = list => (Array.isArray(list) ? list : []);
+
+// The built-in reading (`own`) and a linked one of the same window, each { at, week }, as one
+// week: the built-in trail, samples and restarts with the linked reading added to them, so a
+// chart still passes through every reading on record. `from` is the row the reading is dated by.
+export function joinWeek(own, other) {
+  // The built-in row saw a reset after the linked reading: that one is of the limit before it.
+  if (pairs(own.week.restarts).some(r => Array.isArray(r) && r[0] > other.at)) return { week: own.week, at: own.at, from: own };
+  const [older, newer] = other.at >= own.at ? [own, other] : [other, own];
+  const drop = older.week.pct - newer.week.pct;
+  const held = drop >= RESET_POINTS && newer.at - older.at < CONFIRM_MS;
+  const reset = drop >= RESET_POINTS && !held;
+  const from = held ? older : newer;
+  const week = {
+    ...own.week, resets: from.week.resets,
+    pct: reset ? newer.week.pct : Math.max(older.week.pct, newer.week.pct),
+    trail: [...pairs(own.week.trail), ...(held ? [] : [[older.at, older.week.pct]])],
+    restarts: [...pairs(own.week.restarts), ...(reset ? [[newer.at, older.week.pct]] : [])],
+    // Readings from before a reset the linked source saw are of the limit before it.
+    samples: reset && newer === other ? [] : pairs(own.week.samples),
+  };
+  return { week, at: from.at, from };
+}
+
 // The RPC carries no verified account id. Each host's CLI is its own source.
 // Only a user link permits mixing it with the cache, even on the same host.
 export function copilotReadings(cache, online, prefs, now) {
@@ -88,9 +121,23 @@ export function copilotReadings(cache, online, prefs, now) {
     return out;
   }
   const sources = [...linked, ...(cache ? [cache] : [])].sort((a, b) => b.at - a.at);
-  const latest = sources.find(q => q.unlimited || (q.pct != null && q.resets > now))
+  const live = q => !q.unlimited && q.pct != null && q.resets > now;
+  let latest = sources.find(q => q.unlimited || (q.pct != null && q.resets > now))
     ?? sources.find(q => Object.values(q.free ?? {}).some(b => b.resets > now)) ?? sources[0];
+  // The month of the cache and of a linked CLI is one window: the cache's trail goes on, with
+  // the CLI's reading added to it.
+  const cli = cache && live(cache) && latest && live(latest)
+    ? linked.filter(q => live(q) && sameWindow(q, cache)).sort((a, b) => b.at - a.at)[0] : null;
+  let joined = null;
+  if (cli && (latest === cache || sameWindow(latest, cache))) {
+    joined = joinWeek({ at: cache.at, week: cache }, { at: cli.at, week: cli });
+    latest = joined.from.week;
+  }
   const result = { ...latest, id: "copilot", name: "Copilot", source: latest === cache ? "Cache" : "CLI" };
+  if (joined) {
+    const { pct, trail, restarts, samples } = joined.week;
+    Object.assign(result, { pct, trail, restarts, samples });
+  }
   if (sources.some(q => q.free)) {
     const free = {};
     for (const kind of ["chat", "completions"]) {
@@ -170,12 +217,28 @@ export function subscriptionReadings(native, quotas = [], prefs = {}, now = Date
       continue;
     }
     const label = r => r.source ? title(r.source) : agentOf(id)?.long;
+    // The built-in reading and the newest linked one of its window are joined (joinWeek()), once
+    // per linked row: the fallbacks below tell a change of window by the week's identity.
+    const own = rows[0].source ? null : rows[0];
+    const usable = r => r.week?.pct != null && r.week.resets > 0;
+    const joins = new Map();
+    const join = (long, at) => {
+      if (!own || !usable(own) || own.week.resets <= at) return null;
+      const other = long !== own ? long
+        : freshest(rows.filter(r => r !== own && usable(r) && r.week.resets > at && sameWindow(r.week, own.week)), "week", at);
+      if (!other || !usable(other) || !sameWindow(other.week, own.week)) return null;
+      if (!joins.has(other)) joins.set(other, joinWeek(own, other));
+      return joins.get(other);
+    };
     const select = at => {
       const long = freshest(rows, "week", at), short = freshest(rows, "fiveHour", at);
       const main = long ?? short;
-      return main && { source: label(main), at: main.at, week: long?.week, fiveHour: short?.fiveHour,
+      if (!main) return main;
+      const joined = long && join(long, at);
+      const from = joined?.from ?? long;
+      return { source: label(joined?.from ?? main), at: joined?.at ?? main.at, week: joined?.week ?? long?.week, fiveHour: short?.fiveHour,
         shortAt: short?.shortAt ?? short?.at, shortSource: short && label(short),
-        weekFrom: long?.source ? quotaId(long) : id, shortFrom: short?.source ? quotaId(short) : id };
+        weekFrom: from?.source ? quotaId(from) : id, shortFrom: short?.source ? quotaId(short) : id };
     };
     const selected = select(now);
     if (!selected) continue;

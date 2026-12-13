@@ -53,7 +53,16 @@ Click **Settings** in Agent Usage or open [Power Tools Settings](powertools-sett
 
 The destination lists its sources. Its **Show** switch controls the combined reading. If a file’s old destination is unavailable, you can choose that file as a destination for another reading. Confirmation removes the unavailable link so it won’t return later. **Unlink** restores separate visibility settings and also works when a source is unavailable.
 
-For example, Claude Code reports 38% and Pi reports 42% a minute later. Once linked, the dashboard shows 42%. It chooses the newest live reading independently for each window. If only Claude Code reported a five-hour limit, that reading stays. When a reading expires, another live reading for the same window takes its place. Codex limits of other lengths, such as a day, stay visible alongside a five-hour limit. Imported, online and linked quotas omit project shares and **Burning now**. The project list below still counts the sessions Agent Usage can read.
+For example, Claude Code reports 38% and Pi reports 42% a minute later. Once linked, the dashboard shows 42%. It chooses the newest live reading independently for each window. If only Claude Code reported a five-hour limit, that reading stays. When a reading expires, another live reading for the same window takes its place. Codex limits of other lengths, such as a day, stay visible alongside a five-hour limit.
+
+A reading linked to the built-in Claude, Codex or Copilot row adds to that row. It doesn’t replace it:
+
+- **The chart keeps its history.** The linked reading becomes one more point on the built-in line, and the percentage, ruler and forecast follow it. Project shares, **Burning now** and “1% ≈” stay.
+- **Use from other apps shows under your projects.** The chart shares each rise among the projects active here at the time, and draws a rise with nothing running here as “other”. The ruler splits the whole percentage by each project’s share of the window’s cost. The built-in reading already works this way.
+- **A lower reading isn’t believed at once.** The built-in reading is compared with the newest linked reading of the same weekly or monthly window. A reading less than 3 points under the other is noise, and the higher one stays. A newer reading 3 points or more under the older one is held until it is at least 10 minutes newer. Then it counts as a reset of the limit, and the chart falls there.
+- **Another window starts fresh.** A linked reading whose reset is more than 3 hours from the built-in one belongs to another window. When it is the newest live reading, the chart starts that window from it, with the projects that ran since its start. Otherwise the built-in reading stays alone.
+
+A reading that isn’t linked to a built-in row has no project shares or **Burning now**, because none of its sessions are on record. The project list below still counts the sessions Agent Usage can read.
 
 ### Set up Claude Code
 
@@ -258,7 +267,7 @@ Copilot CLI and VS Code’s Copilot can update `copilot-user-cache.json`. Older 
 | Linux | `$XDG_CACHE_HOME/copilot` or `~/.cache/copilot` |
 | Windows | `%LOCALAPPDATA%\copilot` |
 
-**What counts toward the limit?** The monthly balance (`premium_interactions`) covers all clients, including VS Code and github.com. Agent Usage can only attribute charges to the CLI sessions it reads. It estimates the built-in ruler’s project segments from those sessions, so work done in other clients can appear under CLI projects. Linked and online readings omit that split.
+**What counts toward the limit?** The monthly balance (`premium_interactions`) covers all clients, including VS Code and github.com. Agent Usage can only attribute charges to the CLI sessions it reads. It estimates the built-in ruler’s project segments from those sessions, so work done in other clients can appear under CLI projects. A CLI reading [linked](#link-two-readings) to the cache keeps that split. A CLI reading that isn’t linked has none.
 
 Copilot Free shows **Chat** and **Completions** separately with the amount remaining and the age of each reading. The sidebar prefers live Chat, then Completions, then the premium reading. An unlimited or zero premium allowance has no premium chart. Session usage still appears. Calls billed to your own key appear under **Other models** and stay outside Copilot’s limit.
 

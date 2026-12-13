@@ -482,7 +482,8 @@ export function weekView(data, now, agent = "claude") {
   const readings = [...(Array.isArray(week.trail) ? week.trail : []), ...samples, [lim.at, week.pct]]
     .filter((x) => Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1]) && x[0] > start && x[0] <= upto)
     .sort((a, b) => a[0] - b[0]);
-  const restarts = (Array.isArray(week.restarts) ? week.restarts : []).filter((x) => Array.isArray(x) && Number.isFinite(x[0])).map((x) => x[0]);
+  const marks = (Array.isArray(week.restarts) ? week.restarts : []).filter((x) => Array.isArray(x) && Number.isFinite(x[0]));
+  const restarts = marks.map((x) => x[0]);
   const pts = [[start, 0, 0]];
   for (const [t, v] of readings) {
     const last = pts[pts.length - 1];
@@ -544,8 +545,38 @@ export function weekView(data, now, agent = "claude") {
     samples, pace: p, verdict: v, burst: burn(week, lim.at, now), top, times, tops, even, projection,
     cost: round2(cost), tok, est: round2(est), earlier, points, pts: share.slice(0, POINTS_MOST), ptsRest,
     readings: pts.slice(1).map(([t, v]) => [t, v]),
+    // Kept so a week made again from `readings` (a restored snapshot's) still falls where it fell.
+    ...(marks.length ? { restarts: marks } : {}),
     ...(month ? { ...more, pr: round2(pr) } : {}),
   };
+}
+
+// One agent's hourly rows since a week before `now`, summed by hour and project: all weekView()
+// reads of them. The snapshot keeps Codex's, so its linked chart can be made again with its
+// projects from a newer online reading before the first scan ends.
+// → { keys, cells: [[hour, index of its project in keys, cost, tokens, estimated cost]] }
+export function windowDigest(rows, agent, now) {
+  const since = now - WEEK_MS - DAY_MS;
+  const keys = [], index = new Map(), cells = new Map();
+  for (const r of rows) {
+    if (r.a !== agent || r.t === null || r.t < since) continue;
+    let i = index.get(r.p);
+    if (i === undefined) { i = keys.length; keys.push(r.p); index.set(r.p, i); }
+    const k = `${r.t}|${i}`;
+    const c = cells.get(k) ?? [r.t, i, 0, 0, 0];
+    c[2] += r.cost; c[3] += r.T; c[4] += r.est;
+    cells.set(k, c);
+  }
+  const round4 = (v) => Math.round(v * 1e4) / 1e4;
+  return { keys, cells: [...cells.values()].map(([t, i, cost, tok, est]) => [t, i, round4(cost), tok, round4(est)]) };
+}
+
+// windowDigest()'s rows, as weekView() reads them.
+export function digestRows(digest, agent) {
+  const keys = Array.isArray(digest?.keys) ? digest.keys : [];
+  return (Array.isArray(digest?.cells) ? digest.cells : [])
+    .filter((c) => Array.isArray(c) && Number.isFinite(c[0]) && typeof keys[c[1]] === "string")
+    .map(([t, i, cost, T, est]) => ({ a: agent, t, p: keys[i], cost: Number(cost) || 0, T: Number(T) || 0, est: Number(est) || 0 }));
 }
 
 // The [from, to) of a range, and of the one before it.
@@ -859,8 +890,10 @@ export function modelName(id) {
 }
 function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
 
-// A quota reported by another client has no reliable per-project split. Even
-// after linking, never charge it to the sessions we happen to have on disk.
+// A quota reported by another client has no per-project split of its own: no session of its
+// account is on record. Linked to a built-in agent, it is that agent's own account read by
+// another client, as the built-in reading is: the agent's sessions split it the same way
+// (`split`), and the week keeps the built-in trail (subscriptions.js, joinWeek()).
 export function importedViews(data, quotas, prefs, now, snapshotAt = now) {
   if (!quotas.length) return {};
   const native = { ...data };
@@ -872,12 +905,14 @@ export function importedViews(data, quotas, prefs, now, snapshotAt = now) {
   // Keep hidden views so that showing a subscription requires no rescan.
   for (const q of subscriptionReadings(native, quotas, { ...prefs, hidden: {} }, now, true)) {
     if (!q.source) continue;
+    const split = QUOTA_AGENT_IDS.includes(q.id);
+    const rows = split && Array.isArray(data.rows) ? data.rows : [];
     const build = r => {
       // Select live windows at the current time, but keep the saved chart's
       // clock for each window that still comes from the snapshot.
       const weekAt = r.source === "CLI" ? now : snapshotAt;
-      const w = weekView({ rows: [], [q.id]: { ...r, weeks: q.weeks } }, weekAt, q.id);
-      return { ...w, source: r.source, shortAt: r.shortAt, shortSource: r.shortSource,
+      const w = weekView({ rows, [q.id]: { ...r, weeks: q.weeks } }, weekAt, q.id);
+      return { ...w, source: r.source, ...(split && { split: true }), shortAt: r.shortAt, shortSource: r.shortSource,
         shortForecastAt: r.shortSource === "CLI" ? now : snapshotAt };
     };
     const w = views[q.id] = build(q);
@@ -888,16 +923,20 @@ export function importedViews(data, quotas, prefs, now, snapshotAt = now) {
 
 // Online balances are snapshots, never observations in the native cache's
 // usage history. Only a confirmed link can amend its displayed balances.
-export function onlineViews(cached, online, prefs, now) {
+// `data`: prepare()'s. With it, the reading linked to the cache is split among the CLI's
+// projects as the cache's own is (`split`), and its month keeps the cache entry's trail.
+export function onlineViews(cached, online, prefs, now, data = null) {
   const views = {};
   if (!online.length || !prefs.copilotOnline) return views;
   const cache = cached && { ...cached, ...cached.month };
   const at = time => copilotReadings(cache, online, { ...prefs, hidden: {} }, time);
   function build(q) {
-    const month = q.pct == null ? null : { pct: q.pct, resets: q.resets, start: q.start };
+    const split = q.id === "copilot" && Array.isArray(data?.rows);
+    const month = q.pct == null ? null : { pct: q.pct, resets: q.resets, start: q.start,
+      ...(split && { trail: q.trail, restarts: q.restarts, samples: q.samples }) };
     const lim = { ...q, month, months: q.id === "copilot" ? cached?.cacheMonths ?? [] : [] };
-    const w = weekView({ rows: [], copilot: lim }, now, "copilot");
-    return { ...w, agent: q.id, source: q.source, tb: q.tb };
+    const w = weekView({ rows: split ? data.rows : [], ...(split && data.credits && { credits: true }), copilot: lim }, now, "copilot");
+    return { ...w, agent: q.id, source: q.source, tb: q.tb, ...(split && { split: true }) };
   }
   for (const q of at(now)) {
     if (!q.source) continue;

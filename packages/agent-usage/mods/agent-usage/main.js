@@ -40,7 +40,7 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { layoutOptions, notify, exec, readTextFile, writeTextFile, home, appHome, checking, machines, spaces, panes, agents, theme, settings, shared, setShared, run, props, nextCommand, openOverlay, closeOverlay, window as app } from "herdr";
-import { prepare, importedViews, onlineViews, weekView, rangeView, yearView, burning, tokens, weekSpan, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
+import { prepare, importedViews, onlineViews, windowDigest, digestRows, weekView, rangeView, yearView, burning, tokens, weekSpan, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
 import { HOUR_MS, localMidnight, nextLocalMidnight, usableStart, WEEK_MS, evenAt, MONTH_MAX_DAYS } from "./pace.js";
 import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, widgetRows, shortWhen as whenShort } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
@@ -576,10 +576,18 @@ export default class Usage extends View {
       const online = prefs.copilotOnline && on.includes("copilot")
         ? docs.filter(({ doc }) => doc.limits?.copilotOnline)
           .map(({ doc, machine }) => ({ ...doc.limits.copilotOnline, machine })) : [];
-      const accounts = onlineViews(data.copilot, online, prefs, now);
+      const accounts = onlineViews(data.copilot, online, prefs, now, data);
       await cx.sleep(0);
       if (!this.active()) return;
-      const order = byDanger(Object.values(weeks).map((w) => ({ w, block: w.none ? null : limitBlock(w.pct, w.end, windowOf(w), now) })));
+      // A reading linked to a built-in agent is drawn in that agent's place, with its projects:
+      // the colors go by what is drawn. Codex's online readings are linked at each rebuild
+      // (buildCodexViews()), from the rows kept in the snapshot.
+      const linksCodex = on.includes("codex") && Object.values(prefs.links).includes("codex");
+      const codexRows = linksCodex ? windowDigest(data.rows, "codex", now) : null;
+      const linked = { ...imports, ...this.codexViewsOf(data.codex, data.rows, quotas, quotaPrefs(shared), now), ...accounts };
+      const drawn = { ...weeks };
+      for (const [id, w] of Object.entries(linked)) if (w.split && on.includes(id)) drawn[id] = w;
+      const order = byDanger(Object.values(drawn).map((w) => ({ w, block: w.none ? null : limitBlock(w.pct, w.end, windowOf(w), now) })));
       const claims = [];
       for (const { w } of order) {
         const tops = w.none ? w.top : w.pts.filter(([, v]) => v >= 1).slice(0, TOP).map(([k]) => k);
@@ -595,9 +603,12 @@ export default class Usage extends View {
       const tReduce = Date.now();
       // The projects any part names, and nothing of the rows: the snapshot stays small.
       const used = new Set(claims);
-      for (const w of Object.values(weeks)) { for (const k of w.top) used.add(k); for (const [k] of w.pts ?? []) used.add(k); }
+      // A linked view is of another window once its reading expires (`fallbacks`).
+      const views = [...Object.values(weeks), ...Object.values(linked).flatMap((w) => [w, ...(w.fallbacks ?? []).map((f) => f.view)])];
+      for (const w of views) { for (const k of w.top ?? []) used.add(k); for (const [k] of w.pts ?? []) used.add(k); }
+      for (const k of codexRows?.keys ?? []) used.add(k);
       for (const r of Object.values(ranges)) { for (const p of r.projects) used.add(p.key); for (const s of r.biggest) used.add(s.p); }
-      const burn = data.hasRecent ? burning(data.recent, BURNING_MOST, Object.keys(weeks)) : null;
+      const burn = data.hasRecent ? burning(data.recent, BURNING_MOST, Object.keys(drawn)) : null;
       for (const b of Object.values(burn ?? {})) for (const x of b.rows) used.add(x.p);
       const projects = {};
       for (const k of used) if (data.projects[k]) projects[k] = data.projects[k];
@@ -610,6 +621,7 @@ export default class Usage extends View {
         v: SNAPSHOT_V, at: now, tz: data.tz, collectDevcontainers: withDevcontainers, agents: on, rules: rulesSig(rules, prices), weeks, claims,
         quotas, quotasAt: docs[0].doc.quotasAt, imports, online, scanAt: t0, cacheAt: docs[0].doc.cacheAt, accounts, links: prefs.links, claudeInstalled: docs[0].doc.claudeInstalled === true,
         codex: lx ? { at: lx.at, plan: lx.plan ?? null, primary: lx.primary ?? null, secondary: lx.secondary ?? null } : null,
+        ...(codexRows && { codexRows }),
         ranges, year, projects, machines: status,
         blocked: data.blocked, docker: data.docker, hasTop: data.top.length > 0, recent: burn, took, folds: this.folds,
       };
@@ -650,12 +662,20 @@ export default class Usage extends View {
     this.codexViews = {};
     if (!prefs.codexSources.length) return;
     // Before the first scan finishes, reconstruct the native windows from
-    // the saved session reading. Never restore an old combined account.
+    // the saved session reading, and the rows that split a linked reading
+    // from those the snapshot kept. Never restore an old combined account.
     const w = snap.weeks.codex;
     const codex = this.data?.codex ?? (snap.codex && { ...snap.codex, weeks: w?.earlier,
-      week: w?.end ? { pct: w.pct, resets: w.end, samples: w.samples } : null });
-    const files = (snap.quotas ?? []).filter(q => q.provider === "codex");
-    this.codexViews = importedViews({ codex }, [...files, ...prefs.codexSources], prefs, Date.now(), snap.at);
+      week: w?.end ? { pct: w.pct, resets: w.end, samples: w.samples, trail: w.readings, restarts: w.restarts } : null });
+    const rows = this.data?.rows ?? digestRows(snap.codexRows, "codex");
+    this.codexViews = this.codexViewsOf(codex, rows, snap.quotas ?? [], prefs, Date.now(), snap.at);
+  }
+
+  // Codex's views with its online readings (the files linked with them too), at `now`.
+  codexViewsOf(codex, rows, quotas, prefs, now, snapshotAt = now) {
+    if (!prefs.codexSources.length) return {};
+    const files = quotas.filter(q => q.provider === "codex");
+    return importedViews({ rows, codex }, [...files, ...prefs.codexSources], prefs, now, snapshotAt);
   }
 
   followCodex(cx) {
@@ -1153,7 +1173,7 @@ export default class Usage extends View {
       // The ruler beside it says how old the reading is.
     } else if (source) {
       row1.child(div().id(`usage-read-${r.id}`).min_w(0).truncate().text_size(LABEL).text_color(t.dim)
-        .tooltip(`Account quota from ${source}, read ${ago(readAt, Date.now())}. Project usage is tracked separately.`)
+        .tooltip(`Account quota from ${source}, read ${ago(readAt, Date.now())}. ${view.split ? "Its projects are those of the sessions on record: use from other apps shows under them." : "Project usage is tracked separately."}`)
         .child(`${source} · ${ago(readAt, Date.now())}`));
     } else if (stale && r.agent === "copilot") {
       const at = r.balance?.at ?? this.snap.weeks.copilot.at;
@@ -1185,7 +1205,7 @@ export default class Usage extends View {
     const bar = div().relative().mt(3).w(W).h(BAR_H).flex_none().rounded(4).bg(t.hover);
     let at = 0;
     const segs = [];
-    if (r.week && r.view?.pts && !r.view.source) {
+    if (r.week && r.view?.pts && (!r.view.source || r.view.split)) {
       // The colored projects in the order of the points they ate, then the rest.
       let rest = r.view.ptsRest ?? 0;
       for (const [k, v] of r.view.pts) { if (this.colors?.has(k)) segs.push([k, v]); else rest += v; }
@@ -1591,7 +1611,7 @@ export default class Usage extends View {
     // What one percent of the limit costs at API prices, once there is enough to say; of
     // Copilot's, in its unit (its plan's, else what its calls were charged).
     const w = this.reading().weeks[agent];
-    if (w?.source) return el.child(div().text_size(BODY).text_color(t.muted)
+    if (w?.source && !w.split) return el.child(div().text_size(BODY).text_color(t.muted)
       .child(`Account quota from ${w.source}. No project breakdown for this reading.`));
     const per = w?.month ? (w.entitlement ? w.entitlement / 100 : !w.none && w.pct >= 5 && w.pr > 0 ? w.pr / w.pct : null) : null;
     if (per !== null) {
