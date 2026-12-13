@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  SH, WIN_ONCE, WIN_EXTRA, TYPEPERF_TAIL, WIN_COUNTERS, winCounters, osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats, parts, shownKey,
+  SH, WIN_ONCE, WIN_EXTRA, EXTRA_PARTS, TYPEPERF_TAIL, WIN_COUNTERS, winCounters, osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats, parts, shownKey,
 } from "./parse.js";
 
 test("osFromUname", () => {
@@ -118,11 +118,11 @@ test("the Storage module and the card's other extras are in WIN_EXTRA, not WIN_O
 test("parseWinOnce", () => {
   assert.deepEqual(
     parseWinOnce("drive=c:\r\nram_total=68634124288\r\ncpu_name=Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz\r\ndisk_kind=SSD\r\nswap_total_mb=9728\r\n"),
-    { drive: "C:", ramTotal: 68634124288, cpuName: "Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz", diskKind: "SSD", swapTotal: 9728 * 2 ** 20, kinds: {}, labels: {}, sizes: {}, counters: null, seen: null });
+    { drive: "C:", ramTotal: 68634124288, cpuName: "Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz", diskKind: "SSD", swapTotal: 9728 * 2 ** 20, kinds: {}, labels: {}, sizes: {}, got: [], counters: null, seen: null });
   // A disk Windows can't classify, and no page file: no kind, no swap.
   assert.deepEqual(parseWinOnce("drive=C:\r\nram_total=1\r\ndisk_kind=Unspecified\r\nswap_total_mb=\r\n"),
-    { drive: "C:", ramTotal: 1, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {}, sizes: {}, counters: null, seen: null });
-  assert.deepEqual(parseWinOnce(""), { drive: null, ramTotal: null, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {}, sizes: {}, counters: null, seen: null });
+    { drive: "C:", ramTotal: 1, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {}, sizes: {}, got: [], counters: null, seen: null });
+  assert.deepEqual(parseWinOnce(""), { drive: null, ramTotal: null, cpuName: null, diskKind: null, swapTotal: null, kinds: {}, labels: {}, sizes: {}, got: [], counters: null, seen: null });
   // Each lettered drive's kind and label; an unnamed volume and an unknown kind are left out.
   const o = parseWinOnce("drive=C:\r\nram_total=1\r\nkind_C=SSD\r\nkind_d=HDD\r\nkind_E=Unspecified\r\nlabel_C=\r\nlabel_D=Backup\r\n");
   assert.deepEqual([o.kinds, o.labels], [{ "C:": "SSD", "D:": "HDD" }, { "D:": "Backup" }]);
@@ -305,6 +305,30 @@ test("Windows: a full drive stays in the list, its size from Get-Volume", () => 
   assert.deepEqual(windowsStats(parseTypeperf(text, "C:"), parseNvidia(""), { drive: "C:", ramTotal: 1 }).more.disks.map((d) => d.mount), ["D:"]);
 });
 
+test("a mount is kept as the script wrote it: a carriage return or a space at its end stays", () => {
+  const s = parseSh("os=linux\r\ncpu=10\r\nvol=1000|500|SSD|/mnt/drive\r\nvol=2000|500|HDD|/mnt/drive \nvol=3000|500||/\n");
+  // A key's value is trimmed, as before; a mount isn't.
+  assert.deepEqual([s.os, s.cpu], ["linux", 10]);
+  assert.deepEqual(s.more.disks.map((d) => d.mount), ["/", "/mnt/drive\r", "/mnt/drive "]);
+});
+
+test("shownKey has every figure the card draws: a disk's percentage, what is free, a failed read's message", () => {
+  const GiB = 2 ** 30;
+  const disk = (free) => ({ mount: "/data", system: false, label: null, kind: "SSD", total: GiB, free });
+  const key = (more, extra = {}) => shownKey({ os: "linux", cpu: 10, more, ...extra });
+  // A 1 GiB disk at 49% and at 51%: the same tenths of a GB free, another percentage on the card.
+  assert.notEqual(key({ disks: [disk(534774 * 1024)] }), key({ disks: [disk(513802 * 1024)] }));
+  assert.equal(key({ disks: [disk(534774 * 1024)] }), key({ disks: [disk(534775 * 1024)] }));
+  // Used and total hold their tenth while their difference, drawn as "free", crosses one.
+  const ram = (used) => ({ ramUsed: used * GiB, ramTotal: 7.65 * GiB });
+  assert.equal(Math.round(1.26 * 10), Math.round(1.34 * 10));
+  assert.notEqual(key(ram(1.26)), key(ram(1.34)));
+  assert.equal(key(ram(1.26)), key(ram(1.27)));
+  // The card draws the message of a failed read.
+  assert.notEqual(key({}, { error: "typeperf exited 1" }), key({}, { error: "timed out" }));
+  assert.equal(key({}, { error: "timed out" }), key({}, { error: "timed out" }));
+});
+
 test("the system disk is marked, and none is when the list doesn't have it", () => {
   const disks = (lines) => parseSh(["os=linux", "disk=90", ...lines].join("\n")).more.disks.map((d) => [d.mount, d.system]);
   assert.deepEqual(disks(["vol=200|100|SSD|/data", "vol=100|50|SSD|/"]), [["/", true], ["/data", false]]);
@@ -334,7 +358,7 @@ const lines = (text) => String(text).replace(/\n$/, "").split("\n");
 const escaped = (path) => path.replace(/\\/g, "\\134").replace(/ /g, "\\040").replace(/\t/g, "\\011");
 
 test("the Linux script takes from /proc/mounts the /dev mounts that aren't snaps or under /boot", { skip: process.platform === "win32" }, () => {
-  const awk = SH.match(/\$\((awk '\$1 ~ \/\^\\\/dev[\s\S]*?) \/proc\/mounts 2>\/dev\/null\)/)[1];
+  const awk = SH.match(/\$\((awk -v n=0 '[\s\S]*?) \/proc\/mounts 2>\/dev\/null\)/)[1];
   const dir = fixtureDir();
   try {
     writeFileSync(join(dir, "mounts"), [
@@ -351,9 +375,14 @@ test("the Linux script takes from /proc/mounts the /dev mounts that aren't snaps
       "/dev/sdf1 /mnt/a\\011tab ext4 rw 0 0",
       "/dev/sdh1 /mnt/new\\134name ext4 rw 0 0",
       "/dev/sdd1 /mnt/end| ext4 rw 0 0",
+      // What is mounted last on a path is what is seen there: a share over a disk hides it, a disk over a share doesn't.
+      "/dev/sdk1 /mnt/covered ext4 rw 0 0",
+      "nas:/export /mnt/covered nfs4 rw 0 0",
+      "nas:/export /mnt/uncovered nfs4 rw 0 0",
+      "/dev/sdl1 /mnt/uncovered ext4 rw 0 0",
     ].join("\n"));
     const out = execFileSync("sh", ["-c", `${awk} "$1"`, "sh", join(dir, "mounts")]).toString();
-    assert.deepEqual(lines(out), ["/", "/boot camp", "/mnt/two  spaces", "/mnt/a\ttab", "/mnt/new\\name", "/mnt/end|"]);
+    assert.deepEqual(lines(out), ["/", "/boot camp", "/mnt/two  spaces", "/mnt/a\ttab", "/mnt/new\\name", "/mnt/end|", "/mnt/uncovered"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -384,6 +413,8 @@ test("the Linux script lists each /dev disk once, by its name as it is, and asks
       mkdirSync(at(mount), { recursive: true });
       writeFileSync(join(at(mount), ".df"), `${dev} ${row} /somewhere\n`);
     }
+    mkdirSync(at("/mnt/covered"), { recursive: true });
+    writeFileSync(join(at("/mnt/covered"), ".df"), "/dev/sdk1 9000 400 8600 4% /somewhere\n");
     // In a container the host's disk is mounted on single files: not a disk's folder.
     mkdirSync(at("/etc"), { recursive: true });
     writeFileSync(at("/etc/hosts"), "");
@@ -393,6 +424,8 @@ test("the Linux script lists each /dev disk once, by its name as it is, and asks
       ...disks.map(([dev, mount]) => `${dev} ${escaped(at(mount))} ext4 rw 0 0`),
       `nas:/export ${escaped(at("/mnt/nas"))} nfs4 rw 0 0`,
       `/dev/sdz1 ${escaped(at("/mnt/gone"))} ext4 rw 0 0`,                    // no such folder
+      `/dev/sdk1 ${escaped(at("/mnt/covered"))} ext4 rw 0 0`,                 // a disk...
+      `nas:/export ${escaped(at("/mnt/covered"))} nfs4 rw 0 0`,               // ...with a share mounted over it
     ].join("\n"));
     const df = `df() { printf '%s\\n' "$2" >> "$asked"; echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; [ -f "$2/.df" ] && cat "$2/.df"; }`;
     const out = execFileSync("sh", ["-c", `mounts=$1; asked=$2\n${df}\n${part.replace("/proc/mounts", '"$mounts"')}`, "sh", join(dir, "mounts"), join(dir, "asked")]).toString();
@@ -401,7 +434,8 @@ test("the Linux script lists each /dev disk once, by its name as it is, and asks
       kept.map(([, mount, row]) => `vol=${row.split(" ")[0]}|${row.split(" ")[2]}|k|${at(mount)}`));
     // What the parser makes of them is each mount as it is.
     assert.deepEqual(parseSh(`os=linux\n${out}`).more.disks.map((d) => d.mount).sort(), kept.map(([, mount]) => at(mount)).sort());
-    // df was asked about the /dev mounts that are folders, and nothing else: no network mount, no snap.
+    // df was asked about the /dev mounts that are folders, and nothing else: no network mount, no snap,
+    // and not the path a share is mounted over.
     assert.deepEqual(lines(readFileSync(join(dir, "asked"), "utf8")), disks.filter(([dev]) => !/loop/.test(dev)).map(([, mount]) => at(mount)));
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -432,6 +466,11 @@ const MAC_MOUNTS = [
   "//local@nas/local on /Volumes/local (smbfs, nodev, nosuid, mounted by local)",
   // A disk image's volume is on a /dev device and local.
   "/dev/disk10s1 on /Volumes/Installer (hfs, local, nodev, nosuid, read-only, noowners, quarantine, mounted by me)",
+  // What is mounted last on a path is what is seen there: a share over a volume hides it, a volume over a share doesn't.
+  "/dev/disk13s1 on /Volumes/Covered (hfs, local, nodev, nosuid, journaled, noowners)",
+  "//me@nas/covered on /Volumes/Covered (smbfs, nodev, nosuid, mounted by me)",
+  "//me@nas/uncovered on /Volumes/Uncovered (smbfs, nodev, nosuid, mounted by me)",
+  "/dev/disk14s1 on /Volumes/Uncovered (hfs, local, nodev, nosuid, journaled, noowners)",
 ].join("\n");
 // What df gives each, by its path: total, used, free, capacity.
 const MAC_DF = {
@@ -447,9 +486,11 @@ const MAC_DF = {
   "/Volumes/end|": "6000 400 5600 7%",
   "/Volumes/new\\name": "7000 400 6600 6%",
   "/Volumes/Installer": "8000 400 7600 5%",
+  "/Volumes/Covered": "9000 400 8600 4%",
+  "/Volumes/Uncovered": "9500 400 9100 4%",
 };
 const MAC_LISTED = ["/System/Volumes/Data", "/Volumes/My Disk", "/Volumes/USB", "/Volumes/USB 2", "/Volumes/slot|one", "/Volumes/two  spaces",
-  "/Volumes/Backup (old)", "/Volumes/end|", "/Volumes/new\\name", "/Volumes/Installer"];
+  "/Volumes/Backup (old)", "/Volumes/end|", "/Volumes/new\\name", "/Volumes/Installer", "/Volumes/Uncovered"];
 
 test("the macOS script lists each local volume once, by its name as it is, with its kind on a full read", { skip: process.platform === "win32" }, () => {
   const part = SH.match(/ {2}seen=" "\n {2}while IFS= read -r key[\s\S]*?\nVOLS\n/)[0];
@@ -487,6 +528,15 @@ test("the macOS script on a Mac without a data volume: the system disk is \"/\",
   // And when mount's list doesn't have it at all, df is still asked about it.
   const none = lines(execFileSync("sh", ["-c", `full=; vol=/\nmount() { :; }\n${df}\n${part}`]).toString());
   assert.deepEqual(none, ["vol=1000|600||/"]);
+});
+
+test("WIN_EXTRA: each part is in a try of its own and says last that it got through", () => {
+  const parts = WIN_EXTRA.split("; try { ").slice(1);
+  assert.deepEqual(parts.map((x) => /Write-Output "got_(\w+)=1" \} catch \{\}$/.exec(x)?.[1]), Object.keys(EXTRA_PARTS));
+  // The parts that got through, by their marks; a part that failed prints none.
+  const answer = parseWinOnce("cpu_name=Intel i7\r\ngot_cpu=1\r\nkind_C=SSD\r\ngot_kinds=1\r\ngot_swap=1\r\ngot_other=1\r\ngot_volumes=0\r\n");
+  assert.deepEqual(answer.got, ["cpu", "kinds", "swap"]);
+  assert.deepEqual(parseWinOnce("drive=C:\r\n").got, []);
 });
 
 test("WIN_EXTRA sets PowerShell's output to UTF-8 before anything it prints, and a label past ASCII is kept as it is", () => {

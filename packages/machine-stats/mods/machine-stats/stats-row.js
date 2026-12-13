@@ -132,7 +132,14 @@ export function madeUp() {
   const made = new Map(), taken = new Set();
   return (name) => {
     if (!made.has(name)) {
-      const n = alias.folder(name, taken);
+      // alias.js gives a name of spaces no name at all, and can give a name itself ("Hardware" is
+      // one of its folders, in any case): neither is drawn. The next free one instead.
+      const real = name.trim().toLowerCase(), avoid = new Set(taken);
+      let n = alias.folder(real ? name : `blank ${name.length}`, avoid);
+      while (n.toLowerCase() === real) {
+        avoid.add(n);
+        n = alias.folder(name, avoid);
+      }
       taken.add(n);
       made.set(name, n);
     }

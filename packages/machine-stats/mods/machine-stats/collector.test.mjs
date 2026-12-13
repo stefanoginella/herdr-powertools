@@ -259,16 +259,18 @@ test("a full read that can't tell a kind or the CPU keeps what an earlier one di
 // this computer answers at once. `asked(c)` is what the machine was asked, in order. With `here`
 // the Windows machine is this computer (Herdr on Windows), and there is no other.
 const TYPEPERF_WIN = [
-  '"(PDH-CSV 4.0)","\\\\W\\Processor Information(_Total)\\% Processor Utility","\\\\W\\Memory\\Available Bytes","\\\\W\\LogicalDisk(C:)\\% Free Space"',
-  '"12/07/2026 09:12:01.157","19.4","32186875904","2.9"',
+  '"(PDH-CSV 4.0)","\\\\W\\Processor Information(_Total)\\% Processor Utility","\\\\W\\Memory\\Available Bytes","\\\\W\\LogicalDisk(C:)\\% Free Space","\\\\W\\LogicalDisk(C:)\\Free Megabytes"',
+  '"12/07/2026 09:12:01.157","19.4","32186875904","2.9","27000"',
 ].join("\r\n");
 const kindOf = (cmd, args) => (cmd === "powershell" ? (args.at(-1) === WIN_EXTRA ? "extra" : "once") : cmd);
+// WIN_EXTRA's answer with every part got through.
+const EXTRAS = "cpu_name=Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz\r\ngot_cpu=1\r\ndisk_kind=SSD\r\ngot_disk=1\r\nkind_C=SSD\r\ngot_kinds=1\r\nlabel_C=System\r\nsize_C=1000000000000\r\ngot_volumes=1\r\nswap_total_mb=9728\r\ngot_swap=1\r\n";
 function windowsBox(answers = {}, here = false) {
   const says = {
     sh: { code: 127, stdout: "", stderr: "sh: not found" },
     cmd: { code: 0, stdout: "\r\nMicrosoft Windows [Version 10.0.26100]\r\n", stderr: "" },
     once: { code: 0, stdout: "drive=C:\r\nram_total=68634124288\r\n", stderr: "" },
-    extra: { code: 0, stdout: "cpu_name=Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz\r\ndisk_kind=SSD\r\n", stderr: "" },
+    extra: { code: 0, stdout: EXTRAS, stderr: "" },
     typeperf: { code: 0, stdout: TYPEPERF_WIN, stderr: "" },
     "nvidia-smi": { code: 1, stdout: "", stderr: "" }, // no NVIDIA GPU
     ...answers,
@@ -327,7 +329,7 @@ test("the card's Windows extras can fail or time out: the row stays, and they ar
   let extra = 0;
   const box = windowsBox({
     // The first one times out, as exec does: it rejects.
-    extra: () => { extra += 1; return extra === 1 ? Promise.reject(new Error("timed out")) : ok("cpu_name=Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz\r\ndisk_kind=SSD\r\n"); },
+    extra: () => { extra += 1; return extra === 1 ? Promise.reject(new Error("timed out")) : ok(EXTRAS); },
   });
   const c = await start(box.answer, ["win"]);
   const second = async () => { c.advance(1000); c.tick(); await c.settle(); };
@@ -346,6 +348,36 @@ test("the card's Windows extras can fail or time out: the row stays, and they ar
     c.advance(10_000); c.tick(); await c.settle();
     assert.match(winRow(c).more.cpuName, /i7-10700/);
     assert.equal(winRow(c).more.diskKind, "SSD");
+  } finally {
+    await c.stop();
+  }
+});
+
+test("a part of the extras whose query failed is asked for again, and what came isn't lost", async () => {
+  // PowerShell exits 0 either way: each part is in a try. First the volumes fail (no label, no
+  // size), then the CPU's name does: after the two tries the card has both.
+  let extra = 0;
+  const first = EXTRAS.replace(/label_C=.*\r\nsize_C=.*\r\ngot_volumes=1\r\n/, "");
+  const second = EXTRAS.replace(/cpu_name=.*\r\ngot_cpu=1\r\n/, "");
+  const box = windowsBox({ extra: () => { extra += 1; return ok(extra === 1 ? first : second); } });
+  const c = await start(box.answer, ["win"]);
+  const round = async (ms) => { c.advance(ms); c.tick(); await c.settle(); c.advance(1000); c.tick(); await c.settle(); };
+  try {
+    await c.settle();
+    await round(0);
+    assert.equal(extra, 1);
+    c.advance(10_000); c.tick(); await c.settle();
+    assert.match(winRow(c).more.cpuName, /i7-10700/);
+    assert.equal(winRow(c).more.disks.find((d) => d.mount === "C:").label, null, "the part that failed");
+    await round(10_000);
+    assert.equal(extra, 1, "not before ten minutes are over");
+    await round(10 * 60_000);
+    assert.equal(extra, 2, "asked again: a part was still missing");
+    c.advance(10_000); c.tick(); await c.settle();
+    assert.equal(winRow(c).more.disks.find((d) => d.mount === "C:").label, "System", "the part that came this time");
+    assert.match(winRow(c).more.cpuName, /i7-10700/, "and the one that failed this time is kept from before");
+    await round(10 * 60_000);
+    assert.equal(extra, 2, "every part has come once: not asked again");
   } finally {
     await c.stop();
   }
