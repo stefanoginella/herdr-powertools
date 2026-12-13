@@ -7,7 +7,7 @@
 import { exec, settings, window } from "herdr";
 import { sh } from "./sh.js";
 import {
-  UNAME, SH, WIN_ONCE, WIN_EXTRA, winCounters, TYPEPERF_TAIL, NVIDIA_ARGS,
+  UNAME, SH, WIN_ONCE, WIN_EXTRA, EXTRA_PARTS, winCounters, TYPEPERF_TAIL, NVIDIA_ARGS,
   osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats,
 } from "./parse.js";
 
@@ -52,23 +52,32 @@ export async function detect(on, wanted = () => true) {
   return { os, once: { ...once, drive: once.drive ?? "C:" } };
 }
 
-// After a failed or timed-out WIN_EXTRA, how long before it is asked again: the card goes
-// without the CPU's name and the drives' kinds and labels until then.
+// After a WIN_EXTRA that failed, timed out or brought only some of its parts, how long before it
+// is asked again: the card goes without what is still missing until then.
 export const EXTRA_RETRY_MS = 10 * 60_000;
 
 /**
  * A Windows machine's extras for the card (parse.js, WIN_EXTRA), put into `info.once` for the
- * reads after it. True once they came. Never throws, and no read waits for it: the row doesn't
- * need them, so the collector asks in a task of its own (main.js, `askExtras`).
+ * reads after it. True once every part of them has come. Never throws, and no read waits for it:
+ * the row doesn't need them, so the collector asks in a task of its own (main.js, `askExtras`).
+ *
+ * Each part answers for itself (EXTRA_PARTS): what came is kept, and a part whose query failed
+ * this time (PowerShell still exits 0: each is in a try) neither counts nor writes over what an
+ * earlier try brought. It is asked for again with the next try.
  */
 export async function extras(on, info) {
   try {
     const r = await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", WIN_EXTRA], on);
     if (!ok(r)) return false;
-    const { cpuName, diskKind, swapTotal, kinds, labels, sizes } = parseWinOnce(r.stdout);
-    Object.assign(info.once, { cpuName, diskKind, swapTotal, kinds, labels, sizes });
-    info.extra = true;
-    return true;
+    const answer = parseWinOnce(r.stdout);
+    info.got ??= new Set();
+    for (const [part, fields] of Object.entries(EXTRA_PARTS)) {
+      if (!answer.got.includes(part)) continue;
+      for (const field of fields) info.once[field] = answer[field];
+      info.got.add(part);
+    }
+    info.extra = info.got.size === Object.keys(EXTRA_PARTS).length;
+    return info.extra;
   } catch {
     return false; // timed out, or the machine went away: asked again later
   }

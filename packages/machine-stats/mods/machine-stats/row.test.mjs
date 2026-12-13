@@ -153,6 +153,23 @@ test("one card's made-up names: a name is the same wherever it comes, and two na
   assert.equal(mountShown("/home/alice", true, fake), mountShown("/home/bob", true, fake));
 });
 
+test("a made-up name is never the name itself, nor no name at all", () => {
+  // alias.js has forty folder names and gives each real name one of them: for some names, itself.
+  // "Hardware" is one (a folder of alias.js that alias.js gives "Hardware").
+  const itself = ["Hardware", "hardware", " HARDWARE "];
+  for (const name of itself) {
+    const shown = mountShown(`/mnt/${name}`, true);
+    assert.match(shown, new RegExp(`^/mnt/${MADE}$`));
+    assert.notEqual(shown.slice(5).toLowerCase(), "hardware", `${JSON.stringify(name)} drawn as ${shown}`);
+  }
+  assert.notEqual(labelShown("Hardware", true).toLowerCase(), "hardware");
+  // A name of spaces gets a name too, and two of them two names.
+  const fake = madeUp();
+  const spaces = [mountShown("/mnt/ ", true, fake), mountShown("/mnt/  ", true, fake)];
+  for (const shown of spaces) assert.match(shown, new RegExp(`^/mnt/${MADE}$`));
+  assert.notEqual(spaces[0], spaces[1]);
+});
+
 test("while names are hidden, disks under different names read differently on a card", () => {
   // Thirty disks under /mnt: without one set of names for the card, some would share a made-up one.
   const vols = Array.from({ length: 30 }, (_, i) => `vol=1000|500|SSD|/mnt/client-${i}`);

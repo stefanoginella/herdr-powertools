@@ -59,7 +59,8 @@ Darwin)
   # ("slot|one", "a  b", "Backup (old)", "end|", "new\name"): a line of mount's list is
   # "<device> on <path> (<options>)", cut at its ends, and the name is never split, never given
   # to echo (which reads "\n" as a newline) and never read back from df.
-  # The list comes as two lines a volume: its container (or its device), then its path.
+  # The list comes as two lines a volume: its container (or its device), then its path. What is
+  # mounted last on a path is what is seen there: a volume a share was mounted over isn't asked.
   seen=" "
   while IFS= read -r key && IFS= read -r m; do
     case "$seen" in *" $key "*) continue;; esac
@@ -73,13 +74,19 @@ Darwin)
     [ "$m" = "$vol" ] && m=/
     printf 'vol=%s|%s|%s|%s\n' "$1" "$2" "$k" "$m"
   done <<VOLS
-$(mount 2>/dev/null | awk -v vol="$vol" -v n=0 '/^\/dev\/[^ ]* on \/.* \([^()]*\)$/ {
-  o=$0; sub(/^.* \(/, ", ", o); sub(/\)$/, ",", o); if (o !~ /, local,/) next
-  m=$0; sub(/^\/dev\/[^ ]* on /, "", m); sub(/ \([^()]*\)$/, "", m)
-  if (m != vol && m !~ /^\/Volumes\//) next
-  d=$1; sub(/^\/dev\//, "", d); if (o ~ /^, apfs,/) sub(/s[0-9]+(s[0-9]+)?$/, "", d)
-  if (m == vol) first=d; else { key[n]=d; path[n++]=m }
-} END { print (first == "" ? "-" : first); print vol; for (i=0; i<n; i++) { print key[i]; print path[i] } }')
+$(mount 2>/dev/null | awk -v vol="$vol" -v n=0 '/ on \/.* \([^()]*\)$/ {
+  o=$0; sub(/^.* \(/, ", ", o); sub(/\)$/, ",", o)
+  m=$0; sub(/ \([^()]*\)$/, "", m); d=""
+  if ($0 ~ /^\/dev\/[^ ]* on \//) {
+    sub(/^\/dev\/[^ ]* on /, "", m)
+    if (o ~ /, local,/ && (m == vol || m ~ /^\/Volumes\//)) { d=$1; sub(/^\/dev\//, "", d); if (o ~ /^, apfs,/) sub(/s[0-9]+(s[0-9]+)?$/, "", d) }
+  } else sub(/^.* on \//, "/", m)
+  if (!(m in at)) at[m]=n++
+  key[at[m]]=d; path[at[m]]=m
+} END {
+  print ((vol in at) && key[at[vol]] != "" ? key[at[vol]] : "-"); print vol
+  for (i=0; i<n; i++) if (key[i] != "" && path[i] != vol) { print key[i]; print path[i] }
+}')
 VOLS
   ;;
 *)
@@ -125,9 +132,10 @@ VOLS
   # only where it is mounted on a folder (in a container the host's disk is mounted on single
   # files, /etc/hosts say). The mounts come from /proc/mounts and only those are asked: df with
   # no paths asks every mount, and an NFS or CIFS one that stopped answering would block it, and
-  # the whole read with it. A mount's name can hold anything but a newline: it is kept as
-  # /proc/mounts has it (its \040 for a space undone), never split, never given to echo (which
-  # reads "\n" as a newline) and never read back from df (which prints a tab as "?").
+  # the whole read with it. What is mounted last on a path is what is seen there: a disk a
+  # share was mounted over isn't asked either. A mount's name can hold anything but a newline:
+  # it is kept as /proc/mounts has it (its \040 for a space undone), never split, never given
+  # to echo (which reads "\n" as a newline) and never read back from df (which prints a tab as "?").
   seen=" "
   while IFS= read -r m; do
     [ -d "$m" ] || continue
@@ -141,9 +149,10 @@ VOLS
     done
     printf 'vol=%s|%s|%s|%s\n' "$2" "$3" "$k" "$m"
   done <<MOUNTS
-$(awk '$1 ~ /^\/dev\// && $1 !~ /^\/dev\/loop/ && $2 !~ /^\/boot(\/|$)/ {
-  m=$2; gsub(/\\040/, " ", m); gsub(/\\011/, "\t", m); gsub(/\\134/, "\\", m); print m
-}' /proc/mounts 2>/dev/null)
+$(awk -v n=0 '{ if (!($2 in at)) at[$2]=n++; dev[at[$2]]=$1; path[at[$2]]=$2 }
+END { for (i=0; i<n; i++) if (dev[i] ~ /^\/dev\// && dev[i] !~ /^\/dev\/loop/ && path[i] !~ /^\/boot(\/|$)/) {
+  m=path[i]; gsub(/\\040/, " ", m); gsub(/\\011/, "\t", m); gsub(/\\134/, "\\", m); print m
+} }' /proc/mounts 2>/dev/null)
 MOUNTS
   nv
   ;;
@@ -163,18 +172,22 @@ export const WIN_ONCE = [
 // each drive's kind (SSD or HDD), label and size, and the page file's size. Loading the Storage
 // module (Get-PhysicalDisk, Get-Partition, Get-Volume) can take seconds on a cold machine or one
 // with many disks; if this call times out, the row still has its drive and RAM size. Each part is
-// in a try: one of them failing doesn't fail the rest.
+// in a try: one of them failing doesn't fail the rest. A part that got through says so last
+// ("got_cpu=1"), so the collector knows which ones to ask again: EXTRA_PARTS names them, with
+// the fields of parseWinOnce's answer each one brings.
+export const EXTRA_PARTS = { cpu: ["cpuName"], disk: ["diskKind"], kinds: ["kinds"], volumes: ["labels", "sizes"], swap: ["swapTotal"] };
+const part = (name, script) => `try { ${script}; Write-Output "got_${name}=1" } catch {}`;
 export const WIN_EXTRA = [
   // Windows PowerShell writes to a pipe in the console's OEM code page, which turns a drive
   // label's letters past ASCII into "?" or U+FFFD: UTF-8 instead, with no BOM to stick to the
   // first key.
   "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false",
-  'try { Write-Output ("cpu_name=" + ((Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1).Name).Trim()) } catch {}',
-  'try { $n = (Get-Partition -DriveLetter $env:SystemDrive[0] -ErrorAction Stop).DiskNumber; Write-Output ("disk_kind=" + (Get-PhysicalDisk -ErrorAction Stop | Where-Object DeviceId -eq "$n" | Select-Object -First 1).MediaType) } catch {}',
+  part("cpu", 'Write-Output ("cpu_name=" + ((Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1).Name).Trim())'),
+  part("disk", '$n = (Get-Partition -DriveLetter $env:SystemDrive[0] -ErrorAction Stop).DiskNumber; Write-Output ("disk_kind=" + (Get-PhysicalDisk -ErrorAction Stop | Where-Object DeviceId -eq "$n" | Select-Object -First 1).MediaType)'),
   // Each lettered drive's kind and label, for the card's disk list.
-  'try { $pd = @{}; Get-PhysicalDisk -ErrorAction Stop | ForEach-Object { $pd["$($_.DeviceId)"] = $_.MediaType }; Get-Partition -ErrorAction Stop | Where-Object DriveLetter | ForEach-Object { Write-Output ("kind_" + $_.DriveLetter + "=" + $pd["$($_.DiskNumber)"]) } } catch {}',
-  'try { Get-Volume -ErrorAction Stop | Where-Object DriveLetter | ForEach-Object { Write-Output ("label_" + $_.DriveLetter + "=" + $_.FileSystemLabel); Write-Output ("size_" + $_.DriveLetter + "=" + $_.Size) } } catch {}',
-  'try { Write-Output ("swap_total_mb=" + (Get-CimInstance Win32_PageFileUsage -ErrorAction Stop | Measure-Object AllocatedBaseSize -Sum).Sum) } catch {}',
+  part("kinds", '$pd = @{}; Get-PhysicalDisk -ErrorAction Stop | ForEach-Object { $pd["$($_.DeviceId)"] = $_.MediaType }; Get-Partition -ErrorAction Stop | Where-Object DriveLetter | ForEach-Object { Write-Output ("kind_" + $_.DriveLetter + "=" + $pd["$($_.DiskNumber)"]) }'),
+  part("volumes", 'Get-Volume -ErrorAction Stop | Where-Object DriveLetter | ForEach-Object { Write-Output ("label_" + $_.DriveLetter + "=" + $_.FileSystemLabel); Write-Output ("size_" + $_.DriveLetter + "=" + $_.Size) }'),
+  part("swap", 'Write-Output ("swap_total_mb=" + (Get-CimInstance Win32_PageFileUsage -ErrorAction Stop | Measure-Object AllocatedBaseSize -Sum).Sum)'),
 ].join("; ");
 
 // Windows, every poll: typeperf (one sample, ~0.3 s of CPU) and nvidia-smi (~0.05 s), not
@@ -252,13 +265,14 @@ export function osFromUname(text) {
 export function parseSh(text) {
   const kv = {};
   const vols = [];
-  for (const line of String(text ?? "").split(/\r?\n/)) {
+  // The script's lines end in a newline alone: a carriage return before it is the line's own.
+  for (const line of String(text ?? "").split("\n")) {
     const i = line.indexOf("=");
     if (i <= 0) continue;
     const key = line.slice(0, i).trim();
     if (key !== "vol") { kv[key] = line.slice(i + 1).trim(); continue; }
     // vol=<total kB>|<free kB>|<kind>|<mount>, the mount last and as it came (not trimmed),
-    // since it can hold anything: "|", a space at its end.
+    // since it can hold anything: "|", a space or a carriage return at its end.
     const [total, free, k, ...mount] = line.slice(i + 1).split("|");
     if (num(total) > 0 && mount.length) vols.push({ mount: mount.join("|"), label: null, kind: kind(k), total: num(total) * KB, free: (num(free) ?? 0) * KB });
   }
@@ -309,7 +323,11 @@ export function parseSh(text) {
   return out;
 }
 
-/** WIN_ONCE's answer: { drive: "C:", ramTotal, cpuName, diskKind, swapTotal, kinds, labels, sizes } (null for what's missing; kinds, labels and sizes in bytes by "D:"). */
+/**
+ * WIN_ONCE's answer, and WIN_EXTRA's: { drive: "C:", ramTotal, cpuName, diskKind, swapTotal, kinds, labels, sizes, got }
+ * (null for what's missing; kinds, labels and sizes in bytes by "D:"; got the parts of
+ * EXTRA_PARTS that got through).
+ */
 export function parseWinOnce(text) {
   const kv = {};
   for (const line of String(text ?? "").split(/\r?\n/)) {
@@ -325,7 +343,8 @@ export function parseWinOnce(text) {
     if (m && m[1] === "kind" && kind(v)) kinds[`${m[2].toUpperCase()}:`] = kind(v);
     if (m && m[1] === "label" && name(v)) labels[`${m[2].toUpperCase()}:`] = name(v);
   }
-  return { drive, ramTotal: num(kv.ram_total), cpuName: name(kv.cpu_name), diskKind: kind(kv.disk_kind), swapTotal: bytes(kv.swap_total_mb, MB), kinds, labels, sizes };
+  const got = Object.keys(EXTRA_PARTS).filter((p) => kv[`got_${p}`] === "1");
+  return { drive, ramTotal: num(kv.ram_total), cpuName: name(kv.cpu_name), diskKind: kind(kv.disk_kind), swapTotal: bytes(kv.swap_total_mb, MB), kinds, labels, sizes, got };
 }
 
 // One CSV line, quoted fields.
@@ -437,23 +456,27 @@ export function windowsStats(perf, nvidia, once) {
 export function shownKey(s) {
   if (!s) return "";
   const r = (v) => (v == null ? "" : Math.round(v));
-  return [s.os, r(s.cpu), r(s.gpu), r(s.ram), r(s.disk), r(s.temp), s.tempFrom, r(s.watts), s.wattsFrom, r(s.cpuW), r(s.gpuW), s.error ? 1 : 0, moreKey(s.more)].join("|");
+  // The card draws a failed read's message too (not while names are hidden).
+  return [s.os, r(s.cpu), r(s.gpu), r(s.ram), r(s.disk), r(s.temp), s.tempFrom, r(s.watts), s.wattsFrom, r(s.cpuW), r(s.gpuW), s.error ?? "", moreKey(s.more)].join("|");
 }
 
 // The hover card's figures, as coarse as it draws them (stats-row.js): a core's bar in its 14 px,
 // a clock in 10 MHz from 1 GHz ("2.05 GHz") and in MHz below, a size in 0.1 GB, the uptime in
 // whole hours. Each change is one more write, so a busy machine's card costs about one write per read.
+// Every figure the card draws is here, also the ones it works out: "free" beside used and total
+// (their difference can cross a tenth when neither does), and a disk's own percentage.
 function moreKey(m) {
   if (!m) return "";
   const step = (v) => (v == null ? "" : Math.round((Math.min(100, Math.max(0, v)) / 100) * 14));
-  const d = (v, unit) => (v == null ? "" : Math.round(v / unit));
+  const d = (v, unit = 0.1 * 2 ** 30) => (v == null ? "" : Math.round(v / unit));
+  const less = (a, b) => (a == null || b == null ? "" : d(a - b));
   const mhz = (v) => (v == null ? "" : v >= 1000 ? `${Math.round(v / 10)}0` : Math.round(v));
   return [
     m.cpuName, mhz(m.cpuMHz), (m.cores ?? []).map(step).join(","),
     (m.clusters ?? []).map((c) => `${c.label}${mhz(c.mhz)}:${c.cores.map(step).join(",")}`).join(" "),
-    m.gpuName, mhz(m.gpuMHz), d(m.vramUsed, 0.1 * 2 ** 30), d(m.vramTotal, 0.1 * 2 ** 30), d(m.gpuMem, 0.1 * 2 ** 30),
-    d(m.ramUsed, 0.1 * 2 ** 30), d(m.ramTotal, 0.1 * 2 ** 30), d(m.swapUsed, 0.1 * 2 ** 30), d(m.swapTotal, 0.1 * 2 ** 30),
-    d(m.diskTotal, 0.1 * 2 ** 30), d(m.diskFree, 0.1 * 2 ** 30), m.diskKind, m.uptime == null ? "" : Math.floor(m.uptime / 3600),
-    (m.disks ?? []).map((x) => `${x.mount}:${x.system ? 1 : 0}:${x.label ?? ""}:${x.kind ?? ""}:${d(x.total, 0.1 * 2 ** 30)}:${d(x.free, 0.1 * 2 ** 30)}`).join(","),
+    m.gpuName, mhz(m.gpuMHz), d(m.vramUsed), d(m.vramTotal), less(m.vramTotal, m.vramUsed), d(m.gpuMem),
+    d(m.ramUsed), d(m.ramTotal), less(m.ramTotal, m.ramUsed), d(m.swapUsed), d(m.swapTotal),
+    d(m.diskTotal), d(m.diskFree), less(m.diskTotal, m.diskFree), m.diskKind, m.uptime == null ? "" : Math.floor(m.uptime / 3600),
+    (m.disks ?? []).map((x) => `${x.mount}:${x.system ? 1 : 0}:${x.label ?? ""}:${x.kind ?? ""}:${d(x.total)}:${d(x.free)}:${less(x.total, x.free)}:${x.total > 0 ? Math.round((100 * (x.total - x.free)) / x.total) : ""}`).join(","),
   ].join("/");
 }
