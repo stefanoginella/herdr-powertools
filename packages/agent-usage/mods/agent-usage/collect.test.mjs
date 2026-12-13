@@ -314,7 +314,6 @@ function makeHome() {
 
 function argsFor(mode, home, extra) {
   const flags = ['--home', home, '--now', String(NOW), ...extra];
-  if (mode === 'eval') return ['--input-type=module', '-e', fs.readFileSync(SCRIPT, 'utf8'), '--', ...flags];
   return [SCRIPT, ...flags, ...(mode === 'norg' ? ['--no-rg'] : [])];
 }
 const envFor = (home, env) => ({ ...process.env, TZ, PATH: `${FAKE_BIN}${path.delimiter}${process.env.PATH}`, HERDR_USAGE_DOCKER: DOCKER, FAKE_DOCKER_ROOT: path.join(home, '.fake-docker'), ...env });
@@ -345,7 +344,7 @@ const base = run(fx.home, ['--no-state']);
 
 // ------------------------------------------------------------------ tests
 
-test('ripgrep, plain Node, no rg on PATH and the -e form give the same document', () => {
+test('ripgrep, plain Node and no rg on PATH give the same document', () => {
   const norg = run(fx.home, ['--no-state'], 'norg');
   // docker but no rg. Without the variable where a script on PATH can be started: `docker` from PATH.
   const nopath = run(fx.home, ['--no-state'], 'file', { PATH: FAKE_BIN, ...(WIN ? {} : { HERDR_USAGE_DOCKER: '' }) });
@@ -354,9 +353,6 @@ test('ripgrep, plain Node, no rg on PATH and the -e form give the same document'
   if (HAS_RG) assert.equal(base.took.via, 'rg');
   assert.deepEqual(stable(norg), stable(base));
   assert.deepEqual(stable(nopath), stable(base));
-  // The script's text is longer than a Windows command line may be: a Windows host runs it from a
-  // copy instead (remote-run.js).
-  if (!WIN) assert.deepEqual(stable(run(fx.home, ['--no-state'], 'eval')), stable(base));
 });
 
 test('document shape', () => {
@@ -990,7 +986,7 @@ test('docker absent, or not answering, leaves the host part as it was', () => {
   }
 });
 
-test('host-only collection skips Docker in both launch modes and preserves hidden container history', () => {
+test('host-only collection skips Docker and preserves hidden container history', () => {
   const h = makeHome();
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-state-'));
   const flags = ['--state', state, '--now', String(NOW + 14 * 86400000)];
@@ -1006,15 +1002,13 @@ test('host-only collection skips Docker in both launch modes and preserves hidde
   assert.equal(run(h.home, flags, 'file', down).took.docker, 'Cannot connect to the Docker daemon');
   dockerLog(h);
 
-  for (const mode of WIN ? ['file'] : ['file', 'eval']) { // no -e form on Windows: see the first test
-    const disabled = run(h.home, [...flags, '--no-devcontainers'], mode, down);
-    assert.deepEqual(dockerLog(h), []);
-    assert.ok(!('docker' in disabled.took));
-    for (const key of ['rows', 'sessions']) assert.deepEqual(disabled[key], pick(enabled[key], { where: 'host' }));
-    assert.ok(disabled.took.sources.every((s) => s.where === 'host'));
-    assert.equal(fs.readFileSync(history, 'utf8'), saved);
-    assert.equal(fs.readFileSync(cached, 'utf8'), cachedText);
-  }
+  const disabled = run(h.home, [...flags, '--no-devcontainers'], 'file', down);
+  assert.deepEqual(dockerLog(h), []);
+  assert.ok(!('docker' in disabled.took));
+  for (const key of ['rows', 'sessions']) assert.deepEqual(disabled[key], pick(enabled[key], { where: 'host' }));
+  assert.ok(disabled.took.sources.every((s) => s.where === 'host'));
+  assert.equal(fs.readFileSync(history, 'utf8'), saved);
+  assert.equal(fs.readFileSync(cached, 'utf8'), cachedText);
   const enabledAgain = run(h.home, flags);
   assert.deepEqual(enabledAgain.rows, enabled.rows);
   assert.deepEqual(enabledAgain.sessions, enabled.sessions);
@@ -1035,12 +1029,14 @@ test('Codex estimates: priced when printed, from history too, never kept there',
   put(path.join(C, '10', 'r-old.jsonl'), file('old', 'gpt-6.2-sol', '2026-11-10T11:30:00Z', 1_100_000, u(1_000_000, 0, 100_000, 400_000)));
   put(path.join(C, '23', 'r-none.jsonl'), file('none', 'gpt-unknown', '2026-11-23T11:30:00Z', 10, u(5, 0, 5)));
   put(path.join(C, '22', 'r-astra.jsonl'), file('astra', 'gpt-6.2-astra', '2026-11-22T11:30:00Z', 1_300_000, u(1_000_000, 0, 100_000, 200_000)));
+  put(path.join(C, '21', 'r-astra63.jsonl'), file('astra63', 'gpt-6.3-astra', '2026-11-21T11:30:00Z', 1_800_000, u(1_500_000, 500_000, 100_000, 200_000)));
   const d = run(home, ['--state', state]);
   const cost = (dd) => pick(d.rows, { agent: 'codex', d: dd })[0];
   close(cost('2026-11-24').cost, (1 * 5 + 2 * 0.5 + 0.5 * 30) , 'gpt-5.5, cache write priced as input');
   close(cost('2026-11-10').cost, (1 * 2 + 0.1 * 10 + 0.4 * 2.5), 'gpt-6.2-sol with a cache-write price');
   assert.equal(cost('2026-11-23').cost, null);
   close(cost('2026-11-22').cost, (1 * 8 + 0.1 * 40 + 0.2 * 10), 'gpt-6.2-astra');
+  close(cost('2026-11-21').cost, (1 * 8 + 0.5 * 0.40 + 0.1 * 40 + 0.2 * 10), 'gpt-6.3-astra');
   assert.ok(d.rows.every((r) => r.est === true));
   const hist = JSON.parse(fs.readFileSync(path.join(state, 'history.json'), 'utf8'));
   assert.ok(hist.rows.length > 0);
@@ -1180,11 +1176,15 @@ test('Codex weeks: a temporary later reset does not hide the week that actually 
   const now = Date.parse('2026-11-30T14:00:00Z');
   const read = (flags = []) => run(home, ['--now', String(now), ...flags]);
   const expected = [{ resets: old, peak: 100 }, { resets: early, peak: 72 }];
+  // In the dialog each was cut short when the next window started, a week before its own reset:
+  // the early one by the old one (22 Nov), the old one by the current one (28 Nov). The temporary
+  // one cuts nothing.
+  const cut = [{ resets: early, peak: 72, ended: old - 7 * 86400000 }, { resets: old, peak: 100, ended: current - 7 * 86400000 }];
   for (const flags of [['--no-state'], []]) {
     const doc = read(flags);
     assert.deepEqual(doc.limits.codex.weeks, expected);
     assert.equal(doc.limits.codex.week.pct, 12);
-    assert.deepEqual(weekView(prepare([{ machine: null, doc }], now), now, 'codex').earlier, [...expected].reverse());
+    assert.deepEqual(weekView(prepare([{ machine: null, doc }], now), now, 'codex').earlier, cut);
   }
   fs.unlinkSync(oldFile);
   assert.deepEqual(read().limits.codex.weeks, expected);

@@ -1,7 +1,7 @@
 #!/bin/bash
 # shoot.sh [step ...]: the raw shots the pictures are made from, each the whole window as the app
 # drew it, into the sandbox's raw/. After scene.sh. With no step named, all of them, in this order:
-#   diff images editor guides split files search goto git sidebar window usage review history ci tools spotify settings
+#   diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings providers
 # A step sets the zoom and the panels it needs. The crop boxes in pictures.json are in these shots'
 # pixels: a step that changes a zoom, a panel's width or a pane's place moves them.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -177,6 +177,19 @@ s_sidebar() {
   h layout.show '{"id":"spaces"}'
 }
 
+# Machine stats: the row under "This computer". The figures are the macmon stub's (build.sh); the
+# collector reads them every 10 s, since the sandbox's mods read with the window minimized.
+s_stats() {
+  h layout.show '{"id":"sidebar"}'; h layout.hide '{"id":"panel"}'; zoom 2.5
+  req "$(folders_json)" 3
+  h layout.hide '{"id":"agents"}'
+  # Folding every folder makes the list short enough to bring its scroll back to the top, where the
+  # row is: a step before at a bigger zoom can leave it scrolled.
+  h spaces-sidebar.fold-all; nap 1; draw 2; h spaces-sidebar.unfold-all; req "$(folders_json)" 3
+  nap 11; draw 4; shot machine-stats
+  h layout.show '{"id":"agents"}'
+}
+
 # The whole window, with its names shown and hidden.
 s_window() {
   zoom 1.3; h layout.show '{"id":"sidebar"}'; h layout.resize '{"id":"sidebar","px":290}'; h layout.show '{"id":"panel"}'
@@ -250,11 +263,20 @@ s_settings() {
   h layout.show '{"id":"sidebar"}'
   h mod.open '{"name":"powertools-settings"}'; draw 3; shot settings-apps
   h overlay.close
+  req '[{"overlay":{"mod":"powertools-settings","kind":"dialog","width":880,"props":{"section":"features"}}}]' 3
+  shot settings-features
+  h overlay.close
   req '[{"overlay":{"mod":"powertools-settings","kind":"dialog","width":880,"props":{"section":"quick"}}}]' 3
   shot settings-quick
   h overlay.close
   req '[{"overlay":{"mod":"powertools-settings","kind":"dialog","width":880,"props":{"section":"usage"}}}]' 3
   shot settings-usage
+  h overlay.close
+  req '[{"overlay":{"mod":"powertools-settings","kind":"dialog","width":880,"props":{"section":"usage","setup":"statusline"}}}]' 3
+  shot claude-statusline
+  h overlay.close
+  req '[{"overlay":{"mod":"powertools-settings","kind":"dialog","width":880,"props":{"section":"usage","setup":"pi"}}}]' 3
+  shot pi-setup
   h overlay.close
 }
 
@@ -284,7 +306,34 @@ PY
   printf '%s\n' '{"ok":true,"running":false}' > "$A/data/spotify-demo.json"
 }
 
-steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto git sidebar window usage review history ci tools spotify settings)
+# Last, so the additional account never appears in the other widget shots.
+s_providers() {
+  zoom 1.5
+  local dir="$HOME/.local/state/herdr-usage/quotas"
+  mkdir -p "$dir"
+  node -e 'const at = Date.now(); console.log(JSON.stringify({ v: 1, provider: "claude",
+    source: "pi", account: "demo", at, week: { pct: 42, resets: at + 3 * 86400000 },
+    fiveHour: { pct: 11, resets: at + 7200000 } }))' > "$dir/demo.json"
+  h mod.open --name agent-usage
+  draw 16
+  h agent-usage.settings
+  draw 4
+  shot providers
+  h overlay.close
+  h overlay.close
+  # The same Pi account has two windows. Show both in the compact list.
+  zoom 1.8
+  req '[{"shared":["agent-usage.simpleMode",true]}]' 2
+  h mod.open --name agent-usage
+  draw 3
+  h agent-usage.refresh
+  draw 5
+  shot usage-simple
+  h overlay.close
+  req '[{"shared":["agent-usage.simpleMode",false]}]' 2
+}
+
+steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings providers)
 for s in "${steps[@]}"; do
   declare -F "s_$s" >/dev/null || { echo "shoot: no step $s"; exit 1; }
   echo "== $s"; "s_$s"

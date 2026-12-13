@@ -10,9 +10,17 @@
 // The menu is a short-lived copy of this mod, gone before `ddev start` could answer. So it leaves a
 // request in shared state (as open.js does), and the sidebar takes it and runs it.
 
-import { exec, shared, setShared } from "herdr";
+import { layout, layoutOptions, exec, shared, setShared } from "herdr";
 import { sh } from "./sh.js";
 
+export function enabled() {
+  const prefs = shared("powertools.features");
+  if (prefs) return prefs.container_discovery !== false;
+  // Wait for the first import before scanning. Standalone sidebars have no
+  // status block to do that import and keep their original defaults.
+  const managed = node => node?.content?.props?.manageFeatures || node?.children?.some(managed);
+  return !managed(layout()) && layoutOptions().container_discovery !== false;
+}
 const KEY = "spaces-sidebar.stack";
 const FRESH = 10000;
 // How deep under the project folder a stack is looked for: its compose file or `.ddev` folder at
@@ -209,7 +217,7 @@ export async function adminerUrl(stack) {
 }
 
 // One machine's lists. Show the summaries while waiting for container details.
-export async function lists(on, publishSummary) {
+export async function lists(on, publishSummary, current = () => true) {
   const ask = async (cmd, args, read) => {
     try {
       const r = await exec(cmd, args, { on, timeout: 20000 });
@@ -221,7 +229,7 @@ export async function lists(on, publishSummary) {
     ask("docker", ["compose", "ls", "--all", "--format", "json"], readCompose),
   ]);
   const summary = { ddev, compose, containers: null };
-  if (!compose?.some((c) => needsComposeContainers(c.status))) return summary;
+  if (!current() || !compose?.some((c) => needsComposeContainers(c.status))) return summary;
   publishSummary?.(summary);
   const containers = await ask("docker", ["ps", "-a", "--filter", `label=${COMPOSE_PROJECT}`, "--format", `{${PS_FORMAT}}`], readComposeContainers);
   return { ...summary, containers };

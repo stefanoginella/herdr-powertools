@@ -6,7 +6,8 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, agents, theme, run, window, keys, shared, setShared, nextCommand, exec, checking } from "herdr";
+import { props, notify, layoutOptions, spaces, agents, theme, run, window, keys, shared, setShared, nextCommand, exec, checking } from "herdr";
+import { importFeatures, followBlocks } from "./feature-blocks.js";
 import * as alias from "./alias.js";
 
 // names: the Herdr app's own process (its id and when it started), read through the parent of a
@@ -64,6 +65,12 @@ export default class WorkspaceStatus extends View {
   // names: the toggle, and the start check.
   init(_props, cx) {
     if (checking()) return;
+    // names: only the Power Tools layout delegates its optional blocks to this row.
+    this.manageFeatures = props()?.manageFeatures === true;
+    if (this.manageFeatures && shared("powertools.features") == null) cx.spawn(async cx => {
+      try { await importFeatures(); }
+      catch { notify({ title: "Could not import Power Tools preferences", body: "Check settings.json and reopen the layout.", level: "warning" }); }
+    });
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -93,7 +100,21 @@ export default class WorkspaceStatus extends View {
     return key ? `${key}  commands` : "commands";
   }
 
-  render() {
+  // names: this part of the status row stays visible when Spotify Mini is hidden.
+  // Remember each switch-off even if it happens entirely within a Spotify command.
+  noteSpotifySwitch() {
+    const on = (shared("powertools.features") ?? layoutOptions()).spotify_mini !== false;
+    const turnedOff = this.spotifyOn === true && on === false;
+    this.spotifyOn = on;
+    if (turnedOff) {
+      const key = "spotify-mini.generation";
+      setShared(key, (Number(shared(key)) || 0) + 1);
+    }
+  }
+
+  render(cx) {
+    this.noteSpotifySwitch();
+    if (this.manageFeatures) followBlocks(this, cx);
     const t = theme();
     const space = spaces().find(s => s.active);
     const list = agents();

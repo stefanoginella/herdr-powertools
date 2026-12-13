@@ -1,6 +1,7 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
+import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 
 const source = new URL("./stacks.js", import.meta.url);
 const dir = "/work/projects/aicontainer";
@@ -115,4 +116,89 @@ test("a failed ps falls back to the summary, and stopped projects skip ps", asyn
   const stopped = await lists(null, () => assert.fail("published an intermediate summary"));
   assert.equal(stacksFor(dir, "/home/test", stopped)[0].state, "stopped");
   assert.equal(detailCalls, 1);
+});
+
+test("switching off during discovery stops the timer and skips docker ps and queued actions", async () => {
+  const { cx, settle } = events();
+  const timers = new Set(), calls = [], options = { container_discovery: false };
+  cx.timer = { every(_ms, fn) { timers.add(fn); return { cancel: () => timers.delete(fn) }; } };
+  const stacks = functionsFrom(source, {
+    shared: key => key === "powertools.features" ? options : null,
+    sh: async () => { calls.push("find"); return { code: 0, stdout: "" }; },
+    exec: async (cmd, args) => {
+      calls.push(cmd + " " + args[0]);
+      return { code: 0, stdout: cmd === "ddev" ? "{}" : listing(mixed) };
+    },
+  }, ["enabled", "tooWide", "found", "lists", "act"]);
+  const sidebar = view(new URL("main.js", import.meta.url), {
+    stacks, model: {}, spaces: () => [{ id: "s", folder: dir }], panes: () => [], home: () => "/home/test",
+  });
+  Object.assign(sidebar, { shown: new Set(["s"]), folded: new Set(), git: {} });
+  sidebar.resetStacks();
+  sidebar.syncStacks(cx);
+  assert.equal(timers.size, 0);
+  assert.deepEqual(calls, []);
+  options.container_discovery = true;
+  sidebar.syncStacks(cx);
+  assert.equal(timers.size, 1);
+  options.container_discovery = false;
+  for (const tick of timers) tick(cx);
+  sidebar.runStacks("start", [{ kind: "ddev", dir }], null, cx);
+  await settle();
+  assert.equal(timers.size, 0);
+  assert.deepEqual(calls.splice(0), ["find", "ddev list", "docker compose"]);
+  assert.equal(Object.keys(sidebar.stackLists).length, 0);
+  assert.equal(Object.keys(sidebar.stackFiles).length, 0);
+  options.container_discovery = true;
+  sidebar.syncStacks(cx);
+  sidebar.syncStacks(cx);
+  await settle();
+  assert.equal(timers.size, 1);
+  assert.deepEqual(calls, ["find", "ddev list", "docker compose", "docker ps"]);
+});
+
+test("standalone discovery defaults on and the managed sidebar waits for migration", () => {
+  let tree = {}, prefs;
+  const { enabled } = functionsFrom(source, {
+    shared: () => prefs, layout: () => tree, layoutOptions: () => ({}),
+  }, ["enabled"]);
+  assert.equal(enabled(), true);
+  tree = JSON.parse(readFileSync(new URL("../../../../layouts/herdr-powertools.json", import.meta.url), "utf8"));
+  assert.equal(enabled(), false);
+  prefs = {};
+  assert.equal(enabled(), true);
+});
+
+test("a completion during a brief disable retires its scan before the timer wakes", async () => {
+  const { cx, settle } = events();
+  cx.timer = { every: () => ({ cancel() {} }) };
+  let enabled = true;
+  const folders = [], lists = [];
+  const stacks = {
+    enabled: () => enabled, tooWide: () => false,
+    found: () => new Promise(resolve => folders.push(resolve)),
+    lists: () => new Promise(resolve => lists.push(resolve)),
+  };
+  const sidebar = view(new URL("main.js", import.meta.url), {
+    stacks, model: {}, spaces: () => [{ id: "s", folder: dir }], panes: () => [], home: () => "/home/test",
+  });
+  Object.assign(sidebar, { shown: new Set(["s"]), folded: new Set(), git: {} });
+  sidebar.resetStacks();
+  sidebar.syncStacks(cx);
+  enabled = false;
+  folders[0]([]);
+  await new Promise(resolve => setImmediate(resolve));
+  enabled = true;
+  sidebar.syncStacks(cx);
+  assert.equal(folders.length, 2);
+  assert.equal(lists.length, 2);
+  lists[0]({ old: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sidebar.listing.size, 1);
+  assert.equal(sidebar.stackLists[""], undefined);
+  lists[1]({ fresh: true });
+  folders[1]([]);
+  await settle();
+  assert.equal(sidebar.stackLists[""].fresh, true);
+  assert.equal(sidebar.finding.size + sidebar.listing.size, 0);
 });

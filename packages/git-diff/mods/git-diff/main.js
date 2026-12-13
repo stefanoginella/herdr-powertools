@@ -29,7 +29,7 @@
 // what it makes (key bindings, a localStorage write) and release it when it reloads.
 
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import { v_flex, h_flex, Scrollbar, ScrollHandle, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, props, openOverlay, run, shared, setShared, nextCommand, checking, appHome, window as app } from "herdr";
 import { mkdir, unlink, writeFile } from "fs/promises";
 import * as diff from "./diff.js";
@@ -123,12 +123,14 @@ export default class GitDiff extends View {
     this.pending = {};
     this.handle = cx.focus_handle();
     this.scroll = VirtualListScrollHandle.new();
+    this.splitScroll = ScrollHandle.new();
     this.stepScroll = VirtualListScrollHandle.new();
     this.hist = null; this.stepId = null; this.before = null;
     this.seen = 0; this.req = null; this.groups = []; this.cur = null; this.doc = null; this.whole = false;
     this.mode = ["split", "unified"].includes(localStorage.getItem("mode")) ? localStorage.getItem("mode") : "auto";
     this.imageSlider = localStorage.getItem("imageSlider") === "true";
     this.wrap = localStorage.getItem("wrap") !== "false";
+    this.listHidden = localStorage.getItem("listHidden") === "true";
     try { this.viewed = JSON.parse(localStorage.getItem("viewed") ?? "{}") ?? {}; } catch { this.viewed = {}; }
     if (checking()) return;
     // What it showed before the app was closed.
@@ -566,6 +568,7 @@ export default class GitDiff extends View {
     if (fresh) {
       this.reveal = 0.5;
       this.dragImage = null;
+      this.splitScroll.scroll_to_item(0);
       this.scrollGoal = this.wrap ? { doc, index: 0 } : null;
       this.scroll.scroll_to_item(0, "top");
     }
@@ -576,7 +579,7 @@ export default class GitDiff extends View {
     doc.split = diff.split(doc, doc.expanded);
     doc.widest = doc.baseWidth;
     for (const lines of doc.expanded.values()) {
-      for (const line of lines) doc.widest = Math.max(doc.widest, line.length);
+      for (const line of lines) doc.widest = wrap.widen(doc.widest, line);
     }
   }
 
@@ -803,7 +806,7 @@ export default class GitDiff extends View {
   layout() {
     if (this.imageSlider && this.canSlide()) return "slider";
     if (this.mode !== "auto") return this.mode;
-    const room = this.width() - (this.narrow() ? 0 : LIST);
+    const room = this.diffWidth();
     return room >= WIDE && this.doc && !this.doc.oneSided && (this.doc.widest + 1) * CHAR + NUMBER + 12 <= room / 2 ? "split" : "unified";
   }
 
@@ -812,6 +815,10 @@ export default class GitDiff extends View {
   width() { return (this.size?.width ?? 0) / (Number(settings()?.zoom) || 1); }
 
   narrow() { return this.size ? this.width() < NARROW : false; }
+
+  listShown() { return !this.narrow() && !this.listHidden && Boolean(this.hist ? this.hist.rows.length : this.groups.length); }
+
+  diffWidth() { return this.width() - (this.listShown() ? LIST : 0); }
 
   command(name, cx) {
     if (name === "review-refresh" || name === "review-scope") {
@@ -827,7 +834,10 @@ export default class GitDiff extends View {
     else if (name === "prev") this.stepFile(-1, cx);
     else if (name === "viewed") { if (!this.hist) this.mark(cx); }
     else if (name === "files") this.pickFile();
-    else if (name === "wrap") {
+    else if (name === "toggle-list" && !this.narrow()) {
+      this.listHidden = !this.listHidden;
+      this.remember("listHidden", String(this.listHidden));
+    } else if (name === "wrap") {
       this.wrap = !this.wrap;
       this.remember("wrap", String(this.wrap));
       const drawn = this.drawn, ready = this.wrapReady;
@@ -957,7 +967,9 @@ export default class GitDiff extends View {
     const count = h ? `${h.steps.length}${h.more || h.full ? "+" : ""} ${h.steps.length === 1 ? "commit" : "commits"}` : `${seen} / ${all.length} viewed`;
     return h_flex().flex_none().h(40).px(12).gap(8).items_center().border_b(1).border_color(t.border)
       .when(Boolean(past && this.before), (e) => e.child(this.button(t, "gd-back", CHROME("chevron-left"), "Back to what was shown before (B)", "back")))
-      .child(div().id("gd-title").flex_none().max_w("55%").truncate().font_semibold().when(past, (e) => e.tooltip(String(s.path))).child(title))
+      .when(!this.narrow() && all.length > 0, (e) => e.child(this.button(t, "gd-toggle-list", CHROME("panel-left"),
+        `${this.listHidden ? "Show" : "Hide"} ${past ? "commit" : "file"} list`, "toggle-list", { label: past ? "Commits" : "Files", on: !this.listHidden })))
+      .child(div().id("gd-title").min_w(0).max_w("55%").truncate().font_semibold().when(past, (e) => e.tooltip(String(s.path))).child(title))
       .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(sub))
       .when(all.length > 0, (e) => e
         .when(!compact, (x) => x.child(div().flex_none().text_size(11).text_color(!h && seen === all.length ? t.ansi2 : t.dim).child(count)))
@@ -1056,15 +1068,15 @@ export default class GitDiff extends View {
   stepBar(t) {
     const h = this.hist, rows = h?.rows ?? [], at = rows.findIndex((r) => r.id === this.stepId), row = rows[at], f = this.file();
     if (!row || !f) return div();
-    const narrow = this.narrow(), compact = this.width() < 490;
+    const narrow = this.narrow(), pick = !this.listShown(), compact = this.width() < 490;
     return h_flex().flex_none().h(34).px(10).gap(7).items_center().border_b(1).border_color(t.border).bg(t.surface)
       .child(div().flex_none().text_size(11).text_color(markColor(t, f.mark)).child(f.mark))
       .child(h_flex().id("gd-current-step").flex_1().min_w(0).h(25).gap(5).items_center()
-        .when(narrow, (e) => e.px(4).rounded(5).cursor_pointer().hover((x) => x.bg(t.hover))
+        .when(pick, (e) => e.px(4).rounded(5).cursor_pointer().hover((x) => x.bg(t.hover))
           .tooltip(`Choose a commit (F) · ${row.sub}`).on_click(() => this.pickFile()))
         .child(div().flex_none().max_w(narrow ? "85%" : "55%").truncate().font_medium().child(row.subject || "(no subject)"))
         .when(!narrow, (e) => e.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(row.sub)))
-        .when(narrow, (e) => e.child(svg(CHROME("chevron-down")).size(10).flex_none().text_color(t.muted))))
+        .when(pick, (e) => e.child(svg(CHROME("chevron-down")).size(10).flex_none().text_color(t.muted))))
       .child(this.counts(t, f))
       .when(rows.length > 1, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(`${at + 1} / ${rows.length}${h.more || h.full ? "+" : ""}`)))
       .when(rows.length > 1 && !compact, (e) => e
@@ -1086,15 +1098,15 @@ export default class GitDiff extends View {
     const f = this.file(), all = this.all();
     if (!f) return div();
     const at = all.findIndex((x) => x.path === f.path && x.group === f.group), viewed = this.isViewed(f), dir = parent(f.path);
-    const narrow = this.narrow(), compact = this.width() < 490;
+    const narrow = this.narrow(), pick = !this.listShown(), compact = this.width() < 490;
     return h_flex().flex_none().h(34).px(10).gap(7).items_center().border_b(1).border_color(t.border).bg(t.surface)
       .child(div().flex_none().text_size(11).text_color(markColor(t, f.mark)).child(f.mark))
       .child(h_flex().id("gd-current-file").flex_1().min_w(0).h(25).gap(5).items_center()
-        .when(narrow, (e) => e.px(4).rounded(5).cursor_pointer().hover((x) => x.bg(t.hover))
+        .when(pick, (e) => e.px(4).rounded(5).cursor_pointer().hover((x) => x.bg(t.hover))
           .tooltip(`Choose a changed file (F) · ${f.path}`).on_click(() => this.pickFile()))
         .child(div().flex_none().max_w(narrow ? "85%" : "45%").truncate().font_medium().child(base(f.path)))
         .when(!narrow, (e) => e.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(dir)))
-        .when(narrow, (e) => e.child(svg(CHROME("chevron-down")).size(10).flex_none().text_color(t.muted))))
+        .when(pick, (e) => e.child(svg(CHROME("chevron-down")).size(10).flex_none().text_color(t.muted))))
       .child(this.counts(t, f))
       .when(all.length > 1, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(`${at + 1} / ${all.length}`)))
       .when(all.length > 1 && !compact, (e) => e
@@ -1159,14 +1171,19 @@ export default class GitDiff extends View {
       .child(this.text(doc, row, t, part, ends));
   }
 
-  splitRow(doc, row, t, part, ends) {
+  splitRow(doc, row, t, part, ends, scrollWidth) {
     if (row.kind === "gap") return this.gap(doc, row, t);
     if (row.kind === "hunk") return this.hunk(doc, row, t);
     const half = (side, cuts) => {
       const el = h_flex().flex_1().flex_basis(0).min_w(0).h_full().overflow_hidden().items_center();
       if (!side) return el.bg(t.raised + "70");
       const bg = this.tint(side.kind, t);
-      return el.when(Boolean(bg), (e) => e.bg(bg)).child(this.number(part ? null : side.n, t)).child(this.text(doc, side, t, part, cuts));
+      const text = this.text(doc, side, t, part, cuts);
+      // Every visible code cell has the same scroll range, even on a short line.
+      // Keep the number outside the viewport. The zero-width child marks the start for a new file.
+      const code = scrollWidth ? h_flex().flex_1().min_w(0).h_full().items_center().overflow_scroll().track_scroll(this.splitScroll)
+        .child(div().w(0).flex_none()).child(text.w(scrollWidth)) : text;
+      return el.when(Boolean(bg), (e) => e.bg(bg)).child(this.number(part ? null : side.n, t)).child(code);
     };
     return h_flex().w_full().h(ROW).flex_none().child(half(row.left, ends?.[0])).child(div().w(1).h_full().flex_none().bg(t.border)).child(half(row.right, ends?.[1]));
   }
@@ -1188,7 +1205,7 @@ export default class GitDiff extends View {
 
   wrapPlan(rows, side, cx) {
     if (!this.wrap || !this.size) return null;
-    const room = this.width() - (this.narrow() ? 0 : LIST);
+    const room = this.diffWidth();
     const code = side ? (room - 1) / 2 - NUMBER : room - NUMBER * 2 - SIGN;
     const columns = Math.max(2, Math.floor((code - 10) / CHAR));
     const matches = (entry) => entry?.rows === rows && entry.columns === columns;
@@ -1264,7 +1281,7 @@ export default class GitDiff extends View {
     if (doc.note) return say(doc.note);
     if (doc.pictures) {
       const mode = this.layout(), split = mode === "split";
-      const available = this.width() - (this.narrow() ? 0 : LIST);
+      const available = this.diffWidth();
       const availableHeight = (this.size?.height ?? 400) / (settings()?.zoom || 1) - (this.reviewKey ? 150 : 100);
       if (mode === "slider") return this.slider(t, doc.pictures, Math.max(1, available - 24), Math.max(1, availableHeight - 36));
       const width = Math.max(1, available / (split ? doc.pictures.length : 1) - 24);
@@ -1281,14 +1298,16 @@ export default class GitDiff extends View {
     if (!rows.length) return say(f?.mark === "D" ? "The file was deleted, and it was empty" : f?.from ? `Renamed from ${f.from}, with no line changed` : "No lines changed (only the file's mode, or it is empty)");
     const plan = this.wrapPlan(rows, side, cx);
     this.drawn = { rows, plan, height: ROW };
-    const width = side || this.wrap ? 0 : NUMBER * 2 + SIGN + (doc.widest + 2) * CHAR;
+    const textWidth = (doc.widest + 2) * CHAR;
+    const room = this.diffWidth(), codeRoom = (room - 1) / 2 - NUMBER;
+    const scrollSplit = side && !this.wrap && codeRoom > 0 && textWidth > codeRoom;
     const index = (i) => plan ? wrap.logicalRow(plan.starts, i) : i;
     const count = plan?.starts[rows.length] ?? rows.length;
     const lines = v_virtual_list("gd-rows", count, ROW, (i) => `${index(i)}:${i}`, (range) => {
       const out = [];
       for (let i = range.start; i < range.end; i++) {
         const n = index(i), part = plan ? i - plan.starts[n] : 0, ends = plan?.ends[n];
-        out.push(side ? this.splitRow(doc, rows[n], t, part, ends) : this.unifiedRow(doc, rows[n], t, part, ends?.[0]));
+        out.push(side ? this.splitRow(doc, rows[n], t, part, ends, scrollSplit ? textWidth : 0) : this.unifiedRow(doc, rows[n], t, part, ends?.[0]));
       }
       return out;
     }).track_scroll(this.scroll).size_full()
@@ -1299,10 +1318,16 @@ export default class GitDiff extends View {
         else if (row?.kind === "hunk") this.stageHunk(doc, row.hunk, cx);
         else this.noteLine(row, side);
       });
-    return div().size_full().relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(SIZE)
-      .child(side || this.wrap ? lines : div().id("gd-x").size_full().overflow_x_scrollbar().child(div().w_full().min_w(width).h_full().child(lines)))
+    const body = div().flex_1().min_h(0).relative()
+      .child(side || this.wrap ? lines : div().id("gd-x").size_full().overflow_x_scrollbar()
+        .child(div().w_full().min_w(NUMBER * 2 + SIGN + textWidth).h_full().child(lines)))
       .child(Scrollbar.vertical("gd-rows").viewport_from_layout().absolute().inset_0())
       .when(doc.cut, (e) => e.child(div().absolute().bottom(8).right(16).px(8).py(3).rounded(6).bg(t.raised).text_size(11).text_color(t.muted).child(`Only the first ${diff.MOST} lines are shown`)));
+    return v_flex().size_full().font_family(settings().font_family ?? "JetBrains Mono").text_size(SIZE)
+      .child(body)
+      .when(scrollSplit, (e) => e.child(h_flex().id("gd-split-x").w_full().h(12).flex_none()
+        .overflow_x_scrollbar().mode("always").track_scroll(this.splitScroll)
+        .child(div().w(0).flex_none()).child(div().w(room + textWidth - codeRoom).h(1).flex_none())));
   }
 
   render(cx) {
@@ -1335,8 +1360,7 @@ export default class GitDiff extends View {
       .child(this.head(t))
       .when(Boolean(this.reviewKey), (e) => e.child(this.reviewBar(t)))
       .child(h_flex().flex_1().min_h(0).items_stretch()
-        .when(!this.narrow() && !this.hist && this.groups.length > 0, (e) => e.child(this.list(t)))
-        .when(!this.narrow() && Boolean(this.hist?.rows.length), (e) => e.child(this.timeline(t)))
+        .when(this.listShown(), (e) => e.child(this.hist ? this.timeline(t) : this.list(t)))
         .child(v_flex().flex_1().min_w(0).min_h(0)
           .child(this.hist ? this.stepBar(t) : this.bar(t))
           .when(Boolean(this.actionError), (e) => e.child(h_flex().flex_none().px(10).py(5).gap(6).items_center().bg(t.surface)

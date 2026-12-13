@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
+import { view } from "../../../../docs/tests/mod-view.mjs";
 import { readFileSync } from "node:fs";
 import { pinPlaylist, playlistId, readPins } from "./pins.js";
 import { coverAsset, hasStatus, scrollDistance, statusWidth } from "./display.js";
@@ -91,7 +92,7 @@ test("a layout option's selected value hides or shows the status block over the 
   assert.equal(shows(withStatus(statusBlock, { size }), { size: true }), true);
 });
 
-test("the Power Tools layout loads without this package: an option can hide every block of it", () => {
+test("the Power Tools layout loads without this package and the status block starts hidden", () => {
   // Herdr asks for the mod of every block unless the block is hidden in the file or the `set`
   // of some option hides it or a node above it (issue #19).
   const layout = JSON.parse(readFileSync(new URL("../../../../layouts/herdr-powertools.json", import.meta.url), "utf8"));
@@ -114,11 +115,8 @@ test("the Power Tools layout loads without this package: an option can hide ever
     const values = option.kind === "switch" ? ["on", "off"] : option.choices.map(choice => choice.value);
     for (const value of Object.keys(option.set ?? {})) assert.ok(values.includes(value), key + ".set." + value);
   }
-  // With its default, the switch shows the block, as before it existed.
-  assert.equal(layout.options.spotify_mini.default, true);
-  const defaults = Object.fromEntries(Object.entries(layout.options).map(([key, option]) => [key, option.default]));
-  assert.equal(hasStatus(layout, defaults, "spotify-mini"), true);
-  assert.equal(hasStatus(layout, { ...defaults, spotify_mini: false }, "spotify-mini"), false);
+  assert.equal(layout.options.spotify_mini, undefined);
+  assert.equal(hasStatus(layout, {}, "spotify-mini"), false);
 });
 
 const id = "a234567890123456789012";
@@ -226,12 +224,12 @@ test("My Playlists opens Spotify and leaves it focused", () => {
 const viewScript = readFileSync(new URL("./main.js", import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "").replace("export default class SpotifyMini", "class SpotifyMini");
 
-function controlHarness() {
+function controlHarness(options = {}, shared = () => null) {
   const calls = [], warnings = [], tasks = [], overlays = [], closed = [];
   const track = { id: "spotify:track:" + id };
   const state = { ok: true, running: true, playing: true, volume: 60, track };
   const viewType = vm.runInNewContext(viewScript + "\nSpotifyMini", {
-    View: class {}, appHome: () => "/demo", statusWidth, run() {},
+    View: class {}, shared: k => k === "powertools.features" ? options : shared(k), layoutOptions: () => ({}), appHome: () => "/demo", statusWidth, run() {},
     openOverlay: overlay => overlays.push(overlay),
     closeOverlay: id => closed.push(id),
     notify: n => warnings.push(n.body),
@@ -239,7 +237,7 @@ function controlHarness() {
       name: bin === "open" ? "open" : args[3], args: bin === "open" ? args : args.slice(4),
       reply: (result = { ok: true }) => resolve({ code: 0, stdout: JSON.stringify(result) }) })),
   });
-  const v = Object.assign(new viewType(), { mac: true, block: "spotify-status", player: state, requests: [], revision: 0, observed: 0 });
+  const v = Object.assign(new viewType(), { mac: true, block: "spotify-status", player: state, requests: [], generation: 0, revision: 0, observed: 0 });
   const cx = { notify() {}, async sleep() {}, spawn(fn) { tasks.push(fn(cx)); } };
   return { v, cx, calls, tasks, warnings, state, overlays, closed };
 }
@@ -349,4 +347,91 @@ test("one Pause survives stale playing reports and a duplicate click on the same
   assert.deepEqual(calls.filter(c => c.name !== "state").map(c => c.name), ["pause", "pause"]);
   assert.equal(v.player.track.id, state.track.id);
   assert.equal(v.playIntent, null);
+});
+
+test("switching off during the notification wait drops its answer and ends the loop", async () => {
+  const options = {};
+  const { v, cx, calls, state, tasks } = controlHarness(options);
+  v.marquees = new Map();
+  v.listen(cx);
+  calls[0].reply(state);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls[1].name, "wait");
+  options.spotify_mini = false;
+  calls[1].reply(state);
+  await Promise.all(tasks);
+  assert.equal(v.listening, false);
+  assert.equal(v.player.track, undefined);
+  v.listen(cx);
+  v.control("play", cx);
+  assert.equal(calls.length, 2);
+  options.spotify_mini = true;
+  v.listen(cx);
+  v.listen(cx);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].name, "state");
+  options.spotify_mini = false;
+  calls[2].reply(state);
+  await Promise.all(tasks);
+});
+
+test("switching off drops queued transport commands and their readback", async () => {
+  const options = {};
+  const { v, cx, calls, tasks } = controlHarness(options);
+  v.control("next", cx);
+  v.control("previous", cx);
+  options.spotify_mini = false;
+  calls[0].reply();
+  await Promise.all(tasks);
+  assert.deepEqual(calls.map(c => c.name), ["next"]);
+  assert.equal(v.requests.length, 0);
+});
+
+test("the visible status row invalidates queued skips across a quick off/on while preserving new input", async () => {
+  const options = { spotify_mini: true }, store = {};
+  const shared = key => key === "powertools.features" ? options : store[key];
+  const status = view(new URL("../../../hide-names/mods/hide-names/main.js", import.meta.url), {
+    layoutOptions: () => options, shared, setShared: (key, value) => { store[key] = value; },
+  });
+  const { v, cx, calls, state, tasks } = controlHarness(options, shared);
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  status.noteSpotifySwitch();
+  v.control("next", cx);
+  v.control("previous", cx);
+  options.spotify_mini = false;
+  status.noteSpotifySwitch();
+  status.noteSpotifySwitch();
+  options.spotify_mini = true;
+  status.noteSpotifySwitch();
+  assert.equal(store["spotify-mini.generation"], 1);
+  v.control("next", cx);
+  v.control("louder", cx);
+  calls[0].reply();
+  await tick();
+  assert.equal(calls[1].name, "next");
+  calls[1].reply();
+  await tick();
+  assert.equal(calls[2].name, "volume");
+  calls[2].reply();
+  await tick();
+  assert.equal(calls[3].name, "state");
+  calls[3].reply(state);
+  await Promise.all(tasks);
+  assert.equal(calls.length, 4);
+});
+
+test("the old queue expires even if no input follows re-enable", async () => {
+  const options = { spotify_mini: true };
+  let generation = 0;
+  const { v, cx, calls, state, tasks } = controlHarness(options, () => generation);
+  v.control("next", cx);
+  v.control("previous", cx);
+  options.spotify_mini = false;
+  generation++;
+  options.spotify_mini = true;
+  calls[0].reply();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls.map(c => c.name), ["next", "state"]);
+  calls[1].reply(state);
+  await Promise.all(tasks);
 });

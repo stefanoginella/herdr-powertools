@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { prepare, weekView, rangeView, burning, modelName, RANGES } from './reduce.js';
 import { widgetRows, widgetForecast, verdict, limitBlock } from './limits.js';
 import { pace, usableMsBetween, MONTH_MAX_DAYS, WEEK_MS, USABLE_DAY_MS } from './pace.js';
-import { AGENTS, AGENT_IDS, agentOn, agentsOn, agentKey } from './usage-agents.js';
+import { AGENTS, AGENT_IDS, QUOTA_AGENT_IDS, hasQuota, usesOtherRules, agentOn, agentsOn, agentKey } from './usage-agents.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, 'collect.mjs');
@@ -32,11 +32,13 @@ const ev = (type, ts, data) => ({ type, data, id: `ev-${++n}`, timestamp: iso(ts
 const start = (ts, cwd) => ev('session.start', ts, { sessionId: 's', copilotVersion: '1.0.121', context: { cwd, gitRoot: cwd, branch: 'main' } });
 const resume = (ts, cwd) => ev('session.resume', ts, { resumeTime: iso(ts), context: { cwd, gitRoot: cwd } });
 // A model call: inputTokens counts the cache's reads and writes, outputTokens the reasoning.
+// `cost` is the model's multiplier. t.aiu: what the call was charged in AI Credits (issue #53),
+// written as copilotUsage.totalNanoAiu, a billionth each; without it the record carries none.
 function call(ts, usageId, model, t, extra = {}) {
   return ev('session.usage_record', ts, { usage: {
     model, inputTokens: t.in + (t.cr ?? 0) + (t.cw ?? 0), outputTokens: t.out, cacheReadTokens: t.cr ?? 0, cacheWriteTokens: t.cw ?? 0,
     reasoningTokens: Math.floor(t.out / 3), cost: t.cost ?? 1, isByok: false, initiator: 'user',
-    accounting: { sourceSessionId: 's', sequence: 1, usageId }, copilotUsage: { totalNanoAiu: 1 }, ...extra,
+    accounting: { sourceSessionId: 's', sequence: 1, usageId }, ...(t.aiu == null ? {} : { copilotUsage: { totalNanoAiu: Math.round(t.aiu * 1e9) } }), ...extra,
   } });
 }
 const quota = (pct, over = {}) => ({
@@ -73,15 +75,16 @@ function makeHome() {
     { timestamp: iso(NOW - 2 * H), type: 'turn_context', payload: { model: 'gpt-6.2-sol' } },
     tc(NOW - 30 * MIN, 5000, { input_tokens: 4000, cached_input_tokens: 3000, output_tokens: 1000 })));
   // Copilot. Session 1, in alpha then gamma after a resume: two calls today (one BYOK), a
-  // snapshot read from a big line, and an old call of 10 days ago (a day row).
+  // snapshot read from a big line, and an old call of 10 days ago (a day row). Each call's AI
+  // Credits (aiu) are not its multiplier (cost): 6.25 credits against 31 requests.
   const ss = path.join(home, '.copilot', 'session-state');
   put(path.join(ss, 'p1', 'events.jsonl'), jl(
     start(NOW - 10 * DAY - H, P('alpha')),
-    call(NOW - 10 * DAY, 'u-old', 'claude-opus-5.5', { in: 100, out: 50, cr: 1000, cw: 0, cost: 15 }),
+    call(NOW - 10 * DAY, 'u-old', 'claude-opus-5.5', { in: 100, out: 50, cr: 1000, cw: 0, cost: 15, aiu: 3.25 }),
     snapshot(NOW - 10 * DAY + MIN, quota(20)),
     resume(NOW - 3 * H, P('gamma')),
-    call(NOW - 50 * MIN, 'u1', 'gpt-6-luna', { in: 300, out: 200, cr: 2000, cw: 500, cost: 1 }),
-    call(NOW - 45 * MIN, 'u2', 'my-local-model', { in: 700, out: 100, cr: 0, cw: 0, cost: 1 }, { isByok: true }),
+    call(NOW - 50 * MIN, 'u1', 'gpt-6-luna', { in: 300, out: 200, cr: 2000, cw: 500, cost: 1, aiu: 0.4 }),
+    call(NOW - 45 * MIN, 'u2', 'my-local-model', { in: 700, out: 100, cr: 0, cw: 0, cost: 1, aiu: 0.7 }, { isByok: true }),
     snapshot(NOW - 44 * MIN, quota(41.5)),
     { not: 'json' },
   ).replace('{"not":"json"}', '{"type":"session.usage_record","data":'));
@@ -89,8 +92,8 @@ function makeHome() {
   // snapshot line (parsed whole), the newest.
   put(path.join(ss, 'p2', 'events.jsonl'), jl(
     start(NOW - 2 * H, P('beta')),
-    call(NOW - 50 * MIN, 'u1', 'gpt-6-luna', { in: 300, out: 200, cr: 2000, cw: 500, cost: 1 }),
-    call(NOW - 20 * MIN, 'u3', 'claude-opus-5.5', { in: 1000, out: 400, cr: 5000, cw: 1000, cost: 15 }),
+    call(NOW - 50 * MIN, 'u1', 'gpt-6-luna', { in: 300, out: 200, cr: 2000, cw: 500, cost: 1, aiu: 0.4 }),
+    call(NOW - 20 * MIN, 'u3', 'claude-opus-5.5', { in: 1000, out: 400, cr: 5000, cw: 1000, cost: 15, aiu: 2.6 }),
     snapshot(NOW - 19 * MIN, quota(45.2), false),
   ));
   // A session folder with no events yet, and another file that is no session's.
@@ -112,8 +115,25 @@ const fx = makeHome();
 const doc = run(fx.home, ['--no-state', '--no-devcontainers']);
 const cop = (d = doc) => pick(d.rows, { agent: 'copilot' });
 
-test('the collector stays under 120 KB: it runs as one `node -e` argument on other machines', () => {
-  assert.ok(fs.statSync(SCRIPT).size < 120 * 1024, `collect.mjs is ${fs.statSync(SCRIPT).size} bytes`);
+test('legacy replies count live, then gain unambiguous shutdown metrics without duplicating usage records', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-legacy-'));
+  const file = path.join(home, '.copilot', 'session-state', 'legacy', 'events.jsonl');
+  const reply = ev('assistant.message', NOW - MIN, { messageId: 'reply-1', outputTokens: 26, content: 'a'.repeat(40000) });
+  put(file, jl(start(NOW - H, '/work/code/demo'), reply, reply));
+  const read = (...flags) => cop(run(home, ['--no-state', '--no-devcontainers', ...flags]));
+  for (const flags of [[], ['--no-rg']]) {
+    const [live] = read(...flags);
+    assert.deepEqual([live.model, live.n, live.out, live.in], ['unknown', 1, 26, 0]);
+  }
+  fs.appendFileSync(file, jl(ev('session.shutdown', NOW, { modelMetrics: {
+    'demo-model': { requests: { count: 1, cost: 1 }, usage: { inputTokens: 120, outputTokens: 26, cacheReadTokens: 20 } },
+  } })));
+  const [closed] = read();
+  assert.deepEqual([closed.model, closed.n, closed.in, closed.cr, closed.out, closed.pr], ['demo-model', 1, 100, 20, 26, 1]);
+  put(file, jl(start(NOW - H, '/work/code/demo'), reply, call(NOW - MIN, 'usage-1', 'demo-model', { in: 100, out: 26 }), reply));
+  const modern = read();
+  assert.equal(sum(modern, 'n'), 1);
+  assert.equal(sum(modern, 'out'), 26);
 });
 
 test('Copilot: ripgrep and plain Node read the same', () => {
@@ -165,6 +185,35 @@ test('Copilot sessions, top and recent', () => {
   assert.equal(beta.pr15, 0);
 });
 
+test('AI Credits (issue #53): each call\'s totalNanoAiu beside its multiplier, none for BYOK or a record without', () => {
+  const rows = cop();
+  const of = (f) => pick(rows, f)[0];
+  assert.equal(of({ model: 'claude-opus-5.5', project: fx.P('beta') }).aiu, 2.6);
+  assert.equal(of({ model: 'gpt-6-luna' }).aiu, 0.4); // u1 once, not its copy too
+  assert.equal(of({ model: 'claude-opus-5.5', project: fx.P('alpha') }).aiu, 3.25); // the day row
+  assert.equal(sum(rows, 'aiu'), 6.25);
+  assert.equal(sum(rows, 'pr'), 31); // the multipliers are still there
+  assert.equal('aiu' in of({ byok: true }), false);
+  // The last hour's, and a session's.
+  const recent = doc.recent.filter((x) => x.agent === 'copilot');
+  assert.equal(recent.find((x) => x.project === fx.P('beta')).aiu60, 2.6);
+  assert.equal(recent.find((x) => x.project === fx.P('gamma') && !x.byok).aiu60, 0.4);
+  assert.equal('aiu60' in recent.find((x) => x.byok), false);
+  assert.equal(doc.top.find((s) => s.sessionId === 'p2').aiu, 2.6);
+  assert.equal(doc.top.find((s) => s.sessionId === 'p1').aiu, 3.65);
+  // A record without credits has no such field, and a call charged none has 0.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-copilot-aiu-'));
+  put(path.join(home, '.copilot', 'session-state', 'p', 'events.jsonl'), jl(
+    start(NOW - H, '/work/code/x'),
+    call(NOW - 30 * MIN, 'a', 'gpt-6-luna', { in: 10, out: 5, cost: 1 }),
+    call(NOW - 20 * MIN, 'b', 'gpt-6-sol', { in: 10, out: 5, cost: 0, aiu: 0 }),
+  ));
+  const d = run(home, ['--no-state', '--no-devcontainers']);
+  assert.equal('aiu' in pick(cop(d), { model: 'gpt-6-luna' })[0], false);
+  assert.equal(pick(cop(d), { model: 'gpt-6-sol' })[0].aiu, 0);
+  assert.equal('aiu' in d.top[0], true);
+});
+
 test('Copilot limit: the newest snapshot of its month, its trail, from a big line too', () => {
   const l = doc.limits.copilot;
   assert.equal(l.at, NOW - 19 * MIN);
@@ -198,6 +247,31 @@ test('Copilot months: kept in copilot.json, the earlier ones printed with their 
   const again = run(fx.home, ['--state', state, '--no-devcontainers']);
   assert.deepEqual(cop(again), cop(d));
   assert.deepEqual(again.limits.copilot, d.limits.copilot);
+});
+
+test('AI Credits in history: kept with a settled day, and given to a day saved without them', () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-copilot-aiu-state-'));
+  const file = path.join(state, 'history.json');
+  const saved = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const mine = (h) => h.rows.find((r) => r.agent === 'copilot');
+  const d = run(fx.home, ['--state', state, '--no-devcontainers']);
+  assert.deepEqual([mine(saved()).pr, mine(saved()).aiu], [15, 3.25]);
+  // As a collector from before issue #53 saved the day: its requests only. The files still
+  // hold the day's calls, so the day gets its credits.
+  const before = saved();
+  delete mine(before).aiu;
+  fs.writeFileSync(file, JSON.stringify(before));
+  const again = run(fx.home, ['--state', state, '--no-devcontainers']);
+  assert.deepEqual([mine(saved()).pr, mine(saved()).aiu], [15, 3.25]);
+  assert.deepEqual(cop(again), cop(d));
+  // A saved day with more calls than the files still hold is not replaced by a part of it.
+  const bigger = saved();
+  delete mine(bigger).aiu;
+  mine(bigger).n = 5;
+  fs.writeFileSync(file, JSON.stringify(bigger));
+  run(fx.home, ['--state', state, '--no-devcontainers']);
+  assert.deepEqual([mine(saved()).n, mine(saved()).aiu], [5, undefined]);
+  assert.deepEqual(Object.keys(saved()).sort(), ['paths', 'rows', 'sessions', 'v']);
 });
 
 test('unlimited entitlement: no month, still the usage', () => {
@@ -252,8 +326,26 @@ test('Copilot\'s user cache: the month\'s reading, newest login first, its time 
   assert.equal(l.month.pct, 45.2);
   assert.equal(l.month.resets, RESETS);
   assert.equal(l.month.start, START);
-  assert.deepEqual(l.month.trail.map((p) => p[1]), [40, 45.2]);
+  assert.match(l.cacheKey, /^[a-f0-9]{64}$/);
+  assert.equal(limitsStep(home).copilot.cacheKey, l.cacheKey);
+  assert.notEqual(limitsStep(cacheHome([entry(iso(NOW - MIN), 60, RESETS)])).copilot.cacheKey, l.cacheKey);
+  assert.deepEqual(l.month.trail.map((p) => p[1]), [45.2]); // Never mix the older login into this trail.
   assert.equal(cop(d).length, 0);
+  assert.equal(l.tb, true); // the quota's own word, as entry() writes it
+  // An answer that says nothing of it.
+  const mute = run(cacheHome([entry(iso(NOW - H), 60, RESETS, { token_based_billing: undefined })]), ['--no-state', '--no-devcontainers']);
+  assert.equal('tb' in mute.limits.copilot, false);
+});
+
+test('Copilot\'s user cache says whether the plan is billed by tokens (`tb`), when the answer does', () => {
+  for (const tb of [true, false]) {
+    const e = entry(iso(NOW - H), 60, RESETS);
+    e.response.token_based_billing = tb;
+    assert.equal(run(cacheHome([e]), ['--no-state', '--no-devcontainers']).limits.copilot.tb, tb);
+    // On the quota alone, when the answer itself doesn't say.
+    const q = entry(iso(NOW - H), 60, RESETS, { token_based_billing: tb });
+    assert.equal(run(cacheHome([q]), ['--no-state', '--no-devcontainers']).limits.copilot.tb, tb);
+  }
 });
 
 test('Copilot\'s user cache and its session files: one month, the newest reading wins', () => {
@@ -287,6 +379,126 @@ test('the limits step believes what a collection does: a lower reading is held u
   assert.equal(col.month.pct, 40);
   assert.equal(step.pct, 40);
   assert.equal(step.at, NOW - MIN);
+});
+
+test('a zero allowance clears a saved false 100% reading and keeps usage and earlier months', () => {
+  const stamp = NOW - MIN;
+  const home = cacheHome([entry(iso(stamp), 0, RESETS, { has_quota: false, entitlement: 0 })], true);
+  const state = path.join(home, 'state');
+  const file = path.join(state, 'copilot.json');
+  const earlier = [[OLD_RESETS - DAY, 88]];
+  put(file, JSON.stringify({ v: 1, months: { [RESETS]: [[stamp, 100]], [OLD_RESETS]: earlier } }));
+  const r = spawnSync(process.execPath, [SCRIPT, '--home', home, '--now', String(NOW), '--state', state, '--limits', '--no-claude'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const poll = JSON.parse(r.stdout).limits.copilot;
+  assert.equal(poll.at, stamp);
+  assert.equal(poll.pct, null);
+  assert.deepEqual(widgetRows(null, null, NOW, poll), []);
+  const d = run(home, ['--state', state, '--no-devcontainers']);
+  assert.ok(cop(d).length > 0);
+  assert.equal(d.limits.copilot.month, null);
+  assert.deepEqual(d.limits.copilot.months, [{ resets: OLD_RESETS, peak: 88 }]);
+  assert.equal(weekView(prepare([{ machine: null, doc: d }], NOW), NOW, 'copilot').none, true);
+  const saved = JSON.parse(fs.readFileSync(file)).months;
+  assert.ok(saved[RESETS].every(([ts]) => ts !== stamp));
+  assert.ok(saved[RESETS].length > 0); // Genuine older session readings survive.
+  assert.equal(Math.max(...saved[OLD_RESETS].map(([, pct]) => pct)), 88);
+
+  // A positive allowance with nothing remaining really is exhausted.
+  put(cacheFile(home), cacheText([entry(iso(NOW), 0, RESETS, { has_quota: false })]));
+  assert.equal(run(home, ['--state', state, '--no-devcontainers']).limits.copilot.month.pct, 100);
+});
+
+test('a zero allowance in a session file clears the saved 100% even when the cache has a reading of that moment', () => {
+  // The Free cache without a premium entry gives a reading with the session reading's time,
+  // percentage (none) and reset: the second is still evidence of a zero allowance.
+  const stamp = NOW - MIN;
+  const cached = entry(iso(stamp), 0, RESETS);
+  cached.response.access_type_sku = 'free_limited_copilot';
+  delete cached.response.quota_snapshots.premium_interactions;
+  cached.response.quota_snapshots.chat = { entitlement: 200, remaining: 150, timestamp_utc: iso(stamp) };
+  const home = cacheHome([cached]);
+  put(path.join(home, '.copilot', 'session-state', 'z', 'events.jsonl'), jl(start(stamp - H, '/work/code/x'), snapshot(stamp, quota(0, { entitlementRequests: 0 }), false)));
+  const state = path.join(home, 'state'), file = path.join(state, 'copilot.json');
+  put(file, JSON.stringify({ v: 1, months: { [RESETS]: [[stamp - DAY, 12], [stamp, 100]] } }));
+  run(home, ['--state', state, '--no-devcontainers']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)).months[RESETS], [[stamp - DAY, 12]]);
+});
+
+test('the cache\'s Free balances and its word on billing hold when a session file\'s reading is newer', () => {
+  const stamp = iso(NOW - H); // before the newest session snapshot, of 19 minutes ago
+  const cached = entry(stamp, 0, RESETS, { has_quota: false, entitlement: 0 });
+  cached.response.access_type_sku = 'free_limited_copilot';
+  cached.response.quota_snapshots.chat = { entitlement: 200, remaining: 150, timestamp_utc: stamp };
+  const d = run(cacheHome([cached], true), ['--no-state', '--no-devcontainers']);
+  const l = d.limits.copilot;
+  assert.deepEqual([l.at, l.month.pct], [NOW - 19 * MIN, 45.2]); // the month's reading is the session file's
+  assert.equal(l.free.chat.remaining, 150);
+  assert.equal(l.tb, true);
+  assert.equal(prepare([{ machine: null, doc: d }], NOW).credits, true);
+});
+
+test('Copilot Free publishes Chat and Completions independently of the premium request trail', () => {
+  const stamp = iso(NOW - MIN);
+  const cached = entry(stamp, 0, RESETS, { has_quota: false, entitlement: 0 });
+  cached.response.access_type_sku = 'free_limited_copilot';
+  const quotas = cached.response.quota_snapshots;
+  quotas.chat = { entitlement: 200, remaining: 150, timestamp_utc: stamp };
+  quotas.completions = { entitlement: 2000, remaining: 1900, timestamp_utc: stamp };
+  const home = cacheHome([cached], true);
+  const state = path.join(home, 'state');
+  put(path.join(state, 'copilot.json'), JSON.stringify({ v: 1, months: { [RESETS]: [[NOW - MIN, 100]] } }));
+  const d = run(home, ['--state', state, '--no-devcontainers']);
+  const w = weekView(prepare([{ machine: null, doc: d }], NOW), NOW, 'copilot');
+  assert.equal(w.none, true); // No premium request series.
+  const poll = limitsStep(home).copilot;
+  assert.deepEqual(w.free, poll.free);
+  assert.equal(w.free.chat.remaining, 150);
+  assert.equal(w.free.completions.remaining, 1900);
+  const [row] = widgetRows(null, null, NOW, poll);
+  assert.equal(row.label, 'Copilot Chat');
+  assert.equal(row.pct, 25);
+  delete quotas.premium_interactions;
+  quotas.chat.remaining = 0;
+  put(cacheFile(home), cacheText([cached]));
+  assert.equal(widgetRows(null, null, NOW, limitsStep(home).copilot)[0].pct, 100);
+  quotas.chat.remaining = 200;
+  put(cacheFile(home), cacheText([cached]));
+  assert.equal(widgetRows(null, null, NOW, limitsStep(home).copilot)[0].pct, 0);
+  const [reset] = widgetRows(null, null, RESETS, limitsStep(home).copilot);
+  assert.equal(reset.words, 'Awaiting reading');
+  assert.equal(reset.pct, null);
+});
+
+test('the Free balance is as new as the cache, not as the last reply, and is read exactly', () => {
+  const free = (stamp, chat) => {
+    const e = entry(stamp, 0, RESETS, { has_quota: false, entitlement: 0 });
+    e.response.access_type_sku = 'free_limited_copilot';
+    e.response.quota_snapshots.chat = { entitlement: 200, timestamp_utc: stamp, ...chat };
+    return e;
+  };
+  // Read two hours ago. A reply a minute ago, as Copilot CLI 1.0.11 writes it: that CLI never
+  // writes the cache, and no message does.
+  const first = free(iso(NOW - 2 * H), { remaining: 198, quota_remaining: 198.4 });
+  const home = cacheHome([first]);
+  put(path.join(home, '.copilot', 'session-state', 'late', 'events.jsonl'), jl(start(NOW - H, '/work/code/demo'),
+    ev('assistant.message', NOW - MIN, { messageId: 'late-1', outputTokens: 26 })));
+  const d = run(home, ['--no-state', '--no-devcontainers']);
+  assert.equal(sum(cop(d), 'out'), 26);
+  const w = weekView(prepare([{ machine: null, doc: d }], NOW), NOW, 'copilot');
+  assert.equal(w.free.chat.at, NOW - 2 * H);
+  assert.equal(w.free.chat.remaining, 198.4);
+  assert.equal(limitsStep(home).copilot.at, NOW - 2 * H);
+  // A client started, or /usage ran: a second entry of the same login, the newer one wins.
+  put(cacheFile(home), cacheText([first, free(iso(NOW - 5 * MIN), { remaining: 197, quota_remaining: 197.1 })]));
+  const poll = limitsStep(home).copilot;
+  assert.equal(poll.at, NOW - 5 * MIN);
+  assert.equal(poll.free.chat.at, NOW - 5 * MIN);
+  assert.equal(poll.free.chat.remaining, 197.1);
+  assert.ok(Math.abs(poll.free.chat.pct - 1.45) < 1e-9);
+  // Without the exact figure, the one rounded down.
+  put(cacheFile(home), cacheText([free(iso(NOW - MIN), { remaining: 197 })]));
+  assert.equal(limitsStep(home).copilot.free.chat.remaining, 197);
 });
 
 test('an unlimited plan keeps the earlier months shown', () => {
@@ -324,7 +536,7 @@ test('Copilot\'s user cache: unreadable, unlimited, or off', () => {
   assert.equal(limitsStep(home, ['--no-copilot']).copilot, null);
   // An ended month can identify a reset, but has no current percentage.
   assert.deepEqual(limitsStep(cacheHome([entry(iso(OLD_RESETS - DAY), 70, OLD_RESETS)])).copilot,
-    { at: OLD_RESETS - DAY, resets: OLD_RESETS, pct: null });
+    { at: OLD_RESETS - DAY, cacheKey: limitsStep(home).copilot.cacheKey, resets: OLD_RESETS, pct: null });
 });
 
 test('Copilot\'s user cache without --home: COPILOT_CACHE_HOME, else the platform\'s cache folder', () => {
@@ -349,7 +561,7 @@ test('the agent switches: --no-<agent> reads nothing of it, and prints the agent
   fs.cpSync(fx.home, bare, { recursive: true, preserveTimestamps: true });
   fs.rmSync(path.join(bare, '.copilot'), { recursive: true });
   const none = run(bare, ['--no-state', '--no-devcontainers']);
-  const norm = (d) => JSON.parse(JSON.stringify({ ...stable(d), off: undefined }).split(JSON.stringify(bare).slice(1, -1)).join('H').split(JSON.stringify(fx.home).slice(1, -1)).join('H'));
+  const norm = (d) => JSON.parse(JSON.stringify({ ...stable(d), off: undefined, cacheAt: undefined }).split(JSON.stringify(bare).slice(1, -1)).join('H').split(JSON.stringify(fx.home).slice(1, -1)).join('H'));
   assert.equal(none.off, undefined);
   assert.equal(none.limits.copilot, undefined);
   assert.deepEqual(norm(off), norm(none));
@@ -393,11 +605,87 @@ test('Copilot rows change nothing of Claude\'s and Codex\'s figures', () => {
     assert.equal(y.pgroup, undefined);
   }
   assert.equal(b.copilot, undefined);
-  assert.deepEqual(a.models, b.models); // Power Tools Settings' list: Claude's and Codex's models only
+  assert.deepEqual(a.models, b.models); // The Models tab: Claude's and Codex's models only
+});
+
+// The fixture's document says nothing of how the plan is billed (its readings are the session
+// files'): `billed` gives it the cache's word. `plain`: the same from records without AI Credits
+// (an older Copilot CLI's, or as a collector from before issue #53 prints it).
+const billed = (d, tb) => ({ ...d, limits: { ...d.limits, copilot: { ...d.limits.copilot, tb } } });
+const plain = (() => {
+  const d = structuredClone(doc);
+  for (const x of [...d.rows, ...d.top]) delete x.aiu;
+  for (const x of d.recent) delete x.aiu60;
+  return d;
+})();
+
+test('Copilot in AI Credits (issue #53): the figures, Burning now and the month\'s split, on a plan billed by tokens', () => {
+  const data = prepare(docs(billed(doc, true)), NOW);
+  assert.equal(data.credits, true);
+  const rv = rangeView(data, 'month', null, NOW, []);
+  assert.deepEqual([rv.pgroup.pr, rv.pgroup.credits], [6.25, true]);
+  assert.equal(rv.copilot.find((m) => m.id === 'claude-opus-5.5').pr, 5.85);
+  assert.equal(rv.copilot.find((m) => m.id === 'gpt-6-luna').pr, 0.4);
+  const b = burning(data.recent, 3, ['claude', 'codex', 'copilot']);
+  assert.deepEqual(b.copilot.rows.map((x) => x.pr60).sort((x, y) => x - y), [0.4, 2.6]);
+  assert.equal(data.top.find((s) => s.from === 'copilot' && s.tok === 7400).pr, 2.6);
+  const w = weekView(data, NOW, 'copilot');
+  assert.deepEqual([w.pr, w.credits, w.tb], [6.25, true, true]);
+  // Points by credits: alpha's old call 3.25 of 6.25, where its multiplier was 15 of 31.
+  const pts = Object.fromEntries(w.pts);
+  const key = (p) => Object.keys(data.projects).find((k) => data.projects[k].path === `/work/code/${p}`);
+  assert.ok(Math.abs(pts[key('alpha')] - 45.2 * 3.25 / 6.25) < 0.01);
+  assert.ok(Math.abs(pts[key('gamma')] - 45.2 * 0.4 / 6.25) < 0.01);
+  // No row of the reduced data keeps the collector's field.
+  assert.ok(data.rows.every((r) => !('aiu' in r)));
+});
+
+test('Copilot in premium requests: a plan not billed by tokens, one that doesn\'t say, or records without credits', () => {
+  // Counted by its multipliers whatever the records carry, as before issue #53.
+  for (const d of [billed(doc, false), doc]) {
+    const data = prepare(docs(d), NOW);
+    assert.equal(data.credits, undefined);
+    const w = weekView(data, NOW, 'copilot');
+    assert.deepEqual([w.pr, w.credits, w.tb], [31, false, false]);
+    assert.deepEqual([rangeView(data, 'month', null, NOW, []).pgroup.pr, rangeView(data, 'month', null, NOW, []).pgroup.credits], [31, undefined]);
+  }
+  // Records without credits on a plan billed by tokens: the plan's figure is credits, theirs requests.
+  const old = weekView(prepare(docs(billed(plain, true)), NOW), NOW, 'copilot');
+  assert.deepEqual([old.pr, old.credits, old.tb], [31, false, true]);
+});
+
+test('Copilot in AI Credits on two machines: the newest reading says the unit, records without credits have no charge', () => {
+  // This machine's cache is the newest and says tokens; the other machine's Copilot CLI wrote
+  // no credits and its reading is older.
+  const there = { ...plain, limits: { ...plain.limits, copilot: { ...plain.limits.copilot, at: plain.limits.copilot.at - H, tb: false } } };
+  const data = prepare([{ machine: null, doc: billed(doc, true) }, { machine: 'box', doc: there }], NOW);
+  assert.equal(data.credits, true);
+  const mine = data.rows.filter((r) => r.a === 'copilot');
+  assert.deepEqual(mine.filter((r) => r.m === 'box').map((r) => r.pr), [undefined, undefined, undefined]);
+  assert.equal(weekView(data, NOW, 'copilot').pr, 6.25); // not 6.25 + 31
+  const rv = rangeView(data, 'month', null, NOW, []);
+  assert.equal(rv.pgroup.pr, 6.25);
+  // The other way round, the older reading's word is not taken.
+  const older = { ...there.limits.copilot, tb: true };
+  assert.equal(prepare([{ machine: null, doc: billed(doc, false) }, { machine: 'box', doc: { ...there, limits: { ...there.limits, copilot: older } } }], NOW).credits, undefined);
+  // A model whose records carry no credits at all says nothing, not 0.
+  const some = structuredClone(billed(doc, true));
+  for (const r of some.rows) if (r.model === 'gpt-6-luna') delete r.aiu;
+  for (const x of some.recent) if (x.model === 'gpt-6-luna') delete x.aiu60;
+  const part = prepare(docs(some), NOW);
+  const models = rangeView(part, 'month', null, NOW, []).copilot;
+  assert.equal(models.find((m) => m.id === 'gpt-6-luna').pr, undefined);
+  assert.equal(models.find((m) => m.id === 'claude-opus-5.5').pr, 5.85);
+  // Nor does a project's group when none of its models has any, or its hour in Burning now.
+  const gamma = Object.keys(part.projects).find((k) => part.projects[k].path === '/work/code/gamma');
+  assert.equal('pr' in rangeView(part, 'month', gamma, NOW, []).pgroup, false);
+  const hour = burning(part.recent, 3, ['copilot']).copilot.rows;
+  assert.deepEqual(hour.map((x) => [x.p === gamma, x.pr60]).sort((a, b) => a[0] - b[0]), [[false, 2.6], [true, undefined]]);
 });
 
 test('Copilot in reduce.js: its own agent and group, its requests; BYOK an other model of Copilot\'s', () => {
-  const data = prepare(docs(doc), NOW);
+  const data = prepare(docs(plain), NOW);
+  assert.equal(data.credits, undefined);
   assert.equal(data.copilot.entitlement, 300);
   const byok = data.rows.filter((r) => r.from === 'copilot' && r.a === 'other');
   assert.equal(byok.length, 1);
@@ -435,7 +723,7 @@ test('Copilot\'s biggest sessions: one mostly on the person\'s own key is an oth
 });
 
 test('Copilot\'s month: a day a slot from its start, by premium requests, BYOK left out', () => {
-  const data = prepare(docs(doc), NOW);
+  const data = prepare(docs(plain), NOW);
   const w = weekView(data, NOW, 'copilot');
   assert.equal(w.none, false);
   assert.equal(w.month, true);
@@ -488,7 +776,8 @@ test('the month\'s words: "Copilot\'s month is dry", using % a day over its days
 test('the widget: Copilot\'s reading from the limits step, its row, old after 6 hours, all three will last', () => {
   const home = cacheHome([entry('2026-11-24T03:41:00.000-08:00', 54.8, RESETS)]);
   const r = limitsStep(home).copilot;
-  assert.deepEqual(r, { at: NOW - 19 * MIN, unlimited: false, resets: RESETS, start: START, pct: 45.2, entitlement: 300 });
+  assert.match(r.cacheKey, /^[a-f0-9]{64}$/);
+  assert.deepEqual(r, { at: NOW - 19 * MIN, cacheKey: r.cacheKey, unlimited: false, resets: RESETS, start: START, pct: 45.2, entitlement: 300 });
   const claude = { at: NOW - MIN, pct: 10, resets: NOW + 6 * DAY, samples: [] };
   const codex = { week: { pct: 10, resets: NOW + 6 * DAY, windowMs: WEEK_MS, samples: [] }, short: null };
   const rows = widgetRows(claude, codex, NOW, { ...r, pct: 10 });
@@ -505,13 +794,77 @@ test('the widget: Copilot\'s reading from the limits step, its row, old after 6 
   assert.deepEqual(widgetRows(claude, codex, NOW), widgetRows(claude, codex, NOW, null));
 });
 
-test('usage-agents.js: Claude, Codex, Copilot, each on unless its switch is false', () => {
-  assert.deepEqual(AGENT_IDS, ['claude', 'codex', 'copilot']);
-  for (const a of AGENTS) for (const k of ['id', 'name', 'long', 'icon', 'files', 'limit', 'window', 'cost']) assert.ok(a[k], `${a.id} ${k}`);
+test('each registered agent has a usage switch, with separate quota and Other models capabilities', () => {
+  assert.ok(AGENT_IDS.includes('opencode'));
+  assert.deepEqual(QUOTA_AGENT_IDS, ['claude', 'codex', 'copilot', 'agy']);
+  for (const a of AGENTS) {
+    for (const k of ['id', 'name', 'long', 'icon', 'files', 'cost']) assert.ok(a[k], `${a.id} ${k}`);
+    assert.equal(hasQuota(a), QUOTA_AGENT_IDS.includes(a.id));
+    assert.equal(hasQuota(a.id), hasQuota(a));
+    assert.equal(usesOtherRules(a), ['claude', 'codex'].includes(a.id));
+    assert.equal(usesOtherRules(a.id), usesOtherRules(a));
+  }
   const store = { [agentKey('codex')]: false, [agentKey('claude')]: true };
   const shared = (k) => store[k];
   assert.equal(agentOn(shared, 'claude'), true);
   assert.equal(agentOn(shared, 'codex'), false);
   assert.equal(agentOn(shared, 'copilot'), true);
-  assert.deepEqual(agentsOn(shared), ['claude', 'copilot']);
+  assert.deepEqual(agentsOn(shared), AGENT_IDS.filter(id => id !== 'codex'));
+});
+
+test('cache trails isolate logins across scans, old state, session snapshots and switches back', t => {
+  const home = cacheHome([], true);
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const state = path.join(home, 'history');
+  const file = path.join(state, 'copilot.json');
+  put(file, JSON.stringify({ v: 1, months: { [RESETS]: [[NOW - H, 99]], [OLD_RESETS]: [[OLD_RESETS - H, 80]] } }));
+  const first = entry(iso(NOW - 18 * MIN), 10, RESETS);
+  const second = entry(iso(NOW - 17 * MIN), 90, RESETS);
+  const scan = (poll, saved = true) => run(home, [...(poll ? ['--limits'] : []), '--no-devcontainers',
+    ...(saved ? ['--state', state] : ['--no-state'])]).limits.copilot;
+  put(cacheFile(home), cacheText([first]));
+  const a = scan(false);
+  assert.equal(a.month.pct, 90);
+  assert.deepEqual(a.months, [{ resets: OLD_RESETS, peak: 80 }]);
+  assert.deepEqual(a.cacheMonths, []);
+  put(cacheFile(home), cacheText([first, second]));
+  for (const saved of [false, true]) {
+    const light = scan(true, saved), full = scan(false, saved);
+    assert.notEqual(full.cacheKey, a.cacheKey);
+    assert.equal(light.cacheKey, full.cacheKey);
+    assert.equal(light.pct, 10);
+    assert.deepEqual(full.month.trail, [[NOW - 17 * MIN, 10]]);
+  }
+  put(cacheFile(home), cacheText([entry(iso(NOW - 14 * MIN), 20, RESETS)]));
+  const held = scan(false);
+  assert.equal(held.cacheKey, a.cacheKey);
+  assert.equal(held.month.pct, 90);
+  assert.equal(scan(true).pct, 90);
+  put(cacheFile(home), cacheText([entry(iso(NOW - 3 * MIN), 20, RESETS)]));
+  assert.equal(scan(true).pct, 80);
+  assert.equal(scan(false).month.pct, 80);
+  assert.equal(JSON.parse(fs.readFileSync(file)).entries.length, 2);
+  assert.equal(fs.readFileSync(file, 'utf8').includes('v1:0'), false);
+  put(cacheFile(home), cacheText([]));
+  const session = scan(false);
+  assert.equal(session.cacheKey, undefined);
+  assert.equal(scan(true), null);
+});
+
+test('both collectors date a cache observation separately from startup, including deletion', t => {
+  const home = cacheHome([entry(iso(NOW - MIN), 70, RESETS)]);
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const hook = path.join(home, 'clock.cjs');
+  put(hook, `let clock = ${NOW}; Date.now = () => ++clock;`);
+  for (const exists of [true, false]) {
+    if (!exists) fs.unlinkSync(cacheFile(home));
+    for (const mode of [[], ['--limits']]) {
+      const r = spawnSync(process.execPath, ['--require', hook, SCRIPT, '--home', home, '--no-state',
+        '--no-devcontainers', '--no-rg', ...mode], { encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      const doc = JSON.parse(r.stdout);
+      assert.ok(doc.cacheAt > doc.at);
+      assert.equal(Boolean(doc.limits.copilot), exists);
+    }
+  }
 });

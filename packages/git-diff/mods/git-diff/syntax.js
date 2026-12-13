@@ -1,5 +1,7 @@
 // Lightweight syntax colors for the displayed text. The diff can begin in the middle
 // of a file, so a token is recognized only from text on that line.
+import { alignStyleCuts } from "./wrap.js";
+
 const SLASH = String.raw`\/\/.*|\/\*.*?(?:\*\/|$)`;
 const HASH = "#.*";
 const MARKUP = "<!--.*?(?:-->|$)";
@@ -53,6 +55,7 @@ export function colorPieces(text, marks, colors) {
   const boundaries = new Set([0, text.length]);
   for (const [start, end] of marks ?? []) { boundaries.add(start); boundaries.add(end); }
   for (const { start, end } of colors) { boundaries.add(start); boundaries.add(end); }
+  alignStyleCuts(text, boundaries);
   const cuts = Array.from(boundaries).sort((a, b) => a - b);
   let color = 0, mark = 0;
   const out = [];
@@ -63,7 +66,7 @@ export function colorPieces(text, marks, colors) {
     out.push({
       text: text.slice(start, end),
       tone: colors[color]?.start <= start ? colors[color].tone : null,
-      marked: marks?.[mark]?.[0] <= start,
+      marked: marks?.[mark]?.[0] < end,
     });
   }
   return out;

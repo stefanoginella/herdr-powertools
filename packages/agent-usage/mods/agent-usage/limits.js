@@ -10,7 +10,7 @@
 //   short()      the sidebar widget's few words
 
 import { pace, verdict as gauge, burn, BURN_KEEP_MS, usableMsBetween, formatBudget, formatRate, WEEK_MS, HOUR_MS, USABLE_DAY_MS, localMidnight, MONTH_MAX_DAYS } from "./pace.js";
-import { AGENTS } from "./usage-agents.js";
+import { pollReadings } from "./subscriptions.js";
 
 const DAY_MS = 86_400_000;
 // A window longer than a week is Copilot's month: pace.js counts its days as far as it goes.
@@ -97,7 +97,8 @@ export function codexLine(line) {
   const ws = [rl.primary, rl.secondary].filter((x) => x && typeof x.used_percent === "number" && typeof x.resets_at === "number" && x.window_minutes > 0)
     .map((x) => ({ pct: x.used_percent, resets: x.resets_at * 1000, windowMs: x.window_minutes * 60_000 }));
   const own = (typeof rl.limit_name === "string" && rl.limit_name !== "") || (typeof rl.limit_id === "string" && rl.limit_id !== "codex");
-  return { at: Number.isFinite(at) ? at : null, week: ws.find((x) => x.windowMs === WEEK_MS) ?? null, short: ws.find((x) => x.windowMs < DAY_MS) ?? null, own };
+  const shorts = ws.filter(x => x.windowMs < WEEK_MS);
+  return { at: Number.isFinite(at) ? at : null, week: ws.find(x => x.windowMs === WEEK_MS) ?? null, short: shorts[0] ?? null, shorts, own };
 }
 
 // The newest reading of a session file's last rate_limits lines, copies of another thread's
@@ -248,14 +249,22 @@ export function short(b, now) {
   return `heading for ${Math.round(p?.projected ?? b.pct)}%`;
 }
 
-// One forecast per agent in sidebar order. Each speaks for that agent's most urgent window.
-// copilot: { pct, resets, start, at } of its month, or null. Claude's and Copilot's readings are
-// dimmed, and said "as of" their time, after 6 hours (Codex's comes with its own use).
-export function widgetRows(claude, codex, now, copilot = null) {
-  const old = (x) => x?.at != null && now - x.at > 6 * HOUR_MS;
+// Turn the lightweight polls into the same subscription inputs as the panel. Keep the
+// native readings separate so changing a link never replaces an agent's own reading.
+export function widgetRows(claude, codex, now, copilot = null, agy = null, quotas = [], prefs, online = []) {
+  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online), now);
+}
+
+// Both views use the same live windows, pace and stale-reading rules. The
+// sidebar picks one per subscription. The compact list keeps all of them.
+export function limitRows(claude, codex, now, copilot = null, agy = null, quotas = [], prefs, online = []) {
+  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online), now, true);
+}
+
+function subscriptionRows(subscriptions, now, all = false) {
   const blocks = [];
   const expired = new Map();
-  const add = (agent, label, x, windowMs) => {
+  const add = (agent, label, x, windowMs, at, source) => {
     const b = x ? limitBlock(x.pct, x.resets, windowMs, now) : null;
     if (!b) {
       if (x?.resets > 0 && x.resets <= now) expired.set(agent, Math.max(x.resets, expired.get(agent) ?? 0));
@@ -264,32 +273,51 @@ export function widgetRows(claude, codex, now, copilot = null) {
     const [rank, projection] = danger(b);
     // Among windows that will run out, the first run-out matters most in the sidebar.
     const priority = b.pace?.runsOutAt ? -b.pace.runsOutAt : projection;
-    blocks.push({ agent, label, weekly: windowMs === WEEK_MS, b, rank, priority });
+    blocks.push({ agent, label, weekly: windowMs === WEEK_MS, b, rank, priority, at, source });
   };
-  add("claude", "Claude", claude, WEEK_MS);
-  add("claude", "Claude 5h", claude?.fiveHour, 5 * HOUR_MS);
-  add("codex", "Codex", codex?.week, WEEK_MS);
-  if (codex?.short) add("codex", `Codex ${dur(codex.short.windowMs)}`, codex.short, codex.short.windowMs);
-  if (!copilot?.unlimited && copilot?.resets && (copilot.start || copilot.resets <= now)) {
-    add("copilot", "Copilot", copilot, copilot.resets - copilot.start);
+  for (const q of subscriptions) {
+    if (q.id === "copilot" || q.monthly) {
+      const chat = q.free?.chat;
+      const completions = q.free?.completions;
+      // Free balances reset independently. Prefer Chat, then any live Completions
+      // reading. Keep a past reset for "Awaiting reading" when neither is live.
+      const live = [chat, completions].find(x => x?.pct != null && x.resets > now);
+      if (q.unlimited && !live) continue;
+      const preferred = live ?? (q.pct != null ? q : chat ?? completions ?? q);
+      for (const quota of all ? [chat, completions, q] : [preferred]) {
+        if (!quota?.resets || (quota.pct == null && quota.start) || (quota === q && q.unlimited)) continue;
+        const label = quota === chat ? `${q.name} Chat` : quota === completions ? `${q.name} Completions` : q.name;
+        add(q.id, label, quota, quota.resets - quota.start, quota.at, quota.source ?? q.source);
+      }
+      continue;
+    }
+    add(q.id, q.name, q.week, WEEK_MS, q.at, q.source);
+    for (const s of q.shorts ?? []) add(q.id, `${q.name} ${dur(s.windowMs)}`, s, s.windowMs, s.at ?? q.at);
+    if (q.fiveHour) {
+      const ms = q.fiveHour.windowMs ?? 5 * HOUR_MS;
+      add(q.id, `${q.name} ${dur(ms)}`, q.fiveHour, ms, q.shortAt ?? q.at, q.shortSource ?? q.source);
+    }
   }
-  const ranked = blocks.sort((a, b) => b.rank - a.rank || b.priority - a.priority);
+  const ranked = blocks.slice().sort((a, b) => b.rank - a.rank || b.priority - a.priority);
   const rows = [];
-  for (const { id: agent, name } of AGENTS) {
-    const worst = ranked.find((x) => x.agent === agent);
-    if (!worst) {
+  for (const q of subscriptions) {
+    const { id: agent, name, week } = q;
+    const windows = (all ? blocks : ranked).filter(x => x.agent === agent);
+    if (!windows.length) {
       if (expired.has(agent)) rows.push({ agent, label: name,
         reset: expired.get(agent), pct: null, level: "none", words: "Awaiting reading" });
       continue;
     }
-    const { label, weekly, b } = worst;
-    const reading = agent === "claude" ? claude : agent === "copilot" ? copilot : codex?.week;
-    const stale = agent !== "codex" && old(reading);
-    const bu = weekly && !stale ? burn(reading, reading.at ?? now, now) : null;
-    const pct = Math.round(b.pct);
-    const words = stale ? `${b.level === "out" ? "dry" : pct + "% used"} as of ${WEEKDAYS[new Date(reading.at).getDay()]} ${clock(reading.at)}` : short(b, now);
-    rows.push({ agent, label, weekly, ...(agent === "copilot" ? { month: true } : {}), order: ranked.indexOf(worst), pct, even: Math.round(b.even * 2) / 2,
-      level: b.level, old: stale, words, rate: bu ? `${formatRate(bu.perHour)}%/h` : null });
+    for (const item of all ? windows : [windows[0]]) {
+      const { label, weekly, b, at, source } = item;
+      // Codex's own replies refresh its reading on use. A second source can age independently.
+      const stale = (agent !== "codex" || Boolean(source)) && at != null && now - at > 6 * HOUR_MS;
+      const bu = weekly && !stale ? burn(week, at ?? now, now) : null;
+      const pct = Math.round(b.pct);
+      const words = stale ? `${b.level === "out" ? "dry" : pct + "% used"} as of ${WEEKDAYS[new Date(at).getDay()]} ${clock(at)}` : short(b, now);
+      rows.push({ agent, label, weekly, ...(agent === "copilot" || q.monthly ? { month: true } : {}), order: ranked.indexOf(item), pct, even: Math.round(b.even * 2) / 2,
+        ...(source && { source, at }), ...(all && { at, resets: b.resets }), level: b.level, old: stale, words, rate: bu ? `${formatRate(bu.perHour)}%/h` : null });
+    }
   }
   return rows;
 }

@@ -1,7 +1,8 @@
 // Usage: will the agents' limits last, and what is eating them; then where the usage went over
 // 24 hours, 7 days, 30 days or everything on record; then the year. Opened as a dialog
 // (`mod.open {name: "agent-usage"}`, the palette's "Usage", Cmd+Shift+U). The same mod is the sidebar
-// widget (props `{ role: "side" }`, glance.js). Tokens are the unit; dollars
+// widget (props `{ role: "side" }`, glance.js) and its limits dialog in Simple mode (compact.js).
+// Tokens are the unit; dollars
 // are a side figure (Codex's an estimate, marked "≈").
 //
 //   collect()   runs collect.mjs here and on every other machine that is connected, then
@@ -18,14 +19,14 @@
 //   charts()    one column per limit (Claude, Codex, then Copilot's month), or one with a switch
 //               when narrow (below WIDE_CHARTS, or WIDE_THREE with three): week() is the time
 //               chart, chartShapes() makes its shapes once per data version, agent and size;
-//               side() is that agent's Burning now and what 1% costs (Copilot's: requests)
+//               side() is that agent's Burning now and what 1% costs (Copilot's: credits or requests)
 //   toolbar()   the range tabs and the range's figures
 //   projects(), middle() (bars, biggest sessions), models() and machines(): the model groups
 //               and a machine with containers or plugin evals fold (folds); the Machines heading
 //               does not
 //   year()      the calendar, its records, the earlier weeks and Copilot's earlier months
 //
-// The agents are usage-agents.js's, each read only while its switch in Power Tools Settings is on.
+// The agents are usage-agents.js's, each read only while its switch in Agent Usage settings is on.
 //   name(), machineName(): every name drawn, made up while shared `names.hidden` is on (alias.js)
 //
 // render() only reads what those made: nothing is added up while drawing, and every shape is
@@ -38,21 +39,28 @@
 
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { exec, readTextFile, writeTextFile, home, appHome, checking, machines, spaces, panes, agents, theme, settings, shared, setShared, run, props, nextCommand, openOverlay, closeOverlay, window as app } from "herdr";
-import { prepare, weekView, rangeView, yearView, burning, tokens, weekSpan, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
+import { layoutOptions, notify, exec, readTextFile, writeTextFile, home, appHome, checking, machines, spaces, panes, agents, theme, settings, shared, setShared, run, props, nextCommand, openOverlay, closeOverlay, window as app } from "herdr";
+import { prepare, importedViews, onlineViews, weekView, rangeView, yearView, burning, tokens, weekSpan, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
 import { HOUR_MS, localMidnight, nextLocalMidnight, usableStart, WEEK_MS, evenAt, MONTH_MAX_DAYS } from "./pace.js";
 import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, widgetRows, shortWhen as whenShort } from "./limits.js";
-import Glance, { agentIcon, publishLimits, DASHBOARD_LIMITS } from "./glance.js";
+import { agentIcon } from "./usage-icon.js";
+import Glance, { publishLimits, DASHBOARD_LIMITS } from "./glance.js";
 import * as alias from "./alias.js";
 import { runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
-import { AGENTS as AGENT_LIST, AGENT_IDS, agentsOn } from "./usage-agents.js";
+import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, COLLECT_DEVCONTAINERS } from "./usage-agents.js";
+import { beginCheck, beginCodexCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt } from "./subscriptions.js";
+import { simpleMode, modeRevision } from "./usage-mode.js";
+import { compactView } from "./compact.js";
+import UsageSettings from "./settings.js";
 
+const currentKey = enabled => collectionKey(enabled, quotaPrefs(shared));
+const displayName = id => AGENTS[id] ?? subscriptionName(id, shared("names.hidden") === true);
 const HERE = () => `${appHome()}/mods/agent-usage`;
 const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
 const SNAPSHOT_V = 6;
-const collectDevcontainers = () => shared("agent-usage.collectDevcontainers") !== false;
-// Which models are other, and what they cost, by the person's say in Power Tools Settings
+const collectDevcontainers = () => shared(COLLECT_DEVCONTAINERS) !== false;
+// Which models are other, and what they cost, by the person's say in Agent Usage settings
 // (model-rules.js).
 const modelRules = () => cleanRules(shared(RULES));
 const modelPrices = () => cleanPrices(shared(PRICES));
@@ -85,15 +93,17 @@ const GREEN = "#3fae6a";
 
 // Type, px at zoom 1: words in the app's UI font, every figure in MONO.
 const MONO = "Geist Mono";
-const LABEL = 11.5, BODY = 13, SECTION = 15, FIGURE = 20, HEADLINE = 28;
+const LABEL = 11.5, BODY = 13, SECTION = 15, FIGURE = 20, HEADLINE = 22, HEADLINE_MIN = 15;
 const ROW_H_ = 20;
 const PAD = 24;
 const HEAD_H = 44;
 // The verdict: its height, the colored bar at its left included.
-const HEADLINE_H = 76, STACKED_HEADLINE_H = 112;
+const HEADLINE_H = 64, STACKED_HEADLINE_H = 112, STACKED_NOTE_H = 52, HEADLINE_ROOM = 30;
 // A ruler: its name row, the bar, the ruler under it; the space between two.
-const NAME_H = 24, BAR_H = 26, TICKS_H = 14, RULER_GAP = 10;
-const RULER_H = NAME_H + 4 + BAR_H + 5 + TICKS_H;
+const NAME_H = 24, BAR_H = 20, TICKS_H = 14, RULER_GAP = 8;
+// An agent's windows share a row two by two while each ruler has PAIR_MIN px.
+const PAIR_GAP = 36, PAIR_MIN = 520;
+const RULER_H = NAME_H + 3 + BAR_H + 3 + TICKS_H;
 // The chart row: a chart's least and most height, the gap between two charts, a chart's title.
 const CHART_MIN = 120, CHART_MAX = 180, CHART_GAP = 36, CHART_TITLE = 20;
 // Burning now under each chart: its heading, then `lines` rows (burnLines()), the same for every agent.
@@ -137,6 +147,8 @@ function ago(ms, now) {
   if (m < 24 * 60) return `${Math.floor(m / 60)} h ago`;
   return `on ${dayWord(ms, now)} ${clock(ms)}`;
 }
+// How much sooner than due a week reset: "18 h", from two days "4 days".
+const early = (ms) => (ms < 48 * 3_600_000 ? `${Math.max(1, Math.round(ms / 3_600_000))} h` : `${Math.round(ms / 86_400_000)} days`);
 const commas = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 // "$4,818"; under a dollar "<$1"; "≈" when `est`, the estimated part, is 5% of it or more.
 function money(v, est) {
@@ -176,18 +188,31 @@ function niceStep(most) {
 // The level a week ended at: under 85 spare, 85 to 99 tight, 100 dry.
 const endLevel = (pct) => (pct >= 100 ? "out" : pct >= 85 ? "tight" : "ok");
 const pulse = { from: 0.35, to: 1, period: 1600 };
-// A Herdr agent that is Codex: its program's key, or the app it reports.
-const isCodex = (a) => a.program?.key === "codex" || /codex/i.test(a.app ?? "");
-const isCopilot = (a) => a.program?.key === "copilot" || /copilot/i.test(a.app ?? "");
-// Whose limit a Herdr agent eats: Codex's, Copilot's, or else Claude's.
-const kindOf = (a) => (isCodex(a) ? "codex" : isCopilot(a) ? "copilot" : "claude");
+// A wrapper can have a generic program key and still report its agent's app name.
+const kindOf = (a) => {
+  const key = a?.program?.key;
+  if (AGENT_IDS.includes(key)) return key;
+  const name = (a?.app ?? "").toLowerCase();
+  if (key === "antigravity" || /\b(agy|antigravity)\b/.test(name)) return "agy";
+  return AGENT_IDS.find((id) => id !== "agy" && name.includes(id)) ?? null;
+};
 // A limit's window: Copilot's month (its view has `month`), else a week.
 const windowOf = (w) => (w?.month ? w.end - w.start : WEEK_MS);
-const windowName = (agent, w) => `${AGENTS[agent]} ${w?.month ? "month" : "week"}`;
+const windowName = (agent, w) => `${displayName(agent)} ${w?.month ? "month" : "week"}`;
 // "1,234 requests", "1 request".
 const requests = (n) => `${commas(n)} ${Math.round(n) === 1 ? "request" : "requests"}`;
-// Copilot's reading comes from the last Copilot CLI call: it says how old it is.
-const SHARED_QUOTA = "Copilot's premium requests are shared with every Copilot client (VS Code, github.com); what they used since this reading isn't counted.";
+// Copilot's AI Credits, with one decimal when there is one: "118.8 credits", "1 credit", and
+// "<0.1 credits" for less than shows.
+const creditsOf = (n) => (n > 0 && n < 0.05 ? "<0.1 credits" : `${amount(n)} ${Math.round(n * 10) === 10 ? "credit" : "credits"}`);
+// What Copilot was charged, or its plan gives, in its unit (issue #53): AI Credits on a plan
+// billed by tokens, premium requests else.
+const charge = (n, credits) => (credits ? creditsOf(n) : requests(n));
+// "1,234", and one decimal when there is one ("197.1"): a Copilot Free balance.
+const amount = (n) => { const r = Math.round(n * 10) / 10, whole = Math.floor(r); return r === whole ? commas(r) : `${commas(whole)}.${Math.round((r - whole) * 10)}`; };
+// Copilot's reading is the last one a Copilot client saved (at a start, or on the CLI's /usage),
+// not its last call: it says how old it is.
+const BALANCE_READ = "Account balance at the last Copilot refresh. Run /usage in Copilot CLI or enable online checks in Settings → Subscriptions.";
+const sharedQuota = (credits) => `Copilot's ${credits ? "AI Credits" : "premium requests"} are shared with every Copilot client (VS Code, github.com). This reading counts them all up to its time and nothing since; the projects and figures here are Copilot CLI's alone.`;
 
 // A rectangle w by h, its right corners cut by `cut` (a hatch that reaches the track's end).
 function rect(w, h, cut) {
@@ -228,19 +253,60 @@ const STEPS = [0.22, 0.4, 0.58, 0.78, 1];
 
 // ---------------------------------------------------------------- the view
 
+// Copies of this mod share a module. Only live views are registered here.
+// A layout without a sidebar can still open limits and reach Settings.
+let sidebar, compact;
+const usageOn = () => (shared("powertools.features") ?? layoutOptions()).agent_usage !== false;
+
 export default class Usage extends View {
   init(_props, cx) {
     // The sidebar widget is this mod too.
-    const role = props()?.role;
+    const p = props() ?? {};
+    const role = p.role;
+    if (role === "settings") {
+      this.preferences = new UsageSettings();
+      this.preferences.init(p, cx);
+      return;
+    }
     if (role === "side") {
-      this.glance = new Glance();
-      this.glance.init(cx, role);
+      sidebar = this.glance = new Glance();
+      this.glance.init(cx, role, {
+        onStart: () => compact?.releasePoll(),
+        hasDialog: () => sidebar === this.glance && compact?.currentMode(),
+      });
       return;
     }
     // Kept: after an `await`, props() may answer for another copy.
-    this.overlay = props()?.overlay ?? null;
+    this.overlay = p.overlay ?? null;
+    if (!usageOn()) {
+      this.disabled = true;
+      return;
+    }
+    this.revision = modeRevision(shared);
+    this.simple = simpleMode(shared);
+    if (this.simple && this.overlay && role !== "limits") {
+      // mod.open fixes the dashboard's size before init. Queue both requests
+      // together so a shortcut never paints or starts the full dashboard.
+      this.redirect = true;
+      if (!checking()) {
+        closeOverlay(this.overlay);
+        if (compact) closeOverlay(compact.overlay);
+        else openOverlay({ mod: "agent-usage", kind: "dialog", width: 510, props: { role: "limits" } });
+      }
+      return;
+    }
+    if (role === "limits" && !this.simple) {
+      this.obsolete = true;
+      return;
+    }
     this.handle = cx.focus_handle();
     this.handle.focus();
+    if (this.simple) {
+      compact = this;
+      if (!sidebar?.timer) this.startPoll(cx);
+      if (!checking()) this.listen(cx);
+      return;
+    }
     // The lists that scroll inside the body: contain() reads them.
     this.projectsScroll = ScrollHandle.new();
     this.modelsScroll = ScrollHandle.new();
@@ -265,7 +331,7 @@ export default class Usage extends View {
     this.linkSig = null;
     this.paint = null;      // palette(): { key, colors }
     this.busy = false;
-    this.triedAgents = agentsOn(shared).join();
+    this.triedAgents = currentKey(agentsOn(shared));
     this.failed = null;
     this.hoverAt = null;    // a time on a chart, of hoverAgent's
     this.hoverAgent = null;
@@ -280,33 +346,94 @@ export default class Usage extends View {
     this.drawMost = 0;
     this.memo = null;       // reading()
     if (checking()) return;
-    cx.timer.after(300, () => this.handle.focus());
-    cx.spawn(async (cx) => {
-      this.hasSettings = await readTextFile(`${appHome()}/mods/${SETTINGS_MOD}/mod.json`).then(text => text != null, () => false);
-      cx.notify();
-    });
+    cx.timer.after(300, () => { if (!this.settingsOpened) this.handle.focus(); });
+    this.listen(cx);
     cx.spawn(async (cx) => {
       await this.restore(cx);
       cx.notify();
       await this.collect(cx);
     });
-    cx.timer.every(TICK, (cx) => this.tick(cx));
+    this.timer = cx.timer.every(TICK, (cx) => this.tick(cx));
+  }
+
+  listen(cx) {
+    cx.spawn(async cx => {
+      this.hasSettings = await this.settingsInstalled();
+      cx.notify();
+    });
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        if (c === "refresh") await this.collect(cx);
+        if (!this.currentMode()) continue;
+        if (c === "settings" || c === "providers") this.openSettings();
+        else if (c === "names") this.flipNames();
+        else if (this.simple) {
+          if (c === "refresh") this.refreshLimits(cx);
+        } else if (c === "refresh") await this.collect(cx);
         // Not bound: a range, the names or a limit chosen from a shell, for a look at them.
         else if (RANGES.some((r) => r.id === c)) this.range = c;
-        else if (c === "names") this.flipNames();
-        else if (AGENT_IDS.includes(c)) this.focus = c;
+        else if (QUOTA_AGENT_IDS.includes(c)) this.focus = c;
         cx.notify();
       }
     });
   }
 
+  currentMode() {
+    return !this.closing && usageOn() && Boolean(this.simple) === simpleMode(shared)
+      && (this.revision == null || this.revision === modeRevision(shared));
+  }
+
+  active() { return !this.simple && this.currentMode(); }
+
+  startPoll(cx) {
+    this.localPoll = new Glance();
+    this.localPoll.init(cx, "limits");
+  }
+
+  refreshLimits(cx) {
+    const poll = this.localPoll ?? sidebar;
+    if (!this.currentMode() || !poll || poll.inFlight) return;
+    cx.spawn(async cx => {
+      const job = poll.look(cx, true, true);
+      const manual = this.manual = { poll, id: poll.refreshing };
+      await job;
+      if (this.manual === manual) this.manual = null;
+    });
+  }
+
+  releasePoll() {
+    this.localPoll?.stop();
+    this.localPoll = null;
+    // A task started by a dialog dies with that dialog. Free its spinner
+    // without disturbing a later refresh owned by the sidebar.
+    if (this.manual) {
+      const { poll, id } = this.manual;
+      if (poll.refreshing === id) poll.refreshing = null;
+      if (poll.inFlight === id) poll.inFlight = null;
+      if (poll.pollId === id) poll.pollId++;
+    }
+    this.manual = null;
+  }
+
+  close() {
+    this.closing = true;
+    if (this.glance && sidebar === this.glance) {
+      this.glance.stop();
+      sidebar = null;
+    }
+    if (compact === this) {
+      this.releasePoll();
+      compact = null;
+    }
+  }
+
   // Every TICK: the age of the figures changes, and they are collected again every EVERY (every
   // EVERY_BUSY while an agent works), only while Herdr is the active app.
   tick(cx) {
+    if (!this.active()) {
+      this.timer.cancel();
+      return;
+    }
     if (app()?.active === false) return;
     const every = agents().some((a) => a.status === "working") ? EVERY_BUSY : EVERY;
     if (!this.busy && Date.now() - this.lastCollect >= every) { cx.spawn(async (cx) => this.collect(cx)); return; }
@@ -317,6 +444,7 @@ export default class Usage extends View {
   async restore(cx) {
     try {
       const text = await readTextFile(SNAPSHOT());
+      if (!this.active()) return;
       this.snapText = text;
       const s = text ? JSON.parse(text) : null;
       if (s?.v !== SNAPSHOT_V || !s.weeks || !s.ranges) return;
@@ -329,6 +457,11 @@ export default class Usage extends View {
       if ((s.agents ?? AGENT_IDS).join() !== agentsOn(shared).join()) return;
       // Nor one whose other models were sorted or priced by other rules (none: no rules then).
       if ((s.rules ?? "[]") !== rulesNow()) return;
+      if (JSON.stringify(s.links ?? {}) !== JSON.stringify(quotaPrefs(shared).links)) return;
+      // Before cacheAt, snapshots could contain a different login’s trail.
+      if (s.weeks.copilot?.cacheKey && !s.cacheAt) return;
+      if (s.accounts?.copilot && !s.weeks.copilot?.cacheKey) return;
+      this.buildCodexViews(s, quotaPrefs(shared));
       this.snap = s;
       this.version++;
       this.rising(cx);
@@ -336,11 +469,18 @@ export default class Usage extends View {
   }
 
   async save(snap) {
+    if (!this.active()) return;
     const text = JSON.stringify(snap);
     try { await writeTextFile(SNAPSHOT(), text, this.snapText ?? null); this.snapText = text; }
     catch {
       // Written meanwhile by another copy, or there all along: read what is there and try once more.
-      try { const now = await readTextFile(SNAPSHOT()); await writeTextFile(SNAPSHOT(), text, now ?? null); this.snapText = text; } catch {}
+      if (!this.active()) return;
+      try {
+        const now = await readTextFile(SNAPSHOT());
+        if (!this.active()) return;
+        await writeTextFile(SNAPSHOT(), text, now ?? null);
+        this.snapText = text;
+      } catch {}
     }
   }
 
@@ -353,19 +493,33 @@ export default class Usage extends View {
   }
 
   async collect(cx) {
-    if (this.busy) return;
+    if (!this.active() || this.busy) return;
     this.busy = true;
     this.failed = null;
     cx.notify();
     const t0 = Date.now();
     const on = agentsOn(shared);
-    this.triedAgents = on.join();
+    const prefs = quotaPrefs(shared);
+    const selection = this.triedAgents = collectionKey(on, prefs);
+    const current = () => this.active() && selection === currentKey(agentsOn(shared));
+    const checks = new Map();
+    const startChecks = machine => {
+      const agy = prefs.online && on.includes("agy") && beginCheck(shared, setShared, "agy", machine);
+      const copilot = prefs.copilotOnline && on.includes("copilot") && beginCheck(shared, setShared, "copilot", machine);
+      const codex = prefs.codexOnline && beginCodexCheck(shared, setShared, machine);
+      if (agy || copilot || codex) checks.set(machine, limits => {
+        if (codex) codex(limits);
+        if (agy) agy(limits?.agy);
+        if (copilot) copilot(limits?.copilotOnline);
+      });
+    };
     try {
       const dir = HERE();
       const tz = this.localTz ?? null;
       const withDevcontainers = collectDevcontainers();
       const rules = modelRules(), prices = modelPrices();
-      const flags = [...(withDevcontainers ? [] : ["--no-devcontainers"]), ...AGENT_IDS.filter((a) => !on.includes(a)).map((a) => `--no-${a}`)];
+      const flags = [...(withDevcontainers ? [] : ["--no-devcontainers"]), ...AGENT_IDS.filter((a) => !on.includes(a)).map((a) => `--no-${a}`), ...quotaFlags(on, prefs)];
+      startChecks(null);
       const local = exec("node", [`${dir}/collect.mjs`, ...flags], { timeout: COLLECT_TIMEOUT })
         .then((r) => ({ machine: null, r }), (e) => ({ machine: null, error: String(e?.message ?? e) }));
       // The other machines' rows are given this Mac's time zone (TZ), so their days and hours
@@ -377,19 +531,16 @@ export default class Usage extends View {
         try {
           script ??= readTextFile(`${dir}/collect.mjs`);
           const text = await script;
-          // On Windows the script as an argument is longer than a command line may be (32k
-          // characters, os error 206): there it runs from a copy on the machine (remote-run.js).
-          if (app()?.platform === "windows") {
-            return { machine: m.name, r: await runRemote(exec, m.name, text, flags, { tz, timeout: COLLECT_TIMEOUT }) };
-          }
-          const args = ["--input-type=module", "-e", text, "--", ...flags];
-          const r = tz ? await exec("env", [`TZ=${tz}`, "node", ...args], { on: m.name, timeout: COLLECT_TIMEOUT })
-            : await exec("node", args, { on: m.name, timeout: COLLECT_TIMEOUT });
+          if (!current()) return { machine: m.name, error: "cancelled" };
+          startChecks(m.name);
+          const r = await runRemote(exec, m.name, text, [...flags, "--no-quotas"], {
+            tz, timeout: COLLECT_TIMEOUT, current,
+          });
           return { machine: m.name, r };
         } catch (e) { return { machine: m.name, error: String(e?.message ?? e) }; }
       });
       const answers = await Promise.all([local, ...remote]);
-      if (on.join() !== agentsOn(shared).join()) return;
+      if (!current()) return;
       const tRun = Date.now();
       const docs = [];
       const status = [];
@@ -398,7 +549,10 @@ export default class Usage extends View {
         let doc = null, error = a.error ?? null;
         if (!error && a.r.code !== 0) error = (a.r.stderr || `exit code ${a.r.code}`).trim().split("\n")[0];
         if (!error) { try { doc = JSON.parse(a.r.stdout); } catch (e) { error = `unreadable answer: ${e.message}`; } }
+        checks.get(a.machine)?.(doc?.limits);
+        checks.delete(a.machine);
         await cx.sleep(0);
+        if (!this.active()) return;
         if (doc) docs.push({ machine: a.machine, doc });
         if (a.machine === null) { if (error) failed = error; }
         else status.push({ name: a.machine, ok: Boolean(doc), error });
@@ -408,15 +562,23 @@ export default class Usage extends View {
       const now = Date.now();
       const data = prepare(docs, now, rules, prices);
       await cx.sleep(0);
+      if (!this.active()) return;
       // One view per agent with a weekly limit; the colors are claimed by the limit most in
       // danger first, then by the others' top projects: those that ate a point or more of it
       // (a limit at 1% would otherwise take colors from the range's biggest projects).
       // Copilot's limit is its month.
       const weeks = {};
-      if (on.includes("claude")) weeks.claude = weekView(data, now, "claude");
-      if (data.codex) weeks.codex = weekView(data, now, "codex");
-      if (data.copilot) weeks.copilot = weekView(data, now, "copilot");
+      for (const id of QUOTA_AGENT_IDS) {
+        if (on.includes(id) && (data[id] || id === "claude")) weeks[id] = weekView(data, now, id);
+      }
+      const quotas = docs[0].doc.quotas ?? [];
+      const imports = importedViews(data, quotas, prefs, now);
+      const online = prefs.copilotOnline && on.includes("copilot")
+        ? docs.filter(({ doc }) => doc.limits?.copilotOnline)
+          .map(({ doc, machine }) => ({ ...doc.limits.copilotOnline, machine })) : [];
+      const accounts = onlineViews(data.copilot, online, prefs, now);
       await cx.sleep(0);
+      if (!this.active()) return;
       const order = byDanger(Object.values(weeks).map((w) => ({ w, block: w.none ? null : limitBlock(w.pct, w.end, windowOf(w), now) })));
       const claims = [];
       for (const { w } of order) {
@@ -424,14 +586,18 @@ export default class Usage extends View {
         for (const k of tops) if (!claims.includes(k) && claims.length < COLORS) claims.push(k);
       }
       const ranges = {};
-      for (const r of RANGES) { ranges[r.id] = rangeView(data, r.id, null, now, claims); await cx.sleep(0); }
+      for (const r of RANGES) {
+        ranges[r.id] = rangeView(data, r.id, null, now, claims);
+        await cx.sleep(0);
+        if (!this.active()) return;
+      }
       const year = yearView(data, now);
       const tReduce = Date.now();
       // The projects any part names, and nothing of the rows: the snapshot stays small.
       const used = new Set(claims);
       for (const w of Object.values(weeks)) { for (const k of w.top) used.add(k); for (const [k] of w.pts ?? []) used.add(k); }
       for (const r of Object.values(ranges)) { for (const p of r.projects) used.add(p.key); for (const s of r.biggest) used.add(s.p); }
-      const burn = data.hasRecent ? burning(data.recent, BURNING_MOST, weeks.copilot ? ["claude", "codex", "copilot"] : undefined) : null;
+      const burn = data.hasRecent ? burning(data.recent, BURNING_MOST, Object.keys(weeks)) : null;
       for (const b of Object.values(burn ?? {})) for (const x of b.rows) used.add(x.p);
       const projects = {};
       for (const k of used) if (data.projects[k]) projects[k] = data.projects[k];
@@ -442,12 +608,14 @@ export default class Usage extends View {
       // `agents`: the agents that were on (usage-agents.js), so the next open shows no other's.
       const snap = {
         v: SNAPSHOT_V, at: now, tz: data.tz, collectDevcontainers: withDevcontainers, agents: on, rules: rulesSig(rules, prices), weeks, claims,
+        quotas, quotasAt: docs[0].doc.quotasAt, imports, online, scanAt: t0, cacheAt: docs[0].doc.cacheAt, accounts, links: prefs.links, claudeInstalled: docs[0].doc.claudeInstalled === true,
         codex: lx ? { at: lx.at, plan: lx.plan ?? null, primary: lx.primary ?? null, secondary: lx.secondary ?? null } : null,
         ranges, year, projects, machines: status,
         blocked: data.blocked, docker: data.docker, hasTop: data.top.length > 0, recent: burn, took, folds: this.folds,
       };
-      if (on.join() !== agentsOn(shared).join()) return;
+      if (!current()) return;
       this.data = data;
+      this.buildCodexViews(snap, quotaPrefs(shared));
       this.localTz = data.tz;
       this.cache = new Map(RANGES.map((r) => [`${r.id}|`, ranges[r.id]]));
       this.pending.clear();
@@ -459,7 +627,7 @@ export default class Usage extends View {
       this.rising(cx);
       this.lastCollect = Date.now();
       publishLimits(snap);
-      // The models it saw, for Power Tools Settings to list.
+      // The models it saw, for Agent Usage settings to list.
       const models = seenList(data.models);
       if (JSON.stringify(models) !== JSON.stringify(seenList(shared(SEEN)))) setShared(SEEN, models);
       took.size = JSON.stringify(snap).length;
@@ -468,8 +636,40 @@ export default class Usage extends View {
       this.failed = String(e?.message ?? e).split("\n")[0];
     } finally {
       this.busy = false;
-      cx.notify();
+      if (this.active()) {
+        for (const finish of checks.values()) finish(null);
+        cx.notify();
+      }
     }
+  }
+
+  // Keep the snapshot's offline views intact. CLI readings live in shared
+  // state and can change between collections, including from a sidebar poll.
+  buildCodexViews(snap, prefs) {
+    this.codexSig = JSON.stringify(prefs.codexSources);
+    this.codexViews = {};
+    if (!prefs.codexSources.length) return;
+    // Before the first scan finishes, reconstruct the native windows from
+    // the saved session reading. Never restore an old combined account.
+    const w = snap.weeks.codex;
+    const codex = this.data?.codex ?? (snap.codex && { ...snap.codex, weeks: w?.earlier,
+      week: w?.end ? { pct: w.pct, resets: w.end, samples: w.samples } : null });
+    const files = (snap.quotas ?? []).filter(q => q.provider === "codex");
+    this.codexViews = importedViews({ codex }, [...files, ...prefs.codexSources], prefs, Date.now(), snap.at);
+  }
+
+  followCodex(cx) {
+    const prefs = quotaPrefs(shared);
+    if (!this.snap || this.codexPending || this.codexSig === JSON.stringify(prefs.codexSources)) return;
+    this.codexPending = true;
+    cx.spawn(async task => {
+      await task.sleep(0);
+      this.codexPending = false;
+      this.buildCodexViews(this.snap, quotaPrefs(shared));
+      this.version++;
+      this.shapes.clear();
+      task.notify();
+    });
   }
 
   // An agent switch, rule or price changed while the dialog was open. Collect under the new
@@ -480,8 +680,9 @@ export default class Usage extends View {
     // A failed collection isn't tried again for the same rules, but a later change to them is.
     if (sig !== this.rulesSeen) { this.rulesSeen = sig; this.rulesTried = null; }
     const retryRules = this.snap && (this.snap.rules ?? "[]") !== sig && this.rulesTried !== sig;
-    if (this.busy || (!retryRules && this.triedAgents === enabled.join())) return;
-    this.triedAgents = enabled.join();
+    const selection = currentKey(enabled);
+    if (this.busy || (!retryRules && this.triedAgents === selection)) return;
+    this.triedAgents = selection;
     this.rulesTried = sig;
     cx.spawn(async (cx) => { await cx.sleep(0); await this.collect(cx); });
   }
@@ -498,7 +699,7 @@ export default class Usage extends View {
       const { range, filter, data } = this;
       cx.spawn(async (cx) => {
         await cx.sleep(0);
-        if (data !== this.data) return;
+        if (!this.active() || data !== this.data) return;
         this.cache.set(k, rangeView(data, range, filter, data.now, this.snap.claims ?? []));
         this.pending.delete(k);
         cx.notify();
@@ -518,7 +719,7 @@ export default class Usage extends View {
     this.linkSig = sig;
     cx.spawn(async (cx) => {
       await cx.sleep(0);
-      if (sig !== this.linkSig) return;
+      if (!this.active() || sig !== this.linkSig) return;
       const tabSpace = new Map();
       for (const s of sp) for (const t of s.tabs) tabSpace.set(t.id, s);
       const links = new Map();
@@ -686,18 +887,25 @@ export default class Usage extends View {
   // The verdict, the rulers and the default focus, at the snapshot's own moment: the chart is of
   // that moment too, so all say the same until the next collection.
   reading() {
-    const key = `${this.version}`;
+    const prefs = quotaPrefs(shared);
+    const key = `${this.version}|${JSON.stringify(prefs)}`;
     const wallTime = Date.now();
     if (this.memo?.key === key && wallTime < this.memo.expires) return this.memo;
     const s = this.snap;
     const now = s?.at ?? Date.now();
-    const weeks = s?.weeks ?? {};
-    const lx = s?.codex;
+    const codex = this.codexSig === JSON.stringify(prefs.codexSources) ? this.codexViews : null;
+    const weeks = { ...s?.weeks, ...s?.imports, ...codex, ...(prefs.copilotOnline && s?.accounts) };
+    for (const id of Object.keys(weeks)) {
+      if (id === "agy" && !prefs.online) { delete weeks[id]; continue; }
+      weeks[id] = linkedViewAt(weeks[id], wallTime);
+    }
+    const ids = Object.keys(weeks);
+    const lx = weeks.codex ? s?.codex : null;
     const verdicts = [];
     const rulers = [];
     const resets = new Map();
     let expires = Infinity;
-    // Keep forecasts at collection time, but retire a quota at its actual reset.
+    // Retire a quota at its actual reset.
     const current = (agent, reset) => {
       if (!(reset > 0)) return false;
       resets.set(agent, Math.max(reset, resets.get(agent) ?? 0));
@@ -705,44 +913,85 @@ export default class Usage extends View {
       expires = Math.min(expires, reset);
       return true;
     };
-    for (const agent of AGENT_IDS) {
+    for (const agent of ids) {
       const w = weeks[agent];
       if (!w || !current(agent, w.end ?? w.stale) || w.none) continue;
-      const b = limitBlock(w.pct, w.end, windowOf(w), now);
+      const forecastAt = w.now ?? now;
+      const b = limitBlock(w.pct, w.end, windowOf(w), forecastAt);
       if (!b) continue;
-      verdicts.push({ agent, level: b.level, ...verdict(AGENTS[agent], b, w.burst, now) });
-      const pl = agent === "codex" ? plan(lx?.plan) : agent === "copilot" && w.entitlement ? requests(w.entitlement) : null;
-      rulers.push({ id: `${agent}-week`, agent, week: true, name: windowName(agent, w), plan: pl, block: b, view: w });
+      verdicts.push({ agent, level: b.level, ...verdict(displayName(agent), b, w.burst, forecastAt) });
+      const pl = agent === "codex" ? plan(lx?.plan) : w.month && w.entitlement && (!w.source || w.tb != null) ? charge(w.entitlement, w.tb) : null;
+      rulers.push({ id: `${agent}-week`, agent, week: true, name: windowName(agent, w), plan: pl, block: b, forecastAt, view: w });
+    }
+    // Free balances describe account usage across clients, independently of CLI session costs.
+    for (const [agent, w] of Object.entries(weeks)) {
+      if (!w?.free) continue;
+      for (const [kind, type] of [["chat", "Chat"], ["completions", "Completions"]]) {
+        const balance = w.free[kind];
+        if (!balance || !current(agent, balance.resets)) continue;
+        const b = limitBlock(balance.pct, balance.resets, balance.resets - balance.start, now);
+        if (!b) continue;
+        const label = `${displayName(agent)} ${type}`;
+        const plan = `${amount(balance.remaining)} of ${commas(balance.entitlement)} remaining`;
+        rulers.push({ id: `${agent}-${kind}`, agent, name: label, plan, block: b, balance });
+        if (kind === "chat" && w.none) verdicts.push({ agent, level: b.level, at: balance.at, ...verdict(label, b, null, now) });
+      }
     }
     // The shorter windows, when there is a reading of one.
-    const fh = weeks.claude?.fiveHour;
-    if (fh && fh.pct != null && current("claude", fh.resets)) {
-      const b = limitBlock(fh.pct, fh.resets, 5 * HOUR_MS, now);
-      if (b) rulers.push({ id: "claude-5h", agent: "claude", week: false, name: "Claude 5 hours", plan: null, block: b, windowMs: 5 * HOUR_MS });
+    for (const [agent, w] of Object.entries(weeks)) {
+      const fh = w?.fiveHour;
+      if (fh?.pct == null || !current(agent, fh.resets)) continue;
+      const ms = fh.windowMs ?? 5 * HOUR_MS;
+      const forecastAt = w.shortForecastAt ?? now;
+      const b = limitBlock(fh.pct, fh.resets, ms, forecastAt);
+      const label = ms === 5 * HOUR_MS ? "5 hours" : dur(ms);
+      if (b) rulers.push({ id: `${agent}-short`, agent, week: false, name: `${displayName(agent)} ${label}`, plan: null, block: b, forecastAt, windowMs: ms });
     }
-    for (const x of [lx?.primary, lx?.secondary]) {
+    // Only the five-hour ruler can already be present through a linked import.
+    const slots = [lx?.primary, lx?.secondary];
+    const five = lx && !weeks.codex?.fiveHour && codexFiveHour(slots, wallTime);
+    for (const x of slots) {
+      if (x?.windowMinutes === 300 && x !== five) continue;
       if (!x || x.pct == null || !x.windowMinutes || x.windowMinutes >= 10080 || !current("codex", x.resets)) continue;
       const b = limitBlock(x.pct, x.resets, x.windowMinutes * 60_000, now);
       if (b) rulers.push({ id: `codex-${x.windowMinutes}`, agent: "codex", week: false, name: x.windowMinutes === 300 ? "Codex 5 hours" : `Codex ${dur(x.windowMinutes * 60_000)}`, plan: null, block: b, windowMs: x.windowMinutes * 60_000 });
     }
-    const weekly = rulers.filter((r) => r.week);
-    const worst = byDanger(weekly)[0]?.agent ?? Object.keys(weeks)[0] ?? "claude";
-    const waiting = AGENT_IDS.filter((a) => resets.get(a) <= wallTime);
-    this.memo = { key, expires, verdicts, rulers, waiting, worst };
+    const visible = id => prefs.hidden[id] !== true;
+    const displayed = rulers.filter(r => visible(r.agent));
+    const waiting = ids.filter(id => visible(id) && resets.get(id) <= wallTime);
+    const allHidden = !displayed.length && !waiting.length && resets.size > 0;
+    for (const id of ids) if (!visible(id)) delete weeks[id];
+    const worst = byDanger(displayed.filter(r => r.week))[0]?.agent ?? Object.keys(weeks)[0] ?? "claude";
+    this.memo = { key, expires, verdicts: verdicts.filter(v => visible(v.agent)), rulers: displayed, waiting, worst, weeks, allHidden };
     return this.memo;
   }
 
   // The weekly limit the chart shows.
   focused() {
-    const w = this.snap?.weeks ?? {};
-    if (this.focus && w[this.focus]) return this.focus;
+    const w = this.reading().weeks;
+    if (this.focus && w[this.focus] && this.weekly().includes(this.focus)) return this.focus;
     return this.reading().worst;
   }
 
   // How old Claude's reading is (or another agent's), in ms (null without one).
-  age(agent = "claude") { const at = this.snap?.weeks?.[agent]?.at; return at ? Date.now() - at : null; }
+  age(agent = "claude") { const at = this.reading().weeks[agent]?.at; return at ? Date.now() - at : null; }
 
   // ---------------------------------------------------------------- header
+
+  async settingsInstalled() {
+    const dir = `${appHome()}/mods/${SETTINGS_MOD}`;
+    try {
+      return (await readTextFile(dir + "/mod.json")) != null && (await readTextFile(dir + "/settings.js")) != null
+        && (await readTextFile(dir + "/usage-mode.js")) != null;
+    } catch { return false; }
+  }
+
+  openSettings(tab = "subscriptions", target = {}) {
+    this.settingsOpened = true;
+    const mod = this.hasSettings ? SETTINGS_MOD : "agent-usage";
+    const route = this.hasSettings ? { section: "usage" } : { role: "settings" };
+    openOverlay({ mod, kind: "dialog", width: 880, props: { ...route, tab, ...target } });
+  }
 
   header(t) {
     const now = Date.now();
@@ -756,21 +1005,31 @@ export default class Usage extends View {
         .child(div().child(`${working} ${working === 1 ? "agent" : "agents"} working`)));
     }
     el.child(div().flex_1());
+    const setup = s?.claudeInstalled && !s.weeks.claude?.at && !s.imports?.claude && !quotaPrefs(shared).hidden.claude;
+    if (setup) {
+      el.child(div().id("usage-setup-claude").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).px(7).py(3).rounded(4).cursor_pointer().text_size(LABEL)
+        .text_color(t.accent).hover(st => st.bg(t.hover))
+        .on_click(() => this.openSettings("subscriptions", { setup: "claude" })).child("Set up Claude"));
+    }
+    el.child(h_flex().id("usage-settings-button").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).items_center().gap(5).px(7).py(4).rounded(4).cursor_pointer()
+      .text_size(LABEL).text_color(t.muted).hover(st => st.bg(t.hover).text_color(t.foreground))
+      .on_click(() => this.openSettings())
+      .child(svg("mods/workspace-chrome/settings.svg").size(14)).child("Settings"));
     const hidden = this.hidden();
-    el.child(div().id("usage-names").px(7).py(3).rounded(4).cursor_pointer().text_size(LABEL).text_color(hidden ? t.foreground : t.muted)
+    el.child(div().id("usage-names").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).px(7).py(3).rounded(4).cursor_pointer().text_size(LABEL).text_color(hidden ? t.foreground : t.muted)
       .when(hidden, (d) => d.bg(t.selected))
       .hover((st) => st.bg(t.hover).text_color(t.foreground))
       .on_click(() => this.flipNames())
       .child(hidden ? "Show names" : "Hide names"));
     el.child(div().text_size(LABEL).text_color(t.muted).child(s ? `updated ${ago(s.at, now)}` : this.busy ? "reading…" : ""))
-      .child(h_flex().id("usage-refresh").gap(5).items_center().px(5).py(3).ml(-8).rounded(4).cursor_pointer().text_color(t.muted)
+      .child(h_flex().id("usage-refresh").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).gap(5).items_center().px(5).py(3).ml(-8).rounded(4).cursor_pointer().text_color(t.muted)
         .hover((st) => st.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => cx.spawn(async (cx) => this.collect(cx)))
         .child(this.busy ? svg(SPINNER).size(13).spin(900) : svg("mods/agent-usage/refresh.svg").size(13))
         .child(div().text_size(LABEL).text_color(t.dim).child("R")));
     // Closes the dialog, as Escape does once no project filter is on.
     if (this.overlay) {
-      el.child(div().id("usage-close").p(4).ml(-6).rounded(4).cursor_pointer().text_color(t.muted)
+      el.child(div().id("usage-close").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).accessibility_label("Close Agent Usage").p(4).ml(-6).rounded(4).cursor_pointer().text_color(t.muted)
         .hover((st) => st.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => { cx.stop_propagation(); closeOverlay(this.overlay); })
         .child(svg("mods/pane/close.svg").size(14)));
@@ -783,10 +1042,19 @@ export default class Usage extends View {
   headline(t, lay) {
     const notes = this.reading().verdicts;
     const row = (lay.stackNotes ? v_flex() : h_flex()).flex_none().min_h(lay.headlineH)
-      .px(PAD).pt(6).pb(10).gap(lay.stackNotes ? 8 : CHART_GAP);
-    const size = lay.stackNotes ? 19 : lay.W >= 1100 ? HEADLINE : 22;
+      .px(PAD).pt(6).pb(10).gap(lay.stackNotes ? 8 : CHART_GAP)
+      // Side by side their second lines wrap differently: top-aligned, the titles stay level.
+      .when(!lay.stackNotes, (d) => d.items_start());
+    // One size for every forecast: the largest that keeps the longest on one line in its column,
+    // measured as if it had at least HEADLINE_ROOM characters, so a longer one still fits.
+    const n = Math.max(1, notes.length);
+    const inner = lay.W - 2 * PAD;
+    const room = (lay.stackNotes ? inner : (inner - (n - 1) * CHART_GAP) / n) - 13;
+    const longest = Math.max(HEADLINE_ROOM, ...notes.map((v) => v.one.length));
+    const size = Math.max(HEADLINE_MIN, Math.min(lay.stackNotes ? 19 : HEADLINE, Math.floor(room / (longest * 0.56))));
     const draw = (v) => {
-      const stale = v.agent !== "codex" && (this.age(v.agent) ?? 0) > STALE_DIM;
+      // A verdict from a reading of its own (Copilot Free's Chat balance) is as old as that reading.
+      const stale = (v.agent !== "codex" || this.reading().weeks[v.agent]?.source) && ((v.at ? Date.now() - v.at : this.age(v.agent)) ?? 0) > STALE_DIM;
       const note = h_flex().min_w(0).gap(10)
         .child(div().w(3).flex_none().self_stretch().rounded(1.5).bg(stale ? t.dim : levelColor(v.level, t)))
         .child(v_flex().flex_1().min_w(0).gap(3)
@@ -794,9 +1062,7 @@ export default class Usage extends View {
           .when(Boolean(v.two), (d) => d.child(div().text_size(BODY).text_color(stale ? t.dim : t.muted).child(v.two))));
       return lay.stackNotes ? note : note.flex_1();
     };
-    if (notes.length) return row.children(notes.map(draw));
-    const one = this.snap ? "No weekly limit reading yet." : this.failed ? "No figures yet." : "Reading transcripts…";
-    return row.child(draw({ level: "none", one }));
+    return row.children(notes.map(draw));
   }
 
   // ---------------------------------------------------------------- the rulers
@@ -807,32 +1073,67 @@ export default class Usage extends View {
         const w = size.width / this.zoom() - 2 * PAD;
         if (Math.abs((this.rulerW ?? 0) - w) > 1) { this.rulerW = w; cx.notify(); }
       });
-    if (!this.snap) return el;
-    const { rulers, waiting } = this.reading();
+    if (!this.snap) return this.failed ? el : el.pb(12).child(div().text_color(t.muted).child("Reading transcripts…"));
+    const { rulers, waiting, allHidden } = this.reading();
     if (!rulers.length && !waiting.length) {
-      const w = this.snap.weeks?.claude;
-      return el.child(div().h(NAME_H).text_size(BODY).text_color(t.muted)
-        .child(w?.stale ? `No reading since the reset ${when(w.stale, Date.now())}.` : "No limit reading yet."));
+      return el.child(h_flex().h(NAME_H + 12).items_center().gap(10).text_size(BODY).text_color(t.muted)
+        .child(allHidden ? "Limits hidden" : "No limit reading yet")
+        .child(div().id("manage-subscriptions").text_color(t.accent).cursor_pointer().hover(st => st.underline())
+          .tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent))
+          .on_click(() => this.openSettings("subscriptions")).child("Manage subscriptions")));
     }
-    rulers.forEach((r, i) => el.child(this.ruler(t, r).when(i > 0, (d) => d.mt(RULER_GAP))));
+    const W = this.rulerW;
+    const half = W ? (W - PAIR_GAP) / 2 : null;
+    this.rulerRows(W).forEach((row, i) => {
+      let line;
+      if (row.length === 1) line = this.ruler(t, row[0], W);
+      else {
+        // One reading's age is said once a row: Copilot Free's two balances come from one reading.
+        const said = (r) => (r.balance ? ago(r.balance.at, Date.now()) : null);
+        const once = said(row[0]) !== null && said(row[0]) === said(row[1]);
+        line = h_flex().flex_none().items_start()
+          .child(this.ruler(t, row[0], half))
+          .child(this.ruler(t, row[1], half, once).ml(PAIR_GAP));
+      }
+      el.child(line.when(i > 0, (d) => d.mt(RULER_GAP)));
+    });
     for (const agent of waiting) el.child(this.quotaRow(t, agent, "Awaiting reading"));
     return el;
   }
 
+  // The rulers in rows: each agent's together, in the order of its first (a week, then its shorter
+  // window; Copilot Free's Chat, then Completions), two to a row while each has PAIR_MIN px.
+  rulerRows(W) {
+    const by = new Map();
+    for (const r of this.reading().rulers) {
+      if (!by.has(r.agent)) by.set(r.agent, []);
+      by.get(r.agent).push(r);
+    }
+    const width = W ?? (this.dims?.width ?? 1280) - 2 * PAD;
+    const step = (width - PAIR_GAP) / 2 >= PAIR_MIN ? 2 : 1;
+    const rows = [];
+    for (const list of by.values()) for (let i = 0; i < list.length; i += step) rows.push(list.slice(i, i + step));
+    return rows;
+  }
+
   quotaRow(t, agent, text) {
     return h_flex().h(NAME_H).flex_none().gap(7).items_center().text_size(BODY)
-      .child(agentIcon(agent, 15)).child(AGENTS[agent]).child(div().text_color(t.muted).child(text));
+      .child(agentIcon(agent, 15)).child(displayName(agent)).child(div().text_color(t.muted).child(text));
   }
 
   // One limit: its name and where it stands; the bar (what each project ate, what this pace will
-  // burn, what is spare, and today's even pace); the ruler of its days.
-  ruler(t, r) {
+  // burn, what is spare, and today's even pace); the ruler of its days. W is its width; `quiet`
+  // leaves out how old its reading is, when the ruler beside it says it.
+  ruler(t, r, W, quiet = false) {
     const b = r.block;
-    const now = this.snap.at;
-    const W = this.rulerW;
+    const now = r.forecastAt ?? this.snap.at;
     // Claude's and Copilot's readings are not their own use's: old ones say so, and Copilot's
     // always says how old it is.
-    const age = r.agent === "codex" ? null : this.age(r.agent);
+    const view = this.reading().weeks[r.agent];
+    const source = r.week || r.balance ? r.balance?.source ?? view.source
+      : r.id === `${r.agent}-short` ? view.shortSource : null;
+    const readAt = r.balance?.at ?? (r.week ? view.at : view.shortAt ?? view.at);
+    const age = !readAt || (r.agent === "codex" && !source) ? null : Date.now() - readAt;
     const stale = age !== null && (age > STALE_SAY || r.agent === "copilot");
     const dim = age !== null && age > STALE_DIM;
     const p = b.pace;
@@ -841,19 +1142,31 @@ export default class Usage extends View {
     const dryTime = p?.runsOutAt ? dryAt(p.runsOutAt) : null;
     const end = out ? 100 : Math.min(100, p?.projected ?? b.pct);
     // Row 1: the name, the plan; where it stands.
-    const row1 = h_flex().h(NAME_H).flex_none().gap(10).items_center().text_color(dim ? t.dim : t.foreground)
-      .child(h_flex().gap(7).items_center().child(agentIcon(r.agent, 15)).child(div().text_size(SECTION).font_semibold().child(r.name)))
-      .when(Boolean(r.plan), (d) => d.child(div().text_size(BODY).text_color(t.dim).child(r.plan)))
+    // Narrow, the plan gives way first (whole in its tooltip), and nothing draws past the ruler.
+    const row1 = h_flex().h(NAME_H).flex_none().gap(10).items_center().overflow_hidden().text_color(dim ? t.dim : t.foreground)
+      .when(Boolean(W), (d) => d.w(W))
+      .child(h_flex().flex_none().gap(7).items_center().child(agentIcon(r.agent, 15)).child(div().text_size(SECTION).font_semibold().whitespace_nowrap()
+        .when(Boolean(source), el => el.id(`quota-title-${r.id}`).max_w(Math.max(100, (W ?? 600) * 0.32)).truncate().tooltip(r.name)).child(r.name)))
+      .when(Boolean(r.plan), (d) => d.child(div().id(`usage-plan-${r.id}`).min_w(0).truncate().text_size(BODY).text_color(t.dim).tooltip(r.plan).child(r.plan)))
       .child(div().flex_1());
-    if (stale && r.agent === "copilot") {
-      const at = this.snap.weeks.copilot.at;
-      row1.child(div().id(`usage-read-${r.id}`).text_size(LABEL).text_color(t.dim).tooltip(SHARED_QUOTA).child(`read ${ago(at, Date.now())}`));
+    if (quiet) {
+      // The ruler beside it says how old the reading is.
+    } else if (source) {
+      row1.child(div().id(`usage-read-${r.id}`).min_w(0).truncate().text_size(LABEL).text_color(t.dim)
+        .tooltip(`Account quota from ${source}, read ${ago(readAt, Date.now())}. Project usage is tracked separately.`)
+        .child(`${source} · ${ago(readAt, Date.now())}`));
+    } else if (stale && r.agent === "copilot") {
+      const at = r.balance?.at ?? this.snap.weeks.copilot.at;
+      const host = hostName(view.cacheMachine, this.hidden());
+      const info = r.balance ? BALANCE_READ : sharedQuota(this.snap.weeks.copilot.tb);
+      row1.child(div().min_w(0).truncate().id(`usage-read-${r.id}`).text_size(LABEL).text_color(t.dim)
+        .tooltip(`${host} · ${info}`).child(`${view.cacheMachine ? host + " · " : ""}read ${ago(at, Date.now())}`));
     } else if (stale) {
-      const at = this.snap.weeks[r.agent].at;
-      row1.child(div().text_size(LABEL).text_color(t.dim).child(`at ${Date.now() - at > 86_400_000 ? `${short(at)} ` : ""}${clock(at)}`));
+      const at = readAt;
+      row1.child(div().flex_none().whitespace_nowrap().text_size(LABEL).text_color(t.dim).child(`at ${Date.now() - at > 86_400_000 ? `${short(at)} ` : ""}${clock(at)}`));
     }
-    row1.child(div().text_size(BODY).text_color(dim ? t.dim : t.muted).child(out ? "dry" : paceWords(b)));
-    row1.child(div().font_family(MONO).text_size(FIGURE).font_semibold().child(`${Math.round(b.pct)}%`));
+    row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : t.muted).child(out ? "dry" : paceWords(b)));
+    row1.child(div().flex_none().whitespace_nowrap().font_family(MONO).text_size(FIGURE).font_semibold().child(`${Math.round(b.pct)}%`));
     // What can't stand in the bar stands here, after the percentage.
     const x = (v) => Math.max(0, Math.min(100, v)) / 100 * (W ?? 0);
     const dryWords = dryTime ? `dry ${whenShort(dryTime, now)}` : null;
@@ -861,18 +1174,18 @@ export default class Usage extends View {
     const hatchW = x(end) - x(b.pct);
     const dryInside = dryWords && hatchW >= textW(dryWords, LABEL) + 16;
     const endInside = endWords && (W ?? 0) - x(end) >= textW(endWords, LABEL) + 10;
-    if (dryWords && !dryInside) row1.child(div().text_size(BODY).text_color(dim ? t.dim : tone).child(dryWords));
-    if (endWords && !endInside && W) row1.child(div().text_size(BODY).text_color(t.muted).child(endWords));
-    row1.child(div().text_size(BODY).text_color(dim ? t.dim : t.muted).child(out ? `until ${whenShort(b.resets, now)}` : `resets ${whenShort(b.resets, now)}`));
+    if (dryWords && !dryInside) row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : tone).child(dryWords));
+    if (endWords && !endInside && W) row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(t.muted).child(endWords));
+    row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : t.muted).child(out ? `until ${whenShort(b.resets, now)}` : `resets ${whenShort(b.resets, now)}`));
     const el = v_flex().id(`usage-ruler-${r.id}`).flex_none().cursor_pointer()
       .on_click((_e, cx) => { this.focus = r.agent; cx.notify(); })
       .child(row1);
     if (!W) return el.child(div().h(BAR_H + TICKS_H));
     // Row 2: the bar.
-    const bar = div().relative().mt(4).w(W).h(BAR_H).flex_none().rounded(5).bg(t.hover);
+    const bar = div().relative().mt(3).w(W).h(BAR_H).flex_none().rounded(4).bg(t.hover);
     let at = 0;
     const segs = [];
-    if (r.week && r.view?.pts) {
+    if (r.week && r.view?.pts && !r.view.source) {
       // The colored projects in the order of the points they ate, then the rest.
       let rest = r.view.ptsRest ?? 0;
       for (const [k, v] of r.view.pts) { if (this.colors?.has(k)) segs.push([k, v]); else rest += v; }
@@ -890,14 +1203,14 @@ export default class Usage extends View {
       const c = k === undefined ? t.muted : k === null ? t.dim : this.color(k, t);
       const seg = div().id(`usage-rs-${r.id}-${i}`).absolute().left(w0).top(0).w(w1 - w0).h(BAR_H)
         .bg(dim ? t.dim : fade(c, lit ? 1 : 0.3)).border_r(2).border_color(t.popover)
-        .when(i === 0, (d) => d.rounded_l(5));
+        .when(i === 0, (d) => d.rounded_l(4));
       if (k !== undefined) seg.on_hover((on, cx) => (on ? this.hoverOn(k, cx, r.id) : this.hoverOff(k, cx)));
       // A segment wide enough carries its name and points.
       if (k !== undefined) {
         const nm = k === null ? "other" : this.name(k);
         const pts = String(Math.round(v));
         if (w1 - w0 - 2 >= textW(nm, LABEL) + pts.length * 7.5 + 16) {
-          seg.child(h_flex().size_full().px(7).gap(5).items_center().text_size(LABEL).text_color(t.popover)
+          seg.child(h_flex().size_full().px(7).gap(5).items_center().text_size(LABEL).line_height(1).text_color(t.popover)
             .child(div().min_w(0).truncate().font_semibold().child(nm))
             .child(div().font_family(MONO).child(pts)));
         }
@@ -914,8 +1227,8 @@ export default class Usage extends View {
       if (hp) hatch.child(window.paint_path(hp, Background.pattern_slash(fade(hc, 0.75), 1.5, 6)).absolute().top(0).left(0).size_full());
       bar.child(hatch);
       if (dryInside) {
-        bar.child(div().absolute().right(8).top(5).px(5).h(16).rounded(3).bg(t.popover).flex().items_center()
-          .text_size(LABEL).text_color(dim ? t.dim : tone).whitespace_nowrap().child(dryWords));
+        bar.child(div().absolute().right(8).top(1).px(5).h(BAR_H - 2).rounded(3).bg(t.popover).flex().items_center()
+          .text_size(LABEL).line_height(1).text_color(dim ? t.dim : tone).whitespace_nowrap().child(dryWords));
       }
     }
     if (endInside) {
@@ -923,7 +1236,7 @@ export default class Usage extends View {
         .text_size(LABEL).text_color(t.muted).whitespace_nowrap().child(endWords));
     }
     // Where today is: the even pace.
-    bar.child(div().absolute().left(x(b.even) - 1).top(-3).w(2).h(BAR_H + 9).bg(dim ? t.dim : t.foreground));
+    bar.child(div().absolute().left(x(b.even) - 1).top(-3).w(2).h(BAR_H + 6).bg(dim ? t.dim : t.foreground));
     // The hovered segment's chip, above the bar.
     if (this.hoverRuler === r.id && this.hoverProject && r.week) {
       const k = this.hoverProject;
@@ -945,10 +1258,10 @@ export default class Usage extends View {
 
   ticks(t, r, W, now) {
     const b = r.block;
-    const el = div().relative().w(W).h(TICKS_H).flex_none().mt(5);
+    const el = div().relative().w(W).h(TICKS_H).flex_none().mt(3);
     const start = b.start, end = b.resets;
-    if (r.week) {
-      const month = Boolean(r.view?.month);
+    if (r.week || r.balance) {
+      const month = Boolean(r.balance || r.view?.month);
       const at = (ms) => evenAt(start, end, ms, month ? MONTH_MAX_DAYS : undefined) / 100 * W;
       const today = localMidnight(now);
       for (let d = localMidnight(start); d < end; d = nextLocalMidnight(d)) {
@@ -1000,6 +1313,7 @@ export default class Usage extends View {
       await cx.sleep(0);
       try {
         for (const [k, f] of jobs) {
+          if (!this.active()) return;
           if (!this.shapes.has(k)) this.shapes.set(k, f());
           await cx.sleep(0);
         }
@@ -1014,7 +1328,7 @@ export default class Usage extends View {
   // The chart's shapes, made once for a data version, a limit and a size: making them on every
   // draw fills the memory all mods share.
   chartPaths(w, size) {
-    return this.shape(`chart|${this.version}|${w.agent}|${Math.round(size.width)}|${Math.round(size.height)}`, () => this.chartShapes(w, size));
+    return this.shape(`chart|${this.version}|${w.agent}|${w.end}|${Math.round(size.width)}|${Math.round(size.height)}`, () => this.chartShapes(w, size));
   }
 
   chartShapes(w, size) {
@@ -1061,36 +1375,42 @@ export default class Usage extends View {
   // The switch of the weekly limits, when the charts take turns (narrow).
   switcher(t) {
     const el = h_flex().gap(16).items_center().text_size(BODY);
-    const f = this.focused();
-    for (const agent of this.weekly()) {
+    const list = this.weekly();
+    const f = list.includes(this.focused()) ? this.focused() : list[0];
+    const label = id => windowName(id, this.reading().weeks[id]);
+    const required = list.reduce((width, id) => width + textW(label(id), BODY) + 40, 260);
+    if (required > (this.dims?.width ?? 1280)) {
+      const i = list.indexOf(f);
+      const step = (n, arrow) => div().id(`usage-chart-${n}`).cursor_pointer().px(5).text_size(18)
+        .tab_index(0).role("button").accessibility_label(n < 0 ? "Previous chart" : "Next chart")
+        .focus(st => st.border_1().border_color(t.accent))
+        .hover(st => st.text_color(t.accent)).on_click((_e, cx) => {
+          this.focus = list[(i + n + list.length) % list.length];
+          cx.notify();
+        }).child(arrow);
+      return el.min_w(0).child(step(-1, "‹")).child(agentIcon(f, 14))
+        .child(div().min_w(0).truncate().id("current-chart").tooltip(label(f)).child(label(f)))
+        .child(div().text_color(t.dim).child(`${i + 1} / ${list.length}`)).child(step(1, "›"));
+    }
+    for (const agent of list) {
       const on = agent === f;
       el.child(h_flex().id(`usage-focus-${agent}`).gap(7).items_center().cursor_pointer().text_color(on ? t.foreground : t.muted)
+        .tab_index(0).role("button").accessibility_label(label(agent)).focus(st => st.border_1().border_color(t.accent))
         .when(on, (d) => d.font_semibold())
         .when(!on, (d) => d.hover((st) => st.text_color(t.foreground)))
         .on_click((_e, cx) => { this.focus = agent; cx.notify(); })
         .child(agentIcon(agent, 14))
-        .child(div().child(windowName(agent, this.snap.weeks[agent]))));
+        .child(div().child(windowName(agent, this.reading().weeks[agent]))));
     }
     return el;
   }
 
   // A line of words where a chart would be.
-  note(t, text) {
-    return div().flex_1().h_full().flex().items_center().justify_center().text_size(BODY).text_color(t.muted).child(text);
-  }
-
   // The chart row: one column per weekly limit, side by side, of equal widths; when narrow, the
   // limit in focus alone, with the switch.
   charts(t, lay) {
-    const h = CHART_TITLE + 6 + lay.chart + burnH(lay.burn);
     const row = h_flex().flex_none().mt(14).mb(12).px(PAD).gap(CHART_GAP).items_start();
-    const s = this.snap;
-    if (!s) return row.h(h).child(this.note(t, this.failed ? "" : "Reading transcripts…"));
     const list = this.weekly();
-    if (!list.length) {
-      const w = s.weeks?.claude;
-      return row.h(h).child(this.note(t, w?.stale ? `No reading since the reset ${when(w.stale, Date.now())}.` : "No weekly reading yet."));
-    }
     const shown = lay.wide ? list : [list.includes(this.focused()) ? this.focused() : list[0]];
     const tabs = !lay.wide && list.length > 1;
     shown.forEach((agent, i) => row.child(this.column(t, agent, lay, tabs, i === shown.length - 1)));
@@ -1101,8 +1421,8 @@ export default class Usage extends View {
   // at the right, which carries the note on the nights.
   column(t, agent, lay, tabs, last) {
     const title = h_flex().flex_none().h(CHART_TITLE).mb(6).gap(8).items_center()
-      .child(tabs ? this.switcher(t) : h_flex().gap(7).items_center().text_size(BODY).font_semibold()
-        .child(agentIcon(agent, 14)).child(div().child(windowName(agent, this.snap.weeks[agent]))))
+      .child(tabs ? this.switcher(t) : h_flex().min_w(0).gap(7).items_center().text_size(BODY).font_semibold()
+        .child(agentIcon(agent, 14)).child(div().min_w(0).truncate().child(windowName(agent, this.reading().weeks[agent]))))
       .child(div().flex_1());
     if (last) title.child(div().text_size(LABEL).text_color(t.dim).whitespace_nowrap().child("shaded: 00–08, not counted"));
     return v_flex().flex_1().min_w(0)
@@ -1120,7 +1440,7 @@ export default class Usage extends View {
         const next = { width: size.width / z, height: size.height / z };
         if (!was || Math.abs(was.width - next.width) > 0.5 || Math.abs(was.height - next.height) > 0.5) { this.sizes[agent] = next; cx.notify(); }
       });
-    const w = this.snap.weeks?.[agent];
+    const w = this.reading().weeks[agent];
     const size = this.sizes[agent];
     if (!w || w.none || !size) return box;
     const { x0, x1, y0, y1, x, y } = this.scales(w, size);
@@ -1269,13 +1589,15 @@ export default class Usage extends View {
       .child(div().text_size(LABEL).text_color(t.dim).child("last hour"))
       .child(div().flex_1());
     // What one percent of the limit costs at API prices, once there is enough to say; of
-    // Copilot's, in premium requests (its plan's, else what its calls cost).
-    const w = this.snap.weeks?.[agent];
+    // Copilot's, in its unit (its plan's, else what its calls were charged).
+    const w = this.reading().weeks[agent];
+    if (w?.source) return el.child(div().text_size(BODY).text_color(t.muted)
+      .child(`Account quota from ${w.source}. No project breakdown for this reading.`));
     const per = w?.month ? (w.entitlement ? w.entitlement / 100 : !w.none && w.pct >= 5 && w.pr > 0 ? w.pr / w.pct : null) : null;
     if (per !== null) {
       head.child(h_flex().gap(5).items_center().text_size(LABEL).text_color(t.muted)
         .child(div().child("1% ≈"))
-        .child(div().font_family(MONO).text_size(BODY).text_color(t.foreground).child(requests(per))));
+        .child(div().font_family(MONO).text_size(BODY).text_color(t.foreground).child(charge(per, w.entitlement ? w.tb : w.credits))));
     } else if (w && !w.month && !w.none && w.pct >= 5 && w.cost > 0) {
       head.child(h_flex().gap(5).items_center().text_size(LABEL).text_color(t.muted)
         .child(div().child("1% ≈"))
@@ -1289,11 +1611,13 @@ export default class Usage extends View {
 
   // Percent of a limit an hour for what its agent spent in the last hour, by the week's own rate.
   perHour(agent, x) {
-    const w = this.snap.weeks?.[agent];
+    const w = this.reading().weeks[agent];
     if (!w || w.none || !(w.pct > 0) || !x) return null;
-    // Copilot's: its premium requests, against its plan's; never its tokens (a call on the
-    // person's own key uses none of the quota).
-    if (w.month) return w.entitlement ? (x.pr60 ?? 0) * 100 / w.entitlement : null;
+    // Copilot's: what its calls were charged, against its plan's; never its tokens (a call on
+    // the person's own key uses none of the quota). None while the two are in different units
+    // (records without credits on a plan billed by tokens), nor when the hour's charge is not
+    // known (calls without credits in a collection counted in credits).
+    if (w.month) return w.entitlement && !w.tb === !w.credits && x.pr60 != null ? x.pr60 * 100 / w.entitlement : null;
     // By the week's cost per point; tokens of a model with no price (cost60 0) by its tokens per point.
     if (w.cost > 0 && x.cost60 > 0) return x.cost60 / (w.cost / w.pct);
     return w.tok > 0 && x.tok60 > 0 ? x.tok60 / (w.tok / w.pct) : null;
@@ -1419,7 +1743,7 @@ export default class Usage extends View {
 
   title(text, right, t) {
     const el = h_flex().flex_none().h(22).mb(6).items_center().child(div().flex_1().text_size(SECTION).font_semibold().child(text));
-    if (right) el.child(div().text_size(LABEL).text_color(t.dim).child(right));
+    if (right) el.child(div().min_w(0).truncate().text_size(LABEL).text_color(t.dim).child(right));
     return el;
   }
 
@@ -1519,7 +1843,7 @@ export default class Usage extends View {
         const day = d === today ? "today" : d === yesterday ? "yesterday" : now - s.last < 6 * 86_400_000 ? short(s.last) : date(s.last);
         const bits = [this.name(s.p), day];
         if (s.sub > 0.5) bits.push("mostly subagents");
-        const title = s.title ? (this.hidden() ? alias.title(s.title) : s.title) : (s.from ?? s.agent) === "codex" ? "Codex session" : "Untitled session";
+        const title = s.title ? (this.hidden() ? alias.title(s.title) : s.title) : (s.from ?? s.agent) === "codex" ? "Codex session" : (s.from ?? s.agent) === "agy" ? "Agy session" : "Untitled session";
         el.child(v_flex().flex_none().h(SESSION_H).when(i > 0, (d) => d.mt(SESSION_GAP))
           .child(h_flex().gap(8).items_center().text_size(BODY).line_height(1.3)
             .child(div().flex_1().min_w(0).truncate().child(title))
@@ -1620,6 +1944,19 @@ export default class Usage extends View {
     return el;
   }
 
+  // Custom prices apply only to third-party models in Claude Code and Codex.
+  modelOrigin(t, m) {
+    const name = m.from === "copilot" ? "Copilot (BYOK)" : agentOf(m.from)?.long ?? "Claude Code";
+    const label = div().flex_none().text_size(LABEL).text_color(t.dim);
+    if (m.priced || !m.id || !agentOf(m.from)?.otherRules) return label.child(name + (m.priced ? "" : ", no price"));
+    return label.id(`usage-price-${m.from}-${m.id}`).tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).text_color(t.accent).cursor_pointer()
+      .hover(st => st.underline()).tooltip(`Set the price for ${m.id}`)
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.openSettings("models", { agent: m.from, model: m.id });
+      }).child(name + " · Set price…");
+  }
+
   // The models, by agent. With three columns, the third, the models scrolling over the machines
   // pinned under them; with two, the left half of the row under them.
   models(t, rv, lay) {
@@ -1634,26 +1971,35 @@ export default class Usage extends View {
     // Other models (rv.other, from a snapshot before them: none): each says which agent ran it,
     // and when the person gave it no price.
     const other = rv.other ?? [];
-    const top = Math.max(rv.claude[0]?.share ?? 0, rv.codex[0]?.share ?? 0, rv.copilot?.[0]?.share ?? 0, other[0]?.share ?? 0) || 1;
+    // Version 6 snapshots from before byAgent kept each group's totals and models separately.
+    const byAgent = {
+      claude: rv.claude && { ...rv.cgroup, models: rv.claude },
+      codex: rv.codex && { ...rv.xgroup, models: rv.codex },
+      copilot: rv.copilot && { ...rv.pgroup, models: rv.copilot },
+      ...rv.byAgent,
+    };
+    const top = Math.max(other[0]?.share ?? 0, ...AGENT_LIST.map(({ id }) => byAgent[id]?.models?.[0]?.share ?? 0)) || 1;
     let groups = 0;
     const group = (agent, g, ms) => {
-      if (!ms.length) return;
+      if (!ms.length && !(g?.cost > 0)) return;
+      const usesRequests = agentOf(agent)?.cost === "requests";
       if (groups++) list.child(div().h(4).flex_none());
       list.child(this.groupHead(t, agent, GROUPS[agent], agent, [
         div().font_family(MONO).whitespace_nowrap().child(tokens(g.T)),
-        // Copilot's: the premium requests its calls cost, in place of dollars.
-        div().flex_none().text_right().font_family(MONO).text_color(t.dim).whitespace_nowrap().child(agent === "copilot" ? `≈ ${requests(g.pr ?? 0)}` : g.cost > 0 ? money(g.cost, g.est) : "").when(agent !== "copilot", (d) => d.w(USD_W)),
+        // Copilot's: what its calls were charged in its unit, in place of dollars. A model
+        // whose records carry no credits, in a collection counted in credits, says nothing, and
+        // so does the group when no model shown has any (a project filter).
+        div().flex_none().text_right().font_family(MONO).text_color(t.dim).whitespace_nowrap().child(usesRequests ? (g.pr === undefined ? "" : `≈ ${charge(g.pr, g.credits)}`) : g.cost > 0 ? money(g.cost, g.est) : "").when(!usesRequests, (d) => d.w(USD_W)),
       ]));
       if (this.folds[agent]) return;
-      // The models under 1% of the range's tokens are one last dim line, so both groups
-      // normally show whole; the list still scrolls when they don't. A group's biggest model
-      // always has its row, so no group is a header alone.
+      // The models under 1% of the range's tokens share one last dim line, except that the
+      // group's biggest model always has its own row.
       const small = ms.slice(1).filter((m) => m.share < 0.01);
       const fold = small.length >= 2;
       for (const m of fold ? ms.filter((x, i) => i === 0 || x.share >= 0.01) : ms) {
         list.child(this.barRow(t, {
-          name: [div().min_w(0).truncate().child(m.name), ...(agent === "other" ? [div().flex_none().text_size(LABEL).text_color(t.dim).child(`${m.from === "codex" ? "Codex" : m.from === "copilot" ? "Copilot (BYOK)" : "Claude Code"}${m.priced ? "" : ", no price"}`)]
-            : agent === "copilot" ? [div().flex_none().text_size(LABEL).text_color(t.dim).child(`≈ ${requests(m.pr ?? 0)}`)]
+          name: [div().min_w(0).truncate().child(m.name), ...(agent === "other" ? [this.modelOrigin(t, m)]
+            : usesRequests ? (m.pr === undefined ? [] : [div().flex_none().text_size(LABEL).text_color(t.dim).child(`≈ ${charge(m.pr, g.credits)}`)])
             : m.priced ? [] : [div().flex_none().text_size(LABEL).text_color(t.dim).child("no price")])],
           indent: CHILD, bar: m.share / top, part: m.share,
         }));
@@ -1664,9 +2010,10 @@ export default class Usage extends View {
           .child(`${small.length} more, ${sum < 0.01 ? "<1%" : share(sum)}`));
       }
     };
-    group("claude", rv.cgroup, rv.claude);
-    group("codex", rv.xgroup, rv.codex);
-    if (rv.copilot) group("copilot", rv.pgroup, rv.copilot);
+    for (const { id } of AGENT_LIST) {
+      const entry = byAgent[id];
+      if (entry) group(id, entry, entry.models);
+    }
     group("other", rv.ogroup, other);
     el.child(three ? this.contain("usage-models-wheel", list, this.modelsScroll) : list);
     if (three) el.child(this.machines(t, rv, true));
@@ -1731,14 +2078,14 @@ export default class Usage extends View {
       el.child(div().id(`usage-docker-${i}`).flex_none().min_w(0).truncate().text_size(LABEL).text_color(t.dim).mt(2).tooltip(said).child(said));
     });
     if (!docker.length && this.snap.blocked) el.child(div().flex_none().truncate().text_size(LABEL).text_color(t.dim).mt(2).child("OrbStack did not answer"));
-    if (this.hasSettings && (docker.length || this.snap.blocked)) {
+    if (docker.length || this.snap.blocked) {
       el.child(h_flex().flex_none().min_w(0).mt(4).gap(6).items_center().text_size(LABEL)
         .child(div().id("usage-devcontainers-hint").min_w(0).truncate().text_color(t.muted)
-          .tooltip("Don’t use devcontainers for Claude Code or Codex? Turn off Collect devcontainer usage in Power Tools Settings → Agent Usage.")
+          .tooltip("Don’t use devcontainers for Claude Code or Codex? Turn off Collect devcontainer usage in Agent Usage Settings → Collection.")
           .child("No devcontainers?"))
-        .child(div().id("usage-open-settings").flex_none().text_color(t.accent).cursor_pointer()
+        .child(div().id("usage-open-settings").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).flex_none().text_color(t.accent).cursor_pointer()
           .hover(s => s.text_color(t.foreground))
-          .on_click(() => openOverlay({ mod: SETTINGS_MOD, kind: "dialog", width: 880, props: { section: "usage" } }))
+          .on_click(() => this.openSettings("collection", { setup: "devcontainers" }))
           .child("Open settings")));
     }
     if (rv.sub !== null && rv.sub !== undefined) {
@@ -1782,10 +2129,10 @@ export default class Usage extends View {
   // The weekly limits with earlier weeks: [agent, weeks].
   // The earlier weeks, by agent; and Copilot's earlier months, a row of their own.
   earlierGroups() {
-    return ["claude", "codex"].map((a) => [a, this.snap?.weeks?.[a]?.earlier ?? []]).filter(([, e]) => e.length);
+    return Object.entries(this.reading().weeks).filter(([, w]) => !w?.month).map(([a, w]) => [a, w?.earlier ?? []]).filter(([, e]) => e.length);
   }
   earlierMonths() {
-    const e = this.snap?.weeks?.copilot?.earlier ?? [];
+    const e = this.reading().weeks.copilot?.earlier ?? [];
     return e.length ? [["copilot", e]] : [];
   }
 
@@ -1844,10 +2191,7 @@ export default class Usage extends View {
     const areaW = Math.max(EARLIER_PITCH_MIN, lay.earlierW - EARLIER_LABEL - 8 - 6 - EARLIER_PCT);
     if (any) ew = v_flex().flex_1().min_w(0);
     if (groups.length) {
-      // The hovered week's days and peak, at the title's right end: a line reserved already.
-      const hw = this.hoverWeek?.agent === "copilot" ? null : this.hoverWeek;
-      const said = hw ? `${groups.length > 1 ? `${AGENTS[hw.agent]}, ` : ""}${weekSpan(hw.resets)}: ${hw.peak >= 100 ? "ran dry" : `${Math.round(hw.peak)}%`}` : null;
-      ew.child(this.title("Earlier weeks", said, t));
+      ew.child(this.title("Earlier weeks", null, t));
       const h = groups.length === 1 && !monthGroups.length ? 2 * EARLIER_H + 8 : EARLIER_H;
       // One pitch for both rows, from the room between the label and the percentage and the
       // longer row, so the rows' weeks line up from the newest.
@@ -1857,14 +2201,15 @@ export default class Usage extends View {
     }
     // Copilot's months: a title and a row of their own, not lined up with the weeks.
     if (monthGroups.length) {
-      const hw = this.hoverWeek?.agent === "copilot" ? this.hoverWeek : null;
-      const said = hw ? `${monthOf(hw.resets)}: ${hw.peak >= 100 ? "ran dry" : `${Math.round(hw.peak)}%`}` : null;
       const [agent, earlier] = monthGroups[0];
       const most = Math.min(earlier.length, Math.floor(areaW / EARLIER_PITCH_MIN));
       const pitch = Math.min(areaW / most, EARLIER_BAR_MAX / 0.7);
-      ew.child(this.title("Earlier months", said, t).when(groups.length > 0, (d) => d.mt(8)))
+      ew.child(this.title("Earlier months", null, t).when(groups.length > 0, (d) => d.mt(8)))
         .child(this.earlierWeeks(t, agent, earlier.slice(-most), groups.length ? EARLIER_H : 2 * EARLIER_H + 8, pitch));
     }
+    // The week or month under the pointer, on a line of its own under the bars: always there, so
+    // nothing moves, and what is longer than the column goes on to a second line, never cut.
+    if (ew) ew.child(div().mt(5).min_h(14).line_height("14px").text_size(LABEL).text_color(t.dim).child(this.earlierWords(groups.length)));
     if (lay.yearOne) {
       const row = h_flex().items_start().gap(YEAR_GAP).child(cal).child(recs);
       if (ew) row.child(ew);
@@ -1878,30 +2223,46 @@ export default class Usage extends View {
   // An agent's weeks before this one, oldest left, on one scale to 100%, colored by where they
   // ended, `h` px tall, `pitch` apart, the newest against the percentage. A week that ran dry
   // has a cap in the foreground color on its bar, so it doesn't differ from a tight one by color
-  // alone. The pointer on a week names it in the title (hoverWeek).
+  // alone. A Codex week whose reset moved, so it ended before its week was out (`ended`), has a
+  // dashed outline over its slot. The pointer on a week names it under the bars (hoverWeek).
   earlierWeeks(t, agent, shown, h, pitch) {
     const bw = Math.max(4, Math.min(EARLIER_BAR_MAX, Math.round(pitch * 0.7)));
     // Each week a bar on a track of the full height, so a low week reads as low.
     const area = div().relative().h(h).w(Math.ceil(shown.length * pitch)).flex_none();
     shown.forEach((wk, i) => {
-      const v = Math.max(2, Math.min(100, wk.peak) / 100 * h);
+      // A week cut short (its reset moved): a dashed outline on its track, the fill and the cap
+      // inset 2 px inside it, so the dashes show on a full bar too.
+      const o = wk.ended ? 2 : 0, fw = bw - 2 * o, fh = h - 2 * o;
+      const v = Math.max(2, Math.min(100, wk.peak) / 100 * fh);
       const on = this.hoverWeek?.agent === agent && this.hoverWeek?.resets === wk.resets;
       const bar = div().id(`usage-ew-${agent}-${i}`).absolute().left(Math.round(i * pitch + (pitch - bw))).top(0).w(bw).h(h)
         .on_hover((hov, cx) => {
-          if (hov) { if (!on) { this.hoverWeek = { agent, resets: wk.resets, peak: wk.peak }; cx.notify(); } }
+          if (hov) { if (!on) { this.hoverWeek = { agent, resets: wk.resets, peak: wk.peak, ended: wk.ended }; cx.notify(); } }
           else if (this.hoverWeek?.agent === agent && this.hoverWeek?.resets === wk.resets) { this.hoverWeek = null; cx.notify(); }
         })
-        .child(div().absolute().left(0).top(0).w(bw).h(h).rounded(1.5).bg(on ? t.selected : t.hover))
-        .child(div().absolute().left(0).top(h - v).w(bw).h(v).rounded(1.5).bg(levelColor(endLevel(wk.peak), t)));
-      if (wk.peak >= 100) bar.child(div().absolute().left(0).top(0).w(bw).h(2).rounded_t(1.5).bg(t.foreground));
+        .child(div().absolute().left(0).top(0).w(bw).h(h).rounded(1.5).bg(on ? t.selected : t.hover)
+          .when(o > 0, (d) => d.border(1).border_dashed().border_color(t.muted)))
+        .child(div().absolute().left(o).top(o + fh - v).w(fw).h(v).rounded(1.5).bg(levelColor(endLevel(wk.peak), t)));
+      if (wk.peak >= 100) bar.child(div().absolute().left(o).top(o).w(fw).h(2).rounded_t(1.5).bg(t.foreground));
       area.child(bar);
     });
     const last = shown[shown.length - 1];
     return h_flex().h(h).items_end().text_size(LABEL)
-      .child(h_flex().w(EARLIER_LABEL).flex_none().gap(6).items_center().text_color(t.muted).child(agentIcon(agent, 12)).child(div().child(AGENTS[agent])))
+      .child(h_flex().w(EARLIER_LABEL).flex_none().gap(6).items_center().text_color(t.muted).child(agentIcon(agent, 12)).child(div().min_w(0).truncate().id(`earlier-name-${agent}`).tooltip(displayName(agent)).child(displayName(agent))))
       .child(div().flex_1().min_w(8))
       .child(area)
       .child(div().w(EARLIER_PCT).ml(6).flex_none().text_right().text_color(t.dim).font_family(MONO).child(`${Math.round(last.peak)}%`));
+  }
+
+  // The earlier week or month under the pointer in words, "" with none. A week names its agent
+  // when there are two rows of weeks.
+  earlierWords(rows) {
+    const hw = this.hoverWeek;
+    if (!hw) return "";
+    const peak = hw.peak >= 100 ? "ran dry" : `${Math.round(hw.peak)}%`;
+    if (hw.agent === "copilot") return `${monthOf(hw.resets)}: ${peak}`;
+    const who = rows > 1 ? `${displayName(hw.agent)}, ` : "";
+    return `${who}${weekSpan(hw.resets, hw.ended)}: ${peak}${hw.ended ? `, reset ${early(hw.resets - hw.ended)} early` : ""}`;
   }
 
   dayWords(y, i) {
@@ -1925,9 +2286,9 @@ export default class Usage extends View {
   fit() {
     const W = this.dims?.width ?? 1280, H = this.dims?.height ?? 1040;
     const clamp = (v, a, b) => Math.max(a, Math.min(b, Math.round(v)));
-    const n = this.snap ? this.reading().rulers.length : 2;
+    const n = this.rulerRows(W - 2 * PAD).length;
     const waitingH = this.reading().waiting.length * NAME_H;
-    const rulersH = n ? n * RULER_H + (n - 1) * RULER_GAP + waitingH : waitingH || NAME_H;
+    const rulersH = n ? n * RULER_H + (n - 1) * RULER_GAP + waitingH : waitingH || NAME_H + 12;
     const earlier = this.earlierGroups().length + this.earlierMonths().length > 0;
     const yearOne = W >= YEAR_ONE_ROW;
     const inner = W - 2 * PAD;
@@ -1939,14 +2300,18 @@ export default class Usage extends View {
     const three = W >= THREE_COLUMNS;
     const burn = this.burnLines();
     // Three limits sit side by side from WIDE_THREE; two from WIDE_CHARTS.
-    const wideAt = this.weekly().length > 2 ? WIDE_THREE : WIDE_CHARTS;
+    const count = this.weekly().length;
+    const wideAt = count > 3 ? Infinity : count > 2 ? WIDE_THREE : WIDE_CHARTS;
     const notes = this.reading().verdicts.length;
     const stackNotes = W < wideAt && notes > 1;
-    const headlineH = stackNotes ? STACKED_HEADLINE_H + (notes - 2) * (STACKED_HEADLINE_H - HEADLINE_H + 16) : HEADLINE_H;
-    const one = HEAD_H + headlineH + rulersH + CHART_FIXED + burnH(burn) + (this.failed ? 36 : 0);
+    const headlineH = !notes ? 0 : stackNotes ? STACKED_HEADLINE_H + (notes - 2) * STACKED_NOTE_H : HEADLINE_H;
+    const one = HEAD_H + headlineH + rulersH + (count ? CHART_FIXED + burnH(burn) : 0) + (this.failed ? 36 : 0);
     const spare = H - one - 1 - TOOLBAR_H - yearH;
     let chart, lower;
-    if (three && spare >= CHART_MIN + LOWER_MIN) {
+    if (!count) {
+      chart = 0;
+      lower = clamp(spare, LOWER_MIN, LOWER_MAX);
+    } else if (three && spare >= CHART_MIN + LOWER_MIN) {
       chart = clamp(spare - LOWER_MIN, CHART_MIN, CHART_MAX);
       lower = clamp(spare - chart, LOWER_MIN, LOWER_MAX);
     } else {
@@ -1970,6 +2335,35 @@ export default class Usage extends View {
 
   render(cx) {
     if (this.glance) return this.glance.render(cx);
+    if (this.preferences) return this.preferences.render(cx);
+    if (this.redirect) return div().size_0();
+    if (this.disabled || this.obsolete || !this.currentMode()) {
+      if (!this.closing && !checking()) {
+        this.closing = true;
+        cx.spawn(async cx => {
+          await cx.sleep(0);
+          this.timer?.cancel();
+          if (this.overlay) closeOverlay(this.overlay);
+          if (this.disabled) notify({ title: "Agent Usage is off", body: "Turn it on in Power Tools Settings → Features." });
+        });
+      }
+      return div().size_0();
+    }
+    if (this.simple) {
+      const poll = this.localPoll ?? (sidebar?.timer ? sidebar : null);
+      if (!poll) {
+        cx.spawn(async cx => {
+          await cx.sleep(0);
+          if (!sidebar?.timer && !this.localPoll && this.currentMode()) {
+            this.startPoll(cx);
+            cx.notify();
+          }
+        });
+        return div().size_0();
+      }
+      this.localPoll?.follow(cx);
+      return compactView(this, poll);
+    }
     const t0 = Date.now();
     const el = this.draw(cx);
     this.drawMost = Math.max(this.drawMost, Date.now() - t0);
@@ -1980,8 +2374,9 @@ export default class Usage extends View {
     const t = theme();
     const enabled = agentsOn(shared);
     this.followSettings(cx, enabled);
+    this.followCodex(cx);
     const root = v_flex().id("usage").size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(BODY)
-      .track_focus(this.handle)
+      .track_focus(this.handle).tab_index(0).tab_stop(false)
       .on_key_down((e, cx) => this.key(e, cx))
       .on_size_change((size, cx) => {
         const z = this.zoom();
@@ -1993,19 +2388,21 @@ export default class Usage extends View {
     if (this.failed) {
       body.child(h_flex().flex_none().px(PAD).py(8).gap(12).items_center().border_b(1).border_color(t.border).text_size(BODY)
         .child(div().flex_1().min_w(0).truncate().text_color(t.ansi1).child(this.failed))
-        .child(div().id("usage-retry").px(8).py(3).rounded(5).cursor_pointer().text_color(t.muted)
+        .child(div().id("usage-retry").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).px(8).py(3).rounded(5).cursor_pointer().text_color(t.muted)
           .hover((st) => st.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => cx.spawn(async (cx) => this.collect(cx)))
           .child("Try again")));
     }
     // Totals combine agents. While their selection changes, show just the individual
     // readings we already have until the collector returns that selection's totals.
-    const matching = this.snap && (this.snap.agents ?? AGENT_IDS).join() === enabled.join();
+    const prefs = quotaPrefs(shared);
+    const matching = this.snap && JSON.stringify(this.snap.links ?? {}) === JSON.stringify(prefs.links) && (this.snap.agents ?? AGENT_IDS).join() === enabled.join();
     if (!matching && (this.snap || shared(DASHBOARD_LIMITS))) {
       const limits = shared(DASHBOARD_LIMITS) ?? {};
-      const rows = widgetRows(limits.claude, limits.codex, Date.now(), limits.copilot);
+      const value = id => enabled.includes(id) ? limits[id] : null;
+      const rows = widgetRows(value("claude"), value("codex"), Date.now(), value("copilot"), value("agy"), limits.quotas, prefs, enabled.includes("copilot") ? limits.online : []);
       const list = v_flex().px(PAD).py(10);
-      for (const row of rows) if (enabled.includes(row.agent)) {
+      for (const row of rows) {
         list.child(this.quotaRow(t, row.agent, row.reset ? row.words : `${row.pct}%`));
       }
       if (!this.failed) list.child(div().text_size(BODY).text_color(t.muted).child("Updating usage…"));
@@ -2017,9 +2414,9 @@ export default class Usage extends View {
     const range = RANGES.find((r) => r.id === this.range);
     const lay = this.fit();
     // Zone one: will it last.
-    body.child(this.headline(t, lay));
+    if (lay.headlineH) body.child(this.headline(t, lay));
     body.child(this.rulers(t));
-    body.child(this.charts(t, lay));
+    if (lay.chart) body.child(this.charts(t, lay));
     // Zone two: where it went. Three columns, or two with Models and Machines under them.
     const two = v_flex().flex_none().pt(10).border_t(1).border_color(t.border).child(this.toolbar(t, rv, range, lay));
     const top = h_flex().flex_none().h(lay.lower).child(this.projects(t, rv, lay)).child(this.middle(t, rv, lay));

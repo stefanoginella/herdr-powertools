@@ -10,6 +10,8 @@ Place a 32 px resting equalizer before the workspace navigation arrows in the 28
 
 ## How it behaves
 
+When `shared("powertools.features")?.spotify_mini` is false, stop the listener after its pending call, discard its result and queued commands, close the player and block shortcuts. Leave Spotify and saved pins alone. Resume once when enabled. The neighboring status block increments shared `spotify-mini.generation` on switch-off. Check it before queuing or resuming commands so a quick off/on also discards pending skips.
+
 Ctrl+Cmd+M or the status title opens the player. Space toggles playback, Left and Right change tracks and Up and Down change the app volume. The heart and L open a popup with a link to the current song in Spotify so the user can save it. Right-click the heart to also get Toggle Like / Unlike. Long labels scroll only when clipped. The status title moves slowly with ease-in-out and holds for two seconds at each end. Pausing preserves every item and its position. Bind Ctrl+Cmd+P to play/pause, Ctrl+Cmd+Left/Right to previous/next, Ctrl+Cmd+Up/Down to volume and Ctrl+Cmd+L to the song's Save menu throughout Herdr. A pin has a name and a Spotify playlist link. Save it, open it in Spotify or remove it. Saving the same playlist again updates its name.
 
 ## Built from
@@ -18,7 +20,7 @@ Mount `spotify-mini` with props `{"statusBlock":"spotify-status"}` in a layout b
 
 ## Watch out
 
-A layout that should load without this mod gives the status block a layout option whose `set` hides it: Herdr then treats the block as optional. Keep status reads passive when Spotify is closed. Check the displayed track again before sending the right-click Like / Unlike toggle. Spotify may need macOS Automation permission, and simulated shortcuts need Accessibility. Preserve the user's focus when sending the toggle and show permission failures. Keep pin entry separate from player shortcuts.
+The Power Tools layout starts the block hidden so the package is optional. Its status row shows it on macOS when installed and enabled. Keep status reads passive when Spotify is closed. Check the displayed track again before sending the right-click Like / Unlike toggle. Spotify may need macOS Automation permission, and simulated shortcuts need Accessibility. Preserve the user's focus when sending the toggle and show permission failures. Keep pin entry separate from player shortcuts.
 
 ## Done when
 

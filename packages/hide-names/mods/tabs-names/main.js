@@ -56,9 +56,12 @@ function savedPanels() {
 }
 
 // names: each toolbar button's width with its label (its padding, icon, gap and text at 12.5 px),
-// and with only its icon, so the squeeze makes room for Power Tools' extra buttons.
+// and with only its icon (a 28 px square, as the row's other buttons), so the squeeze makes room for
+// Power Tools' extra buttons. The labels show only with Toolbar labels on in Power Tools Settings
+// (shared `tabs-names.toolbarLabels`, off unless true).
 const TOOL_WIDTH = { editor: 71, files: 64, search: 78, git: 54, changes: 86 };
-const TOOL_ICON_WIDTH = 32;
+const TOOL_ICON_WIDTH = 28;
+const TOOLBAR_LABELS = "tabs-names.toolbarLabels";
 const EDITOR_GAP = 4;
 // names: how far (px at zoom 1) the pointer moves with a tab held before it is a drag, so a plain
 // click draws nothing new; and how a dragged tab and the place it would land look.
@@ -409,7 +412,7 @@ export default class Tabs extends View {
     const gap = editor ? EDITOR_GAP : 0;
     const panelWidths = tools.reduce((sum, tool) => sum + TOOL_WIDTH[tool], gap);
     const iconWidths = tools.length * TOOL_ICON_WIDTH + gap;
-    const panelLabels = tabRoom >= 110 + panelWidths;
+    const panelLabels = shared(TOOLBAR_LABELS) === true && tabRoom >= 110 + panelWidths;
     const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
     const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
     const narrowTab = tabWidth < 145;
@@ -506,7 +509,8 @@ export default class Tabs extends View {
       .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.chrome}00`, t.chrome)).absolute().top(0).left(0).size_full());
     this.syncPanel(space, panel, body, enabled, cx);
     // names: Editor toggles a pane, while Files, Search and Git switch the side panel through togglePanel().
-    const toolButton = (id, label, icon, on, click, tip) => h_flex().id(id).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
+    const toolButton = (id, label, icon, on, click, tip) => h_flex().id(id).h(28).flex_none().items_center().rounded(7)
+      .when(panelLabels, el => el.px(9).gap(6)).when(!panelLabels, el => el.w(TOOL_ICON_WIDTH).justify_center())
       .accessibility_label(label).when(Boolean(tip) || !panelLabels, el => el.tooltip(tip ?? label))
       .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)

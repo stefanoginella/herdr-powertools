@@ -24,9 +24,12 @@
 // the model, an estimate, and there is none without a price. `from` keeps the agent that ran it.
 //
 // Copilot (agent "copilot") is its own agent whatever model it ran: the Other models' rules don't
-// apply to it. Its rows have no cost and carry `pr`, the premium requests they cost; a call on the
-// person's own key (`byok`) is an other model's row (from "copilot"), out of its limit. Its limit
-// is a month's (`copilot.month`), drawn by weekView with a day a slot.
+// apply to it. Its rows have no cost and carry `pr`, what they were charged in its plan's unit: AI
+// Credits (`credits` on the data and its views) on a plan its cache says is billed by tokens,
+// from the collector's `aiu` (issue #53), else premium requests, their calls' multipliers (the
+// collector's `pr`). A call
+// on the person's own key (`byok`) is an other model's row (from "copilot"), out of its limit. Its
+// limit is a month's (`copilot.month`), drawn by weekView with a day a slot.
 //
 // Every part of a v2 or v3 document (top, recent, limits.*.weeks, took.docker) is optional: an
 // older document leaves that part out. The results are plain data, small enough to keep as the
@@ -34,6 +37,8 @@
 
 import { pace, verdict, burn, evenAt, bends, usableMsBetween, WEEK_MS, HOUR_MS, MONTH_MAX_DAYS } from "./pace.js";
 import { isOther, priceFor, priceOf } from "./model-rules.js";
+import { subscriptionReadings, copilotReadings, mergeAgy, codexFiveHour } from "./subscriptions.js";
+import { AGENT_IDS, QUOTA_AGENT_IDS, usesOtherRules } from "./usage-agents.js";
 
 export const DAY_MS = 86_400_000;
 // Colored projects of a weekly limit: the rest are one band.
@@ -95,8 +100,9 @@ export function tokens(v) {
 
 // A weekly window that ends at `resets`, as its days: "9–15 Nov", "30 Nov – 6 Dec". Its last
 // day is the one 12 hours before the reset (a reset on Sunday morning ends the week on Saturday).
-export function weekSpan(resets) {
-  const a = new Date(resets - 7 * DAY_MS), b = new Date(resets - 12 * 3_600_000);
+// A week that `ended` early (a Codex window cut short) ends on that day instead.
+export function weekSpan(resets, ended) {
+  const a = new Date(resets - 7 * DAY_MS), b = new Date(ended ?? resets - 12 * 3_600_000);
   if (a.getMonth() === b.getMonth()) return `${a.getDate()}–${b.getDate()} ${MONTHS[b.getMonth()]}`;
   return `${a.getDate()} ${MONTHS[a.getMonth()]} – ${b.getDate()} ${MONTHS[b.getMonth()]}`;
 }
@@ -171,26 +177,40 @@ export function prepare(docs, now, rules = {}, prices = {}) {
   const top = [];
   const recent = new Map();
   const docker = {};
-  let claude = null, codex = null, copilot = null, older = null, firstClaude = null, firstDay = null, tz = null, blocked = false;
+  const limits = { claude: null, codex: null };
+  let older = null, firstClaude = null, firstDay = null, tz = null, blocked = false;
+  let firstRecord = null;
   // Every model each agent ran, with its tokens and what the collectors judged it (any machine
-  // judging it other): for Power Tools Settings.
+  // judging it other): for Agent Usage settings.
   const models = new Map();
+  // Copilot's unit: AI Credits when the newest reading says the plan is billed by tokens (`tb`)
+  // and some machine's records carry them; else premium requests, the calls' multipliers, as
+  // before issue #53. In credits, a row whose records carry none has no charge (`pr` undefined):
+  // an older Copilot CLI's, or a day kept in history whose files are gone.
+  let credits = false, newest = null;
+  for (const { doc } of docs) {
+    if (!doc || !Array.isArray(doc.rows)) continue;
+    const l = doc.limits?.copilot;
+    if (l && (!newest || l.at > newest.at)) newest = l;
+    if (!credits) credits = doc.rows.some((r) => r.agent === "copilot" && typeof r.aiu === "number");
+  }
+  if (newest?.tb !== true) credits = false;
+  const charged = (x, pr, aiu) => { const v = x[credits ? aiu : pr]; return typeof v === "number" ? v : credits ? undefined : 0; };
   for (const { machine, doc } of docs) {
     if (!doc || !Array.isArray(doc.rows)) continue;
     // Other, by the person's rules, and else by this machine's collector. → false, or the model's
     // price: { in, out, cached? }, null without one.
-    const auto = { claude: new Set(listOf(doc.other?.claude)), codex: new Set(listOf(doc.other?.codex)) };
+    const auto = Object.fromEntries(AGENT_IDS.filter(usesOtherRules).map((id) => [id, new Set(listOf(doc.other?.[id]))]));
     const memo = new Map();
     const other = (agent, model) => {
-      if (agent === "copilot") return false;
-      const a = agent === "codex" ? "codex" : "claude";
-      const k = `${a}\n${model}`;
+      if (!usesOtherRules(agent)) return false;
+      const k = `${agent}\n${model}`;
       let v = memo.get(k);
       if (v === undefined) {
-        v = isOther(rules, model, auto[a].has(model)) ? { price: priceFor(prices, model) } : false;
+        v = isOther(rules, model, auto[agent].has(model)) ? { price: priceFor(prices, model) } : false;
         memo.set(k, v);
-        const seen = models.get(k) ?? { agent: a, model, auto: false, T: 0 };
-        if (auto[a].has(model)) seen.auto = true;
+        const seen = models.get(k) ?? { agent, model, auto: false, T: 0 };
+        if (auto[agent].has(model)) seen.auto = true;
         models.set(k, seen);
       }
       return v;
@@ -198,22 +218,27 @@ export function prepare(docs, now, rules = {}, prices = {}) {
     if (machine === null) { older = doc.older ?? null; tz = doc.tz ?? null; }
     if (doc.took?.volumesBlocked) blocked = true;
     if (typeof doc.took?.docker === "string") docker[machine ?? ""] = doc.took.docker;
-    const lc = doc.limits?.claude, lx = doc.limits?.codex, lp = doc.limits?.copilot;
-    if (lc && (!claude || lc.at > claude.at)) claude = lc;
-    if (lx && (!codex || lx.at > codex.at)) codex = lx;
-    if (lp && (!copilot || lp.at > copilot.at)) copilot = lp;
+    for (const id of QUOTA_AGENT_IDS) {
+      const reading = doc.limits?.[id];
+      if (id === "agy" && reading) {
+        limits[id] = mergeAgy(limits[id], { ...reading, weekMachine: machine, shortMachine: machine }, now);
+      } else if (reading && (!limits[id] || reading.at > limits[id].at)) {
+        limits[id] = id === "copilot" ? { ...reading, cacheMachine: machine } : reading;
+      }
+    }
     for (const r of doc.rows) {
       const p = project(machine, r.project ?? "");
       const dm = day(r.d);
       if (firstDay === null || dm < firstDay) firstDay = dm;
       // A plugin eval's result is no transcript: Claude's record starts with the transcripts.
       const ev = r.where === "eval";
+      if (!ev && (firstRecord === null || dm < firstRecord)) firstRecord = dm;
       if (r.agent === "claude" && !ev && (firstClaude === null || dm < firstClaude)) firstClaude = dm;
       const tok = [r.in ?? 0, r.out ?? 0, r.cw ?? 0, r.cr ?? 0];
       const model = r.model ?? "unknown";
       const cop = r.agent === "copilot";
       const oth = cop ? (r.byok === true ? { price: null } : false) : other(r.agent, model);
-      if (!cop) models.get(`${r.agent === "codex" ? "codex" : "claude"}\n${model}`).T += tok[0] + tok[1] + tok[2] + tok[3];
+      if (usesOtherRules(r.agent)) models.get(`${r.agent}\n${model}`).T += tok[0] + tok[1] + tok[2] + tok[3];
       // An other model's printed cost is the one Claude Code made up: its cost is the person's
       // price for it, an estimate, or none.
       const priced = oth ? oth.price !== null : typeof r.cost === "number";
@@ -225,7 +250,7 @@ export function prepare(docs, now, rules = {}, prices = {}) {
         // Tokens: input (uncached, for both agents: the collector takes Codex's cached input out of
         // its input), output, cache write, cache read; T is their total.
         tok, T: tok[0] + tok[1] + tok[2] + tok[3],
-        ...(cop && !oth ? { pr: typeof r.pr === "number" ? r.pr : 0 } : {}),
+        ...(cop && !oth ? { pr: charged(r, "pr", "aiu") } : {}),
       });
     }
     for (const s of doc.sessions ?? []) {
@@ -233,7 +258,7 @@ export function prepare(docs, now, rules = {}, prices = {}) {
     }
     for (const s of Array.isArray(doc.top) ? doc.top : []) {
       if (!s || !Number.isFinite(s.last)) continue;
-      const from = s.agent === "codex" || s.agent === "copilot" ? s.agent : "claude";
+      const from = typeof s.agent === "string" && s.agent ? s.agent : "claude";
       let cost = typeof s.cost === "number" ? s.cost : null;
       const tok = typeof s.tok === "number" ? s.tok : 0;
       // Its other models' printed cost is taken out, and what the person's prices make of their
@@ -254,7 +279,7 @@ export function prepare(docs, now, rules = {}, prices = {}) {
         p: project(machine, s.project ?? ""), agent, from,
         title: typeof s.title === "string" && s.title.trim() ? s.title.trim() : null, last: s.last,
         tok, cost, est: cost === null ? 0 : s.est === true ? cost : Math.min(cost, added), sub: typeof s.sub === "number" ? s.sub : 0,
-        ...(from === "copilot" ? { pr: typeof s.pr === "number" ? s.pr : 0 } : {}),
+        ...(from === "copilot" ? { pr: charged(s, "pr", "aiu") } : {}),
       });
     }
     // What each project spent in the last hour, one entry a project and agent (its machines
@@ -264,7 +289,8 @@ export function prepare(docs, now, rules = {}, prices = {}) {
     for (const x of Array.isArray(doc.recent) ? doc.recent : []) {
       if (!x || !(x.n60 > 0 || x.cost60 > 0)) continue;
       const p = project(machine, x.project ?? "");
-      addRecent(recent, p, x.byok === true || (typeof x.model === "string" && other(x.agent, x.model)) ? { ...x, agent: "other", cost60: 0, cost15: 0 } : x);
+      addRecent(recent, p, (x.agent === "copilot" && x.byok === true) || (typeof x.model === "string" && other(x.agent, x.model)) ? { ...x, agent: "other", cost60: 0, cost15: 0 }
+        : x.agent === "copilot" ? { ...x, pr60: charged(x, "pr60", "aiu60") } : x);
     }
   }
   // Only a project with a reply in the last hour, of that agent.
@@ -317,7 +343,7 @@ export function prepare(docs, now, rules = {}, prices = {}) {
   top.sort((a, b) => b.tok - a.tok);
   // blocked: OrbStack's volumes did not answer on some machine (collector v1).
   return {
-    now, rows, sessions, projects: Object.fromEntries(projects), claude, codex, ...(copilot ? { copilot } : {}), older, firstClaude, firstDay, tz, blocked,
+    now, rows, sessions, projects: Object.fromEntries(projects), ...limits, ...(credits ? { credits: true } : {}), older, firstClaude, firstRecord, firstDay, tz, blocked,
     top, docker, hasRecent: docs.some(({ doc }) => Array.isArray(doc?.recent)),
     models: [...models.values()].sort((a, b) => (a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : b.T - a.T || (a.model < b.model ? -1 : 1))),
     recent: [...recent.values()].sort((a, b) => b.tok60 - a.tok60 || b.n60 - a.n60 || (a.p < b.p ? -1 : a.p > b.p ? 1 : 0))
@@ -326,16 +352,17 @@ export function prepare(docs, now, rules = {}, prices = {}) {
 }
 
 // One entry a project and agent ("other" for other models): { p, agent, tok60, cost60, est, n15,
-// n60, last }, and Copilot's premium requests of the last hour (pr60).
+// n60, last }, and what Copilot was charged in the last hour, in its unit (pr60: left out when
+// none of its calls say, as records without credits in a collection counted in credits).
 function addRecent(map, p, x) {
-  const agent = x.agent === "codex" || x.agent === "other" || x.agent === "copilot" ? x.agent : "claude";
+  const agent = typeof x.agent === "string" && x.agent ? x.agent : "claude";
   const k = `${agent}\n${p}`;
   const o = map.get(k) ?? { p, agent, tok60: 0, cost60: 0, est: false, n15: 0, n60: 0, last: 0 };
   const cost = x.cost60 ?? 0;
   o.tok60 += x.tok60 ?? 0; o.cost60 += cost; o.n15 += x.n15 ?? 0; o.n60 += x.n60 ?? 0;
   if (cost > 0 && (x.est || agent === "codex")) o.est = true;
   o.last = Math.max(o.last, x.last ?? 0);
-  if (agent === "copilot") o.pr60 = (o.pr60 ?? 0) + (x.pr60 ?? 0);
+  if (agent === "copilot" && x.pr60 != null) o.pr60 = (o.pr60 ?? 0) + x.pr60;
   map.set(k, o);
 }
 
@@ -353,7 +380,8 @@ export function burning(recent, most, agents = ["claude", "codex"]) {
 }
 
 // A weekly limit's points are put on projects by their cost (Codex's: the estimate); an agent
-// with no cost at all in the window, by tokens. Copilot's month's, by premium requests.
+// with no cost at all in the window, by tokens. Copilot's month's, by what its rows were charged
+// (`pr`: AI Credits, or premium requests).
 function weigher(rows) {
   for (const r of rows) if (r.pr > 0) return (x) => x.pr ?? 0;
   for (const r of rows) if (r.cost > 0) return (x) => x.cost;
@@ -381,25 +409,42 @@ function rank(rows, w) {
 
 // One agent's weekly limit (`agent`: "claude" or "codex"), at `now`; Copilot's (`agent`
 // "copilot") is its month: the same, with a day a slot, its month's length and its earlier
-// months, and `month: true`, `pr` (the premium requests of its rows) and `entitlement`.
+// months, and `month: true`, `pr` (what its rows were charged), `entitlement`, `credits` (`pr` is
+// AI Credits, not premium requests) and `tb` (the plan's entitlement is: its cache says it is
+// billed by tokens).
 export function weekView(data, now, agent = "claude") {
   const month = agent === "copilot";
-  const lim = month ? data.copilot : agent === "codex" ? data.codex : data.claude;
+  const lim = data[agent];
   const week = month ? lim?.month : lim?.week;
+  const origin = agent === "agy" ? { shortAt: lim?.shortAt, weekMachine: lim?.weekMachine, shortMachine: lim?.shortMachine } : {};
   const SLOT = month ? DAY_MS : HOUR_MS;
   const len = month ? (week?.resets && week?.start && week.start < week.resets ? week.resets - week.start : 30 * DAY_MS) : WEEK_MS;
   const days = month ? MONTH_MAX_DAYS : undefined;
-  const more = month ? { month: true, entitlement: lim?.entitlement ?? null, unlimited: lim?.unlimited === true } : {};
+  const more = month ? { month: true, cacheMachine: lim?.cacheMachine, cacheKey: lim?.cacheKey, ...(lim?.free && { free: lim.free }), entitlement: lim?.entitlement ?? null, unlimited: lim?.unlimited === true,
+    credits: data.credits === true, tb: lim?.tb === true } : {};
+  // A week cut short: the next window (the current one for the newest) started, its reset less a
+  // week, over 3 hours before this one's reset: Codex's server moved the reset or ended it early.
+  // `ended` is when that window started. A gap between windows is no move: Codex starts a window
+  // at the first use after the last one. Claude's resets are seven days apart: none is marked
+  // unless one moves.
   const earlier = (Array.isArray(month ? lim?.months : lim?.weeks) ? (month ? lim.months : lim.weeks) : [])
-    .filter((w) => w && typeof w.peak === "number" && (!week?.resets || w.resets < week.resets - 3 * HOUR_MS))
-    .sort((a, b) => b.resets - a.resets).slice(0, month ? 12 : 6).reverse().map((w) => ({ resets: w.resets, peak: w.peak }));
+    .filter((w) => w && typeof w.peak === "number" && (!week?.resets || w.resets < week.resets - (agent === "agy" ? 0 : 3 * HOUR_MS)))
+    .sort((a, b) => b.resets - a.resets)
+    .map((w, i, all) => {
+      const next = (i ? all[i - 1].resets : week?.resets ?? NaN) - WEEK_MS;
+      return { resets: w.resets, peak: w.peak, ...(!month && agent !== "agy" && next < w.resets - 3 * HOUR_MS && { ended: next }) };
+    })
+    .slice(0, month ? 12 : 6).reverse();
   // Without a reading the projects of the last seven days still get their colors.
   if (!week || week.pct == null || !week.resets || week.resets <= now) {
     const rows = windowRows(data, agent, now - (month ? len : WEEK_MS), now, month);
-    return { agent, none: true, stale: week?.resets && week.resets <= now ? week.resets : null, top: rank(rows, weigher(rows)).slice(0, TOP).map(([k]) => k), fiveHour: lim?.fiveHour ?? null, at: lim?.at ?? null, earlier,
+    return { agent, none: true, stale: week?.resets && week.resets <= now ? week.resets : null, top: rank(rows, weigher(rows)).slice(0, TOP).map(([k]) => k), fiveHour: lim?.fiveHour ?? null, at: lim?.at ?? null, ...origin, earlier,
       ...(month ? { ...more, pr: round2(rows.reduce((a, r) => a + (r.pr ?? 0), 0)), tok: rows.reduce((a, r) => a + r.T, 0) } : {}) };
   }
-  const end = week.resets, start = end - len, upto = Math.min(now, end);
+  const end = week.resets, upto = Math.min(now, end);
+  // A reply at the exact start (or within a producer's reset rounding)
+  // still carries a measured value. Keep the start point before that reply.
+  const start = lim.source ? Math.min(end - len, lim.at - 1) : end - len;
   const rows = windowRows(data, agent, start, upto, month);
   const wt = weigher(rows);
   const ranked = rank(rows, wt);
@@ -495,7 +540,7 @@ export function weekView(data, now, agent = "claude") {
     projection = bends(now, to, days).map((t) => [t, Math.min(100, week.pct + rate * usableMsBetween(now, t, days))]);
   }
   return {
-    agent, none: false, start, end, now: upto, pct: week.pct, at: lim.at, fiveHour: lim.fiveHour ?? null,
+    agent, none: false, start, end, now: upto, pct: week.pct, at: lim.at, fiveHour: lim.fiveHour ?? null, ...origin,
     samples, pace: p, verdict: v, burst: burn(week, lim.at, now), top, times, tops, even, projection,
     cost: round2(cost), tok, est: round2(est), earlier, points, pts: share.slice(0, POINTS_MOST), ptsRest,
     readings: pts.slice(1).map(([t, v]) => [t, v]),
@@ -561,10 +606,11 @@ export function rangeView(data, id, filter, now, claims) {
 
   // The change against the period before, in tokens: full days only (today left out) against as
   // many full days before them; for 24 hours, the last 24 full hours against the 24 before. Said
-  // only when the earlier period is wholly on record for Claude.
+  // only when records cover the earlier period, counting from Claude's transcripts if present.
   let prev = null;
   const fair = fairPeriods(id, now);
-  if (fair && data.firstClaude !== null && data.firstClaude <= shiftDay(fair.prevFrom, 0)) {
+  const since = data.firstClaude ?? data.firstRecord;
+  if (fair && since !== null && since <= shiftDay(fair.prevFrom, 0)) {
     let pv = 0, cv = 0;
     for (const r of data.rows) {
       if (filter && r.p !== filter) continue;
@@ -666,16 +712,16 @@ export function rangeView(data, id, filter, now, claims) {
   // Models, one unit: each model's share is of every token of the range, both agents and the
   // other models; each group keeps its own totals. A model with no price says so (`priced`); an
   // other model is named as written and says which agent ran it (`from`).
-  const groups = {};
-  for (const a of ["claude", "codex", "copilot", "other"]) groups[a] = { T: 0, cost: 0, est: 0, models: new Map() };
+  const groups = Object.create(null);
+  for (const a of [...AGENT_IDS, "other"]) groups[a] = { T: 0, cost: 0, est: 0, models: new Map() };
   let subT = 0;
   for (const r of mine) {
-    const g = groups[r.a === "codex" || r.a === "other" || r.a === "copilot" ? r.a : "claude"];
+    const g = groups[r.a] ?? groups.claude;
     g.T += r.T; g.cost += r.cost; g.est += r.est;
     if (r.pr !== undefined) g.pr = (g.pr ?? 0) + r.pr;
     if (r.sub) subT += r.T;
     // An other model ran through Claude Code and through Codex is a row for each.
-    const from = r.from === "codex" || r.from === "copilot" ? r.from : "claude";
+    const from = typeof r.from === "string" && r.from ? r.from : "claude";
     const k = g === groups.other ? `${from}\n${r.model}` : r.model;
     const m = g.models.get(k) ?? { id: r.model, T: 0, cost: 0, est: 0, priced: false, from };
     m.T += r.T; m.cost += r.cost; m.est += r.est; if (r.priced) m.priced = true;
@@ -685,6 +731,13 @@ export function rangeView(data, id, filter, now, claims) {
   const list = (g) => [...g.models.values()].filter((m) => m.T > 0).sort((a, b) => b.T - a.T)
     .map((m) => ({ id: m.id, name: g === groups.other ? m.id : modelName(m.id), T: m.T, cost: round2(m.cost), est: round2(m.est), priced: m.priced, share: T > 0 ? m.T / T : 0, from: m.from, ...(m.pr !== undefined ? { pr: round2(m.pr) } : {}) }));
   const total = (g) => ({ T: g.T, cost: round2(g.cost), est: round2(g.est), ...(g.pr !== undefined ? { pr: round2(g.pr) } : {}) });
+  const byAgent = {};
+  for (const id of AGENT_IDS) {
+    const g = groups[id];
+    if (g.models.size || g.cost > 0) {
+      byAgent[id] = { ...total(g), ...(id === "copilot" && data.credits ? { credits: true } : {}), models: list(g) };
+    }
+  }
 
   // Before the first transcript: only Claude Code's own daily counts.
   let older = null;
@@ -699,9 +752,9 @@ export function rangeView(data, id, filter, now, claims) {
 
   return {
     id, filter, segKeys, T, cost: round2(cost), est: round2(est), n, tokens, sessions: sess, unit, bars, most, prev, projects, sparks, biggest,
-    machines, claude: list(groups.claude), codex: list(groups.codex), cgroup: total(groups.claude), xgroup: total(groups.codex),
+    machines, byAgent, claude: byAgent.claude?.models ?? [], codex: byAgent.codex?.models ?? [], cgroup: total(groups.claude), xgroup: total(groups.codex),
     other: list(groups.other), ogroup: total(groups.other),
-    ...(groups.copilot.models.size ? { copilot: list(groups.copilot), pgroup: total(groups.copilot) } : {}),
+    ...(byAgent.copilot ? { copilot: byAgent.copilot.models, pgroup: { ...total(groups.copilot), ...(data.credits ? { credits: true } : {}) } } : {}),
     sub: T > 0 ? subT / T : null, older, empty: mine.length === 0,
   };
 }
@@ -805,3 +858,59 @@ export function modelName(id) {
   return id.split("-").map(cap).join(" ");
 }
 function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
+
+// A quota reported by another client has no reliable per-project split. Even
+// after linking, never charge it to the sessions we happen to have on disk.
+export function importedViews(data, quotas, prefs, now, snapshotAt = now) {
+  if (!quotas.length) return {};
+  const native = { ...data };
+  if (data.codex) {
+    const short = codexFiveHour([data.codex.primary, data.codex.secondary], now);
+    if (short) native.codex = { ...data.codex, fiveHour: { ...short, windowMs: short.windowMinutes * 60_000 }, shortAt: short.at ?? data.codex.at };
+  }
+  const views = {};
+  // Keep hidden views so that showing a subscription requires no rescan.
+  for (const q of subscriptionReadings(native, quotas, { ...prefs, hidden: {} }, now, true)) {
+    if (!q.source) continue;
+    const build = r => {
+      // Select live windows at the current time, but keep the saved chart's
+      // clock for each window that still comes from the snapshot.
+      const weekAt = r.source === "CLI" ? now : snapshotAt;
+      const w = weekView({ rows: [], [q.id]: { ...r, weeks: q.weeks } }, weekAt, q.id);
+      return { ...w, source: r.source, shortAt: r.shortAt, shortSource: r.shortSource,
+        shortForecastAt: r.shortSource === "CLI" ? now : snapshotAt };
+    };
+    const w = views[q.id] = build(q);
+    if (q.fallbacks) w.fallbacks = q.fallbacks.map(({ time, next }) => ({ time, view: build(next) }));
+  }
+  return views;
+}
+
+// Online balances are snapshots, never observations in the native cache's
+// usage history. Only a confirmed link can amend its displayed balances.
+export function onlineViews(cached, online, prefs, now) {
+  const views = {};
+  if (!online.length || !prefs.copilotOnline) return views;
+  const cache = cached && { ...cached, ...cached.month };
+  const at = time => copilotReadings(cache, online, { ...prefs, hidden: {} }, time);
+  function build(q) {
+    const month = q.pct == null ? null : { pct: q.pct, resets: q.resets, start: q.start };
+    const lim = { ...q, month, months: q.id === "copilot" ? cached?.cacheMonths ?? [] : [] };
+    const w = weekView({ rows: [], copilot: lim }, now, "copilot");
+    return { ...w, agent: q.id, source: q.source, tb: q.tb };
+  }
+  for (const q of at(now)) {
+    if (!q.source) continue;
+    const w = views[q.id] = build(q);
+    if (q.id !== "copilot") continue;
+    let current = q, time = now;
+    while (true) {
+      const resets = [current.resets, current.free?.chat?.resets, current.free?.completions?.resets];
+      time = Math.min(...resets.filter(t => t > time));
+      if (!Number.isFinite(time)) break;
+      current = at(time).find(r => r.id === "copilot");
+      (w.fallbacks ??= []).push({ time, view: build(current) });
+    }
+  }
+  return views;
+}

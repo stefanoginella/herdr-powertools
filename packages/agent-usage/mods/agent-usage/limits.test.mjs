@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from './limits.js';
 import { burn, WEEK_MS } from './pace.js';
+import { quotaId } from './subscriptions.js';
 
 const H = 3_600_000, DAY = 86_400_000;
 const resets = new Date(2026, 10, 29, 6, 0).getTime(); // Sunday 06:00
@@ -176,6 +177,21 @@ test('a stale, exhausted Copilot month leaves the footer to the next forecast', 
   assert.equal(L.widgetForecast(rows, null), rows[0]);
 });
 
+test('Copilot Free prefers Chat and shows live Completions when Chat is missing or expired', () => {
+  const balance = (pct, resets, at = now) => ({ pct, resets, start: resets - 30 * DAY, at });
+  const chat = balance(14, now + H);
+  const completions = balance(0, now + 2 * H, now - 7 * H);
+  const row = (free, time = now) => L.widgetRows(null, null, time, { at: now, pct: null, entitlement: 0, free })[0];
+  assert.equal(row({ chat, completions }).label, 'Copilot Chat');
+  for (const free of [{ completions }, { chat, completions }]) {
+    const active = row(free, chat.resets);
+    assert.equal(active.label, 'Copilot Completions');
+    assert.equal(active.pct, 0);
+    assert.equal(active.old, true);
+    assert.equal(row(free, completions.resets).words, 'Awaiting reading');
+  }
+});
+
 test('the widget uses the earliest run-out across agents and within one agent', () => {
   const week = { pct: 90, resets, at: now };
   const five = { pct: 60, resets: now + 3 * H, windowMs: 5 * H };
@@ -187,6 +203,36 @@ test('the widget uses the earliest run-out across agents and within one agent', 
   assert.equal(rows[1].label, 'Codex 5h');
   assert.equal(L.widgetForecast(rows, null), rows[1]);
   assert.equal(L.widgetForecast(rows, 'claude'), rows[0]);
+});
+
+test('Agy is opt-in and shares forecasting with local quota sources', () => {
+  const week = { at: now, pct: 10, resets };
+  const agy = { ...week, fiveHour: { pct: 100, resets: now + 2 * H } };
+  const rows = online => L.widgetRows(null, null, now, null, agy, [], { online });
+  assert.deepEqual(rows(false), []);
+  assert.deepEqual(rows(true).map(r => [r.label, r.words]), [['Agy 5h', 'dry until today 13:00']]);
+  const calm = L.widgetRows(week, { week }, now, { ...week, start: resets - 30 * DAY }, week, [], { online: true });
+  assert.equal(calm.length, 4);
+  assert.equal(L.widgetForecast(calm, null).words, 'all will last');
+  const q = { provider: 'new', source: 'client', week, at: now - 7 * H };
+  const five = L.widgetRows(week, { week }, now, { ...week, start: resets - 30 * DAY }, week, [{ ...q, at: now }], { online: true });
+  assert.equal(five.length, 5);
+  for (const row of five) assert.equal(L.widgetForecast(five, row.agent), row);
+  assert.equal(L.widgetForecast(five, null).words, 'all will last');
+  const [old, waiting] = L.widgetRows(null, null, now, null, null, [q,
+    { ...q, account: 'second', week: { pct: 90, resets: now } }]);
+  assert.equal(old.agent, quotaId(q));
+  assert.match(old.words, /^10% used as of /);
+  assert.equal(waiting.words, 'Awaiting reading');
+  assert.equal(waiting.pct, null);
+});
+
+test('a linked five-hour reading reports the source and age of that window alone', () => {
+  const q = { provider: 'codex', source: 'pi', at: now - H, fiveHour: { pct: 100, resets: now + 2 * H } };
+  const codex = { week: { at: now, pct: 10, resets }, short: { at: now - 2 * H, pct: 35, resets: now + 2 * H, windowMs: 5 * H } };
+  const prefs = { links: { [quotaId(q)]: 'codex' } };
+  const rows = L.widgetRows(null, codex, now, null, null, [q], prefs);
+  assert.deepEqual(rows.map(r => [r.agent, r.pct, r.source, r.at]), [['codex', 100, 'Pi', now - H]]);
 });
 
 test('the widget builds a Codex burst from accepted replies and forgets earlier windows and restarts', () => {
@@ -201,4 +247,29 @@ test('the widget builds a Codex burst from accepted replies and forgets earlier 
   assert.deepEqual(newer.samples, [[now, 70]]);
   const cut = L.sampledCodexWeek(week, now, [live], { at: now - H / 2, resets });
   assert.equal(burn(cut, cut.at, now), null);
+});
+
+test("the compact list keeps every window and the widget's forecast for the most urgent one", () => {
+  const cw = { at: now, pct: 42, resets, fiveHour: { pct: 100, resets: now + H } };
+  const rows = L.limitRows(cw, null, now);
+  assert.deepEqual(rows.map(x => x.pct), [42, 100]);
+  assert.match(rows[0].words, /heading for/);
+  assert.equal(rows[1].words, L.widgetRows(cw, null, now)[0].words);
+  assert.deepEqual(L.limitRows(cw, null, now + H).map(x => x.pct), [42]);
+  assert.equal(L.limitRows(cw, null, resets)[0].words, 'Awaiting reading');
+  assert.equal(L.limitRows({ ...cw, at: now - 7 * H }, null, now)[0].old, true);
+});
+
+test("compact limits honor links, privacy, short durations, zeroes and independent Copilot balances", () => {
+  const file = { source: "pi", provider: "codex", account: "private", at: now, fiveHour: { pct: 0, resets: now + H } };
+  const codex = { week: { pct: 30, resets, at: now - H }, shorts: [
+    { windowMs: DAY, resets: now + H, pct: 50 }, { windowMs: 5 * H, resets: now + H, pct: 8, at: now - H }] };
+  const chat = { pct: 15, at: now, start: now - DAY, resets: now + 29 * DAY };
+  const free = { chat, completions: { ...chat, pct: 75 } };
+  const rows = prefs => L.limitRows(null, codex, now, { free }, null, [file], prefs, []);
+  const links = { [quotaId(file)]: "codex" };
+  assert.deepEqual(rows({ links }).map(x => x.pct), [30, 50, 0, 15, 75]);
+  assert.deepEqual(rows({ links, hidden: { codex: true } }).map(x => x.label), ["Copilot Chat", "Copilot Completions"]);
+  assert.doesNotMatch(rows({ masked: true }).at(-1).label, /private/);
+  assert.match(rows({}).at(-1).label, /private/);
 });

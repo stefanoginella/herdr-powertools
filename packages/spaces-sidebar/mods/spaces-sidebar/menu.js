@@ -3,7 +3,7 @@
 //             Right and Enter as well), opening its project in an editor, starting and stopping its
 //             containers, and moving it between folders. target { id, git, nested, kids,
 //             open: { path, dir, on } | null, stacks: [stack + { acting }], on, local }
-//   "folder": new space here, rename, remove. target { id }
+//   "folder": new space here, new subfolder, rename, move into another folder or out, remove. target { id }
 //   "root":   new folder, new space, on target { machine? } (else the shown space's machine).
 // Folders are per machine: a space moves only among its own machine's folders.
 // ↑/↓ move, Enter runs, Esc closes. Drawn like Herdr's own menu.
@@ -36,7 +36,7 @@ let lastMenu = 0;
 let adminerLookup;
 export function openMenu(kind, target, keys) {
   const menuId = ++lastMenu;
-  const projects = target.local ? (target.stacks ?? []).filter(s => s.kind === "ddev" && s.state === "running") : [];
+  const projects = stacks.enabled() && target.local ? (target.stacks ?? []).filter(s => s.kind === "ddev" && s.state === "running") : [];
   adminerLookup = projects.length ? Promise.all(projects.map(async s => [s.id, await stacks.adminerUrl(s)])) : null;
   openOverlay({ mod: MOD, kind: "popup", width: 236, height: MAX_HEIGHT, props: { menu: kind, menuId, target, keys } });
 }
@@ -68,6 +68,8 @@ function rows(p, apps, adminer) {
   const small = { width: 440, height: 260 };
   // Hide names: what the rows say; their acts use the real ones.
   const fake = names.hidden() ? names.folderNames(model.folders(m)) : null;
+  // A folder as the lists name it: with the folders it is in ("Work / Clients").
+  const shown = (id) => model.path(m, id, (g) => fake?.get(g.id) ?? g.name);
   if (p.menu === "space") {
     const at = model.folderOf(m, tg.id);
     const opts = { kids: tg.kids ?? [], keys: p.keys ?? {} };
@@ -86,7 +88,7 @@ function rows(p, apps, adminer) {
         label, icon: "open", rule: i === 0, act: () => opening.request({ app: id, ...tg.open }),
       })),
       // Keep browser links beside the particular project whose URLs they open.
-      ...(tg.stacks ?? []).flatMap((s, i) => {
+      ...(stacks.enabled() ? tg.stacks ?? [] : []).flatMap((s, i) => {
         const up = s.state !== "stopped";
         const name = names.stack(s);
         const act = (op) => () => stacks.request({ op, on: tg.on ?? null, stacks: [s] });
@@ -106,8 +108,9 @@ function rows(p, apps, adminer) {
       // A worktree space drawn under its repo's goes where that one goes.
       ...(tg.nested ? [] : [
         { section: "Move to", rule: true },
-        ...model.foldersOn(m, model.machineOf(tg.id)).filter((f) => f.id !== at?.id).map((f) => ({ key: f.id, label: fake?.get(f.id) ?? f.name, icon: "folder", many: true, act: move({ folder: f.id }) })),
-        ...(at ? [{ label: "Out of folder", icon: "minus", act: move({ folder: null, after: at.id }) }] : []),
+        ...model.foldersOn(m, model.machineOf(tg.id)).filter((f) => f.id !== at?.id).map((f) => ({ key: f.id, label: shown(f.id), icon: "folder", many: true, act: move({ folder: f.id }) })),
+        // Out of a subfolder: into the folder holding it.
+        ...(at ? [{ label: "Out of folder", icon: "minus", act: move(model.parentOf(m, at.id) ? { folder: model.parentOf(m, at.id) } : { folder: null, after: at.id }) }] : []),
         { label: "New folder…", icon: "folder-plus", act: () => naming({ title: "New folder", around: tg.id, ...opts }) },
       ]),
       { label: "Close", icon: "x", rule: true, hint: shortcut("space.close", tg.id), act: () => run("space.close", { id: tg.id }) },
@@ -118,10 +121,21 @@ function rows(p, apps, adminer) {
   if (p.menu === "folder") {
     const f = model.folder(m, tg.id);
     if (!f) return [];
+    const up = model.parentOf(m, f.id);
+    let outer = f.id; // the top-level folder it is in, for Top level: right after that one
+    while (model.parentOf(m, outer)) outer = model.parentOf(m, outer);
+    const moveTo = (dest) => () => change((m) => model.moveFolder(m, f.id, dest));
+    // Any folder of its machine but itself, one inside it, and the one it is in now.
+    const targets = model.foldersOn(m, f.on).filter((g) => g.id !== up && !model.within(m, g.id, f.id));
+    const holds = f.spaces.length > 0 || model.subfolders(m, f.id).length > 0;
     return [
       { label: "New space here", icon: "plus", act: () => setShared(model.CREATE, { folder: f.id, at: Date.now() }) },
+      { label: "New subfolder…", icon: "folder-plus", act: () => naming({ title: "New subfolder", parent: f.id, on: f.on }) },
       { label: "Rename", icon: "square-pen", act: () => naming({ title: "Rename folder", folder: f.id, value: f.name }) },
-      { label: "Remove folder", icon: "x", rule: true, hint: f.spaces.length ? "spaces stay" : "", act: () => change((m) => model.removeFolder(m, f.id)) },
+      ...(targets.length || up ? [{ section: "Move to", rule: true }] : []),
+      ...targets.map((g) => ({ key: g.id, label: shown(g.id), icon: "folder", many: true, act: moveTo({ into: g.id }) })),
+      ...(up ? [{ label: "Top level", icon: "minus", act: moveTo({ after: outer }) }] : []),
+      { label: "Remove folder", icon: "x", rule: true, hint: holds ? "contents stay" : "", act: () => change((m) => model.removeFolder(m, f.id)) },
     ];
   }
   const on = tg.machine !== undefined ? tg.machine : spaces().find((s) => s.active)?.machine ?? null;
@@ -142,7 +156,9 @@ export default class Menu {
     this.overlay = p?.overlay;
     const lookup = p?.menuId === lastMenu && adminerLookup;
     if (lookup) cx.spawn(async cx => {
-      this.adminer = new Map(await lookup);
+      const urls = await lookup;
+      if (!stacks.enabled()) return;
+      this.adminer = new Map(urls);
       cx.notify();
     });
     if (p?.menu === "space" && p.target?.open && !p.target.on) cx.spawn(async (cx) => {

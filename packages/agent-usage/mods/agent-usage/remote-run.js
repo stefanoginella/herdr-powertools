@@ -1,6 +1,6 @@
-// collect.mjs on another machine, for a Windows host. Given as an argument (`node -e <text>`) the
-// script is longer than a Windows command line may be (32k characters, os error 206), so it runs
-// from a file in that machine's home: .cache/herdr-agent-usage/collect-<hash>-<bytes>.mjs.
+// Every remote host runs collect.mjs from .cache/herdr-agent-usage/collect-<hash>-<bytes>.mjs
+// in its home. Passing the script to `node -e` exceeds the Windows 32k-character command-line
+// limit and the Linux 128 KiB single-argument limit on systems with 4 KiB pages.
 //
 // Nothing is remembered between calls. Each run checks, in the same `sh` call that starts `node`,
 // that the file is there with its full size; when it isn't, the script is copied again and run
@@ -80,11 +80,19 @@ export async function copyScript(exec, on, text, path, { chunk = REMOTE_CHUNK, t
 
 // Runs collect.mjs (its text) on the machine with these flags and answers what `exec` did.
 // `tz` is the time zone the rows are given, or null.
-export async function runRemote(exec, on, text, flags, { tz = null, timeout, chunk } = {}) {
+export async function runRemote(exec, on, text, flags, { tz = null, timeout, chunk, current } = {}) {
   const path = remotePath(text);
-  const run = () => exec("sh", ["-c", RUN, "sh", path, String(utf8Length(text)), tz ?? "", ...flags], { on, timeout });
+  const run = () => {
+    // Permissions may have changed during the asynchronous copy.
+    if (current && !current()) throw new Error("Collection settings changed");
+    return exec("sh", ["-c", RUN, "sh", path, String(utf8Length(text)), tz ?? "", ...flags], { on, timeout });
+  };
   const r = await run();
   if (r.code !== MISSING) return r;
-  await copyScript(exec, on, text, path, { chunk });
+  // A copy can take many round trips. Check before each piece and the final rename.
+  await copyScript((...args) => {
+    if (current && !current()) throw new Error("Collection settings changed");
+    return exec(...args);
+  }, on, text, path, { chunk });
   return run();
 }

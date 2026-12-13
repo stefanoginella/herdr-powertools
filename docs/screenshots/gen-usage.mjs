@@ -5,7 +5,7 @@
 //
 // Writes, after deleting them: <home>/.claude/projects, <home>/.claude/statusline/.usage-cache.json,
 // <home>/.claude/stats-cache.json, <home>/.codex/sessions, <home>/.copilot/session-state,
-// <home>/.local/state/herdr-usage/.
+// <home>/Library/Caches/copilot/copilot-user-cache.json, <home>/.local/state/herdr-usage/.
 // Nothing else. Everything is relative to Date.now(); the rest comes from seeded random numbers
 // keyed by the local date, so two runs on the same day give the same picture.
 //
@@ -290,8 +290,9 @@ codex.push(codexSession('live:quarry', { project: P('quarry'), start: NOW - 52 *
 
 // ------------------------------------------------------------ Copilot CLI sessions
 //
-// This month's, since its reset (the 1st, 00:00 UTC): calls of a few models, each costing its
-// premium requests (`cost`), and the quota snapshot on about one call in five.
+// This month's, since its reset (the 1st, 00:00 UTC): calls of a few models, each with its
+// multiplier (`cost`) and what it was charged in AI Credits (`copilotUsage.totalNanoAiu`, set
+// below with the month's reading), and the quota snapshot on about one call in five.
 
 const COPILOT_MODELS = [['claude-opus-5.5', 0.45, 3], ['gpt-6.2-sol', 0.35, 1], ['gpt-6-luna', 0.2, 0.33]];
 const P_ENTITLEMENT = 1500;
@@ -358,7 +359,8 @@ function paceFraction(start, end) { return Math.min(1, Math.max(usable(start, NO
   const P_PCT = clamp(Math.round(80 * paceFraction(P_START, P_RESETS)), 5, 75);
   const total = pCalls.reduce((a, c) => a + c.cost, 0) || 1;
   let used = 0;
-  for (const c of pCalls) { used += c.cost; c.pct = Math.round(10 * P_PCT * used / total) / 10; }
+  // The calls' credits add up to what the reading says the month used of the plan's.
+  for (const c of pCalls) { used += c.cost; c.pct = Math.round(10 * P_PCT * used / total) / 10; c.aiu = P_PCT * P_ENTITLEMENT / 100 * c.cost / total; }
 }
 
 // Cumulative cost over sorted [ts, cost]: W(t), the cost in (from, t].
@@ -502,7 +504,7 @@ for (let dm = S_FROM; dm < H_FROM; dm = shift(dm, 1)) {
 // ------------------------------------------------------------ writing
 
 const rm = (p) => fs.rmSync(p, { recursive: true, force: true });
-for (const p of ['.claude/projects', '.claude/statusline/.usage-cache.json', '.claude/stats-cache.json', '.codex/sessions', '.copilot/session-state', '.local/state/herdr-usage']) rm(path.join(HOME, p));
+for (const p of ['.claude/projects', '.claude/statusline/.usage-cache.json', '.claude/stats-cache.json', '.codex/sessions', '.copilot/session-state', 'Library/Caches/copilot/copilot-user-cache.json', '.local/state/herdr-usage']) rm(path.join(HOME, p));
 const files = [];
 function put(file, lines, mtime) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -572,7 +574,7 @@ for (const s of copilot) {
   s.calls.forEach((c, i) => {
     lines.push(ev('session.usage_record', c.ts, { usage: {
       model: c.model, inputTokens: c.in + c.cr + c.cw, outputTokens: c.out, cacheReadTokens: c.cr, cacheWriteTokens: c.cw, reasoningTokens: Math.floor(c.out / 3),
-      cost: c.cost, isByok: false, initiator: 'user', accounting: { sourceSessionId: s.id, sequence: i + 1, usageId: c.id } } }));
+      cost: c.cost, isByok: false, initiator: 'user', accounting: { sourceSessionId: s.id, sequence: i + 1, usageId: c.id }, copilotUsage: { totalNanoAiu: Math.round(c.aiu * 1e9) } } }));
     if (rng(`snap:${c.id}`)() < 0.2 || i === s.calls.length - 1) {
       lines.push(ev('model.model_call_success', c.ts + 400, { quotaSnapshots: { premium_interactions: {
         isUnlimitedEntitlement: false, entitlementRequests: P_ENTITLEMENT, usedRequests: Math.round(c.pct * P_ENTITLEMENT / 100), usageAllowedWithExhaustedQuota: true,
@@ -602,6 +604,19 @@ fs.mkdirSync(state, { recursive: true });
 fs.writeFileSync(path.join(state, 'history.json'), JSON.stringify({ v: 1, rows, sessions: sessRows }));
 fs.writeFileSync(path.join(state, 'limits.json'), JSON.stringify({ v: 1, claudeWeeks, codexWeeks }));
 fs.writeFileSync(path.join(state, 'copilot.json'), JSON.stringify({ v: 1, months: copilotMonths }));
+
+// Copilot's user cache (macOS, where the pictures are taken), with no account in it: the newest
+// reading, just after the last call, and the plan billed by tokens, so its figures are AI Credits.
+if (pCalls.length) {
+  const last = pCalls[pCalls.length - 1], stamp = iso(last.ts + 1000), left = Math.round((100 - last.pct) * 10) / 10;
+  const cache = path.join(HOME, 'Library', 'Caches', 'copilot', 'copilot-user-cache.json');
+  fs.mkdirSync(path.dirname(cache), { recursive: true });
+  fs.writeFileSync(cache, '// Disposable cache for Copilot user responses, safe to delete. Managed automatically.\n// Do not edit.\n'
+    + JSON.stringify({ copilotUserCache: { 'v1:0': { schemaVersion: 1, generation: 'g', retrievedAt: stamp, response: {
+      token_based_billing: true, quota_reset_date_utc: iso(P_RESETS),
+      quota_snapshots: { premium_interactions: { entitlement: P_ENTITLEMENT, percent_remaining: left, quota_remaining: P_ENTITLEMENT * left / 100, unlimited: false,
+        timestamp_utc: stamp, has_quota: true, token_based_billing: true } } } } } }, null, 2) + '\n');
+}
 
 const replies = claude.reduce((a, s) => a + s.all.length, 0), events = codex.reduce((a, s) => a + s.all.length, 0);
 console.log(`gen-usage: ${HOME}: ${claude.length} Claude sessions (${replies} replies), ${codex.length} Codex sessions (${events} events), ` +

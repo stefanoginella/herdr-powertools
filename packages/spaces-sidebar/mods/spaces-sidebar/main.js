@@ -4,8 +4,9 @@
 // switch, right-click for its menu, drag to reorder.
 //
 // Modified from Herdr's `spaces` mod (version 0.1.16, Apache-2.0): see NOTICE at the repository root.
-// A clone of Herdr's `spaces` with folders: one level of named, foldable groups of spaces
-// (model.js). Drag a space onto a folder or out of it, drag a folder to reorder it, or use the
+// A clone of Herdr's `spaces` with folders: named, foldable groups of spaces, which can hold folders
+// of their own (model.js). Drag a space onto a folder or out of it, drag a folder to reorder it or onto
+// another folder to put it inside, or use the
 // right-click menus (menu.js) and the naming dialog (naming.js): this mod opens itself for both.
 // The real space order follows the sidebar, so space.next and space.select:N do too.
 // Keys can run `spaces-sidebar.new-folder`, `spaces-sidebar.fold-all` and `spaces-sidebar.unfold-all`.
@@ -29,6 +30,7 @@ import Menu, { naming, openMenu } from "./menu.js";
 import Naming from "./naming.js";
 import * as names from "./names.js";
 import { PALETTE, DEFAULT_COLOR, lettersOn, markFill } from "./colors.js";
+import { statsRow, statsSide, currentStats, STATS_KEY } from "./stats-row.js";
 
 const MOD = "spaces-sidebar";
 const machineOf = model.machineOf;
@@ -202,14 +204,7 @@ export default class Spaces extends View {
       for (const state of Object.values(this.reconnecting)) state.busy = false;
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
-    this.stackLists = {}; // machine ("" here) -> { ddev, compose, containers }: what runs there
-    this.listAt = {}; // machine -> when they were last asked
-    this.listing = new Set(); // machines being asked now
-    this.stackFiles = {}; // the key of a project folder -> { at, found }
-    this.finding = new Set(); // those being looked in now
-    this.stackMap = {}; // space -> its stacks, as last drawn
-    this.acting = {}; // stack id -> "starting" | "stopping", while that runs
-    this.hot = null; // "<space>:<stack|dev>": the stack button the pointer is on
+    this.resetStacks();
     this.hotFolder = null; // the folder whose header the pointer is on: its + shows
     // Background work: not in a check, which would run `hc` for real and leave the host calls,
     // timers and loop stranded. What the first draw needs is set above.
@@ -223,8 +218,7 @@ export default class Spaces extends View {
     this.refreshMachines(cx);
     // Only while the window shows (as sheet-side): a hidden window has nothing to draw.
     cx.timer.every(15000, cx => { if (window()?.visible) this.refreshMachines(cx); });
-    this.pollStacks(cx, true);
-    cx.timer.every(2000, (cx) => this.pollStacks(cx));
+    this.syncStacks(cx);
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => { if (window()?.visible) this.checkNew(cx); });
   }
@@ -297,10 +291,44 @@ export default class Spaces extends View {
     return this.git[loc.key]?.top ?? loc.cwd;
   }
 
+  resetStacks() {
+    this.stackTimer?.cancel();
+    this.stackTimer = null;
+    this.stackLists = {}; // machine ("" here) -> { ddev, compose, containers }: what runs there
+    this.listAt = {}; // machine -> when they were last asked
+    this.listing = new Set(); // machines being asked now
+    this.stackFiles = {}; // the key of a project folder -> { at, found }
+    this.finding = new Set(); // those being looked in now
+    this.stackMap = {}; // space -> its stacks, as last drawn
+    this.acting = {}; // stack id -> "starting" | "stopping", while that runs
+    this.hot = null; // "<space>:<stack|dev>": the stack button the pointer is on
+  }
+
+  // A result can be the first callback to see Off, before a redraw or timer tick.
+  // Retire that entire scan, but never clear the next scan's busy entries.
+  currentStacks(timer) {
+    if (!timer || timer !== this.stackTimer) return false;
+    if (stacks.enabled()) return true;
+    this.resetStacks();
+    return false;
+  }
+
+  syncStacks(cx) {
+    if (!stacks.enabled()) {
+      if (this.stackTimer) this.resetStacks();
+    } else if (!this.stackTimer) {
+      this.stackTimer = cx.timer.every(2000, cx => this.pollStacks(cx));
+      this.pollStacks(cx, true);
+    }
+  }
+
   // Asks each shown machine what runs there, and looks in project folders not looked in lately.
   // Only while Herdr is in front, unless `force` (at start, after a start or a stop).
   pollStacks(cx, force = false) {
+    if (!stacks.enabled()) return this.resetStacks();
     if (!force && !window()?.active) return;
+    const timer = this.stackTimer;
+    const current = () => this.currentStacks(timer);
     const now = Date.now(), sp = spaces(), on = new Set();
     const { locations } = spaceLocations(sp, panes());
     for (const s of sp) {
@@ -314,6 +342,7 @@ export default class Spaces extends View {
       this.finding.add(k);
       cx.spawn(async (cx) => {
         const found = await stacks.found(folder, m);
+        if (!current()) return;
         // Couldn't look (a machine away): keep what was found, and look again next time.
         if (found) this.stackFiles[k] = { at: Date.now(), found };
         this.finding.delete(k);
@@ -326,10 +355,12 @@ export default class Spaces extends View {
       this.listing.add(k);
       this.listAt[k] = now;
       cx.spawn(async (cx) => {
-        this.stackLists[k] = await stacks.lists(m, (summary) => {
+        const result = await stacks.lists(m, (summary) => {
           this.stackLists[k] = summary;
           cx.notify();
-        });
+        }, current);
+        if (!current()) return;
+        this.stackLists[k] = result;
         this.listAt[k] = Date.now();
         this.listing.delete(k);
         cx.notify();
@@ -347,6 +378,8 @@ export default class Spaces extends View {
 
   // Starts or stops stacks on a machine, one after another, and asks again what runs when done.
   runStacks(op, list, on, cx) {
+    const timer = this.stackTimer;
+    if (!timer || !stacks.enabled()) return;
     const todo = list.filter((s) => !this.acting[s.id]);
     if (!todo.length) return;
     for (const s of todo) this.acting[s.id] = op === "start" ? "starting" : "stopping";
@@ -354,6 +387,7 @@ export default class Spaces extends View {
     cx.spawn(async (cx) => {
       for (const s of todo) {
         const done = await stacks.act(op, s, on);
+        if (!this.currentStacks(timer)) return;
         delete this.acting[s.id];
         if (done.error) notify({ title: `Couldn't ${op} ${names.stack(s)}`, body: done.error, level: "error" });
         this.listAt[on ?? ""] = 0;
@@ -573,7 +607,9 @@ export default class Spaces extends View {
     for (const r of list) keys[r.w.id] = this.projectKey(r.w, loc(r.w));
     this.keys = keys;
     this.stackMap = {};
-    for (const r of list) this.stackMap[r.w.id] = this.stacksOf(r.w, r.g?.top ?? loc(r.w).cwd);
+    if (this.stackTimer && stacks.enabled()) {
+      for (const r of list) this.stackMap[r.w.id] = this.stacksOf(r.w, r.g?.top ?? loc(r.w).cwd);
+    }
 
     const m = model.load();
     // New spaces, once their git is known (or isn't coming): next to their repo's space, else where
@@ -629,12 +665,16 @@ export default class Spaces extends View {
       }
       return { r, kids };
     };
+    this.tree = m;
+    // A folder's subfolders come before its spaces, as they are drawn (worktrees go under the first of
+    // their repo's spaces drawn).
+    const build = (f) => ({ f, subs: model.subfolders(m, f.id).map(build), members: f.spaces.map(node).filter(Boolean) });
     const top = [];
     for (const e of m.root) {
       if (typeof e === "string") {
         const n = node(e);
         if (n) top.push(n);
-      } else top.push({ f: e, members: e.spaces.map(node).filter(Boolean) });
+      } else if (model.parentOf(m, e.id) === null) top.push(build(e));
     }
     // Still waiting for their git: last meanwhile.
     for (const r of list) {
@@ -655,8 +695,8 @@ export default class Spaces extends View {
     // the whole block is written. A move refused because that machine's layout was not ready is
     // retried once after 1 s; a write that later loses a sync conflict is not retried (the other
     // screen's layout wins).
-    const flat = [];
-    for (const e of top) for (const n of e.f ? e.members : [e]) flat.push(n.r, ...n.kids);
+    const spread = (e) => (e.f ? [...e.subs.flatMap(spread), ...e.members.flatMap(spread)] : [e.r, ...e.kids]);
+    const flat = top.flatMap(spread);
     const emitted = new Set(flat.map((r) => r.w.id));
     for (const r of list) if (!emitted.has(r.w.id)) flat.push(r);
     this.targets ??= new Map();
@@ -720,35 +760,43 @@ export default class Spaces extends View {
   }
 
   // One machine's part of the sidebar (`only`; all of it when there is one machine): its loose
-  // spaces, and its own folders. With one machine, that is this computer's folders.
+  // spaces, and its own folders, each folder's subfolders indented under it before its spaces.
+  // With one machine, that is this computer's folders.
   // Returns [{ el, reveal }]: `reveal` marks what to bring into view for the active space.
   section(top, t, collapsed, only) {
     const mine = (n) => this.shown.has(n.r.w.id) && (only === undefined || (n.r.w.machine ?? null) === only);
     const out = [];
-    const block = (n, f, closes) => {
+    // `closes`: the folders whose last row this block's last row is.
+    const block = (n, f, depth, closes) => {
       const kids = n.kids.filter((k) => this.shown.has(k.w.id));
       const rows = [{ ...n.r, tree: null }, ...kids.map((k, j) => ({ ...k, tree: j === kids.length - 1 ? "└─" : "├─" }))];
       rows.forEach((r, j) => {
         const last = j === rows.length - 1;
-        const at = { node: n.r.w.id, kids: n.kids.map((k) => k.w.id), folder: f?.id ?? null, first: j === 0, last, closes: closes && last };
+        const at = { node: n.r.w.id, kids: n.kids.map((k) => k.w.id), folder: f?.id ?? null, depth, first: j === 0, last, closes: last ? closes : [] };
         out.push({ el: collapsed ? this.compact(r, t) : this.row(r, t, at), reveal: r.w.active });
       });
     };
+    // Every space a folder holds, its subfolders' too: what a folded folder speaks for.
+    const inside = (e) => [...e.subs.flatMap(inside), ...e.members.filter(mine).flatMap((n) => [n.r.w, ...n.kids.map((k) => k.w)])];
+    const folder = (e, depth, closes) => {
+      const members = e.members.filter(mine);
+      const all = inside(e);
+      out.push({ el: this.folderRow(e.f, all, t, collapsed, depth), reveal: e.f.folded && all.some((w) => w.active) });
+      if (e.f.folded) return;
+      if (!members.length && !e.subs.length) {
+        if (!collapsed) out.push({ el: this.emptyRow(e.f, t, depth), reveal: false });
+        return;
+      }
+      const shut = [e.f.id, ...closes];
+      e.subs.forEach((s, j) => folder(s, depth + 1, !members.length && j === e.subs.length - 1 ? shut : []));
+      members.forEach((n, j) => block(n, e.f, depth + 1, j === members.length - 1 ? shut : []));
+    };
     for (const e of top) {
       if (!e.f) {
-        if (mine(e)) block(e, null, false);
+        if (mine(e)) block(e, null, 0, []);
         continue;
       }
-      if (e.f.on !== (only ?? null)) continue;
-      const members = e.members.filter(mine);
-      const inside = members.flatMap((n) => [n.r.w, ...n.kids.map((k) => k.w)]);
-      out.push({ el: this.folderRow(e.f, inside, t, collapsed), reveal: e.f.folded && inside.some((w) => w.active) });
-      if (e.f.folded) continue;
-      if (!members.length) {
-        if (!collapsed) out.push({ el: this.emptyRow(e.f, t), reveal: false });
-        continue;
-      }
-      members.forEach((n, j) => block(n, e.f, j === members.length - 1));
+      if (e.f.on === (only ?? null)) folder(e, 0, []);
     }
     return out;
   }
@@ -757,7 +805,8 @@ export default class Spaces extends View {
   grouped(t, collapsed) {
     const top = this.arrange();
     // Hide names: the folders' made-up names, distinct among them (names.js).
-    this.fakeFolders = names.hidden() ? names.folderNames(top.filter((e) => e.f).map((e) => e.f)) : null;
+    const every = (e) => (e.f ? [e.f, ...e.subs.flatMap(every)] : []);
+    this.fakeFolders = names.hidden() ? names.folderNames(top.flatMap(every)) : null;
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
@@ -769,11 +818,30 @@ export default class Spaces extends View {
         || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
+    // Machine stats: a row under each machine header, from what the machine-stats package publishes.
+    // None in the rail, with the Machine stats switch off, or before a machine's first read
+    // (so without the package, nothing shows).
+    const showStats = !collapsed && (shared("powertools.features") ?? layoutOptions()).machine_stats !== false;
+    // Not an old sample (stats-row.js, currentStats).
+    const sample = m => (showStats ? currentStats(shared(STATS_KEY), m) : null);
+    const statsFor = m => {
+      const s = sample(m);
+      return s ? [statsRow(s, t, { machine: m ?? null, id: m ?? "local", namesHidden: names.hidden(), mod: MOD })] : [];
+    };
+    // A machine's power and temperature, at the right of its header line. Nothing when it tells neither.
+    const sideFor = m => statsSide(sample(m), t, { mod: MOD });
     if (!remote.length) {
       const all = this.section(top, t, collapsed);
-      if (loading(null) && !all.length) return [loadingRow(null)];
-      this.activeAt = all.findIndex(p => p.reveal);
-      return all.map(p => p.el);
+      // With only this computer there is no machine header: the row brings a label of its own, drawn as one.
+      const row = statsFor(null);
+      const stats = row.length ? [h_flex().id("machine-local-stats-label").h(26).flex_none().px(8).gap(7).items_center().text_size(11).text_color(t.dim)
+        .child(svg("mods/workspace-chrome/monitor.svg").size(13).flex_none())
+        .child(div().flex_1().truncate().child("This computer"))
+        .children([sideFor(null)].filter(Boolean)), ...row] : [];
+      if (loading(null) && !all.length) return [...stats, loadingRow(null)];
+      const at = all.findIndex(p => p.reveal);
+      this.activeAt = at >= 0 ? at + stats.length : -1;
+      return [...stats, ...all.map(p => p.el)];
     }
     const machineNames = [null, ...remote];
     return machineNames.flatMap((m) => {
@@ -789,6 +857,8 @@ export default class Spaces extends View {
       const folded = this.folded.has(m);
       const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
+      // The same test as the stats row's, below: no figures beside a login note or a rebuilt machine.
+      const side = !collapsed && connected && !rebuilt && !login ? sideFor(m) : null;
       const head = h_flex().id(`machine-${m ?? "local"}`).on_mouse_down("right", () => this.menu("root", { machine: m })).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
         .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${shownM} needs a login: run ${shownLogin}. Click for Copy.` : m ? `${shownM} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
         .cursor_pointer().hover(s => s.bg(t.hover))
@@ -812,6 +882,7 @@ export default class Spaces extends View {
               .tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.")
               .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
               .child(repair?.busy ? "Connecting…" : "Connect"))))
+          .when(Boolean(side), el => el.child(side))
           .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
@@ -833,9 +904,10 @@ export default class Spaces extends View {
             .text_size(11).text_color(t.foreground).bg(t.raised).cursor_pointer().hover(s => s.bg(t.hover))
             .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
             .child(this.copiedLogin === login ? "Copied" : "Copy")))] : [];
-      const items = [cell(head), ...guidance, ...(folded ? [] : mine.length ? mine.map(p => p.el) : [loading(m) ? loadingRow(m) : cell(empty)])];
+      const stats = connected && !rebuilt && !login ? statsFor(m) : [];
+      const items = [cell(head), ...guidance, ...stats, ...(folded ? [] : mine.length ? mine.map(p => p.el) : [loading(m) ? loadingRow(m) : cell(empty)])];
       const first = folded ? -1 : mine.findIndex(p => p.reveal);
-      if (first >= 0) this.activeAt = before + 1 + guidance.length + first;
+      if (first >= 0) this.activeAt = before + 1 + guidance.length + stats.length + first;
       before += items.length;
       return items;
     });
@@ -904,7 +976,7 @@ export default class Spaces extends View {
 
   drop(d, o) {
     this.change((m) => {
-      if (d.kind === "folder") model.moveFolder(m, d.id, o.on === "end" ? {} : { [o.pos]: o.id });
+      if (d.kind === "folder") model.moveFolder(m, d.id, o.on === "end" ? {} : o.pos === "into" ? { into: o.id } : { [o.pos]: o.id });
       else {
         const dest = o.on === "end" ? { folder: null }
           : o.on === "space" ? { folder: o.folder, [o.pos]: o.id }
@@ -941,10 +1013,12 @@ export default class Spaces extends View {
     });
   }
 
-  // A folder's header: click folds, drag reorders it, a space dropped on it goes in (on its top
-  // edge: before it). Folded, it speaks for its spaces: how many, and a dot when one needs you.
-  // Hovered (and nothing dragged), a + makes a new space in it.
-  folderRow(f, inside, t, collapsed) {
+  // A folder's header: click folds, drag reorders it, a space dropped on it goes in (on a top-level
+  // folder's top edge: before it), and so does a folder dropped on its lower part. Folded, it speaks
+  // for its spaces and its subfolders': how many, and a dot when one needs you.
+  // Hovered (and nothing dragged), a + makes a new space in it. `depth`: 0 at the top.
+  folderRow(f, inside, t, collapsed, depth = 0) {
+    const indent = INDENT * depth;
     const d = this.drag, o = this.over;
     const aimed = o?.on === "folder" && o.id === f.id;
     const into = aimed && o.pos === "into";
@@ -974,7 +1048,8 @@ export default class Spaces extends View {
       .id(`folder-${f.id}`)
       .h(28)
       .flex_none()
-      .px(8)
+      .pl(8 + indent)
+      .pr(8)
       .gap(9)
       .items_center()
       .rounded(7)
@@ -982,8 +1057,8 @@ export default class Spaces extends View {
       .when(into, (el) => el.bg(t.selected))
       .when(!into, (el) => el.hover((s) => s.bg(t.hover)))
       .when(Boolean(o) && d?.kind === "folder" && d.id === f.id, (el) => el.opacity(0.5))
-      .when(aimed && o.pos === "before", (el) => el.child(this.line(t, "top", 0)))
-      .when(aimed && o.pos === "after" && f.folded, (el) => el.child(this.line(t, "bottom", 0)))
+      .when(aimed && o.pos === "before", (el) => el.child(this.line(t, "top", indent)))
+      .when(aimed && o.pos === "after" && f.folded, (el) => el.child(this.line(t, "bottom", indent)))
       .on_mouse_down("left", () => {
         this.drag = { kind: "folder", id: f.id, on: f.on };
         this.over = null;
@@ -993,11 +1068,12 @@ export default class Spaces extends View {
         if (!d) return;
         const y = e.local_position?.y ?? 0, h = e.bounds?.height ?? 0;
         let next = null;
-        // Only among one machine's folders, and only that machine's spaces go in.
+        // Only among one machine's folders, and only that machine's spaces go in. A folder never goes
+        // into itself or a folder inside it.
         if (d.on !== f.on) next = null;
         else if (d.kind === "folder") {
-          if (d.id !== f.id) next = { on: "folder", id: f.id, pos: y < h / 2 ? "before" : "after" };
-        } else if (!d.fixed) next = { on: "folder", id: f.id, pos: y < BEFORE_ZONE ? "before" : "into" };
+          if (!model.within(this.tree, f.id, d.id)) next = { on: "folder", id: f.id, pos: y < h * 0.3 ? "before" : y > h * 0.7 && f.folded ? "after" : "into" };
+        } else if (!d.fixed) next = { on: "folder", id: f.id, pos: y < BEFORE_ZONE && model.parentOf(this.tree, f.id) === null ? "before" : "into" };
         this.aim(next, cx);
       })
       .on_mouse_up("left", (_e, cx) => this.release(cx, (d) => { if (d.kind === "folder" && d.id === f.id) toggle(); }))
@@ -1030,7 +1106,7 @@ export default class Spaces extends View {
   }
 
   // An open folder with nothing in it: somewhere to drop the first space.
-  emptyRow(f, t) {
+  emptyRow(f, t, depth = 0) {
     const o = this.over;
     const aimed = o?.on === "folder" && o.id === f.id;
     return h_flex()
@@ -1038,7 +1114,7 @@ export default class Spaces extends View {
       .id(`folder-empty-${f.id}`)
       .h(24)
       .flex_none()
-      .pl(8 + INDENT + 27)
+      .pl(8 + INDENT * (depth + 1) + 27)
       .pr(8)
       .items_center()
       .rounded(7)
@@ -1050,7 +1126,7 @@ export default class Spaces extends View {
         const d = this.drag;
         if (!d) return;
         if (d.on !== f.on) this.aim(null, cx);
-        else if (d.kind === "folder") this.aim(d.id === f.id ? null : { on: "folder", id: f.id, pos: "after" }, cx);
+        else if (d.kind === "folder") this.aim(model.within(this.tree, f.id, d.id) ? null : { on: "folder", id: f.id, pos: "into" }, cx);
         else this.aim(d.fixed ? null : { on: "folder", id: f.id, pos: "into" }, cx);
       })
       .on_mouse_up("left", (_e, cx) => this.release(cx))
@@ -1081,7 +1157,7 @@ export default class Spaces extends View {
     const on = w.active;
     const d = this.drag, o = this.over;
     const aimed = o?.on === "space" && o.id === at.node;
-    const inset = at.folder ? INDENT : 0;
+    const inset = INDENT * (at.depth ?? 0);
     const letters = lettersOn();
     const fill = markFill(t, (shared("space.colors") ?? {})[w.id], letters);
     const own = this.stackMap[w.id] ?? [];
@@ -1108,7 +1184,7 @@ export default class Spaces extends View {
       .when(Boolean(o) && d?.kind === "space" && d.id === at.node, (el) => el.opacity(0.5))
       .when(aimed && o.pos === "before" && at.first, (el) => el.child(this.line(t, "top", inset)))
       .when(aimed && o.pos === "after" && at.last, (el) => el.child(this.line(t, "bottom", inset)))
-      .when(o?.on === "folder" && o.pos === "after" && at.closes && o.id === at.folder, (el) => el.child(this.line(t, "bottom", 0)))
+      .when(o?.on === "folder" && o.pos === "after" && at.closes.includes(o.id), (el) => el.child(this.line(t, "bottom", 0)))
       .on_mouse_down("left", () => {
         // A worktree row stays under its repo's space: it's clicked, never dragged.
         this.drag = { kind: "space", id: at.node, kids: at.kids, fixed: Boolean(tree), row: w.id, on: w.machine ?? null };
@@ -1123,9 +1199,10 @@ export default class Spaces extends View {
         // Only within the machine's own part of the sidebar.
         if (d.on !== (w.machine ?? null)) next = null;
         else if (d.kind === "folder") {
-          // Over a loose space: beside it. Over another folder's spaces: after that folder.
+          // Over a loose space: beside it. Over another folder's spaces: after that folder (never after
+          // the dragged folder or one inside it).
           if (!at.folder) next = { on: "space", id: at.node, folder: null, pos };
-          else if (at.folder !== d.id) next = { on: "folder", id: at.folder, pos: "after" };
+          else if (!model.within(this.tree, at.folder, d.id)) next = { on: "folder", id: at.folder, pos: "after" };
         } else if (!d.fixed && d.id !== at.node) next = { on: "space", id: at.node, folder: at.folder, pos };
         this.aim(next, cx);
       })
@@ -1295,6 +1372,11 @@ export default class Spaces extends View {
     // The tasks begun here first wait `cx.sleep(0)`: out of the draw, and still this sidebar. Not
     // `await null`: that continuation waits in the job queue every mod shares and can run under
     // another mod, which would then own what it makes (a localStorage write, a task).
+    if (stacks.enabled() !== Boolean(this.stackTimer) && !checking()) cx.spawn(async cx => {
+      await cx.sleep(0);
+      this.syncStacks(cx);
+      cx.notify();
+    });
     if (shared(model.CREATE)) cx.spawn(async cx => {
       await cx.sleep(0);
       const request = shared(model.CREATE);
@@ -1315,7 +1397,7 @@ export default class Spaces extends View {
     if (stacks.waiting()) cx.spawn(async (cx) => {
       await cx.sleep(0);
       const r = stacks.take();
-      if (!r) return;
+      if (!r || !stacks.enabled()) return;
       if (r.op === "site") {
         if (!r.on && stacks.webUrl(r.url)) cx.open_url(r.url);
         return;

@@ -6,6 +6,32 @@ const WIDE = /[\u1100-\u115f\u2329\u232a\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\
 const EXTEND = /[\p{Grapheme_Extend}\p{Emoji_Modifier}]/u;
 const CLUSTER = /(?:\p{Regional_Indicator}{2}|[^\u200d][\p{Grapheme_Extend}\p{Emoji_Modifier}]*(?:\u200d[^\u200d][\p{Grapheme_Extend}\p{Emoji_Modifier}]*)*|\u200d)/gu;
 
+const cells = glyph => WIDE.test(glyph) ? 2 : EXTEND.test(glyph[0]) || glyph === "\u200d" ? 0 : 1;
+
+// A style change inside one glyph would make the renderer shape its pieces separately.
+export function alignStyleCuts(text, cuts) {
+  if (cuts.size <= 2 || ASCII.test(text)) return;
+  for (const match of text.matchAll(CLUSTER)) {
+    const start = match.index, end = start + match[0].length;
+    for (let i = start + 1; i < end; i++) {
+      if (cuts.delete(i)) {
+        cuts.add(start);
+        cuts.add(end);
+      }
+    }
+  }
+}
+
+// The widest displayed line determines how far both code columns can scroll.
+export function widen(widest, text) {
+  if (text.length * 2 <= widest) return widest;
+  if (text.length <= widest && !WIDE.test(text)) return widest;
+  if (ASCII.test(text)) return Math.max(widest, text.length);
+  let width = 0;
+  for (const [glyph] of text.matchAll(CLUSTER)) width += cells(glyph);
+  return Math.max(widest, width);
+}
+
 export function wrapEnds(text, columns) {
   if (!text || text.length <= columns / 2) return null;
   const ends = [];
@@ -22,7 +48,7 @@ export function wrapEnds(text, columns) {
     let start = 0, used = 0, space = 0, atSpace = 0;
     for (const match of text.matchAll(CLUSTER)) {
       const glyph = match[0], at = match.index;
-      const width = WIDE.test(glyph) ? 2 : EXTEND.test(glyph[0]) || glyph === "\u200d" ? 0 : 1;
+      const width = cells(glyph);
       if (used + width > columns && at > start) {
         const keep = space > start && atSpace >= columns / 2 && used - atSpace + width <= columns;
         start = keep ? space : at;

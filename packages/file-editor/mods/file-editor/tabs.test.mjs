@@ -143,6 +143,52 @@ test("closing acts on the tab's own side, and the last tab of a side takes the s
   assert.equal(b.side, a.side);
 });
 
+test("a restored pinned tab has to be unpinned before it can close", () => {
+  const overlays = [];
+  const { editor, cx, open, storage, notes, left } = editorTabs({ openOverlay: overlay => overlays.push(overlay) });
+  storage.set("state", JSON.stringify({ open: [{ path: "pinned", pinned: true }] }));
+  editor.restore(cx);
+  const pinned = open("pinned");
+  open("other");
+  const enabled = name => {
+    editor.openTabMenu(pinned);
+    return overlays.at(-1).props.tabMenu.items.find(item => item[0] === name)[2];
+  };
+  assert.equal(enabled("close"), false);
+  assert.equal(enabled("toggle-pin"), true);
+  editor.tabAction("close", pinned, cx);
+  assert.equal(editor.docs.includes(pinned), true);
+
+  open("pinned");
+  editor.command("close", cx);
+  assert.equal(notes.at(-1), "Unpin the tab before closing it");
+  editor.command("close-all", cx);
+  assert.equal(editor.docs.length, 1);
+  assert.equal(editor.doc(), pinned);
+  assert.equal(editor.closing, null);
+  assert.equal(left.length, 0);
+
+  editor.command("toggle-pin", cx);
+  assert.equal(enabled("close"), true);
+  editor.command("close", cx);
+  assert.equal(editor.docs.length, 0);
+  assert.equal(left.length, 1);
+});
+
+test("pinning a tab cancels its pending close and keeps its unsaved text", () => {
+  const { editor, cx, open } = editorTabs();
+  const d = open("draft");
+  d.dirty = true;
+  d.text = "unsaved";
+  editor.command("close", cx);
+  assert.equal(editor.closing.files[0], d);
+  editor.command("toggle-pin", cx);
+  assert.equal(editor.closing, null);
+  assert.equal(editor.doc(), d);
+  assert.equal(d.dirty, true);
+  assert.equal(d.text, "unsaved");
+});
+
 test("a file asked for aside opens on the other side, which is made for it", () => {
   const { editor, cx, strips } = editorTabs();
   const aside = path => editor.load({ path, on: null, aside: true }, cx);

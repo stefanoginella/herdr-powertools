@@ -234,6 +234,54 @@ test('the change is per full day, against as many full days before, only when on
   assert.equal(rangeView(d, 'all', null, now, []).prev, null);
 });
 
+test('without Claude transcripts the comparison starts from the first non-eval usage record', () => {
+  const project = '/work/code/demo';
+  const entry = (offset, agent = 'opencode', where = 'host') => row({ agent, project, where, d: day(offset), tk: 20 });
+  const compare = rows => {
+    const d = prepare([{ machine: null, doc: { rows } }], now);
+    return rangeView(d, 'week', null, now, []).prev;
+  };
+  const recent = [entry(-9), entry(-2), entry(-1)];
+  assert.equal(compare(recent), null);
+  assert.equal(compare([entry(-20, 'claude', 'eval'), ...recent]), null);
+  assert.deepEqual(compare([entry(-20), ...recent]), { value: 20, change: 1 });
+  assert.equal(compare([entry(-20), ...recent, entry(0, 'claude')]), null);
+});
+
+test('OpenCode adds usage, reported dollars and sessions but leaves each quota and its models alone', () => {
+  const p = '/work/code/demo', model = 'shared-model';
+  const base = { ...here, limits: { ...here.limits, copilot: { at: now, month: { pct: 8, start: resets - 30 * 86_400_000, resets } } } };
+  const extra = {
+    rows: [
+      row({ agent: 'opencode', project: p, model, d: day(0), h: 12, tk: 80, cost: 4 }),
+      row({ agent: 'opencode', project: p, model: 'local', d: day(0), h: 13, tk: 20, cost: null }),
+    ],
+    sessions: [{ project: p, d: day(0), n: 1 }],
+    top: [{ agent: 'opencode', project: p, title: 'Demo', last: now, tok: 100, cost: 4, models: { [model]: [80, 4] } }],
+    recent: [{ agent: 'opencode', project: p, model, n60: 1, tok60: 20, cost60: 4, last: now }],
+  };
+  const doc = { ...base };
+  for (const [key, rows] of Object.entries(extra)) doc[key] = [...base[key], ...rows];
+  const read = doc => prepare([{ machine: null, doc }], now, { [model]: 'other' }, { [model]: { in: 1, out: 1 } });
+  const before = read(base), after = read(doc);
+  const quota = ['claude', 'codex', 'copilot'];
+  for (const agent of quota) assert.deepEqual(weekView(after, now, agent), weekView(before, now, agent));
+  assert.deepEqual(burning(after.recent, 3, quota), burning(before.recent, 3, quota));
+  assert.deepEqual(after.models, before.models);
+  assert.equal(after.recent.find(r => r.agent === 'opencode').tok60, 20);
+  const rv = rangeView(after, 'week', '\n' + p, now, []);
+  assert.deepEqual([rv.T, rv.cost, rv.est, rv.sessions], [100, 4, 0, 1]);
+  assert.deepEqual([rv.machines[0].T, rv.projects.find(x => x.key === '\n' + p).T, rv.bars.at(-1).v], [100, 100, 100]);
+  assert.deepEqual(rv.biggest.map(s => [s.agent, s.title, s.cost]), [['opencode', 'Demo', 4]]);
+  const group = rv.byAgent.opencode;
+  assert.deepEqual([group.T, group.cost, group.est], [100, 4, 0]);
+  assert.deepEqual(group.models.map(m => [m.from, m.id, m.priced]), [['opencode', model, true], ['opencode', 'local', false]]);
+  assert.deepEqual([rv.claude, rv.codex, rv.other], [[], [], []]);
+  const calendar = yearView(read(extra), now);
+  assert.equal(calendar.records.busiest.T, 100);
+  assert.equal(calendar.split, null);
+});
+
 test('v2 parts: earlier weeks, recent, docker; a v1 document leaves them out', () => {
   const v2 = prepare([{ machine: null, doc: { ...here, limits: { ...here.limits, claude: { ...here.limits.claude, weeks: [{ resets, peak: 40 }, { resets: resets - 7 * 86_400_000, peak: 91 }, { resets: resets - 14 * 86_400_000, peak: 100 }] } } } }], now);
   assert.deepEqual(weekView(v2, now).earlier, [{ resets: resets - 14 * 86_400_000, peak: 100 }, { resets: resets - 7 * 86_400_000, peak: 91 }]);
@@ -334,6 +382,19 @@ test('the colors: the limits\' claims first, then the range\'s own biggest, six 
   const many = rangeView(data, 'month', null, now, ['k1', 'k2', 'k3', 'k4', 'k5']);
   assert.deepEqual(many.segKeys, ['k1', 'k2', 'k3', 'k4', 'k5', '\n/fixtures/u/a']);
   assert.equal(rangeView(data, 'month', null, now, ['k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7']).segKeys.length, 6);
+});
+
+test('Codex\'s earlier weeks: a week cut short by the next window is marked, a gap is not', () => {
+  const D = 86_400_000;
+  // Newest first: 2 days cut off by the current window; a whole week; 10 idle days; cut by 5 days.
+  const weeks = [{ resets: resets - 5 * D, peak: 13 }, { resets: resets - 12 * D, peak: 100 }, { resets: resets - 29 * D, peak: 4 }, { resets: resets - 31 * D, peak: 7 }];
+  const d = prepare([{ machine: null, doc: { ...here, limits: { ...here.limits, codex: { ...here.limits.codex, weeks } } } }], now);
+  assert.deepEqual(weekView(d, now, 'codex').earlier, [
+    { resets: resets - 31 * D, peak: 7, ended: resets - 36 * D },
+    { resets: resets - 29 * D, peak: 4 },
+    { resets: resets - 12 * D, peak: 100 },
+    { resets: resets - 5 * D, peak: 13, ended: resets - 7 * D },
+  ]);
 });
 
 test('Codex\'s week: its own trail, its estimate as the weight, its earlier weeks', () => {
@@ -561,4 +622,7 @@ test('tokens: a value that rounds to 1000 of a unit is said in the next one', ()
 test('weekSpan: the days of a weekly window', () => {
   assert.equal(weekSpan(new Date(2026, 10, 16, 6, 0).getTime()), '9–15 Nov');
   assert.equal(weekSpan(new Date(2026, 11, 7, 6, 0).getTime()), '30 Nov – 6 Dec');
+  // Cut short: it ends on the day it stopped.
+  assert.equal(weekSpan(new Date(2026, 10, 29, 16, 0).getTime(), new Date(2026, 10, 28, 22, 0).getTime()), '22–28 Nov');
+  assert.equal(weekSpan(new Date(2026, 11, 9, 8, 0).getTime(), new Date(2026, 11, 3, 8, 0).getTime()), '2–3 Dec');
 });

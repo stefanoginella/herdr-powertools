@@ -15,6 +15,11 @@
         {"src": "raw/settings-apps.png", "crop": [450, 239, 1320, 932], "at": "center"}
       ]
     },
+    "settings-features": {
+      "cards": [
+        {"src": "raw/settings-features.png", "crop": [450, 239, 1320, 932], "at": "center"}
+      ]
+    },
     "workspace-tools": {
       "cards": [
         {"src": "raw/quick-actions.png", "crop": [372, 360, 1476, 689], "at": [98, 43]},
@@ -56,10 +61,35 @@
         {"src": "raw/usage-whole.png", "crop": [406, 49, 1408, 1311], "at": [136, 80], "radius": 10}
       ]
     },
+    "usage-simple": {
+      "cards": [
+        {"src": "raw/usage-simple.png", "crop": [651, 222, 918, 965], "at": "center"}
+      ]
+    },
+    "providers": {
+      "cards": [
+        {"src": "raw/providers.png", "crop": [450, 239, 1320, 932], "at": "center"}
+      ]
+    },
+    "pi-setup": {
+      "cards": [
+        {"src": "raw/pi-setup.png", "crop": [450, 239, 1320, 932], "at": "center"}
+      ]
+    },
+    "claude-statusline": {
+      "cards": [
+        {"src": "raw/claude-statusline.png", "crop": [450, 239, 1320, 932], "at": "center"}
+      ]
+    },
     "spaces-sidebar": {
       "cards": [
         {"src": "raw/side-spaces.png", "crop": [0, 270, 725, 680], "at": [80, 185]},
         {"src": "raw/side-folded.png", "crop": [0, 270, 725, 370], "at": [875, 340]}
+      ]
+    },
+    "machine-stats": {
+      "cards": [
+        {"src": "raw/machine-stats.png", "crop": [0, 275, 725, 423], "at": [477, 313]}
       ]
     },
     "unread-agents": {

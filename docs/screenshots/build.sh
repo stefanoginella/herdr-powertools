@@ -42,6 +42,13 @@ for p in claude codex code open osascript textedit trash; do
   printf '#!/bin/sh\nprintf "%%s\\n" "$0 $*" >>%s/stub.log\nexit 1\n' "$DEMO" > "$DEMO/bin/$p"
 done
 cp "$SHOTS/spotify-osascript.sh" "$DEMO/bin/osascript"
+# Machine stats reads this Mac through macmon when it's on the PATH: the stub answers with the
+# figures of the picture (RAM over 70%, for the second load color). The disk figure stays real.
+cat > "$DEMO/bin/macmon" <<'X'
+#!/bin/sh
+printf '%s\n' '{"cpu_usage_pct":0.23,"gpu_usage":[444,0.27],"memory":{"ram_total":17179869184,"ram_usage":14087492812},"temp":{"cpu_temp_avg":47.2,"gpu_temp_avg":44.1},"sys_power":16.1,"all_power":5.9,"cpu_power":4.2,"gpu_power":1.1}'
+X
+chmod +x "$DEMO/bin/macmon"
 cat > "$DEMO/bin/docker" <<X
 #!/bin/sh
 echo "docker \$*" >> $DEMO/stub.log

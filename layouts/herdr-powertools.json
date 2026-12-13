@@ -207,19 +207,6 @@
           "label": "Folded"
         }
       ]
-    },
-    "spotify_mini": {
-      "kind": "switch",
-      "label": "Spotify Mini",
-      "description": "The player's controls in the status row. Works on macOS only.",
-      "default": true,
-      "set": {
-        "off": {
-          "spotify-status": {
-            "hidden": true
-          }
-        }
-      }
     }
   },
   "titlebar": "none",
@@ -268,7 +255,8 @@
             "props": {
               "role": "side"
             }
-          }
+          },
+          "hidden": true
         },
         {
           "id": "sidebar-lists",
@@ -316,6 +304,20 @@
               "part": "foot"
             }
           }
+        },
+        {
+          "id": "machine-stats",
+          "type": "block",
+          "size": {
+            "px": 0
+          },
+          "content": {
+            "mod": "machine-stats",
+            "props": {
+              "headless": true
+            }
+          },
+          "hidden": true
         }
       ]
     },
@@ -474,7 +476,10 @@
               "id": "status",
               "type": "block",
               "content": {
-                "mod": "hide-names"
+                "mod": "hide-names",
+                "props": {
+                  "manageFeatures": true
+                }
               },
               "size": {
                 "weight": 1
@@ -491,7 +496,8 @@
               },
               "size": {
                 "px": 32
-              }
+              },
+              "hidden": true
             },
             {
               "id": "back-forward",
