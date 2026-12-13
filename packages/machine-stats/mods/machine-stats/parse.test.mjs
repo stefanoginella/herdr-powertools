@@ -867,12 +867,17 @@ test("on Windows: typeperf's own header is read by the names WIN_ONCE told", { s
   const answer = once.status === 0 ? parseWinOnce(text(once)) : null;
   if (!answer?.counters) return t.skip("no counter names from WIN_ONCE on this machine to ask typeperf by");
   const perf = run("typeperf", [...winCounters(answer), ...TYPEPERF_TAIL]);
-  const head = text(perf).split(/\r?\n/).find((l) => l.startsWith('"(PDH'));
-  // typeperf doesn't give a sample on every machine: on GitHub's runners it ends with 0xC0000BC6, "the data is not valid".
-  if (perf.error || perf.status !== 0 || !head) return t.skip(`typeperf gave no sample on this machine (${said(perf)}); it wrote ${JSON.stringify(text(perf).slice(0, 2000))}`);
   const p = parseTypeperf(text(perf), answer.drive, answer.counters, answer.seen);
+  // Its exit code isn't asked: typeperf ends with an error over one counter without valid data
+  // (on GitHub's runners "System Up Time", 0xC0000BC6) with its sample there, and the read takes
+  // that. No sample at all is a failure on those runners, where typeperf gives one, and elsewhere
+  // a skip that says what it wrote.
+  const wrote = `typeperf gave no sample (${said(perf)}); it wrote ${JSON.stringify(text(perf).slice(0, 2000))}`;
+  const sampled = !perf.error && Object.values(p).some((v) => v != null);
+  if (!sampled && !process.env.GITHUB_ACTIONS) return t.skip(wrote);
+  assert.ok(sampled, wrote);
   // The counter a mangled header loses first: its name is past ASCII in most languages.
-  assert.ok(p.availBytes > 0, `available memory, from: ${head}`);
+  assert.ok(p.availBytes > 0, `available memory, from: ${text(perf).slice(0, 2000)}`);
   // On a Windows whose names are all ASCII (English), the names change nothing.
   if (answer.counters.every((c) => !c || /^[\x20-\x7e]*$/.test(c))) assert.deepEqual(p, parseTypeperf(text(perf), answer.drive));
 });
