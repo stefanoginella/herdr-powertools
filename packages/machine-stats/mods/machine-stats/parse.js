@@ -229,10 +229,11 @@ public static class HerdrPdh {
     return p;
   }
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int WideCharToMultiByte(uint cp, uint flags, string s, int n, byte[] b, int nb, byte[] d, IntPtr u);
-  /* A name as typeperf writes it to a pipe: code page 1 is CP_OEMCP, no flags (best fit), "_" (95) where the code page has no such letter. */
+  /* A name as typeperf writes it to a pipe: code page 1 is CP_OEMCP, no flags (best fit), "_" (95) where the code page has no such letter. An OEM code page that is UTF-8 (65001) refuses a stand-in letter and needs none: asked again without one. */
   static byte[] Oem(string s) {
     byte[] b = new byte[s.Length * 4 + 1];
     int n = WideCharToMultiByte(1, 0, s, s.Length, b, b.Length, new byte[] { 95, 0 }, IntPtr.Zero);
+    if (n <= 0) n = WideCharToMultiByte(1, 0, s, s.Length, b, b.Length, null, IntPtr.Zero);
     if (n <= 0) return null;
     Array.Resize(ref b, n);
     return b;

@@ -796,37 +796,58 @@ test("a header in the OEM code page isn't read without the names as typeperf wri
   assert.equal(parseTypeperf(typeperfOn(LOCAL.ja, page), "C:", once.counters).availBytes, null);
 });
 
-// On a Windows machine (the CI's, or a contributor's in any language): the real thing, end to end.
-// Read as Herdr reads a program's output: its bytes as UTF-8.
-test("on Windows: the C# compiles, WIN_ONCE tells each counter's names, and typeperf's own header is read by them", { skip: process.platform !== "win32" }, (t) => {
-  const run = (program, args) => spawnSync(program, args, { timeout: 60_000, windowsHide: true });
-  const ps = (command) => run("powershell", ["-NoProfile", "-NonInteractive", "-Command", command]);
-  const text = (r) => `${r.stdout?.toString("utf8") ?? ""}`;
-  const said = (r) => `exit ${r.status}: ${r.stderr?.toString("utf8") ?? r.error?.message}`;
+// On a Windows machine (the CI's, or a contributor's in any language): the real thing. A program's
+// output is read as Herdr reads it: its bytes as UTF-8. What a machine can't do is a skip that
+// says so, never a pass.
+const onWindows = process.platform === "win32";
+const run = (program, args) => spawnSync(program, args, { timeout: 60_000, windowsHide: true });
+const ps = (command) => run("powershell", ["-NoProfile", "-NonInteractive", "-Command", command]);
+const text = (r) => r.stdout?.toString("utf8") ?? "";
+const said = (r) => `exit ${r.status}: ${(r.stderr?.toString("utf8") || r.error?.message || "").trim()}`;
+const cantLoad = (r) => (r.error ? `no PowerShell to run here: ${r.error.message}` : /language mode/i.test(said(r)) ? "this PowerShell can't load a type (Constrained Language Mode)" : null);
+// WIN_ONCE's own answer here, asked once for the two tests that need it.
+let asked;
+const realOnce = () => (asked ??= ps(WIN_ONCE));
 
-  // The C# by itself, outside WIN_ONCE's try, which would swallow a compile error.
+test("on Windows: the C# compiles and writes a name's bytes straight to the pipe", { skip: !onWindows }, (t) => {
+  // By itself, outside WIN_ONCE's try, which would swallow a compile error.
   const addType = WIN_ONCE.match(/Add-Type -TypeDefinition '[^']*' -ErrorAction Stop/)[0];
   const compiled = ps(`${addType}; [HerdrPdh]::Seen(7, '\\System\\X', '\\System\\System Up Time'); [HerdrPdh]::Seen(4, '\\LogicalDisk(*)\\X', '\\\\PC\\Disk (old)(*)\\Free (%)'); Write-Output compiled`);
-  if (compiled.error) return t.skip(`no PowerShell to run here: ${compiled.error.message}`);
-  if (/language mode/i.test(said(compiled))) return t.skip("this PowerShell can't load a type (Constrained Language Mode)");
+  if (cantLoad(compiled)) return t.skip(cantLoad(compiled));
   assert.equal(compiled.status, 0, said(compiled));
-  // Bytes written past PowerShell's own output, whole lines, in place: an object without an instance, and one with.
+  // Whole lines, in place among PowerShell's own: an object without an instance, and one with.
   assert.deepEqual(text(compiled).split(/\r?\n/).filter(Boolean), ["seen_7=System\tSystem Up Time", "seen_4=Disk (old)\tFree (%)", "compiled"]);
+});
 
-  const once = ps(WIN_ONCE);
+test("on Windows: WIN_ONCE tells each counter's name here, and how typeperf will write it", { skip: !onWindows }, (t) => {
+  const once = realOnce();
+  if (cantLoad(once)) return t.skip(cantLoad(once));
   assert.equal(once.status, 0, said(once));
   const answer = parseWinOnce(text(once));
   assert.match(answer.drive, /^[A-Z]:$/);
   assert.ok(answer.ramTotal > 0);
-  if (!answer.counters) return t.diagnostic("PDH gave no counter names on this machine: the rest wasn't checked");
+  // PDH answers on GitHub's runners: there, no names is a failure. Elsewhere it can be the machine.
+  if (!answer.counters && !process.env.GITHUB_ACTIONS) return t.skip("PDH gave no counter names on this machine");
+  assert.ok(answer.counters, `the counters' names, from: ${JSON.stringify(text(once))}`);
   // Each counter this machine has, with its names as typeperf will write them.
   answer.counters.forEach((local, i) => assert.equal(Boolean(answer.seen?.[i]), Boolean(local), `counter ${i}: ${local}`));
+  // Where a name is all ASCII, typeperf writes it as it is.
+  answer.counters.forEach((local, i) => {
+    if (local && /^[\x20-\x7e]*$/.test(local)) assert.ok(local.endsWith(`\\${answer.seen[i].counter}`) && local.includes(`\\${answer.seen[i].object}`), local);
+  });
+});
 
+test("on Windows: typeperf's own header is read by the names WIN_ONCE told", { skip: !onWindows }, (t) => {
+  const once = realOnce();
+  const answer = once.status === 0 ? parseWinOnce(text(once)) : null;
+  if (!answer?.counters) return t.skip("no counter names from WIN_ONCE on this machine to ask typeperf by");
   const perf = run("typeperf", [...winCounters(answer), ...TYPEPERF_TAIL]);
-  if (perf.error || perf.status !== 0) return t.diagnostic(`typeperf didn't answer on this machine (${said(perf)}): its header wasn't checked`);
+  const head = text(perf).split(/\r?\n/).find((l) => l.startsWith('"(PDH'));
+  // typeperf doesn't give a sample on every machine: on GitHub's runners it ends with 0xC0000BC6, "the data is not valid".
+  if (perf.error || perf.status !== 0 || !head) return t.skip(`typeperf gave no sample on this machine (${said(perf)}); it wrote ${JSON.stringify(text(perf).slice(0, 2000))}`);
   const p = parseTypeperf(text(perf), answer.drive, answer.counters, answer.seen);
   // The counter a mangled header loses first: its name is past ASCII in most languages.
-  assert.ok(p.availBytes > 0, `available memory, from: ${text(perf).split(/\r?\n/).find((l) => l.startsWith('"(PDH'))}`);
+  assert.ok(p.availBytes > 0, `available memory, from: ${head}`);
   // On a Windows whose names are all ASCII (English), the names change nothing.
   if (answer.counters.every((c) => !c || /^[\x20-\x7e]*$/.test(c))) assert.deepEqual(p, parseTypeperf(text(perf), answer.drive));
 });
