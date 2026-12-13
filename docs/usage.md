@@ -15,7 +15,7 @@ Install Node.js 18 or later on each machine you want to read. Open the dashboard
 | App | Session usage | Where limits come from |
 |---|---|---|
 | Claude Code | Transcripts and reported costs | [Statusline cache](#set-up-claude-code) for weekly and five-hour limits. A helper is included. |
-| Codex | Session files and estimated costs | Account limits in the same session files. No setup needed. |
+| Codex | Session files and estimated costs | Account limits from sessions or an optional [online check](#online-quota-checks) with Codex CLI. |
 | GitHub Copilot CLI | Session files and credits or premium requests | Cached monthly quota or Free balances. An [online check](#online-quota-checks) is optional. |
 | Antigravity CLI | Local planner replies, without prices | Weekly and five-hour limits require an [online check](#online-quota-checks). |
 | OpenCode | Database records and reported costs ([SQLite required](#where-the-figures-come-from)) | No built-in quota source. |
@@ -29,7 +29,7 @@ To stop Agent Usage checks in every layout, turn off **Agent Usage** in **[Power
 
 Click **Settings** on the dashboard or open [Power Tools Settings](powertools-settings.md) → **Agent Usage** from the command palette. If Power Tools Settings is absent or lacks the new panel, the dashboard opens the same three tabs in a standalone dialog. The steps below work in either dialog.
 
-**Upgrading?** Update both packages if you have both installed. Your agent switches, devcontainer preference, model rules, custom prices and history carry over. Keep a working Claude statusline. Agent Usage includes local Antigravity transcripts by default when present. Copilot and Antigravity online checks stay off unless you enable them separately. An older Copilot link without a recorded cache and machine needs [confirmation](#online-quota-checks) before the readings combine.
+**Upgrading?** Update both packages if you have both installed. Your agent switches, devcontainer preference, model rules, custom prices and history carry over. Keep a working Claude statusline. Agent Usage includes local Antigravity transcripts by default when present. Codex, Copilot and Antigravity online checks stay off unless you enable them separately. An older Copilot link without a recorded cache and machine needs [confirmation](#online-quota-checks) before the readings combine.
 
 | Tab | What you can change |
 |---|---|
@@ -39,11 +39,11 @@ Click **Settings** on the dashboard or open [Power Tools Settings](powertools-se
 
 ### Subscriptions
 
-![Power Tools Settings showing separate Claude and Pi readings with both online checks off](images/providers.webp)
+![Power Tools Settings showing separate Claude and Pi readings with online checks off](images/providers.webp)
 
 - **Show** controls the dashboard and sidebar. Hidden readings still update. If you hide every available limit, **Manage subscriptions** takes you back here. Usage totals stay visible.
 - **Check online** allows an enabled CLI to contact its provider [here and on connected machines](#online-quota-checks). Hiding a limit leaves this permission unchanged.
-- **Additional sources** lists quota files and Copilot CLI readings found by the dashboard or sidebar. If a source is missing, press `r` in Agent Usage. For Pi, send a message first. Some replies contain no limits.
+- **Additional sources** lists quota files and readings from Codex CLI and Copilot CLI found by the dashboard or sidebar. If a source is missing, press `r` in Agent Usage. For Pi, send a message first. Some replies contain no limits.
 
 #### Link two readings
 
@@ -89,11 +89,13 @@ For Pi running on this computer, open **Subscriptions → Set up Pi**. The first
 
 **Where to check.** The extension writes to `~/.local/state/herdr-usage/quotas/`. A profile labeled `work` can produce `pi-claude-work.json`, `pi-bridge-claude-work.json` or `pi-codex-work.json`. Direct Claude and Claude Bridge stay separate even with the same label. If no file appears, check the label and whether the reply contained limits.
 
+**Using ChatGPT through Pi?** The extension accepts both `openai` and `openai-codex`. Some replies contain no quota headers or events. If the Codex windows are missing or look old, sign in to Codex CLI with the same ChatGPT subscription, then turn on **Subscriptions → Codex → Check online**. Press `r` in Agent Usage and look for **Codex CLI** under **Additional sources**. You can [link it](#link-two-readings) to Codex after confirming the accounts match. The [online check](#online-quota-checks) works without a Codex conversation or a Pi extension.
+
 The extension only observes quota fields already present in responses. It makes no requests, saves no credentials and needs no Claude Code statusline. Availability depends on the provider and transport. A normal API key may supply no subscription reading. This integration does not import Pi sessions, tokens or costs.
 
 ### Online quota checks
 
-**Both checks are off by default.** To allow a provider check, enable the agent in **Collection** and turn on its **Check online** switch in **Subscriptions**. This can trigger a check immediately. No extra quota utility is required. Each command uses the installed CLI and its current sign-in on the machine where it runs.
+**Online checks are off by default.** To allow a provider check, enable the agent in **Collection** and turn on its **Check online** switch in **Subscriptions**. This can trigger a check immediately. No extra quota utility is required. Each command uses the installed CLI and its current sign-in on the machine where it runs.
 
 | What triggers a check | Where it runs |
 |---|---|
@@ -106,6 +108,12 @@ The switch shows permission. The text below the provider shows the outcome for e
 Turn off **Check online** to prevent new checks. A running command may finish. Turning off the agent in **Collection** pauses checks and keeps the permission for later.
 
 On Windows the optional online checks use Windows PowerShell to keep each command and its child processes together. If the system prevents that setup, Agent Usage skips the command. Local usage collection still works.
+
+**Codex.** Each machine uses its own Codex CLI sign-in to ask for five-hour and weekly account limits through [Codex app-server](https://developers.openai.com/codex/app-server/). This requires a ChatGPT login. Agent Usage starts no conversation and reads no credentials. It keeps the latest readings separate from session history and Pi files.
+
+- Each machine appears as a separate **Codex CLI** source. Remote rows include the machine name. Link a source to the built-in Codex row or an independent Codex file only if both use the same subscription.
+- A link is specific to the machine and a digest of the account ID. A different ID requires a new confirmation. If the CLI supplies no ID, the reading stays separate. You can hide an old session reading with **Show**.
+- A failed check leaves the previous reading at its original age. A partial reply for the same account updates only the window it contains. Signing out clears that machine’s online reading on the next check. Disabling checks hides CLI readings and leaves session and Pi readings available.
 
 **Copilot.** The built-in row identifies the machine with the newest cache or session reading. The online check asks Copilot CLI for its account quota without starting a chat. Each machine’s **Copilot CLI** reading starts separately because the reply has no verified account ID.
 
@@ -184,7 +192,7 @@ Each subscription gets a row for its most urgent limit. Click the readings to op
 
 - **Forecast.** The footer highlights the limit expected to run out first. Exhausted limits keep their 100% bars. If all are exhausted the forecast stays blank. When all readings are fresh with room to spare and no recent surge, it says “both will last” or “all will last”.
 - **Hover.** Point at a row to preview its forecast or reset time. Move away to restore the summary. In the collapsed sidebar, hover a logo or percentage.
-- **Freshness.** Claude, Copilot, Antigravity and imported readings older than six hours appear dimmed. The footer prioritizes fresh forecasts. After the last known window resets, **Awaiting reading** appears until the next report. An agent that has never reported a quota has no limit row. A fresh 0% is a valid reading.
+- **Freshness.** Claude, Copilot, Antigravity, Codex CLI and imported readings older than six hours appear dimmed. The footer prioritizes fresh forecasts. After the last known window resets, **Awaiting reading** appears until the next report. An agent that has never reported a quota has no limit row. A fresh 0% is a valid reading.
 - **Refresh.** Click the refresh icon for an immediate local poll. While Herdr is active, the widget checks Claude and Copilot caches and imported files every minute, Codex every five minutes. It also receives dashboard results. The widget skips agents disabled in **Collection**. Imported files remain independent. [Online checks](#online-quota-checks) have separate switches.
 
 ## Keys
@@ -204,7 +212,7 @@ Tokens include input, output, cache writes and cache reads. Claude Code and Open
 - **GitHub Copilot CLI.** The collector reads `~/.copilot/session-state/<session>/events.jsonl` or the corresponding folder under `COPILOT_HOME`. [Quota and charge details](#copilot-quota-and-charges) explain why project usage can differ from the account balance.
 - **Antigravity CLI.** The collector reads planner responses in `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`, once per step. Session titles, projects and subagent details come from `conversation_summaries.db` when available. The project can also come from `history.jsonl`. Agy models stay in their own group, with no price.
 - **OpenCode.** The collector reads `~/.local/share/opencode/opencode.db` read-only through Node’s built-in `node:sqlite`, or the `sqlite3` command when Node lacks read-only SQLite support. It honors `XDG_DATA_HOME` and `OPENCODE_DB`. If the database is locked or unreadable, or neither SQLite reader is available, Agent Usage skips the OpenCode scan and still collects the other agents. OpenCode 2 assistant replies and compaction usage count toward tokens and reported dollars. Older databases and sessions awaiting migration are supported. A zero or missing cost shows as “no price”. OpenCode has no quota reading of its own. If you use a Claude or ChatGPT subscription through OpenCode, those calls consume the subscription’s quota. The built-in quota breakdown can only attribute that usage to projects recorded by Claude Code or Codex.
-- **Codex limits.** The collector skips copies of a parent session’s readings in subagents and model-specific limits such as Spark. A drop of at least three percentage points within the same window needs a second low reading at least ten minutes later to confirm a reset.
+- **Codex session limits.** The collector skips copies of a parent session’s readings in subagents and model-specific limits such as Spark. A drop of at least three percentage points within the same window needs a second low reading at least ten minutes later to confirm a reset.
 - **Claude limits.** The built-in reader uses [the statusline cache](#set-up-claude-code) at `~/.claude/statusline/.usage-cache.json`. An idle session can write an older reading over a newer one. A custom statusline that tracks the last reading per session (`week.seen`) can report a reset immediately. Otherwise the reader waits for a second low reading at least ten minutes later, with no intervening higher reading.
 - **Plugin evals.** Each `claude plugin eval` session has its own config folder. Agent Usage reads results from `evals/results` or the folder the plugin manifest specifies. It counts costs under the plugin’s project. Tokens require a retained trace (`--keep-temp`) and stay in history once read. Look under **Machines → Plugin evals**. Results written elsewhere with `--output-dir` are outside the scan.
 - **Other machines.** Herdr runs the same collector with `sh` and `node` on each connected machine, reusing a copy in `~/.cache/herdr-agent-usage`. A machine that fails or lacks Node.js appears as unreachable.

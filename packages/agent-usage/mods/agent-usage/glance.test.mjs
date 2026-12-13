@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { events, view } from "../../../../docs/tests/mod-view.mjs";
-import { AGENTS, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, quotaAgentsOn } from "./usage-agents.js";
-import { mergeAgy, codexFiveHour, beginCheck, POLL_SOURCES, settingsSources, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId } from "./subscriptions.js";
+import { AGENTS, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, quotaAgentsOn } from "./usage-agents.js";
+import { mergeAgy, codexFiveHour, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId } from "./subscriptions.js";
 import { widgetRows, dur } from "./limits.js";
 import { WEEK_MS, HOUR_MS } from "./pace.js";
 
@@ -11,7 +11,7 @@ const dashboard = "agent-usage.limits";
 
 function widget(state, host = {}) {
   const { cx, settle } = events();
-  const mod = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, dur, shared: key => state[key],
+  const mod = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, beginCodexCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, dur, shared: key => state[key],
     appHome: () => "/fixture", checking: () => true, app: () => ({ active: true }), theme: () => ({}), layout: () => null, ...host });
   mod.init(cx, "side");
   mod.side = (_t, rows) => rows;
@@ -142,7 +142,7 @@ test("inactive init and settings changes only read local data and leave both che
   const { cx, settle } = events();
   cx.timer = { every() { return { cancel() {} }; } };
   // Use the real init path, including its initial automatic poll.
-  const real = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, shared: k => state[k],
+  const real = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, beginCodexCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, shared: k => state[k],
     appHome: () => "/fixture", checking: () => false, app: () => ({ active }), theme: () => ({}), layout: () => null,
     exec: async (_, args) => { calls.push(...args.filter(x => x.endsWith("-quota-network"))); return { code: 0, stdout: '{"limits":{}}' }; } });
   real.side = () => [];
@@ -358,4 +358,39 @@ test("an old manual poll cannot end the new refresh after switching off and back
   pending[1]({});
   await fresh;
   assert.ok(!mod.refreshing);
+});
+
+test("Codex online is opt-in, local, active-only and independent of the session tail", async () => {
+  let now = Date.now(), active = false;
+  const state = { "agent-usage.claude": false, "agent-usage.copilot": false };
+  const calls = [];
+  const { mod, cx, settle } = widget(state, {
+    Date: class extends Date { static now() { return now; } },
+    app: () => ({ active }),
+    exec: async (_cmd, args) => {
+      calls.push(args.slice(1).join(" "));
+      const codexOnline = { at: now, provider: "codex", source: "CLI", key: "login", week: { pct: 21, resets: now + HOUR_MS } };
+      return { code: 0, stdout: JSON.stringify({ limits: args.includes("--codex-quota-network") ? { codexOnline } : {} }) };
+    },
+  });
+  mod.readCodex = async () => null;
+  const local = "--limits --no-claude --no-copilot", online = local + " --codex-quota-network";
+  await mod.look(cx, true);
+  state[CODEX_QUOTA_NETWORK] = true;
+  mod.render(cx);
+  await settle();
+  assert.deepEqual(calls.splice(0), [local, local]);
+  active = true;
+  await mod.look(cx, false);
+  assert.equal(mod.render(cx)[0].pct, 21);
+  now += 60_000;
+  await mod.look(cx, false);
+  now += 240_000;
+  await mod.look(cx, false);
+  await mod.look(cx, true, true);
+  assert.deepEqual(calls.splice(0), [online, local, online, online]);
+  state[CODEX_QUOTA_NETWORK] = false;
+  assert.deepEqual(mod.render(cx), []);
+  await settle();
+  assert.deepEqual(calls, [local]);
 });

@@ -34,7 +34,7 @@ The status row stays mounted when the sidebar is hidden. On activation and chang
 
 ## Behavior to preserve
 
-In Power Tools Settings → Agent Usage, the standalone settings dialog, the dashboard and the sidebar, Agent Usage uses `alias.project()` for imported account labels and `alias.machine()` for remote Copilot machines and online check results, including the cache host, link confirmation, incoming sources and unavailable links. Never draw the saved cache identity. Subscription ids, source keys and account links stay unchanged. Setup paths hide the app home and user home while keeping the helper names and destination suffixes visible. Copy buttons still use the actual paths and commands.
+In Power Tools Settings → Agent Usage, the standalone settings dialog, the dashboard and the sidebar, Agent Usage uses `alias.project()` for imported account labels and `alias.machine()` for remote Codex and Copilot machines and online check results, including the cache host, link confirmation, incoming sources and unavailable links. Never draw the saved cache identity or Codex account digest. Subscription ids, source keys and account links stay unchanged. Setup paths hide the app home and user home while keeping the helper names and destination suffixes visible. Copy buttons still use the actual paths and commands.
 
 Spotify Mini reads the same flag. The status row stays visible when Spotify Mini’s block is hidden. In `hide-names`, `noteSpotifySwitch()` increments shared `spotify-mini.generation` once per on-to-off transition. This lets Spotify Mini discard queued commands across a quick off/on without a polling timer. Its status item and tooltip say “Spotify” while names are hidden. The opened mini-player shows its music and playlist names.
 

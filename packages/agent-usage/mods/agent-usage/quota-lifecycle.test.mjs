@@ -34,7 +34,7 @@ async function checkWrappers(t, earlyExit) {
     import { spawn } from 'node:child_process';
     import { writeFileSync } from 'node:fs';
     import { join } from 'node:path';
-    const name = process.argv.includes('--stdio') ? 'copilot' : 'agy';
+    const name = process.argv.includes('app-server') ? 'codex' : process.argv.includes('--stdio') ? 'copilot' : 'agy';
     if (process.argv[2] === 'worker') {
       process.on('SIGTERM', () => {});
       writeFileSync(join(process.env.HOME, name), String(process.pid));
@@ -64,13 +64,14 @@ async function checkWrappers(t, earlyExit) {
   const env = {
     ...process.env, HOME: home, USERPROFILE: home,
     QUOTA_EARLY_EXIT: earlyExit ? '1' : '0', QUOTA_TEST_NODE: process.execPath, QUOTA_TEST_WRAPPER: wrapper,
-    HERDR_USAGE_COPILOT: JSON.stringify(command), HERDR_USAGE_AGY: JSON.stringify(command),
+    HERDR_USAGE_COPILOT: JSON.stringify(command), HERDR_USAGE_AGY: JSON.stringify(command), HERDR_USAGE_CODEX: JSON.stringify(command),
   };
   const doc = JSON.parse(execFileSync(process.execPath, [collector, '--home', home, '--no-devcontainers',
-    '--no-rg', '--no-state', '--agy-quota-network', '--copilot-quota-network'], { env, timeout: 20000 }));
+    '--no-rg', '--no-state', '--agy-quota-network', '--copilot-quota-network', '--codex-quota-network'], { env, timeout: 20000 }));
   assert.equal(doc.limits.copilotOnline, undefined);
-  for (const name of ['agy', 'copilot']) {
-    assert.equal(doc.limits[name], undefined);
+  assert.equal(doc.limits.codexOnline, undefined);
+  for (const name of ['agy', 'copilot', 'codex']) {
+    if (name !== 'codex') assert.equal(doc.limits[name], undefined);
     if (earlyExit) assert.equal(fs.readFileSync(path.join(home, name + '-exited'), 'utf8'), 'yes');
     const pid = Number(fs.readFileSync(path.join(home, name), 'utf8'));
     for (let i = 0; i < 40 && alive(pid); i++) await sleep(50);
@@ -78,5 +79,5 @@ async function checkWrappers(t, earlyExit) {
   }
 }
 
-test('quota timeouts stop Agy and Copilot behind live wrappers', t => checkWrappers(t, false));
-test('quota timeouts stop Agy and Copilot after the launcher exits', t => checkWrappers(t, true));
+test('quota timeouts stop Agy, Codex and Copilot behind live wrappers', t => checkWrappers(t, false));
+test('quota timeouts stop Agy, Codex and Copilot after the launcher exits', t => checkWrappers(t, true));

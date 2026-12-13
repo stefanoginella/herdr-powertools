@@ -19,6 +19,10 @@ function add(reading, minutes, pct, reset) {
   reading[key] = { pct: Math.round(pct * 100) / 100, resets };
 }
 
+// ChatGPT subscriptions can use either provider. API-key responses without
+// account quota fields must leave the previous reading untouched.
+const codexProvider = provider => provider === 'openai' || provider === 'openai-codex';
+
 export default function piQuotas(pi) {
   const account = process.env.PI_HERDR_ACCOUNT;
   if (account && !/^[a-z0-9][a-z0-9-]{0,23}$/.test(account)) return;
@@ -50,7 +54,7 @@ export default function piQuotas(pi) {
       }
       // The bridge signs in through Claude Code independently of Pi's own provider.
       save('claude', reading, provider === 'claude-bridge' ? 'pi-bridge' : 'pi');
-    } else if (provider === 'openai-codex' && !headers['x-codex-limit-name']) {
+    } else if (codexProvider(provider) && !headers['x-codex-limit-name']) {
       // The default family reports the account. Other families can be model limits.
       for (const key of ['x-codex-primary', 'x-codex-secondary']) {
         add(reading, number(headers[key + '-window-minutes']), number(headers[key + '-used-percent']),
@@ -63,7 +67,7 @@ export default function piQuotas(pi) {
   // WebSocket responses have no HTTP headers. Pi also exposes structured
   // Codex events on transports that supply them.
   pi.on('provider_stream_event', ({ provider, data }) => {
-    if (provider !== 'openai-codex' || data?.type !== 'codex.rate_limits') return;
+    if (!codexProvider(provider) || data?.type !== 'codex.rate_limits') return;
     if ((data.metered_limit_name ?? data.limit_name ?? 'codex') !== 'codex') return;
     const reading = { at: Date.now() };
     for (const w of [data.rate_limits?.primary, data.rate_limits?.secondary]) {

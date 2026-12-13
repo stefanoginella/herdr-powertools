@@ -124,6 +124,19 @@ test('Pi translates Claude fractions and Codex percentages, preserving a separat
   assert.equal(doc.quotas.find(q => q.account === 'other-1').fiveHour.pct, 5);
 });
 
+test('Pi openai accepts both Codex hooks and does not overwrite a reading on an ordinary reply', t => {
+  const { dir, pi } = fixture(t);
+  const read = () => JSON.parse(fs.readFileSync(path.join(dir, 'pi-codex.json')));
+  pi([{ provider: 'openai', headers: codex }]);
+  assert.equal(read().week.pct, 67.1);
+  pi([{ provider: 'openai', data: stream }]);
+  const prior = read();
+  assert.equal(prior.fiveHour.pct, 5);
+  pi([{ provider: 'openai', headers: { 'x-codex-turn-state': 'ignored' } },
+    { provider: 'openai', headers: codex, status: 401 }]);
+  assert.deepEqual(read(), prior);
+});
+
 test('Pi keeps direct and bridge Claude logins separate within the same profile', t => {
   const { dir, pi, home, run } = fixture(t);
   const direct = { provider: 'anthropic', headers: { ...anthropic, 'anthropic-ratelimit-unified-7d-utilization': '0.70' } };
@@ -147,7 +160,8 @@ test('Pi ignores model limits, API-only and failed responses, malformed windows,
   pi([
     { provider: 'openai-codex', data: { ...stream, metered_limit_name: 'codex_bengalfox' } },
     { provider: 'openai-codex', headers: { ...codex, 'x-codex-limit-name': 'Spark' } },
-    { provider: 'openai', headers: codex },
+    { provider: 'openai', headers: { 'x-codex-turn-state': 'ignored' } },
+    { provider: 'openai', data: { ...stream, limit_name: 'spark' } },
     { provider: 'anthropic', status: 429, headers: anthropic },
     { provider: 'anthropic', headers: { 'anthropic-ratelimit-requests-limit': '20' } },
     { provider: 'anthropic', headers: { ...anthropic, 'anthropic-ratelimit-unified-5h-utilization': '',

@@ -44,7 +44,7 @@ Open **[Power Tools Settings](docs/powertools-settings.md) → Features** from t
 
 ### Agent Usage
 
-**Will your limits last?** Follow weekly and monthly forecasts. Open **Settings** on the dashboard to choose subscriptions, link readings for the same account, control collection and set model prices. [See what each agent reports](docs/usage.md#what-works-out-of-the-box) and how to set up [Claude Code](docs/usage.md#set-up-claude-code) or [Pi](docs/usage.md#set-up-pi). Online checks for Copilot and Antigravity are off by default.
+**Will your limits last?** Follow weekly and monthly forecasts. Open **Settings** on the dashboard to choose subscriptions, link readings for the same account, control collection and set model prices. [See what each agent reports](docs/usage.md#what-works-out-of-the-box) and how to set up [Claude Code](docs/usage.md#set-up-claude-code) or [Pi](docs/usage.md#set-up-pi). Online checks for Codex, Copilot and Antigravity are off by default.
 
 ![The Usage dialog: a forecast and ruler for each agent split by project, and the Claude and Codex weekly charts and Copilot monthly chart, with the sidebar widget over it](docs/images/usage.webp)
 

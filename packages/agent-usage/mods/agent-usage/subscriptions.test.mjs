@@ -160,6 +160,22 @@ test("the standalone controls use the settings keys and require a second click t
   click("visible-claude");
   assert.equal(state[HIDDEN_QUOTAS].claude, true);
   assert.equal(state["agent-usage.claude"], undefined);
+  click("online-codex");
+  const live = { source: "CLI", provider: "codex", machine: null, key: "login", at: now, week: { pct: 21, resets } };
+  state[subscriptions.CODEX_SOURCES] = [live];
+  click("link-" + quotaId(live));
+  controls.clear();
+  subscriptionSettings(viewState, {});
+  const confirm = controls.get("confirm-codex");
+  state[subscriptions.CODEX_SOURCES] = [{ ...live, key: "another" }];
+  confirm({ notify() {} });
+  assert.equal(state[QUOTA_LINKS][quotaId(live)], undefined);
+  state[subscriptions.CODEX_SOURCES] = [live];
+  click("link-" + quotaId(live));
+  click("confirm-codex");
+  assert.equal(state[QUOTA_LINKS][quotaId(live)], "codex");
+  click("online-codex");
+  click("unlink-" + quotaId(live));
   click("online-copilot");
   assert.equal(quotaPrefs(k => state[k]).copilotOnline, true);
   assert.equal(state[AGY_QUOTA_NETWORK], undefined);
@@ -612,4 +628,84 @@ test("settings schedule one redraw per pending check deadline and ignore superse
   await waits[0];
   assert.equal(updates, 1);
   assert.equal(pending.length, 2);
+});
+
+test("Codex CLI reads each machine separately and replaces stale session windows only after linking", async () => {
+  const local = { provider: "codex", source: "CLI", key: "login", at: now, week: { pct: 21, resets },
+    fiveHour: { pct: 29, resets: now + HOUR_MS } };
+  const native = { at: now - 48 * HOUR_MS, week: { pct: 11, resets },
+    primary: { windowMinutes: 300, pct: 80, resets: now - HOUR_MS } };
+  const state = { [registry.CODEX_QUOTA_NETWORK]: true };
+  const response = limits => ({ code: 0, stdout: JSON.stringify({ rows: [], limits }) });
+  const calls = [];
+  const mod = panel(state, {
+    machines: () => [{ name: "workstation", layout: "ready" }],
+    exec: async (_cmd, args) => { calls.push(args.slice(1)); return response({ codex: native, codexOnline: local }); },
+    readTextFile: async () => "collector",
+    runRemote: async (_exec, _machine, _text, flags) => {
+      calls.push(flags);
+      return response({ codexOnline: { ...local, week: { pct: 90, resets } } });
+    },
+  });
+  const localId = quotaId(local), remoteId = quotaId({ ...local, machine: "workstation" });
+  await mod.collect(events().cx);
+  assert.equal(mod.failed, null);
+  assert.deepEqual(calls.map(a => Array.from(a)), [["--codex-quota-network"], ["--codex-quota-network", "--no-quotas"]]);
+  assert.equal(mod.reading().weeks.codex.pct, 11);
+  assert.equal(mod.reading().weeks[localId].pct, 21);
+  assert.equal(mod.reading().weeks[remoteId].pct, 90);
+  assert.doesNotMatch(subscriptions.subscriptionName(remoteId, true), /workstation|login/);
+  state[QUOTA_LINKS] = { [localId]: "codex" };
+  await mod.collect(events().cx);
+  assert.equal(mod.failed, null);
+  const codex = mod.reading().weeks.codex;
+  assert.equal(codex.pct, 21);
+  assert.equal(codex.fiveHour.pct, 29);
+  assert.equal(codex.tok, 0);
+  assert.equal(mod.reading().weeks[remoteId].pct, 90);
+  assert.equal(mod.reading().weeks[localId], undefined);
+  assert.equal(mod.snap.weeks.codex.pct, 11);
+  const restored = panel(state, { home: () => "/fixture", readTextFile: async () => JSON.stringify(mod.snap) });
+  await restored.restore(events().cx);
+  assert.equal(restored.reading().weeks.codex.pct, 21);
+  const poll = subscriptions.beginCodexCheck(k => state[k], (k, v) => { state[k] = v; });
+  poll({ codexOnline: { ...local, at: now + 100, week: { pct: 22, resets } } });
+  const { cx, settle } = events();
+  restored.followCodex(cx);
+  await settle();
+  assert.equal(restored.reading().weeks.codex.pct, 22);
+  state[registry.CODEX_QUOTA_NETWORK] = false;
+  assert.equal(mod.reading().weeks.codex.pct, 11);
+  assert.equal(mod.reading().weeks[remoteId], undefined);
+});
+
+test("Codex keeps window ages on partial replies, rejects late and revoked checks and isolates login changes", () => {
+  const state = { [registry.CODEX_QUOTA_NETWORK]: true };
+  const get = k => state[k], set = (k, v) => { state[k] = v; };
+  const start = () => subscriptions.beginCodexCheck(get, set);
+  const first = { provider: "codex", source: "CLI", key: "first", at: now - 1000, week: { pct: 11, resets } };
+  const second = { ...first, at: now, week: undefined, fiveHour: { pct: 0, resets: now + HOUR_MS } };
+  const read = () => quotaPrefs(get).codexSources[0];
+  const late = start();
+  start()({ codexOnline: first });
+  start()({ codexOnline: second });
+  late({ codexOnline: { ...first, key: "obsolete" } });
+  start()(null);
+  assert.equal(read().at, first.at);
+  assert.equal(read().shortAt, now);
+  assert.equal(read().fiveHour.pct, 0);
+  assert.equal(read().week.pct, 11);
+  const old = quotaId(read());
+  state[QUOTA_LINKS] = { [old]: "codex" };
+  start()({ codexOnline: { ...first, key: "next" } });
+  assert.equal(read().fiveHour, undefined);
+  assert.notEqual(quotaId(read()), old);
+  assert.deepEqual(subscriptions.linkTargets({ ...first, key: null }, [], {}), []);
+  start()({ codexSignedOut: true });
+  assert.equal(read(), undefined);
+  const revoked = start();
+  state["agent-usage.codex"] = false;
+  revoked({ codexOnline: first });
+  state["agent-usage.codex"] = true;
+  assert.equal(read(), undefined);
 });

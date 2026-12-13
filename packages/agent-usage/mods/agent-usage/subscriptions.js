@@ -1,19 +1,33 @@
 // A subscription can be reported by several apps. Keep every file source independent
 // until the owner explicitly links it. Never add account percentages together.
-import { AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
+import { agentOn, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
 import { project, machine } from "./alias.js";
 
 export const HIDDEN_QUOTAS = "agent-usage.hiddenQuotas";
 export const QUOTA_LINKS = "agent-usage.quotaLinks";
-export const quotaPrefs = shared => ({
-  online: shared(AGY_QUOTA_NETWORK) === true,
-  copilotOnline: shared(COPILOT_QUOTA_NETWORK) === true,
-  hidden: shared(HIDDEN_QUOTAS) ?? {},
-  links: shared(QUOTA_LINKS) ?? {},
-  masked: shared("names.hidden") === true,
-});
+export const CODEX_SOURCES = "agent-usage.codexSources";
+const codexEnabled = shared => shared(CODEX_QUOTA_NETWORK) === true && agentOn(shared, "codex");
+export function quotaPrefs(shared) {
+  const codexOnline = codexEnabled(shared);
+  return {
+    codexOnline,
+    // Storage is ordered by recency. Keep the display order stable across polls.
+    codexSources: codexOnline ? [...(shared(CODEX_SOURCES) ?? [])].sort((a, b) =>
+      (a.machine ?? "") < (b.machine ?? "") ? -1 : (a.machine ?? "") > (b.machine ?? "") ? 1 : 0) : [],
+    online: shared(AGY_QUOTA_NETWORK) === true,
+    copilotOnline: shared(COPILOT_QUOTA_NETWORK) === true,
+    hidden: shared(HIDDEN_QUOTAS) ?? {},
+    links: shared(QUOTA_LINKS) ?? {},
+    masked: shared("names.hidden") === true,
+  };
+}
 
-export const quotaId = q => `q:${q.provider}:${q.source}:${q.account ?? ""}`;
+// File source slugs are lower case. Keep CLI identities outside that namespace.
+const CODEX_CLI = "cli:codex:";
+export const isCodexCli = id => id.startsWith(CODEX_CLI);
+export const quotaId = q => q.source === "CLI" && q.provider === "codex"
+  ? CODEX_CLI + (q.key ?? "") + ":" + (q.machine ?? "")
+  : `q:${q.provider}:${q.source}:${q.account ?? ""}`;
 const title = s => s.charAt(0).toUpperCase() + s.slice(1);
 const CLI = "cli:copilot:";
 export const cliId = q => CLI + (q.machine ?? "");
@@ -26,6 +40,10 @@ export const copilotTarget = cache => cache?.cacheKey
   ? JSON.stringify(["copilot", cache.cacheMachine ?? null, cache.cacheKey]) : null;
 
 export function subscriptionName(id, masked = false) {
+  if (isCodexCli(id)) {
+    const host = id.slice(id.indexOf(":", CODEX_CLI.length) + 1);
+    return host ? `Codex CLI · ${hostName(host, masked)}` : "Codex CLI";
+  }
   if (isCli(id)) {
     const host = id.slice(CLI.length);
     return `Copilot CLI · ${hostName(host, masked)}`;
@@ -39,12 +57,15 @@ export function subscriptionName(id, masked = false) {
 // A link targets the built-in subscription or another independent reading of
 // the same provider. A missing destination leaves the source usable on its own.
 export function linkTargets(q, quotas, links) {
+  // Anonymous checks can be displayed but cannot establish a lasting link.
+  if (isCodexCli(quotaId(q)) && !q.key) return [];
   const targets = [];
   const native = agentOf(q.provider)?.window === "week" && q.provider !== "agy";
   if (native) targets.push(q.provider);
   const present = new Set(quotas.filter(r => r.provider === q.provider).map(quotaId));
   for (const other of quotas) {
     const id = quotaId(other);
+    if (isCodexCli(id)) continue; // Link from a CLI to a stable file or the built-in row.
     const outgoing = links[id];
     if (other.provider === q.provider && id !== quotaId(q) &&
         !(native && outgoing === q.provider) && !present.has(outgoing)) targets.push(id);
@@ -195,7 +216,7 @@ export function pollReadings(claude, codex, now, copilot, agy, quotas, prefs, on
     claude: weekly(claude), copilot, agy: weekly(agy),
     codex: codex && { at: codex.week?.at ?? codex.at, week: codex.week, fiveHour: five, shortAt: five?.at ?? codex.at },
   };
-  const rows = subscriptionReadings(native, quotas, prefs, now);
+  const rows = subscriptionReadings(native, [...quotas, ...(prefs?.codexSources ?? [])], prefs, now);
   const x = rows.find(row => row.id === "codex");
   if (x) x.shorts = shorts.filter(s => s.windowMs !== fiveHours);
   if (online.length && prefs?.copilotOnline) {
@@ -218,11 +239,12 @@ export function linkedViewAt(view, now) {
 // Online permission is independent of visibility. If a collector was started with
 // different permissions or links, its answer must not replace the current one.
 export function collectionKey(agents, prefs) {
-  return JSON.stringify([agents, prefs.online, prefs.copilotOnline, prefs.links]);
+  return JSON.stringify([agents, prefs.online, prefs.copilotOnline, prefs.codexOnline, prefs.links]);
 }
 
 export function quotaFlags(agents, prefs) {
   return [
+    ...(prefs.codexOnline && agents.includes("codex") ? ["--codex-quota-network"] : []),
     ...(prefs.online && agents.includes("agy") ? ["--agy-quota-network"] : []),
     ...(prefs.copilotOnline && agents.includes("copilot") ? ["--copilot-quota-network"] : []),
   ];
@@ -259,6 +281,39 @@ export function settingsSources(shared) {
   return limits;
 }
 
+// Both the sidebar and the dashboard may be checking this host. Publish only
+// the current attempt. A failed check is not a new observation, and a change
+// of login must never inherit either window (or the links) of the old one.
+export function beginCodexCheck(shared, setShared, machine = null) {
+  const finish = beginCheck(shared, setShared, "codex", machine);
+  return limits => {
+    const q = limits?.codexOnline;
+    if (!codexEnabled(shared) || !finish(q)) return;
+    const all = shared(CODEX_SOURCES) ?? [];
+    const others = all.filter(r => r.machine !== machine);
+    const old = all.find(r => r.machine === machine);
+    if (!q) {
+      if (old && (limits?.codexSignedOut || (limits?.codexAccountKey !== undefined && limits.codexAccountKey !== old.key))) {
+        setShared(CODEX_SOURCES, others);
+      }
+      return;
+    }
+    const next = { ...q, machine };
+    if (q.key && old?.key === q.key) {
+      if (!q.week && old.week) {
+        next.week = old.week;
+        next.shortAt = q.at;
+        next.at = old.at;
+      }
+      if (!q.fiveHour && old.fiveHour) {
+        next.fiveHour = old.fiveHour;
+        next.shortAt = old.shortAt ?? old.at;
+      }
+    }
+    setShared(CODEX_SOURCES, [next, ...others].slice(0, 64));
+  };
+}
+
 // Status is about the actual attempt, independent of any previous quota the
 // widget still displays. Never persist command output or error text. A slower
 // collector must not complete a newer check, even in the same millisecond.
@@ -272,9 +327,10 @@ export function beginCheck(shared, setShared, id, host = null) {
   return reading => {
     const list = read();
     const current = list.find(matches);
-    if (current?.started !== started) return;
+    if (current?.started !== started) return false;
     const ok = Boolean(reading);
     const done = { ...entry, ok, success: ok ? reading.at ?? started : entry.success };
     setShared(ONLINE_CHECKS, list.map(c => matches(c) ? done : c));
+    return true;
   };
 }

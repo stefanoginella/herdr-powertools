@@ -16,6 +16,7 @@
 
 export const COLLECT_DEVCONTAINERS = "agent-usage.collectDevcontainers";
 export const AGY_QUOTA_NETWORK = "agent-usage.agyQuotaNetwork";
+export const CODEX_QUOTA_NETWORK = "agent-usage.codexQuotaNetwork";
 export const COPILOT_QUOTA_NETWORK = "agent-usage.copilotQuotaNetwork";
 
 export const AGENTS = [
@@ -51,6 +52,7 @@ export const quotaAgentsOn = (shared) => QUOTA_AGENT_IDS.filter((id) => agentOn(
 
 // Online checks appear beside their corresponding subscription.
 export const ONLINE_QUOTAS = [
+  { id: "codex", key: CODEX_QUOTA_NETWORK, name: "Codex", method: "Codex CLI" },
   { id: "agy", key: AGY_QUOTA_NETWORK, name: "Antigravity CLI", method: "agy usage --json" },
   { id: "copilot", key: COPILOT_QUOTA_NETWORK, name: "Copilot", method: "Copilot CLI" },
 ];

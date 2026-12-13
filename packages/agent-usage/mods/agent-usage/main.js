@@ -48,7 +48,7 @@ import * as alias from "./alias.js";
 import { runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
 import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, COLLECT_DEVCONTAINERS } from "./usage-agents.js";
-import { beginCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt } from "./subscriptions.js";
+import { beginCheck, beginCodexCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt } from "./subscriptions.js";
 import UsageSettings from "./settings.js";
 
 const currentKey = enabled => collectionKey(enabled, quotaPrefs(shared));
@@ -378,6 +378,7 @@ export default class Usage extends View {
       // Before cacheAt, snapshots could contain a different login’s trail.
       if (s.weeks.copilot?.cacheKey && !s.cacheAt) return;
       if (s.accounts?.copilot && !s.weeks.copilot?.cacheKey) return;
+      this.buildCodexViews(s, quotaPrefs(shared));
       this.snap = s;
       this.version++;
       this.rising(cx);
@@ -421,7 +422,9 @@ export default class Usage extends View {
     const startChecks = machine => {
       const agy = prefs.online && on.includes("agy") && beginCheck(shared, setShared, "agy", machine);
       const copilot = prefs.copilotOnline && on.includes("copilot") && beginCheck(shared, setShared, "copilot", machine);
-      if (agy || copilot) checks.set(machine, limits => {
+      const codex = prefs.codexOnline && beginCodexCheck(shared, setShared, machine);
+      if (agy || copilot || codex) checks.set(machine, limits => {
+        if (codex) codex(limits);
         if (agy) agy(limits?.agy);
         if (copilot) copilot(limits?.copilotOnline);
       });
@@ -528,6 +531,7 @@ export default class Usage extends View {
       };
       if (!current()) return;
       this.data = data;
+      this.buildCodexViews(snap, quotaPrefs(shared));
       this.localTz = data.tz;
       this.cache = new Map(RANGES.map((r) => [`${r.id}|`, ranges[r.id]]));
       this.pending.clear();
@@ -553,6 +557,35 @@ export default class Usage extends View {
         cx.notify();
       }
     }
+  }
+
+  // Keep the snapshot's offline views intact. CLI readings live in shared
+  // state and can change between collections, including from a sidebar poll.
+  buildCodexViews(snap, prefs) {
+    this.codexSig = JSON.stringify(prefs.codexSources);
+    this.codexViews = {};
+    if (!prefs.codexSources.length) return;
+    // Before the first scan finishes, reconstruct the native windows from
+    // the saved session reading. Never restore an old combined account.
+    const w = snap.weeks.codex;
+    const codex = this.data?.codex ?? (snap.codex && { ...snap.codex, weeks: w?.earlier,
+      week: w?.end ? { pct: w.pct, resets: w.end, samples: w.samples } : null });
+    const files = (snap.quotas ?? []).filter(q => q.provider === "codex");
+    this.codexViews = importedViews({ codex }, [...files, ...prefs.codexSources], prefs, Date.now());
+  }
+
+  followCodex(cx) {
+    const prefs = quotaPrefs(shared);
+    if (!this.snap || this.codexPending || this.codexSig === JSON.stringify(prefs.codexSources)) return;
+    this.codexPending = true;
+    cx.spawn(async task => {
+      await task.sleep(0);
+      this.codexPending = false;
+      this.buildCodexViews(this.snap, quotaPrefs(shared));
+      this.version++;
+      this.shapes.clear();
+      task.notify();
+    });
   }
 
   // An agent switch, rule or price changed while the dialog was open. Collect under the new
@@ -776,7 +809,8 @@ export default class Usage extends View {
     if (this.memo?.key === key && wallTime < this.memo.expires) return this.memo;
     const s = this.snap;
     const now = s?.at ?? Date.now();
-    const weeks = { ...s?.weeks, ...s?.imports, ...(prefs.copilotOnline && s?.accounts) };
+    const codex = this.codexSig === JSON.stringify(prefs.codexSources) ? this.codexViews : null;
+    const weeks = { ...s?.weeks, ...s?.imports, ...codex, ...(prefs.copilotOnline && s?.accounts) };
     for (const id of Object.keys(weeks)) {
       if (id === "agy" && !prefs.online) { delete weeks[id]; continue; }
       weeks[id] = linkedViewAt(weeks[id], wallTime);
@@ -2236,6 +2270,7 @@ export default class Usage extends View {
     const t = theme();
     const enabled = agentsOn(shared);
     this.followSettings(cx, enabled);
+    this.followCodex(cx);
     const root = v_flex().id("usage").size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(BODY)
       .track_focus(this.handle).tab_index(0).tab_stop(false)
       .on_key_down((e, cx) => this.key(e, cx))

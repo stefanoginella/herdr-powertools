@@ -1,7 +1,7 @@
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, home, shared, setShared, window as app } from "herdr";
 import { QUOTA_AGENTS, ONLINE_QUOTAS, agentOn } from "./usage-agents.js";
-import { settingsSources, ONLINE_CHECKS, copilotTarget, hostName, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, subscriptionName, linkTargets, cliId, isCli, pollReadings } from "./subscriptions.js";
+import { settingsSources, ONLINE_CHECKS, copilotTarget, hostName, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, subscriptionName, linkTargets, cliId, isCli, isCodexCli, pollReadings } from "./subscriptions.js";
 import { button, caption, pathRow, row, section, toggle } from "./settings-ui.js";
 
 function change(key, id, value) {
@@ -59,7 +59,7 @@ function checkStatus(online, enabled, masked, now) {
     const status = pending ? "Checking…" : (c.ok == null ? "Check interrupted" : "No quota returned") + " " + age(c.started, now);
     return `${host} · ${status}${c.success ? " · last success " + age(c.success, now) : ""}`;
   });
-  if (retry) lines.push(`Check that ${online.name === "Copilot" ? "Copilot CLI" : online.name} is installed and signed in. Press R in Agent Usage to retry.`);
+  if (retry) lines.push(`Check that ${online.id === "agy" ? online.name : online.name + " CLI"} is installed and signed in. Press R in Agent Usage to retry.`);
   return lines.join("\n");
 }
 
@@ -96,7 +96,7 @@ function linkPage(view, t, source, targets, cache, prefs, name) {
           if (!live.copilotOnline || !agentOn(shared, "copilot") || cacheTarget !== copilotTarget(current.copilot) ||
               !current.online?.some(q => cliId(q) === id)) return back(cx);
         } else {
-          const files = current.quotas ?? [];
+          const files = [...(current.quotas ?? []), ...live.codexSources];
           const q = files.find(item => quotaId(item) === id);
           if (!q || !linkTargets(q, files, live.links).includes(target) ||
               files.some(item => live.links[quotaId(item)] === id)) return back(cx);
@@ -116,14 +116,14 @@ export function subscriptionSettings(view, t, cx) {
   const prefs = quotaPrefs(shared);
   const name = id => subscriptionName(id, prefs.masked);
   const limits = settingsSources(shared);
-  const quotas = limits.quotas ?? [];
+  const quotas = [...(limits.quotas ?? []), ...prefs.codexSources];
   const now = Date.now();
   if (cx) scheduleCheckDeadline(view, cx, now);
   const cliRows = prefs.copilotOnline && agentOn(shared, "copilot") ? limits.online ?? [] : [];
   const value = id => agentOn(shared, id) ? limits[id] : null;
   const cache = value("copilot");
   const cacheTarget = copilotTarget(cache);
-  const readings = pollReadings(value("claude"), value("codex"), now, cache, value("agy"), quotas, { ...prefs, hidden: {} }, cliRows);
+  const readings = pollReadings(value("claude"), value("codex"), now, cache, value("agy"), limits.quotas ?? [], { ...prefs, hidden: {} }, cliRows);
   const sources = new Map([...quotas.map(q => [quotaId(q), q]), ...cliRows.map(q => [cliId(q), q])]);
   const targets = id => isCli(id) ? (cacheTarget ? ["copilot"] : []) : linkTargets(sources.get(id), quotas, prefs.links);
   const destination = id => {
@@ -159,7 +159,7 @@ export function subscriptionSettings(view, t, cx) {
     cx.notify();
   });
   const subs = section(t, "Dashboard and sidebar",
-    "Hidden limits still update. Check online lets the CLI contact its provider on this computer and connected machines. Both online checks are off by default.",
+    "Hidden limits still update. Online checks run here and on connected machines. They’re off by default.",
     controls([setupLink("claude", "Set up Claude"), setupLink("pi", "Set up Pi")]));
   for (const a of QUOTA_AGENTS) {
     const reading = readings.find(r => r.id === a.id);
@@ -173,7 +173,8 @@ export function subscriptionSettings(view, t, cx) {
     if (online) {
       const { key, name } = online;
       const allowed = shared(key) === true;
-      if (enabled && a.id === "agy" && !allowed) detail = "Limits require an online check. Transcript usage works offline.";
+      if (enabled && a.id === "codex") detail = "Sessions offline or ChatGPT via Codex CLI.";
+      if (enabled && a.id === "agy" && !allowed) detail = "Limits require an online check. Usage works offline.";
       if (enabled && a.id === "copilot" && cache?.at) {
         detail = `${cacheTarget ? "Cache" : "Session reading"} · ${hostName(cache.cacheMachine, prefs.masked)}`;
       }
@@ -187,7 +188,7 @@ export function subscriptionSettings(view, t, cx) {
     subs.child(row(t, online?.name ?? a.name, detail, controls(actions), a.id));
   }
   const accounts = section(t, "Additional sources",
-    "The sidebar and dashboard share these readings. To refresh, open Agent Usage and press R. Link only apps that use the same account.");
+    "To refresh, press R in Agent Usage. Link only sources for the same account.");
   if (!sources.size) accounts.child(caption(t, "No additional readings yet. For Pi, send a message after setup. Some replies contain no limits."));
   for (const [id, q] of sources) {
     const saved = prefs.links[id];
@@ -208,14 +209,16 @@ export function subscriptionSettings(view, t, cx) {
       : (now - q.at >= 21_600_000 ? "Stale · " : "Read ") + age(q.at, now);
     const association = dest ? `Linked to ${name(dest)} · ${prefs.hidden[dest] ? "hidden" : "shown"} there`
       : incoming.has(id) ? combined(id)
+      : isCodexCli(id) && !q.key ? "Separate · CLI returned no account ID"
       : isCli(id) && !cacheTarget ? "Separate · no identifiable cache"
       : saved ? (isCli(id) ? "Cache changed. Confirm the account again." : "Linked source unavailable")
       : "Unlinked";
     accounts.child(row(t, name(id), `${association} · ${state}`, controls(actions), id));
   }
   for (const [id, target] of Object.entries(prefs.links)) {
-    if (sources.has(id) || !(id.startsWith("q:") || isCli(id))) continue;
-    const detail = isCli(id) ? "CLI unavailable · saved Copilot link" : `Unavailable · linked to ${name(target)}`;
+    if (sources.has(id) || !(id.startsWith("q:") || isCli(id) || isCodexCli(id))) continue;
+    const detail = isCodexCli(id) ? "Previous Codex login or unavailable CLI · saved link to " + name(target)
+      : isCli(id) ? "CLI unavailable · saved Copilot link" : `Unavailable · linked to ${name(target)}`;
     accounts.child(row(t, name(id), detail, button(t, "unlink-" + id, "Unlink", () => change(QUOTA_LINKS, id, null)), id));
   }
   return content.child(subs).child(accounts).child(localSetup(view, t));
@@ -302,7 +305,7 @@ function localSetup(view, t) {
       .child(caption(t, "Use 1–24 lowercase letters, digits or dashes. Start with a letter or digit. Invalid labels prevent saving."))
       .child(row(t, "4. Reload Pi and check for a reading", "Restart Pi if you set a label. Otherwise run /reload in Pi. Send a message. Open Agent Usage and press R. Look for Pi under Subscriptions → Additional sources.",
         copy("pi-reload", "Copy /reload", "/reload")))
-      .child(caption(t, "Pi can report Claude and Codex limits. Copy the file again after an extension update."));
+      .child(caption(t, "Pi saves limits only when replies include them. If OpenAI omits them, enable Check online for Codex with the same ChatGPT login in Codex CLI. Copy the file again after updates."));
   } else pi.child(caption(t, "Update Agent Usage to install the Pi helper."));
   return setup.child(pi);
 }
