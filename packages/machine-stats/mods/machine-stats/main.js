@@ -15,6 +15,8 @@
 // - Each machine has its own schedule: a slow or unreachable one holds no other row back, and one
 //   that keeps failing is asked less often (doubling, up to 5 minutes).
 // - A machine's OS is decided once per enabled period; then it's asked with that OS's commands only (collect.js).
+// - What only the hover card needs and takes long to ask (a Windows machine's extras) is asked in
+//   a task of its own, after the row has its figures: no read waits for it.
 // - Shared state is written only when a number as drawn changes (every write redraws every mod),
 //   and once a minute besides: each machine's figures carry when they were published, and a row
 //   drops figures older than three minutes (stats-row.js, currentStats). Shared state is saved with
@@ -23,7 +25,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { machines, shared, setShared, theme, props, window, checking, layoutOptions } from "herdr";
-import { detect, read } from "./collect.js";
+import { detect, read, extras, EXTRA_RETRY_MS } from "./collect.js";
 import { shownKey } from "./parse.js";
 import { statsRow, currentStats, STATS_KEY, HEARTBEAT_MS } from "./stats-row.js";
 import * as alias from "./alias.js";
@@ -31,6 +33,10 @@ import * as alias from "./alias.js";
 const DEFAULT_SEC = 10;
 const MIN_SEC = 5;
 const MAX_BACKOFF_MS = 5 * 60 * 1000;
+// A Windows machine's card extras are begun within this of a good read's end (the tick after it):
+// with the whole interval ahead of them, they have ended before the next read samples the
+// machine, unless they take longer than the interval.
+const EXTRAS_WITHIN_MS = 2000;
 
 // The copy that collects, shared by every copy of this module.
 let collector = null;
@@ -39,7 +45,7 @@ const namesHidden = () => shared("names.hidden") === true;
 
 export default class MachineStats extends View {
   init(_p, cx) {
-    this.machines = new Map(); // "" (this computer) or name -> { info, busy, next, fails, epoch }
+    this.machines = new Map(); // "" (this computer) or name -> { info, busy, next, fails, epoch, goodAt, extraBusy, extraNext }
     this.data = {};            // the same keys -> stats, as published
     this.shown = {};           // the same keys -> shownKey of what was published
     this.live = new Set();     // the keys the last tick asked for
@@ -96,6 +102,24 @@ export default class MachineStats extends View {
     return this.on() && !!window()?.active;
   }
 
+  // A Windows machine's extras for the card (collect.js, `extras`), in a task of their own: no
+  // read waits for them, so the row has its figures as soon as its own commands answer. Begun
+  // right after a good read (EXTRAS_WITHIN_MS): the row comes first, and PowerShell's start
+  // stays out of the load and power the next read samples, as long as the call ends within the
+  // interval; a slower one runs into that read, which starts anyway. A try that failed or timed
+  // out is made again EXTRA_RETRY_MS later, until they come once; the card has them from the read
+  // after that. Called from tick(), past its checks: never while the switch is off or Herdr
+  // isn't in front.
+  askExtras(cx, m, st, now) {
+    if (st.info?.os !== "windows" || st.info.extra || st.extraBusy || now < st.extraNext) return;
+    if (st.busy || st.fails || now - st.goodAt >= EXTRAS_WITHIN_MS) return;
+    st.extraBusy = true;
+    st.extraNext = now + EXTRA_RETRY_MS;
+    cx.spawn(async () => {
+      try { await extras(m, st.info); } finally { st.extraBusy = false; }
+    });
+  }
+
   tick(cx) {
     // A hidden block need not draw again. Stop the timer on its first wake while off.
     if (!this.on()) return this.stop();
@@ -127,23 +151,28 @@ export default class MachineStats extends View {
 
     for (const m of names) {
       const k = m ?? "";
-      if (!this.machines.has(k)) this.machines.set(k, { info: null, busy: false, next: 0, fails: 0, epoch: 0 });
+      if (!this.machines.has(k)) this.machines.set(k, { info: null, busy: false, next: 0, fails: 0, epoch: 0, goodAt: -Infinity, extraBusy: false, extraNext: 0 });
       const st = this.machines.get(k);
+      this.askExtras(cx, m, st, now);
       if (st.busy || now < st.next) continue;
       st.busy = true;
       const gen = this.gen, epoch = st.epoch;
       // Dropped if the switch went off meanwhile, or the machine left the list (even if it is back).
       const stale = () => gen !== this.gen || epoch !== st.epoch || !this.on() || !this.live.has(k);
+      // No command starts once its answer is no longer wanted, or while Herdr isn't in front.
+      const wanted = () => !stale() && this.allowed();
       cx.spawn(async () => {
         let s;
         try {
-          st.info ??= await detect(m, () => !stale() && this.allowed());
-          // detect() can take a while: don't start a read that is no longer wanted.
-          if (!st.info || stale() || !this.allowed()) return;
+          // detect() runs up to three commands in a row, and asks before each of the later ones.
+          st.info ??= await detect(m, wanted);
+          // It can take a while: don't start a read that is no longer wanted.
+          if (!st.info || !wanted()) return;
           s = await read(m, st.info);
           if (stale()) return;
           st.fails = 0;
-          st.next = Date.now() + this.intervalMs();
+          st.goodAt = Date.now();
+          st.next = st.goodAt + this.intervalMs();
         } catch (e) {
           if (stale()) return;
           st.fails += 1;
@@ -184,6 +213,6 @@ export default class MachineStats extends View {
         .child(h_flex().h(22).px(8).gap(7).items_center().text_size(11).text_color(t.dim)
           .child(svg(`mods/workspace-chrome/${k ? "server" : "monitor"}.svg`).size(13).flex_none())
           .child(div().flex_1().truncate().child(k ? (hidden ? alias.machine(k) : k) : "This computer")))
-        .child(statsRow(currentStats(value, k), t, { id: k || "local", compact: !!p.compact, namesHidden: hidden }))));
+        .child(statsRow(currentStats(value, k), t, { machine: k || null, id: k || "local", compact: !!p.compact, namesHidden: hidden }))));
   }
 }

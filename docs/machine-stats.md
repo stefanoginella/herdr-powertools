@@ -15,9 +15,26 @@ How busy each machine is, right under its name in the Spaces sidebar: CPU, GPU, 
 | Power | macmon: the whole system | CPU package (RAPL) + NVIDIA GPU | CPU package (Intel RAPL) + NVIDIA GPU |
 | Temperature | macmon: CPU | the CPU's sensor, else the GPU's | the NVIDIA GPU's |
 
-Figures go blue under 70%, magenta from 70% and bright magenta from 85%. A CPU, RAM or SSD figure a machine can't read shows as `–`, and its column stays. The GPU column is left out without an NVIDIA GPU on Linux or Windows, and power and temperature are left out when the machine can't tell them, as on a Mac without macmon. Hover the row for the exact figures, where the temperature comes from and the power split into CPU and GPU. CPU+GPU power is not what the machine draws from the wall: the board, memory, drives, fans and the power supply's loss come on top.
+Figures go blue under 70%, magenta from 70% and bright magenta from 85%. A CPU, RAM or SSD figure a machine can't read shows as `–`, and its column stays. The GPU column is left out without an NVIDIA GPU on Linux or Windows, and power and temperature are left out when the machine can't tell them, as on a Mac without macmon. CPU+GPU power is not what the machine draws from the wall: the board, memory, drives, fans and the power supply's loss come on top.
 
 With only this computer there is no machine header in the sidebar, so the row comes under a "This computer" label of its own.
+
+## The detail card
+
+Hover a row for a terminal-style card in the mono face: a load bar for each figure, the uptime, and
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| CPU | chip name; P and E cores' clock and each core's load (macmon) | model, average clock, each core's load | model, clock now, each core's load |
+| GPU | GPU clock and its share of unified memory (macmon) | NVIDIA name, clock, VRAM used / total | the same |
+| RAM | used / total, free, swap | the same | the same, swap from the page file |
+| Disks | every local volume: used / total, free, SSD or HDD (`diskutil`) | every `/dev` disk but loops and `/boot`, SSD or HDD (`/sys/block/*/queue/rotational`) | every lettered drive, with its label, SSD or HDD (`Get-PhysicalDisk`) |
+
+with the power split into CPU and GPU, and where the temperature comes from. The row keeps the system disk; the card lists every disk, the system one first, and the row says HDD instead of SSD when the system disk spins. The CPU's name is asked once: on Linux and macOS with a machine's first read (and again when a new volume shows up), on Windows with the card's extras (below). Whether a disk is an SSD or an HDD is read each time on Linux; on a Mac it is asked on the first read and again when a new volume shows up; on Windows when collection starts, so a drive added later has no kind until you restart Herdr or turn Machine stats off and back on. For the card's list only local disks are asked: a network share (NFS, SMB, CIFS) never is, so one that stops answering can't hold up the read. The row's own disk figure is the system disk's, as it always was, wherever `/` is mounted from. On a Mac, APFS volumes that share a container count as one disk.
+
+On Windows the card's extras (the CPU's name, each drive's kind, label and size, the page file's size) take a few seconds to ask, so they are asked on their own, right after a read, once the row has its first figures. No read waits for them: the card shows them from the read after they came (up to a Stats refresh later), and a call that fails, takes too long or brings only some of them is tried again ten minutes on.
+
+While names are hidden ([Hide Names](hide-names.md)), a connected machine's card is titled "remote" (this computer's stays "this computer"), and no name in a disk's path or label is drawn. What stays names no one: `/`, a Windows drive's letter, and a first folder every Unix has (`/mnt`, `/media`, `/home`, `/Volumes`…). A home folder with its account is `~`, the account leaves a Linux removable disk's `/media/<account>/<label>`, and every other part of a path, like a drive's label, is a made-up name: `/home/<account>/Storage/blue` reads like `~/Archive/Clients`, and `/mnt/<a client's name>` like `/mnt/Prototypes`. On one card a name gets the same made-up one wherever it comes, and two different names never share one. A failed read says no more than that it failed.
 
 On a Mac, [macmon](https://github.com/vladkens/macmon) (`brew install macmon`) reads temperature and power without `sudo`. Without it the row has CPU, GPU, RAM and disk.
 
