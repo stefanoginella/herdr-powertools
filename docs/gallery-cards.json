@@ -103,6 +103,12 @@
       {"crop": [625, 216, 344, 742], "at": [608, 250], "width": 277}
     ]
   },
+  "pane-menu": {
+    "caption": "Give every pane in the tab an equal share of the space.",
+    "shots": [
+      {"crop": [410, 300, 330, 351], "at": [634, 100], "width": 560}
+    ]
+  },
   "hide-names": {
     "caption": "Disguise project names while you share your screen.",
     "shots": [

@@ -35,6 +35,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 | [Go to File](docs/go-to-file.md) | Any file of the project, by some of its name | `go-to-file` |
 | [File Explorer](docs/file-actions.md) | The Files panel with icons, change marks, drag and drop and search shortcuts | `file-explorer` |
 | [Hide Names](docs/hide-names.md) | Made-up names around the content, for a screenshot or a screen share | `hide-names`, `tabs-names`, `pane-names`, `side-names`, `toast-names` |
+| [Equalize panes](docs/pane-menu.md) | Evenly share a tab’s space among its panes from the terminal right-click menu | `pane-menu` |
 
 The `herdr-powertools` layout puts Editor, Files, Search and Git together on the tab bar and shows all of the above, with the panes you're not in faded and the dividers lit on hover. The repository also includes my key bindings and settings, notes for coding agents, and the [scripts that take these pictures](docs/screenshots/README.md).
 
@@ -158,6 +159,8 @@ Under each machine in the sidebar, how busy it is: CPU, GPU, RAM and disk, with 
 [Everything about hide names](docs/hide-names.md)
 
 ### Workspace controls
+
+Right-click an agent or terminal and select **Equalize panes** to give every pane in its tab an equal share of the space, including the editor and diff. [Equalize panes](docs/pane-menu.md)
 
 Use the status bar arrows, <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> or a mouse side button over a terminal to return to the tab, pane and side panel you left, even after a restart. Right-click either arrow to jump to a recent workspace. **Quick Actions** opens with <kbd>Alt</kbd>+<kbd>Q</kbd> or the adjacent status button. Save a project command once and run it in a new terminal tab on that project’s machine.
 

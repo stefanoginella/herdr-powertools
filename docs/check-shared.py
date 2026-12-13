@@ -20,11 +20,11 @@ COPIES = {
     "external-apps.js": {"file-explorer", "project-search", "spaces-sidebar"},
     "app-config.js": {"file-explorer", "project-search", "spaces-sidebar", "powertools-settings"},
     "git-guard.js": {"git-panel", "git-diff"},
-    "sh.js": {"agent-usage", "file-explorer", "git-diff", "git-panel", "go-to-file", "project-search", "spaces-sidebar", "machine-stats"},
+    "sh.js": {"agent-usage", "file-explorer", "git-diff", "git-panel", "go-to-file", "project-search", "spaces-sidebar", "machine-stats", "pane-menu"},
     "stats-row.js": {"machine-stats", "spaces-sidebar"},
     # The icons stats-row.js draws: svg() reads a mod's pictures from its own folder.
     **{f"stat-{name}.svg": {"machine-stats", "spaces-sidebar"} for name in ("cpu", "gpu", "ram", "disk", "power", "temp")},
-    "shortcut.js": {"spaces-sidebar", "mark-agents-unread", "file-editor", "file-explorer", "spotify-mini"},
+    "shortcut.js": {"spaces-sidebar", "mark-agents-unread", "file-editor", "file-explorer", "pane-menu", "spotify-mini"},
 }
 
 

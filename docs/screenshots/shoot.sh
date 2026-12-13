@@ -1,7 +1,7 @@
 #!/bin/bash
 # shoot.sh [step ...]: the raw shots the pictures are made from, each the whole window as the app
 # drew it, into the sandbox's raw/. After scene.sh. With no step named, all of them, in this order:
-#   diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings providers
+#   diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings panes providers
 # A step sets the zoom and the panels it needs. The crop boxes in pictures.json are in these shots'
 # pixels: a step that changes a zoom, a panel's width or a pane's place moves them.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -306,6 +306,22 @@ PY
   printf '%s\n' '{"ok":true,"running":false}' > "$A/data/spotify-demo.json"
 }
 
+s_panes() {
+  zoom 1.5
+  h layout.hide '{"id":"panel"}'; h layout.show '{"id":"sidebar"}'
+  local created tab terminal pane
+  created=$(herdr-app do tab.new "$(py -c 'import json, sys; s, d, r = sys.argv[1:]; print(json.dumps({"space":s, "folder":r, "name":"Pane layouts", "argv":[d + "/agents/run.sh", "claude-code", "working", "Two-letter initials", d + "/agents/herdr-claude.txt"]}))' "$S1" "$DEMO" "$R")")
+  read -r tab terminal < <(printf '%s\n' "$created" | py -c 'import json, sys; d = json.load(sys.stdin); print(d["tab"], d["terminal"])')
+  h tab.select "{\"id\":\"$tab\"}"
+  h pane.split "$(py -c 'import json, sys; d = sys.argv[1]; print(json.dumps({"direction":"right", "argv":[d + "/agents/run.sh", "codex", "idle", "Review the minimap branch", d + "/agents/herdr-codex.txt"]}))' "$DEMO")"
+  h pane.focus "{\"terminal\":\"$terminal\"}"
+  pane=$(herdr-app ls | py -c 'import json, sys; print(next(t["pane"] for s in json.load(sys.stdin)["spaces"] for c in s["tabs"] for t in c["terminals"] if t["terminal"] == sys.argv[1]))' "$terminal")
+  req "[{\"overlay\":{\"mod\":\"pane-menu\",\"kind\":\"popup\",\"width\":220,\"height\":260,\"at\":{\"x\":910,\"y\":440},\"props\":{\"tab\":\"pane\",\"target\":{\"pane\":\"$pane\",\"terminal\":\"$terminal\"}}}}]" 3
+  shot pane-menu
+  h overlay.close
+  h tab.close "{\"id\":\"$tab\",\"confirmed\":true}"
+}
+
 # Last, so the additional account never appears in the other widget shots.
 s_providers() {
   zoom 1.5
@@ -333,7 +349,7 @@ s_providers() {
   req '[{"shared":["agent-usage.simpleMode",false]}]' 2
 }
 
-steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings providers)
+steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings panes providers)
 for s in "${steps[@]}"; do
   declare -F "s_$s" >/dev/null || { echo "shoot: no step $s"; exit 1; }
   echo "== $s"; "s_$s"

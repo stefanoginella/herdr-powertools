@@ -16,6 +16,8 @@ licensed under the Apache License, Version 2.0:
   of `sheet-side` (version 0.1.21), packages/hide-names/mods/hide-names/ of `workspace-status` (version 0.1.21)
   and packages/hide-names/mods/toast-names/ of `toast` (version 0.1.21). They draw made-up names while names
   are hidden. Their icons, and tabs-names' `sidebar.js`, are unmodified copies of those mods' files.
+- packages/pane-menu/mods/pane-menu/main.js adapts the terminal pane menu from Herdr's `menu` mod
+  (version 0.1.21) and adds Equalize panes.
 - layouts/herdr-powertools.json is a modified copy of Herdr's `main` layout
   (version 0.1.21). Its Spaces block shows `spaces-sidebar` and its Agents
   block `mark-agents-unread`, in place of `sheet-side`; its Files block shows

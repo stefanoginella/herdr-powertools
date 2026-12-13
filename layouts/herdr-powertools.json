@@ -548,5 +548,6 @@
   "link_handlers": [
     "editor-links"
   ],
-  "toast": "toast-names"
+  "toast": "toast-names",
+  "terminal_menu": "pane-menu"
 }

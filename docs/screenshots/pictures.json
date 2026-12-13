@@ -3,6 +3,12 @@
   "mat": {"from": "#b7c3d3", "to": "#8d9bb0", "angle": 90, "radius": 24},
   "card": {"radius": 14, "border": "#ffffff24", "shadow": [{"blur": 60, "y": 40, "alpha": 0.38}, {"blur": 10, "y": 6, "alpha": 0.3}]},
   "pictures": {
+    "pane-menu": {
+      "canvas": [1200, 820],
+      "cards": [
+        {"src": "raw/pane-menu.png", "crop": [580, 220, 1040, 660], "at": "center"}
+      ]
+    },
     "spotify-mini": {
       "cards": [
         {"src": "raw/spotify-player.png", "crop": [650, 237, 920, 936], "at": [300, 42], "scale": 0.92},
