@@ -159,7 +159,7 @@ export default class FileEditor extends View {
     const menu = props()?.tabMenu;
     if (menu) {
       this.menu = menu;
-      this.menuAt = 0;
+      this.menuAt = menu.items.findIndex(([, , enabled]) => enabled);
       this.handle = cx.focus_handle();
       this.handle.focus();
       return;
@@ -900,10 +900,10 @@ export default class FileEditor extends View {
 
   // Clean tabs close together. Ask about each remaining file before closing it. The files
   // are of one side.
-  closeFiles(files, preferred, bulk) {
+  closeFiles(files, preferred) {
     if (!files.length) return;
     const side = files[0].side, active = this.doc(side);
-    this.closing = { side, files, bulk, back: files.includes(active) ? preferred : active };
+    this.closing = { side, files, back: files.includes(active) ? preferred : active };
     this.advanceClose();
   }
 
@@ -1099,7 +1099,7 @@ export default class FileEditor extends View {
   // The tabs an action closes: `d`, or those of its side.
   closeTargets(action, d) {
     if (!d) return [];
-    if (action === "close") return [d];
+    if (action === "close") return d.pinned ? [] : [d];
     const mine = this.of(d.side);
     if (action === "close-all") return mine.filter(o => !o.pinned);
     if (action === "close-others") return mine.filter(o => !o.pinned && o !== d);
@@ -1119,7 +1119,7 @@ export default class FileEditor extends View {
       d.temporary = false;
       d.pinned = !d.pinned;
       this.place(d);
-      if (d.pinned && this.closing?.bulk && this.closing.files.includes(d)) {
+      if (d.pinned && this.closing?.files.includes(d)) {
         this.closing.files = this.closing.files.filter(o => o !== d);
         this.advanceClose();
         return;
@@ -1127,8 +1127,13 @@ export default class FileEditor extends View {
       this.store();
       return;
     }
+    const files = this.closeTargets(action, d);
+    if (action === "close" && !files.length) {
+      notify({ title: "Unpin the tab before closing it", level: "info" });
+      return;
+    }
     this.finishCsv(this.doc(d.side), cx);
-    this.closeFiles(this.closeTargets(action, d), action === "close-others" || action === "close-right" ? d : null, action !== "close");
+    this.closeFiles(files, action === "close-others" || action === "close-right" ? d : null);
   }
 
   // Back from the preview to the text, at `range` when there is one: selected and in sight. The
@@ -1601,12 +1606,13 @@ export default class FileEditor extends View {
             .when(Boolean(o.of), el => el.child(div().flex_none().text_color(t.dim).child("Preview")))
             // Herdr bundles Geist Mono's italic face. Its default UI font only has an upright face.
             .child(div().min_w(0).truncate().when(o.temporary, el => el.font_family("Geist Mono").italic()).child(label))
-            .child(h_flex().id(`fe-shut-${o.n}`).size(18).flex_none().items_center().justify_center().rounded(5)
+            .when(!o.pinned || dirty, el => el.child(h_flex().id(`fe-shut-${o.n}`).size(18).flex_none().items_center().justify_center().rounded(5)
               .text_size(dirty ? 9 : 13).text_color(dirty ? t.foreground : t.dim)
-              .hover(s => s.bg(t.raised).text_color(t.foreground))
-              .tooltip(hint(dirty ? "Unsaved · close" : "Close", "close"))
-              .on_click((_e, cx) => { cx.stop_propagation(); this.tabAction("close", o, cx); cx.notify(); })
-              .child(dirty ? "●" : "×"));
+              .when(o.pinned, mark => mark.tooltip("Unsaved"))
+              .when(!o.pinned, button => button.hover(s => s.bg(t.raised).text_color(t.foreground))
+                .tooltip(hint(dirty ? "Unsaved · close" : "Close", "close"))
+                .on_click((_e, cx) => { cx.stop_propagation(); this.tabAction("close", o, cx); cx.notify(); }))
+              .child(dirty ? "●" : "×")));
         })))
       .children(acts);
   }
