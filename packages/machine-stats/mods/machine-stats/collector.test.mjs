@@ -383,6 +383,30 @@ test("a part of the extras whose query failed is asked for again, and what came 
   }
 });
 
+test("typeperf ending with an error doesn't fail the read when its sample is there", async () => {
+  // One counter without valid data (-1, the uptime here) makes typeperf exit nonzero; the other
+  // figures are good. No sample at all is still a failed read.
+  const sample = [
+    '"(PDH-CSV 4.0)","\\\\W\\Processor Information(_Total)\\% Processor Utility","\\\\W\\Memory\\Available Bytes","\\\\W\\LogicalDisk(C:)\\% Free Space","\\\\W\\System\\System Up Time"',
+    '"12/07/2026 09:12:01.157","19.4","32186875904","2.9","-1"',
+    "Exiting, please wait...", "", "Error:", "The data is not valid.", "",
+  ].join("\r\n");
+  let stdout = sample;
+  const box = windowsBox({ typeperf: () => Promise.resolve({ code: 3221228486, stdout, stderr: "" }) });
+  const c = await start(box.answer, ["win"]);
+  try {
+    await c.settle();
+    assert.equal(winRow(c).error, undefined);
+    assert.deepEqual([Math.round(winRow(c).cpu), Math.round(winRow(c).ram), Math.round(winRow(c).disk), winRow(c).more.uptime], [19, 53, 97, null]);
+    stdout = "Error: No valid counters.\r\n";
+    c.advance(10_000); c.tick(); await c.settle();
+    assert.match(winRow(c).error, /typeperf exited 3221228486/);
+    assert.equal(Math.round(winRow(c).cpu), 19, "the last figures stay, dimmed");
+  } finally {
+    await c.stop();
+  }
+});
+
 test("the extras are asked only after a good read, never while a read fails", async () => {
   let failing = true;
   const box = windowsBox({ typeperf: () => Promise.resolve(failing ? { code: 1, stdout: "", stderr: "" } : { code: 0, stdout: TYPEPERF_WIN, stderr: "" }) });

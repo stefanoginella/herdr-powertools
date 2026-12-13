@@ -91,8 +91,12 @@ export async function read(on, info) {
       // No NVIDIA GPU (or no driver): no GPU column, no GPU power.
       run("nvidia-smi", NVIDIA_ARGS, on).catch(() => null),
     ]);
-    if (!ok(perf)) throw new Error(`typeperf exited ${perf.code}`);
-    return windowsStats(parseTypeperf(perf.stdout, info.once.drive, info.once.counters, info.once.seen), parseNvidia(ok(gpu) ? gpu.stdout : ""), info.once);
+    // typeperf ends with an error when a single counter has no valid data just then ("System Up
+    // Time" on a Windows VM, which it writes as -1), with every other figure of its sample there.
+    // So its exit code alone doesn't fail the read: no figure at all does.
+    const sample = parseTypeperf(perf.stdout, info.once.drive, info.once.counters, info.once.seen);
+    if (!ok(perf) && Object.values(sample).every((v) => v == null)) throw new Error(`typeperf exited ${perf.code}`);
+    return windowsStats(sample, parseNvidia(ok(gpu) ? gpu.stdout : ""), info.once);
   }
   // The first good read also asks what doesn't change (the CPU's name, SSD or HDD), kept in
   // `info.fixed` for the reads after it; so does the read after a new volume shows up.

@@ -569,26 +569,28 @@ export function parseTypeperf(text, drive = "C:", local = null, seen = null) {
   if (head < 0 || !lines[head + 1]) return none;
   const names = english(csv(lines[head]), local, seen);
   // A Windows that writes "19,4" for 19.4 (typeperf follows the regional format on some).
-  const values = csv(lines[head + 1]).map((v) => (/^-?\d+,\d+$/.test(v) ? v.replace(",", ".") : v));
+  // typeperf writes -1 for a counter that has no valid data just then (and ends with an error,
+  // the rest of its sample good): no figure, not a figure of -1. None of these goes below zero.
+  const values = csv(lines[head + 1]).map((v) => { const n = num(/^-?\d+,\d+$/.test(v) ? v.replace(",", ".") : v); return n == null || n < 0 ? null : n; });
   const pick = (re) => {
     const i = names.findIndex((n) => re.test(n));
-    return i > 0 ? num(values[i]) : null;
+    return i > 0 ? values[i] : null;
   };
   const mW = pick(/\\Energy Meter\([^)]*\)\\Power$/i);
   // Each core, in group and core order (typeperf sorts "0,10" before "0,2").
   const cores = [];
   names.forEach((n, i) => {
     const m = /\\Processor Information\((\d+),(\d+)\)\\% Processor Utility$/i.exec(n);
-    if (m && i > 0 && num(values[i]) != null) cores.push([+m[1], +m[2], clamp(num(values[i]))]);
+    if (m && i > 0 && values[i] != null) cores.push([+m[1], +m[2], clamp(values[i])]);
   });
   cores.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   // Each lettered drive's % free and free MB ("HarddiskVolume5" and "_Total" are left out).
   const drives = new Map();
   names.forEach((n, i) => {
     const m = /\\LogicalDisk\(([A-Za-z]:)\)\\(% Free Space|Free Megabytes)$/i.exec(n);
-    if (!m || i === 0 || num(values[i]) == null) return;
+    if (!m || i === 0 || values[i] == null) return;
     const d = drives.get(m[1].toUpperCase()) ?? {};
-    d[/%/.test(m[2]) ? "pct" : "mb"] = num(values[i]);
+    d[/%/.test(m[2]) ? "pct" : "mb"] = values[i];
     drives.set(m[1].toUpperCase(), d);
   });
   const sys = drives.get(String(drive).toUpperCase()) ?? {};
