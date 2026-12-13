@@ -169,6 +169,31 @@ test("parseNvidia", () => {
   assert.deepEqual(parseNvidia(""), { gpu: null, gpuTemp: null, gpuW: null, gpuName: null, gpuMHz: null, vramUsed: null, vramTotal: null });
 });
 
+test("parseTypeperf: a counter with no valid data is no figure, and the rest of the sample is read", () => {
+  // A Windows VM (GitHub's runner), as typeperf wrote it: "System Up Time" has no valid data, so it
+  // is -1 and typeperf ends with an error. Every other figure is good.
+  const text = [
+    "",
+    '"(PDH-CSV 4.0)","\\\\VM\\Processor Information(0,0)\\% Processor Utility","\\\\VM\\Processor Information(0,1)\\% Processor Utility","\\\\VM\\Processor Information(0,_Total)\\% Processor Utility","\\\\VM\\Processor Information(_Total)\\% Processor Utility","\\\\VM\\Processor Information(_Total)\\Processor Frequency","\\\\VM\\Processor Information(_Total)\\% Processor Performance","\\\\VM\\Memory\\Available Bytes","\\\\VM\\LogicalDisk(HarddiskVolume2)\\% Free Space","\\\\VM\\LogicalDisk(C:)\\% Free Space","\\\\VM\\LogicalDisk(D:)\\% Free Space","\\\\VM\\LogicalDisk(_Total)\\% Free Space","\\\\VM\\LogicalDisk(HarddiskVolume2)\\Free Megabytes","\\\\VM\\LogicalDisk(C:)\\Free Megabytes","\\\\VM\\LogicalDisk(D:)\\Free Megabytes","\\\\VM\\LogicalDisk(_Total)\\Free Megabytes","\\\\VM\\Paging File(_Total)\\% Usage","\\\\VM\\System\\System Up Time"',
+    '"12/13/2026 00:04:45.498","89.829244","102.194971","87.605336","87.618104","2445.000000","132.534228","14216536064.000000","63.157895","19.729872","97.907511","58.834541","60.000000","30282.000000","150383.000000","180725.000000","0.000000","-1"',
+    "Exiting, please wait...                         ",
+    "",
+    "Error:",
+    "The data is not valid.",
+    "",
+  ].join("\r\n");
+  const p = parseTypeperf(text, "C:");
+  assert.equal(p.uptime, null, "not an uptime of -1");
+  assert.deepEqual([Math.round(p.cpu), p.availBytes, Math.round(p.diskFree), p.diskFreeMB, p.pagingPct], [88, 14216536064, 20, 30282, 0]);
+  assert.deepEqual(p.cores.map(Math.round), [90, 100]);
+  assert.deepEqual(p.drives.map((d) => d.letter), ["C:", "D:"]);
+  // The card then has no uptime, and the row its figures.
+  const s = windowsStats(p, parseNvidia(""), { drive: "C:", ramTotal: 17179869184 });
+  assert.deepEqual([Math.round(s.cpu), Math.round(s.ram), Math.round(s.disk), s.more.uptime], [88, 17, 80, null]);
+  // Any counter can be the one: a load of -1 is no load, not 0%.
+  assert.equal(parseTypeperf(text.replace('"87.618104"', '"-1"'), "C:").cpu, null);
+});
+
 test("windowsStats puts the parts together", () => {
   const s = windowsStats(parseTypeperf(TYPEPERF), parseNvidia("2, 33, 13.56"), { drive: "C:", ramTotal: 68634124288 });
   assert.equal(s.os, "windows");
