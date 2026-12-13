@@ -7,7 +7,7 @@ PACKAGES = Path(__file__).resolve().parents[1] / "packages"
 # Herdr imports only from the current mod. Author the shared panel once
 # in agent-usage, then ship the same modules with Power Tools Settings.
 USAGE_PANEL = (
-    "usage-agents.js", "model-rules.js", "usage-icon.js", "subscriptions.js",
+    "usage-agents.js", "usage-mode.js", "model-rules.js", "usage-icon.js", "subscriptions.js",
     "settings.js", "settings-ui.js", "settings-collection.js",
     "settings-models.js", "settings-subscriptions.js",
 )

@@ -18,14 +18,14 @@ These choices follow you across layouts. On the first use of the updated Power T
 
 **Quick Actions** lets you choose where agents save new scripts and how long a new background job can run. **Reset** restores the default script directory. Enter the timeout in minutes and click **Apply** or press Enter. The initial timeout is 30 minutes. The gear in the Quick Actions picker opens this section directly. [Quick Actions](quick-actions.md)
 
-**Agent Usage** appears when that mod is installed. Click **Settings** on the Agent Usage dashboard to open this section directly. If you use Agent Usage alone, the same tabs open in a standalone dialog.
+**Agent Usage** appears when that mod is installed. Click **Settings** in Agent Usage to open this section directly. If you use Agent Usage alone, the same tabs open in a standalone dialog.
 
 | Tab | What to do here |
 |---|---|
 | [Subscriptions](usage.md#subscriptions) | Show or hide limits, [link readings](usage.md#link-two-readings), set up [Claude Code](usage.md#set-up-claude-code) or [Pi](usage.md#set-up-pi), and manage [online checks](usage.md#online-quota-checks). |
-| [Collection](usage.md#collection) | Choose which agents to read here and on connected machines. Enable or disable Docker discovery for Claude Code and Codex. |
+| [Collection](usage.md#collection) | Turn on [Simple mode](usage.md#simple-mode) for local quota checks and a compact list of limits. Choose which agents to read here and on connected machines. Enable or disable Docker discovery for Claude Code and Codex. |
 | [Models](usage.md#models) | Classify third-party models and set prices. **Resume draft** restores unfinished prices while Settings stays open, including models opened from a saved dashboard. |
 
-**Show** only changes visibility. Copilot and Antigravity each have a separate **Check online** switch, off by default. Enabling one allows that CLI to contact its provider here and on connected machines.
+**Show** only changes visibility. Copilot and Antigravity each have a separate **Check online** switch, off by default. Enabling one allows that CLI to contact its provider here and on connected machines. Simple mode checks this computer only.
 
 **Tab Bar** has **Toolbar labels**: on, the Editor, Files, Search and Git buttons on the Power Tools tab bar show their names; off, the default, they are icons, each named when you point at it. The tab bar changes at once. A window too narrow for the names shows the icons either way, and one too narrow for the icons hides the buttons, as before.

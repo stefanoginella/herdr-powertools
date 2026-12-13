@@ -19,7 +19,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { layoutOptions, readTextFile, exec, home, appHome, theme, settings, layout, run, checking, agents, shared, setShared, window as app } from "herdr";
-import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, widgetForecast, levelColor, dur } from "./limits.js";
+import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, limitRows, widgetForecast, levelColor, dur } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
 import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
 import { quotaPrefs, beginCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour } from "./subscriptions.js";
@@ -119,8 +119,9 @@ export function publishLimits(s) {
 }
 
 export default class Glance {
-  init(cx, role) {
+  init(cx, role, onStart) {
     this.role = role;
+    this.onStart = onStart;
     this.reading = null;   // Claude's limits and the time of their reading
     this.codex = null;     // { week, short }: the session file's or the snapshot's, by codexPick
     this.codexKeep = {}; // codexPick's held readings and resets, keyed by "week" or duration in ms
@@ -144,10 +145,11 @@ export default class Glance {
 
   start(cx) {
     if (this.timer || !usageOn()) return;
+    this.onStart?.();
     this.timer = cx.timer.every(TICK, (cx) => {
       // The hidden widget can miss the redraw that switched it off.
       if (!usageOn()) return this.stop();
-      if (app()?.active === false || this.refreshing) return;
+      if (app()?.active === false || this.inFlight) return;
       cx.spawn(async (cx) => this.look(cx, false));
     });
     cx.spawn(async cx => this.look(cx, true));
@@ -157,6 +159,7 @@ export default class Glance {
     this.timer?.cancel();
     this.timer = null;
     this.pollId++;
+    this.inFlight = null;
     this.refreshing = null;
   }
 
@@ -219,12 +222,13 @@ export default class Glance {
   }
 
   async look(cx, force, manual = false) {
-    if (!usageOn()) return;
+    if (!usageOn() || (manual && this.inFlight)) return;
     const id = ++this.pollId;
     if (manual) {
       this.refreshing = id; // Only this manual poll may end its spinner.
       cx.notify();
     }
+    this.inFlight = id;
     const now = Date.now();
     if (this.syncDashboard(now)) cx.notify();
     const dashboardAt = this.dashboardAt;
@@ -272,6 +276,7 @@ export default class Glance {
       }
       if (this.updateShown(Date.now())) cx.notify();
     } finally {
+      if (this.inFlight === id) this.inFlight = null;
       if (manual && this.refreshing === id) {
         this.refreshing = null;
         cx.notify();
@@ -279,12 +284,15 @@ export default class Glance {
     }
   }
 
+  rows(now, prefs, makeRows = widgetRows, enabled = this.enabled) {
+    const on = (id) => enabled.includes(id);
+    return makeRows(on("claude") ? this.reading : null, on("codex") ? this.codex : null, now, on("copilot") ? this.copilot : null,
+      on("agy") && prefs.online ? this.agy : null, this.quotas, prefs, on("copilot") ? this.online : []);
+  }
+
   updateShown(now) {
-    const on = (id) => this.enabled.includes(id);
-    const rows = prefs => widgetRows(on("claude") ? this.reading : null, on("codex") ? this.codex : null, now, on("copilot") ? this.copilot : null,
-      on("agy") && this.prefs.online ? this.agy : null, this.quotas, prefs, on("copilot") ? this.online : []);
-    const shown = rows(this.prefs);
-    this.allHidden = !shown.length && Object.keys(this.prefs.hidden).length > 0 && rows({ ...this.prefs, hidden: {} }).length > 0;
+    const shown = this.rows(now, this.prefs);
+    this.allHidden = !shown.length && Object.keys(this.prefs.hidden).length > 0 && this.rows(now, { ...this.prefs, hidden: {} }).length > 0;
     const sig = JSON.stringify([shown, this.allHidden]);
     if (sig === this.sig) return false;
     this.sig = sig;
@@ -395,7 +403,7 @@ export default class Glance {
     } catch {}
   }
 
-  render(cx) {
+  follow(cx) {
     const on = usageOn();
     const restarting = !checking() && on && !this.timer;
     if (restarting || (!on && this.timer)) cx.spawn(async cx => {
@@ -403,7 +411,7 @@ export default class Glance {
       if (usageOn()) this.start(cx);
       else this.stop();
     });
-    if (!on) return div().size_0();
+    if (!on) return false;
     const now = Date.now();
     this.syncDashboard(now);
     const enabled = quotaAgentsOn(shared);
@@ -427,6 +435,17 @@ export default class Glance {
         if (id === this.pollId) await this.look(cx, true);
       });
     }
+    return true;
+  }
+
+  compactRows(now) {
+    // A hidden sidebar can miss a settings redraw. Respect the current
+    // switches and aliases without scheduling tasks under a borrowed view.
+    return this.rows(now, quotaPrefs(shared), limitRows, quotaAgentsOn(shared));
+  }
+
+  render(cx) {
+    if (!this.follow(cx)) return div().size_0();
     const rows = this.shown ?? [];
     if (this.rowCount !== rows.length && !checking()) {
       this.rowCount = rows.length;
@@ -444,7 +463,7 @@ export default class Glance {
     const b = div().id("usage-refresh").size(18).flex_none().flex().items_center().justify_center().rounded(4).text_color(t.muted)
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        if (!this.refreshing) cx.spawn(async (cx) => this.look(cx, true, true));
+        if (!this.inFlight) cx.spawn(async (cx) => this.look(cx, true, true));
       });
     if (this.refreshing) return b.tooltip("Refreshing usage").child(svg("mods/workspace-chrome/spinner.svg").size(12).spin(900));
     return b.cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground))

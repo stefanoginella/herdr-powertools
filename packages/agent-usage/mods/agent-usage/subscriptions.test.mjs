@@ -1,3 +1,4 @@
+import * as mode from "./usage-mode.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { events, view, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
@@ -62,7 +63,7 @@ test("imported quotas have no project split and support an observation right at 
 
 function panel(state, more = {}) {
   const source = new URL("main.js", import.meta.url);
-  const mod = view(source, { layoutOptions: () => ({}), ...registry, ...subscriptions, ...limits, ...reduce, ...rules, seenList: rules.seen,
+  const mod = view(source, { ...mode, layoutOptions: () => ({}), ...registry, ...subscriptions, ...limits, ...reduce, ...rules, seenList: rules.seen,
     HOUR_MS, WEEK_MS, AGENT_LIST: AGENTS, shared: key => state[key], appHome: () => "/fixture",
     setShared: (key, value) => { state[key] = value; }, machines: () => [], publishLimits() {}, ...more });
   Object.assign(mod, { version: 1, pending: new Set(), shapes: new Map(), save: async () => {} });
@@ -107,7 +108,7 @@ test("the standalone controls use the settings keys and require a second click t
   const node = new Proxy({}, { get: () => () => node });
   const el = () => node;
   const { subscriptionSettings } = functionsFrom(new URL("settings-subscriptions.js", import.meta.url),
-    { ...subscriptions, ...registry, h_flex: el, v_flex: el,
+    { ...mode, ...subscriptions, ...registry, h_flex: el, v_flex: el,
       section: el, pathRow: el, caption: el,
       row: (_t, name, detail) => { details.set(name, detail); return node; },
       toggle: (_t, id, _label, _on, click) => { controls.set(id, click); return node; },
@@ -204,7 +205,7 @@ test("setup shows and copies each path, protects private roots, and keeps the fi
     const actions = new Map(), shown = [], prefs = {}, viewState = {};
     let copied;
     const { subscriptionSettings } = functionsFrom(new URL("settings-subscriptions.js", import.meta.url), {
-      ...subscriptions, ...registry, h_flex: el, v_flex: el, toggle: el, section: el,
+      ...mode, ...subscriptions, ...registry, h_flex: el, v_flex: el, toggle: el, section: el,
       caption: (_t, text) => { shown.push(text); return node; },
       app: () => ({ platform }), appHome: () => root, home: () => user,
       shared: key => prefs[key],
@@ -453,7 +454,7 @@ test("linking shows the destination, warns about hidden rows and rechecks the ca
   const node = new Proxy({}, { get: () => () => node });
   const el = () => node;
   const { subscriptionSettings } = functionsFrom(new URL("settings-subscriptions.js", import.meta.url),
-    { ...subscriptions, ...registry, h_flex: el, v_flex: el, pathRow: el, toggle: el,
+    { ...mode, ...subscriptions, ...registry, h_flex: el, v_flex: el, pathRow: el, toggle: el,
       section: (_t, title, detail) => { words.push(title, detail); return node; },
       caption: (_t, text) => { words.push(text); return node; },
       row: (_t, name, detail) => { rows.set(name, detail); return node; },

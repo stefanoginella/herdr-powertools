@@ -1,6 +1,6 @@
 # Agent Usage
 
-Open **Agent Usage** from the command palette, click the widget above Spaces or press Cmd+Shift+U (Alt+Shift+U with the Windows keymap). The dashboard shows how long your limits may last and which projects used tokens on this computer and connected machines.
+Open **Agent Usage** from the command palette, click the widget above Spaces or press Cmd+Shift+U (Alt+Shift+U with the Windows keymap). By default, the dashboard shows how long your limits may last and which projects used tokens on this computer and connected machines.
 
 [Setup by agent](#what-works-out-of-the-box) · [Settings](#settings) · [Forecasts](#will-it-last) · [Sidebar](#the-sidebar-widget) · [Keys](#keys) · [Data sources](#where-the-figures-come-from)
 
@@ -27,21 +27,21 @@ Using another app? It can [write a local quota file](#add-a-local-quota-source) 
 
 To stop Agent Usage checks in every layout, turn off **Agent Usage** in **[Power Tools Settings](powertools-settings.md) → Features**. The widget disappears and the dashboard closes. Shortcuts and the command palette cannot restart collection. This includes local quota files, online checks and remote scans. A command already running can finish. Your history and preferences stay saved. Helpers you configured separately in Claude Code or Pi still run there.
 
-Click **Settings** on the dashboard or open [Power Tools Settings](powertools-settings.md) → **Agent Usage** from the command palette. If Power Tools Settings is absent or lacks the new panel, the dashboard opens the same three tabs in a standalone dialog. The steps below work in either dialog.
+Click **Settings** in Agent Usage or open [Power Tools Settings](powertools-settings.md) → **Agent Usage** from the command palette. If Power Tools Settings is absent or lacks the new panel, Agent Usage opens the same three tabs in a standalone dialog. The steps below work in either dialog.
 
 **Upgrading?** Update both packages if you have both installed. Your agent switches, devcontainer preference, model rules, custom prices and history carry over. Keep a working Claude statusline. Agent Usage includes local Antigravity transcripts by default when present. Copilot and Antigravity online checks stay off unless you enable them separately. An older Copilot link without a recorded cache and machine needs [confirmation](#online-quota-checks) before the readings combine.
 
 | Tab | What you can change |
 |---|---|
 | **Subscriptions** | Show or hide limits, link accounts, set up Claude Code and Pi, or allow online quota checks. |
-| **Collection** | Choose which agents to read and whether to look for sessions in devcontainers. |
+| **Collection** | Turn on [Simple mode](#simple-mode). Choose which agents to read and whether to look for sessions in devcontainers. |
 | **Models** | Change model classifications and set prices for third-party models. |
 
 ### Subscriptions
 
 ![Power Tools Settings showing separate Claude and Pi readings with both online checks off](images/providers.webp)
 
-- **Show** controls the dashboard and sidebar. Hidden readings still update. If you hide every available limit, **Manage subscriptions** takes you back here. Usage totals stay visible.
+- **Show** controls the sidebar and both views of Agent Usage. Hidden readings still update. If you hide every available limit, **Manage subscriptions** takes you back here. In the full dashboard, usage totals stay visible.
 - **Check online** allows an enabled CLI to contact its provider [here and on connected machines](#online-quota-checks). Hiding a limit leaves this permission unchanged.
 - **Additional sources** lists quota files and Copilot CLI readings found by the dashboard or sidebar. If a source is missing, press `r` in Agent Usage. For Pi, send a message first. Some replies contain no limits.
 
@@ -97,8 +97,8 @@ The extension only observes quota fields already present in responses. It makes 
 
 | What triggers a check | Where it runs |
 |---|---|
-| Open Agent Usage, press `r` or let the dashboard refresh | This computer and connected machines |
-| Click the sidebar refresh button or let the widget poll every five minutes while Herdr is active | This computer only |
+| Open the full dashboard, press `r` there or let it refresh | This computer and connected machines |
+| Refresh the widget or compact dialog, or let them poll every five minutes while Herdr is active | This computer only |
 | Open Power Tools Settings | No check. Settings displays the latest results. |
 
 The switch shows permission. The text below the provider shows the outcome for each machine. A check with no completion report changes to **Check interrupted** after 2½ minutes. If a check fails, you may still see an older reading and the time of the last success. Check that the CLI is installed and signed in on the named machine, then press `r` on the dashboard to retry.
@@ -142,6 +142,18 @@ Press `r` on the dashboard and look in **Subscriptions → Additional sources**.
 
 ### Collection
 
+#### Simple mode
+
+Turn on **Agent Usage → Collection → Simple mode** if you only need quotas and forecasts. The sidebar still shows the most urgent limit for each subscription. Click it or use the usual shortcut to see **all** current windows, including weekly and five-hour limits for the same account. Each bar shows the percentage used and the short vertical mark shows an even pace. Below it you’ll see the projection or expected run-out time and when the limit resets.
+
+![Compact Agent Usage dialog with weekly, monthly and five-hour limits](images/usage-simple.webp)
+
+Simple mode uses the [widget’s local checks](#the-sidebar-widget). Codex still reads the end of the latest session for rate limits. Optional online checks run on this computer only. Without a widget in your layout, checks run while the compact dialog is open. Remote readings can age out.
+
+Agent Usage skips full session, project, cost and devcontainer scans on all machines. A command already running can finish. Saved history, prices and preferences stay in place. Switching modes closes the current usage view and leaves Settings open. Turn Simple mode off and reopen Agent Usage to resume the dashboard and its scans.
+
+#### Agents and devcontainers
+
 Under **Agents**, choose which apps Agent Usage reads on this computer and connected machines. All five agents are on by default. Turning off an agent skips its files and online checks and preserves its history. Imported subscriptions still work. The dashboard refreshes immediately. The sidebar also checks again when you change an agent with a quota.
 
 **Collect devcontainer usage** is on by default for Claude Code and Codex. If you only run agents on the host, turn it off to skip Docker on every machine at the next refresh. Turning it back on restores saved container usage. A Docker warning’s **Open settings** link takes you straight to this switch.
@@ -180,7 +192,7 @@ If Codex briefly reports a later reset and then returns to the original window, 
 
 ## The sidebar widget
 
-Each subscription gets a row for its most urgent limit. Click the readings to open the dashboard. The widget starts at 62 px, grows to 84 px for three rows and reaches 144 px for six. Extra rows scroll. A custom height stays in place.
+Each subscription gets a row for its most urgent limit. Click the readings to open the dashboard or the compact list in [Simple mode](#simple-mode). The widget starts at 62 px, grows to 84 px for three rows and reaches 144 px for six. Extra rows scroll. A custom height stays in place.
 
 - **Forecast.** The footer highlights the limit expected to run out first. Exhausted limits keep their 100% bars. If all are exhausted the forecast stays blank. When all readings are fresh with room to spare and no recent surge, it says “both will last” or “all will last”.
 - **Hover.** Point at a row to preview its forecast or reset time. Move away to restore the summary. In the collapsed sidebar, hover a logo or percentage.
@@ -189,6 +201,7 @@ Each subscription gets a row for its most urgent limit. Click the readings to op
 
 ## Keys
 
+- **Simple mode** — `r` refreshes local limits, `h` toggles Hide Names and Escape closes the list.
 - **Dashboard** — `1` to `4` select the range, `r` refreshes, and `h` [hides names](hide-names.md). Escape clears a project filter first, then closes the dashboard.
 - **Settings** — Tab and Shift-Tab move between controls. Enter or Space activates a focused button or switch. Escape goes back from setup or link confirmation before closing Settings. The × closes Settings directly.
 
@@ -212,7 +225,7 @@ Tokens include input, output, cache writes and cache reads. Claude Code and Open
 - **History.** Each machine keeps daily totals and window readings in `~/.local/state/herdr-usage/` so usage can outlive the transcripts. Copilot months are in `copilot.json`. Antigravity totals in `agy.json` use conversation IDs so a project identified later counts only once. If part of a transcript disappears, Agent Usage keeps the saved daily total for that conversation and model. Older totals without IDs are preserved. Agent Usage can’t reliably repair duplicates in those totals.
 - **Codex prices.** Each refresh applies the dated `CODEX_PRICES` table in `collect.mjs` to saved usage, including past GPT-6.3 Astra sessions. A missing model shows “no price”.
 
-The dashboard refreshes every five minutes while open and Herdr is active, or every two minutes while an agent is working.
+The full dashboard refreshes every five minutes while open and Herdr is active, or every two minutes while an agent is working.
 
 ### How automatic model classification works
 

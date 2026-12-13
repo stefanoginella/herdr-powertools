@@ -52,7 +52,7 @@ Open **[Power Tools Settings](docs/powertools-settings.md) → Features** from t
 - **Burning now:** the projects that used an agent in the last hour, and how fast.
 - **Where it went:** tokens and cost by project, model, session and machine, and the year as a calendar.
 
-<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> opens it, and a widget above Spaces keeps the limits in view. [Everything about usage](docs/usage.md)
+<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> opens it, and a widget above Spaces keeps the limits in view. Turn on [Simple mode](docs/usage.md#simple-mode) to open just the limits and forecasts and pause usage scans. [Everything about usage](docs/usage.md)
 
 ### Spaces Sidebar
 

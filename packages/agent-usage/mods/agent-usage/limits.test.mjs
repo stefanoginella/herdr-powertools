@@ -248,3 +248,28 @@ test('the widget builds a Codex burst from accepted replies and forgets earlier 
   const cut = L.sampledCodexWeek(week, now, [live], { at: now - H / 2, resets });
   assert.equal(burn(cut, cut.at, now), null);
 });
+
+test("the compact list keeps every window and the widget's forecast for the most urgent one", () => {
+  const cw = { at: now, pct: 42, resets, fiveHour: { pct: 100, resets: now + H } };
+  const rows = L.limitRows(cw, null, now);
+  assert.deepEqual(rows.map(x => x.pct), [42, 100]);
+  assert.match(rows[0].words, /heading for/);
+  assert.equal(rows[1].words, L.widgetRows(cw, null, now)[0].words);
+  assert.deepEqual(L.limitRows(cw, null, now + H).map(x => x.pct), [42]);
+  assert.equal(L.limitRows(cw, null, resets)[0].words, 'Awaiting reading');
+  assert.equal(L.limitRows({ ...cw, at: now - 7 * H }, null, now)[0].old, true);
+});
+
+test("compact limits honor links, privacy, short durations, zeroes and independent Copilot balances", () => {
+  const file = { source: "pi", provider: "codex", account: "private", at: now, fiveHour: { pct: 0, resets: now + H } };
+  const codex = { week: { pct: 30, resets, at: now - H }, shorts: [
+    { windowMs: DAY, resets: now + H, pct: 50 }, { windowMs: 5 * H, resets: now + H, pct: 8, at: now - H }] };
+  const chat = { pct: 15, at: now, start: now - DAY, resets: now + 29 * DAY };
+  const free = { chat, completions: { ...chat, pct: 75 } };
+  const rows = prefs => L.limitRows(null, codex, now, { free }, null, [file], prefs, []);
+  const links = { [quotaId(file)]: "codex" };
+  assert.deepEqual(rows({ links }).map(x => x.pct), [30, 50, 0, 15, 75]);
+  assert.deepEqual(rows({ links, hidden: { codex: true } }).map(x => x.label), ["Copilot Chat", "Copilot Completions"]);
+  assert.doesNotMatch(rows({ masked: true }).at(-1).label, /private/);
+  assert.match(rows({}).at(-1).label, /private/);
+});

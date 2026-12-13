@@ -321,6 +321,16 @@ s_providers() {
   shot providers
   h overlay.close
   h overlay.close
+  # The same Pi account has two windows. Show both in the compact list.
+  zoom 1.8
+  req '[{"shared":["agent-usage.simpleMode",true]}]' 2
+  h mod.open --name agent-usage
+  draw 3
+  h agent-usage.refresh
+  draw 5
+  shot usage-simple
+  h overlay.close
+  req '[{"shared":["agent-usage.simpleMode",false]}]' 2
 }
 
 steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings providers)
