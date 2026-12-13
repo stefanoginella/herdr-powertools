@@ -861,7 +861,7 @@ function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
 
 // A quota reported by another client has no reliable per-project split. Even
 // after linking, never charge it to the sessions we happen to have on disk.
-export function importedViews(data, quotas, prefs, now) {
+export function importedViews(data, quotas, prefs, now, snapshotAt = now) {
   if (!quotas.length) return {};
   const native = { ...data };
   if (data.codex) {
@@ -873,8 +873,12 @@ export function importedViews(data, quotas, prefs, now) {
   for (const q of subscriptionReadings(native, quotas, { ...prefs, hidden: {} }, now, true)) {
     if (!q.source) continue;
     const build = r => {
-      const w = weekView({ rows: [], [q.id]: { ...r, weeks: q.weeks } }, now, q.id);
-      return { ...w, source: r.source, shortAt: r.shortAt, shortSource: r.shortSource };
+      // Select live windows at the current time, but keep the saved chart's
+      // clock for each window that still comes from the snapshot.
+      const weekAt = r.source === "CLI" ? now : snapshotAt;
+      const w = weekView({ rows: [], [q.id]: { ...r, weeks: q.weeks } }, weekAt, q.id);
+      return { ...w, source: r.source, shortAt: r.shortAt, shortSource: r.shortSource,
+        shortForecastAt: r.shortSource === "CLI" ? now : snapshotAt };
     };
     const w = views[q.id] = build(q);
     if (q.fallbacks) w.fallbacks = q.fallbacks.map(({ time, next }) => ({ time, view: build(next) }));

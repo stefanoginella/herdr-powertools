@@ -728,3 +728,20 @@ test("restored CLI forecasts use the current view time while native forecasts st
     if (week) assert.deepEqual(rulers.find(r => r.week).block, limits.limitBlock(30, resets, WEEK_MS, now));
   }
 });
+
+test("a native week linked to a live CLI short window keeps the chart and headline on snapshot time", () => {
+  const at = now - 4 * HOUR_MS;
+  const cli = { provider: "codex", source: "CLI", key: "login", at: now,
+    fiveHour: { pct: 20, resets: now + 5 * HOUR_MS } };
+  const state = { [registry.CODEX_QUOTA_NETWORK]: true, [subscriptions.CODEX_SOURCES]: [cli],
+    [QUOTA_LINKS]: { [quotaId(cli)]: "codex" } };
+  const mod = panel(state, { Date: class extends Date { static now() { return now; } } });
+  mod.snap = { at, codex: { at }, weeks: { codex: { at, end: resets, pct: 30 } } };
+  mod.buildCodexViews(mod.snap, quotaPrefs(k => state[k]));
+  const [week, short] = mod.reading().rulers;
+  assert.equal(week.view.now, at);
+  assert.equal(week.forecastAt, at);
+  assert.deepEqual(week.view.pace, week.block.pace);
+  assert.equal(short.forecastAt, now);
+  assert.equal(short.block.pace.runsOutAt, now + 2 * HOUR_MS);
+});

@@ -571,8 +571,7 @@ export default class Usage extends View {
     const codex = this.data?.codex ?? (snap.codex && { ...snap.codex, weeks: w?.earlier,
       week: w?.end ? { pct: w.pct, resets: w.end, samples: w.samples } : null });
     const files = (snap.quotas ?? []).filter(q => q.provider === "codex");
-    this.codexViewAt = Date.now();
-    this.codexViews = importedViews({ codex }, [...files, ...prefs.codexSources], prefs, this.codexViewAt);
+    this.codexViews = importedViews({ codex }, [...files, ...prefs.codexSources], prefs, Date.now(), snap.at);
   }
 
   followCodex(cx) {
@@ -822,9 +821,6 @@ export default class Usage extends View {
     const rulers = [];
     const resets = new Map();
     let expires = Infinity;
-    // The CLI view can be newer than a restored or still-open snapshot.
-    // A linked subscription can have a different source for each window.
-    const forecastTime = (agent, source) => codex?.[agent] && source === "CLI" ? this.codexViewAt : now;
     // Retire a quota at its actual reset.
     const current = (agent, reset) => {
       if (!(reset > 0)) return false;
@@ -836,7 +832,7 @@ export default class Usage extends View {
     for (const agent of ids) {
       const w = weeks[agent];
       if (!w || !current(agent, w.end ?? w.stale) || w.none) continue;
-      const forecastAt = forecastTime(agent, w.source);
+      const forecastAt = w.now ?? now;
       const b = limitBlock(w.pct, w.end, windowOf(w), forecastAt);
       if (!b) continue;
       verdicts.push({ agent, level: b.level, ...verdict(displayName(agent), b, w.burst, forecastAt) });
@@ -862,7 +858,7 @@ export default class Usage extends View {
       const fh = w?.fiveHour;
       if (fh?.pct == null || !current(agent, fh.resets)) continue;
       const ms = fh.windowMs ?? 5 * HOUR_MS;
-      const forecastAt = forecastTime(agent, w.shortSource);
+      const forecastAt = w.shortForecastAt ?? now;
       const b = limitBlock(fh.pct, fh.resets, ms, forecastAt);
       const label = ms === 5 * HOUR_MS ? "5 hours" : dur(ms);
       if (b) rulers.push({ id: `${agent}-short`, agent, week: false, name: `${displayName(agent)} ${label}`, plan: null, block: b, forecastAt, windowMs: ms });
