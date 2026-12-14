@@ -1,4 +1,4 @@
-import { runRemote } from "./remote-run.js";
+import { prepareRemote, runRemote } from "./remote-run.js";
 import * as mode from "./usage-mode.js";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -13,7 +13,7 @@ import { beginCheck, hostName, ONLINE_CHECKS, mergeAgy, codexFiveHour, settingsS
 
 const source = name => new URL(name, import.meta.url);
 const dashboard = "agent-usage.limits";
-const panel = { ...mode, layoutOptions: () => ({}), codexFiveHour, quotaPrefs, collectionKey, quotaFlags, subscriptionName, linkedViewAt, shared: () => undefined, AGENT_LIST: AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENT_IDS, agentOf, agentsOn, HOUR_MS, WEEK_MS };
+const panel = { ...mode, prepareRemote, layoutOptions: () => ({}), codexFiveHour, quotaPrefs, collectionKey, quotaFlags, subscriptionName, linkedViewAt, shared: () => undefined, AGENT_LIST: AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENT_IDS, agentOf, agentsOn, HOUR_MS, WEEK_MS };
 
 test("the widget applies switches on redraw and ignores a poll for the old selection", async () => {
   const { cx, settle } = events();
@@ -149,7 +149,7 @@ test("every host runs the collector from a file locally and through runRemote on
       shared: key => ["agent-usage.opencode", "agent-usage.collectDevcontainers"].includes(key) ? false : undefined,
       app: () => ({ platform }), appHome: () => "/fixture", exec, readTextFile: async () => "collector source",
       machines: () => [{ name: null }, { name: "box", layout: "ready" }, { name: "offline", layout: "unavailable" }],
-      runRemote: async (execute, machine, text, flags, options) => {
+      runRemote: async (execute, machine, { text }, flags, options) => {
         remote.push([execute, machine, text, [...flags], options.tz, options.timeout]);
         return answer;
       },
@@ -294,6 +294,39 @@ function usage(tokens, project = "/demo/code/app", agent = "claude") {
   const rows = [{ agent, project, model: agent, d: day, in: tokens }];
   return { code: 0, stdout: JSON.stringify({ rows }) };
 }
+
+test("eight remote launches share one collector hash and byte count per scan", async () => {
+  const names = Array.from({ length: 8 }, (_, i) => "box" + i);
+  let text, reads = 0, passes = 0;
+  const { mod, cx, calls, timers } = dashboardScan(names, {}, {
+    readTextFile: async () => {
+      reads++;
+      // Count full passes without depending on the speed of the test host.
+      return { length: text.length, charCodeAt(i) {
+        if (i === 0) passes++;
+        return text.charCodeAt(i);
+      } };
+    },
+  });
+  // A same-size edit on refresh must select a different cached copy.
+  for (const [next, hash] of [["first é", "5c216dae"], ["other é", "21c13752"]]) {
+    text = next;
+    const job = mod.collect(cx);
+    await turn();
+    assert.deepEqual(calls.map(c => c.machine), [null, ...names]);
+    assert.equal(reads, 1);
+    assert.equal(passes, 2, "one hash and one UTF-8 count");
+    calls.shift().resolve(usage(10));
+    for (const call of calls.splice(0)) {
+      assert.deepEqual(call.args.slice(3, 5), [`.cache/herdr-agent-usage/collect-${hash}-8.mjs`, "8"]);
+      call.resolve({ code: 127, stderr: "node: not found" });
+    }
+    await job;
+    assert.equal(timers.size, 0);
+    assert.deepEqual(Array.from(mod.snap.machines, m => m.error), names.map(() => "node: not found"));
+    reads = passes = 0;
+  }
+});
 
 test("a cold dashboard shows replies progressively and saves only after the remaining machines time out", async () => {
   const state = { "agent-usage.agyQuotaNetwork": true };

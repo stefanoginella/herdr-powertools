@@ -34,7 +34,10 @@ export function utf8Length(text) {
   return n;
 }
 
-export function remotePath(text) { return `${REMOTE_DIR}/collect-${fnv(text)}-${utf8Length(text)}.mjs`; }
+export function prepareRemote(text) {
+  const bytes = String(utf8Length(text));
+  return { text, bytes, path: `${REMOTE_DIR}/collect-${fnv(text)}-${bytes}.mjs` };
+}
 
 // Runs the file with node when it is there and whole ("$1", "$2" bytes), else exits MISSING. A
 // machine without node says so first, and gets no copy. A run touches the file, so a copy that
@@ -61,7 +64,7 @@ true`;
 function firstLine(r, fallback) { return ((r.stderr || "").trim().split("\n")[0]) || fallback; }
 
 // Copies the script to `path` on the machine. Throws when a step fails.
-export async function copyScript(exec, on, text, path, { chunk = REMOTE_CHUNK, timeout = 30_000 } = {}) {
+async function copyScript(exec, on, { text, path, bytes }, { chunk = REMOTE_CHUNK, timeout = 30_000 } = {}) {
   const t = { on, timeout };
   const part = `${path}.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.part`;
   let i = 0;
@@ -74,18 +77,18 @@ export async function copyScript(exec, on, text, path, { chunk = REMOTE_CHUNK, t
     if (r.code !== 0) throw new Error(firstLine(r, `copy failed, exit code ${r.code}`));
     i = end;
   } while (i < text.length);
-  const r = await exec("sh", ["-c", DONE, "sh", part, path, String(utf8Length(text))], t);
+  const r = await exec("sh", ["-c", DONE, "sh", part, path, bytes], t);
   if (r.code !== 0) throw new Error(firstLine(r, `copy failed, exit code ${r.code}`));
 }
 
-// Runs collect.mjs (its text) on the machine with these flags and answers what `exec` did.
+// Runs the prepared collector on the machine with these flags and answers what `exec` did.
 // `tz` is the time zone the rows are given, or null.
-export async function runRemote(exec, on, text, flags, { tz = null, timeout, chunk, current } = {}) {
-  const path = remotePath(text);
+export async function runRemote(exec, on, collector, flags, { tz = null, timeout, chunk, current } = {}) {
+  const { path, bytes } = collector;
   const run = () => {
     // Permissions may have changed during the asynchronous copy.
     if (current && !current()) throw new Error("Collection settings changed");
-    return exec("sh", ["-c", RUN, "sh", path, String(utf8Length(text)), tz ?? "", ...flags], { on, timeout });
+    return exec("sh", ["-c", RUN, "sh", path, bytes, tz ?? "", ...flags], { on, timeout });
   };
   const r = await run();
   if (r.code !== MISSING) return r;
@@ -93,6 +96,6 @@ export async function runRemote(exec, on, text, flags, { tz = null, timeout, chu
   await copyScript((...args) => {
     if (current && !current()) throw new Error("Collection settings changed");
     return exec(...args);
-  }, on, text, path, { chunk });
+  }, on, collector, { chunk });
   return run();
 }

@@ -46,7 +46,7 @@ import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt,
 import { agentIcon } from "./usage-icon.js";
 import Glance, { publishLimits, DASHBOARD_LIMITS } from "./glance.js";
 import * as alias from "./alias.js";
-import { runRemote } from "./remote-run.js";
+import { prepareRemote, runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
 import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, COLLECT_DEVCONTAINERS } from "./usage-agents.js";
 import { beginCheck, beginCodexCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt } from "./subscriptions.js";
@@ -283,7 +283,7 @@ function startCollection(cx, view) {
   const others = machines().filter(m => m.name !== null);
   const answers = new Map();
   const ready = [];
-  let wake, script;
+  let wake, script, collector;
   // All machines start together. One timer bounds each outstanding read, including
   // the shared script read, every copy step and the final run. exec can outlive it.
   // Only the timer expires reads. Wall-clock adjustments must not discard replies.
@@ -308,8 +308,10 @@ function startCollection(cx, view) {
         script ??= readTextFile(`${dir}/collect.mjs`);
         const text = await script;
         if (!live()) return finish(machine, null, "cancelled");
+        // All launches resume in one Herdr task. Repeated hashing can exhaust its 500 ms budget.
+        collector ??= prepareRemote(text);
         startChecks(machine);
-        r = await runRemote(exec, machine, text, [...flags, "--no-quotas"], {
+        r = await runRemote(exec, machine, collector, [...flags, "--no-quotas"], {
           tz, timeout: COLLECT_TIMEOUT, current: live,
         });
       }
