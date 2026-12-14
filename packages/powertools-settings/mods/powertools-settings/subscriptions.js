@@ -1,6 +1,7 @@
 // A subscription can be reported by several apps. Keep every file source independent
 // until the owner explicitly links it. Never add account percentages together.
 import { agentOn, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
+import { readSchedule } from "./forecast-schedule.js";
 import { project, machine } from "./alias.js";
 
 export const HIDDEN_QUOTAS = "agent-usage.hiddenQuotas";
@@ -10,6 +11,7 @@ const codexEnabled = shared => shared(CODEX_QUOTA_NETWORK) === true && agentOn(s
 export function quotaPrefs(shared) {
   const codexOnline = codexEnabled(shared);
   return {
+    schedule: readSchedule(shared),
     codexOnline,
     // Storage is ordered by recency. Keep the display order stable across polls.
     codexSources: codexOnline ? [...(shared(CODEX_SOURCES) ?? [])].sort((a, b) =>

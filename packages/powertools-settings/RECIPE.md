@@ -11,7 +11,7 @@ Open an 880 px dialog, up to 620 px tall or 85% of a shorter window. Keep the ti
 - **External Apps** lists enabled launchers in menu order, switches and reorder arrows. Its File Explorer field lists extensions to open with the system default app on double-click.
 - **Features** controls Agent Usage, Machine stats, Docker and DDEV in Spaces and Spotify Mini in shared `powertools.features`. Offer 10, 30 and 60 seconds for Stats refresh while Machine stats is enabled. Show unavailable packages and platform requirements in place of their switches.
 - **Quick Actions** shows the script directory and background timeout in minutes.
-- **Agent Usage** keeps Subscriptions, Collection and Models visible above the scrolling page. Show the section only when the mod is installed.
+- **Agent Usage** keeps Subscriptions, Collection, Models and Forecast visible above the scrolling page. Show the section only when the mod is installed.
 - **Tab Bar** controls toolbar labels.
 
 ## How it behaves
@@ -20,7 +20,7 @@ Open **Power Tools Settings…** from the palette. Tab and Shift-Tab move focus.
 
 Enable, disable and reorder apps, edit a custom launcher or restore presets after confirmation. Pick the script folder with the system picker. Apply a new timeout to future jobs.
 
-The **Settings** button in either Agent Usage view opens its section directly. Show the same setup instructions, quota sources, account confirmations and online status as standalone Agent Usage. Keep **Show**, **Check online** and agent collection independent. Preserve price drafts when switching models, tabs or sections until the dialog closes.
+The **Settings** button in either Agent Usage view opens its section directly. Show the same setup instructions, quota sources, account confirmations and online status as standalone Agent Usage. Keep **Show**, **Check online** and agent collection independent. Offer one weekly schedule across agents, with multiple active periods and days off. Preserve price drafts when switching models, tabs or sections until the dialog closes.
 
 ## Built from
 

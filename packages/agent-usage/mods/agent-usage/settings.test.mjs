@@ -1,3 +1,4 @@
+import * as schedule from "./forecast-schedule.js";
 import * as mode from "./usage-mode.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -22,7 +23,7 @@ function host(state) {
   }
   const InputState = {
     new({ value }) {
-      return { value: () => value, set_value: v => { value = v; }, focus() {},
+      return { value: () => value, set_value: v => { value = v; }, focus() {}, release() {},
         on(event, handler) { this[event] = handler; } };
     },
   };
@@ -148,6 +149,8 @@ test("an installed settings panel receives every dashboard destination, older or
   installed.add("/demo/mods/powertools-settings/settings.js");
   assert.equal(await dashboard.settingsInstalled(), false);
   installed.add("/demo/mods/powertools-settings/usage-mode.js");
+  assert.equal(await dashboard.settingsInstalled(), false);
+  installed.add("/demo/mods/powertools-settings/settings-forecast.js");
   dashboard.hasSettings = await dashboard.settingsInstalled();
   assert.equal(dashboard.hasSettings, true);
   dashboard.openSettings();
@@ -250,4 +253,41 @@ test("Simple mode is opt-in and keeps the existing collection preferences", () =
   assert.equal(state["agent-usage.simpleMode"], false);
   assert.equal(state["agent-usage.codex"], false);
   assert.equal(state["agent-usage.modeRevision"], 2);
+});
+
+test("Forecast edits, validates, copies and restores hours without changing other preferences", () => {
+  const state = { keep: true }, h = host(state), { cx } = events();
+  const ui = view(moduleOf("settings-forecast"), { ...h, ...schedule });
+  const click = id => { ui.render({}); h.clicks.get("forecast-" + id)(cx); };
+  click("edit-0");
+  click("add");
+  const [[start, end], [after, stop]] = ui.periods;
+  assert.equal(start.value(), "08:00");
+  assert.equal(end.value(), "24:00");
+  end.set_value("12:30");
+  after.set_value("12:00");
+  stop.set_value("24:01");
+  click("save");
+  assert.match(ui.error, /later/);
+  stop.set_value("18:00");
+  click("save");
+  assert.match(ui.error, /overlap/);
+  assert.deepEqual(state, { keep: true });
+  after.set_value("13:30");
+  for (const i of [1, 2, 3, 4]) click("copy-" + i);
+  stop.submit({}, cx);
+  click("edit-5");
+  click("remove-0");
+  click("copy-6");
+  click("save");
+  const week = plain(state[schedule.SCHEDULE]);
+  assert.deepEqual(week, Array.from({ length: 7 }, (_, i) => i < 5 ? [[480, 750], [810, 1080]] : []));
+  click("edit-6");
+  for (const i of [0, 1, 2, 3, 4]) click("copy-" + i);
+  click("save");
+  assert.match(ui.error, /one active/);
+  click("cancel");
+  assert.deepEqual(plain(state[schedule.SCHEDULE]), week);
+  click("reset");
+  assert.deepEqual(state, { keep: true, [schedule.SCHEDULE]: null });
 });

@@ -7,7 +7,7 @@ import * as subscriptions from "./subscriptions.js";
 import * as limits from "./limits.js";
 import * as reduce from "./reduce.js";
 import * as rules from "./model-rules.js";
-import { HOUR_MS, WEEK_MS } from "./pace.js";
+import { chartForecast, HOUR_MS, WEEK_MS } from "./pace.js";
 
 const { subscriptionReadings, quotaId, quotaPrefs, HIDDEN_QUOTAS, QUOTA_LINKS } = subscriptions;
 const { AGENTS, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK } = registry;
@@ -964,4 +964,21 @@ test("the rows kept for a linked chart are the window's, summed by hour and proj
   assert.deepEqual(view(kept).pts, view(cheap).pts);
   assert.deepEqual(reduce.digestRows(undefined, "codex"), []);
   assert.deepEqual(reduce.digestRows({ keys: ["one"], cells: [[now, 3, 1, 1, 1], "x", [null, 0, 1, 1, 1]] }, "codex"), []);
+});
+
+test("schedule changes update a restored chart and ruler without replacing the snapshot", () => {
+  const at = new Date(2026, 0, 6, 13).getTime(), end = new Date(2026, 0, 12).getTime();
+  const state = {}, mod = panel(state, { chartForecast, Date: class extends Date { static now() { return at; } } });
+  const w = reduce.weekView({ rows: [], claude: { at, week: { pct: 25, resets: end } } }, at);
+  mod.snap = { weeks: { claude: w }, at };
+  const original = mod.reading().weeks.claude;
+  state["agent-usage.forecastSchedule"] = Array.from({ length: 7 }, (_, i) => i < 5 ? [[540, 720], [840, 1080]] : []);
+  const { weeks, rulers } = mod.reading();
+  assert.notEqual(weeks.claude.pace.projected, original.pace.projected);
+  assert.equal(weeks.claude.pace.projected, rulers[0].block.pace.projected);
+  assert.equal(weeks.claude.projection[1][1], 25);
+  assert.equal(weeks.claude.projection.at(-1)[1], weeks.claude.pace.projected);
+  assert.equal(weeks.claude.tops, original.tops);
+  delete state["agent-usage.forecastSchedule"];
+  assert.equal(mod.reading().weeks.claude, original);
 });

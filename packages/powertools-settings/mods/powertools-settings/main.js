@@ -40,7 +40,7 @@ export default class PowerToolsSettings extends View {
     this.timeout.on("submit", (_e, cx) => this.saveTimeout(cx));
     this.usage = new UsageSettings();
     this.usage.init(this.section === "usage" ? p : {}, cx, this.handle);
-    this.usage.helpers = { claude: false, pi: false, simple: false };
+    this.usage.helpers = { claude: false, pi: false, simple: false, forecast: false };
     this.doc = apps.readApps(null);
     if (!checking()) {
       this.load(cx);
@@ -239,13 +239,14 @@ export default class PowerToolsSettings extends View {
   findUsage(cx) {
     const present = (file, mod = "agent-usage") => readTextFile(`${appHome()}/mods/${mod}/${file}`).then(text => text != null, () => false);
     cx.spawn(async cx => {
-      const [installed, claude, pi, spotify, stats, spaces, simple] = await Promise.all([
+      const [installed, claude, pi, spotify, stats, spaces, simple, forecast] = await Promise.all([
         present("mod.json"), present("claude-statusline.mjs"), present("pi-quotas.js"),
         present("mod.json", "spotify-mini"), present("mod.json", "machine-stats"), present("mod.json", "spaces-sidebar"), present("compact.js"),
+        present("forecast-schedule.js"),
       ]);
       this.available = { agent_usage: installed, spotify_mini: spotify, machine_stats: stats, container_discovery: spaces };
       this.hasUsage = installed;
-      this.usage.helpers = { claude, pi, simple };
+      this.usage.helpers = { claude, pi, simple, forecast };
       if (!installed && this.section === "usage") this.section = "apps";
       cx.notify();
     });

@@ -72,6 +72,11 @@
         {"src": "raw/usage-simple.png", "crop": [651, 222, 918, 965], "at": "center"}
       ]
     },
+    "usage-forecast": {
+      "cards": [
+        {"src": "raw/usage-forecast.png", "crop": [450, 239, 1320, 932], "at": "center"}
+      ]
+    },
     "providers": {
       "cards": [
         {"src": "raw/providers.png", "crop": [450, 239, 1320, 932], "at": "center"}

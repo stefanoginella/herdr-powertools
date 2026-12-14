@@ -27,7 +27,7 @@ Using another app? It can [write a local quota file](#add-a-local-quota-source) 
 
 To stop Agent Usage checks in every layout, turn off **Agent Usage** in **[Power Tools Settings](powertools-settings.md) → Features**. The widget disappears and the dashboard closes. Shortcuts and the command palette cannot restart collection. This includes local quota files, online checks and remote scans. A command already running can finish. Your history and preferences stay saved. Helpers you configured separately in Claude Code or Pi still run there.
 
-Click **Settings** in Agent Usage or open [Power Tools Settings](powertools-settings.md) → **Agent Usage** from the command palette. If Power Tools Settings is absent or lacks the new panel, Agent Usage opens the same three tabs in a standalone dialog. The steps below work in either dialog.
+Click **Settings** in Agent Usage or open [Power Tools Settings](powertools-settings.md) → **Agent Usage** from the command palette. If Power Tools Settings is absent or lacks the new panel, Agent Usage opens the same four tabs in a standalone dialog. The steps below work in either dialog.
 
 **Upgrading?** Update both packages if you have both installed. Your agent switches, devcontainer preference, model rules, custom prices and history carry over. Keep a working Claude statusline. Agent Usage includes local Antigravity transcripts by default when present. Codex, Copilot and Antigravity online checks stay off unless you enable them separately. An older Copilot link without a recorded cache and machine needs [confirmation](#online-quota-checks) before the readings combine.
 
@@ -36,6 +36,7 @@ Click **Settings** in Agent Usage or open [Power Tools Settings](powertools-sett
 | **Subscriptions** | Show or hide limits, link accounts, set up Claude Code and Pi, or allow online quota checks. |
 | **Collection** | Turn on [Simple mode](#simple-mode). Choose which agents to read and whether to look for sessions in devcontainers. |
 | **Models** | Change model classifications and set prices for third-party models. |
+| **[Forecast](#forecast)** | Set active hours, breaks and days off for all agents. |
 
 ### Subscriptions
 
@@ -183,14 +184,27 @@ Choose **Set price…** beside an unpriced third-party model on the dashboard, o
 
 **Patterns** apply a choice, a price or both to multiple names. Use `*` for any characters, as in `qwen*`. Choose **Other**, **Claude or Codex** or **Price…**. Matching ignores case. An exact name wins over a pattern, then the pattern with the most non-wildcard characters wins. The × removes a pattern and its price. Changes refresh the open dashboard.
 
+### Forecast
+
+One weekly schedule applies to all agents in the dashboard, sidebar and Simple mode. The default is **08:00 to midnight every day**, in your local time.
+
+![Forecast settings with a weekday lunch break, a shorter Saturday and Sunday off](images/usage-forecast.webp)
+
+1. Choose **Edit** beside a day. Enter start and end times in 24-hour format. Use `24:00` for the end of the day.
+2. Choose **Add period** for each stretch after a break. For example, enter `09:00–12:30` and `13:30–18:00` for a one-hour lunch. Split overnight shifts at midnight across two days.
+3. Remove every period for a day off. Keep at least one active period in the week.
+4. Under **Also apply to**, select any other days that should use the same hours. **Save** replaces the hours for those days too. **Restore defaults** resets the whole week.
+
+Saving recalculates the current weekly and monthly forecasts, including the time already elapsed. Actual usage still counts during breaks. If your agents often work through lunch or overnight, include those hours for a better estimate. Five-hour limits, recent surges and terminal statuslines are independent of this schedule.
+
 ## Will it last
 
 **Forecasts** show expected usage at reset, when you may hit the limit or when an exhausted limit resets. Each weekly or monthly forecast has a colored risk indicator. The second line shows the daily budget or a recent surge. The ruler, chart and sidebar round the projected run-out time to the same half hour.
 
-**Why can I be over pace but still have enough left?** The pace line shows how much you’d have used by now if you spread usage evenly. The projection counts at least one full usable day. Early on day one, 8% used projects to 56% for the week even if you’ve already passed the pace line.
+**Why can I be over pace but still have enough left?** The pace line shows how much you’d have used by now if you spread usage evenly. The projection counts at least one average active day. The daily budget uses that same average, calculated from scheduled hours per week divided by days with active hours. With the default schedule, early on day one, 8% used projects to 56% for the week even if you’ve already passed the pace line.
 
 - **Rulers** group each subscription’s week or month with shorter limits, such as five hours. Two fit on a row when there’s room. Colored segments estimate project shares where available. Hatching shows projected additional usage. Ticks mark midnights, or hours for a short window. Copilot’s monthly ruler marks Mondays and shows the age of the reading.
-- **Charts** compare recorded usage, even pace and the projection. Weekly averages count 08:00 to midnight as usable time. Nights are shaded. Copilot’s monthly chart uses one step per day. Two charts fit side by side from 900 px, three from 1200 px. When they don’t fit or there are four or more, forecasts stack and you can switch charts using their names or the arrows. Press Tab to focus a chart control, then Enter or Space to activate it.
+- **Charts** compare recorded usage, even pace and the projection. Shading marks breaks and days off. The even pace and the projection stay flat during those times. Copilot’s monthly chart uses one step per day. Two charts fit side by side from 900 px, three from 1200 px. When they don’t fit or there are four or more, forecasts stack and you can switch charts using their names or the arrows. Press Tab to focus a chart control, then Enter or Space to activate it.
 - **Recent surges** appear as a second dashed projection when usage rises by at least two percentage points over at least 20 minutes and that rate would use up the weekly limit within eight hours of the latest reading and before reset.
 - **Burning now** shows the projects active in the last hour, including sessions outside Herdr. Where project data is available, it estimates hourly usage and the cost of 1% of the limit. Copilot uses credits or premium requests.
 

@@ -1,6 +1,6 @@
 # Power Tools Settings
 
-Open **Power Tools Settings…** from the command palette. Choose a section on the left. Tab and Shift-Tab move between controls. Space or Enter activates a focused button or switch. The × closes Settings. Escape goes back from an Agent Usage setup or link confirmation page first, then closes Settings.
+Open **Power Tools Settings…** from the command palette. Choose a section on the left. Tab and Shift-Tab move between controls. Space or Enter activates a focused button or switch. The × closes Settings. Escape goes back from an Agent Usage setup, forecast editor or link confirmation page first, then closes Settings.
 
 ![Power Tools Settings showing the External Apps section](images/powertools-settings.webp)
 
@@ -25,6 +25,7 @@ These choices follow you across layouts. On the first use of the updated Power T
 | [Subscriptions](usage.md#subscriptions) | Show or hide limits, [link readings](usage.md#link-two-readings), set up [Claude Code](usage.md#set-up-claude-code) or [Pi](usage.md#set-up-pi), and manage [online checks](usage.md#online-quota-checks). |
 | [Collection](usage.md#collection) | Turn on [Simple mode](usage.md#simple-mode) for local quota checks and a compact list of limits. Choose which agents to read here and on connected machines. Enable or disable Docker discovery for Claude Code and Codex. |
 | [Models](usage.md#models) | Classify third-party models and set prices. **Resume draft** restores unfinished prices while Settings stays open, including models opened from a saved dashboard. |
+| [Forecast](usage.md#forecast) | Set daily hours, breaks and days off for all agents. |
 
 **Show** only changes visibility. Codex, Copilot and Antigravity each have a separate **Check online** switch, off by default. Enabling one allows that CLI to contact its provider here and on connected machines. Simple mode checks this computer only.
 

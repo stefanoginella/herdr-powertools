@@ -35,7 +35,7 @@
 // older document leaves that part out. The results are plain data, small enough to keep as the
 // snapshot shown at the next open.
 
-import { pace, verdict, burn, evenAt, bends, usableMsBetween, WEEK_MS, HOUR_MS, MONTH_MAX_DAYS } from "./pace.js";
+import { activeTime, chartForecast, burn, WEEK_MS, HOUR_MS, MONTH_MAX_DAYS } from "./pace.js";
 import { isOther, priceFor, priceOf } from "./model-rules.js";
 import { subscriptionReadings, copilotReadings, mergeAgy, codexFiveHour } from "./subscriptions.js";
 import { AGENT_IDS, QUOTA_AGENT_IDS, usesOtherRules } from "./usage-agents.js";
@@ -528,21 +528,12 @@ export function weekView(data, now, agent = "claude") {
   const points = bandCost.map((c) => (total > 0 ? c / total * week.pct : 0));
   const share = ranked.map(([k, v]) => [k, round2(total > 0 ? v / total * week.pct : 0)]);
   const ptsRest = round2(share.slice(POINTS_MOST).reduce((a, x) => a + x[1], 0) + (total > 0 ? 0 : week.pct));
-  const p = pace(week.pct, end, now, len, days);
-  const v = p ? verdict(p) : null;
-  const even = bends(start, end, days).map((t) => [t, evenAt(start, end, t, days)]);
-  let projection = null;
-  if (p?.state === "ok" && now < end) {
-    const to = p.runsOutAt ?? end;
-    const left = usableMsBetween(now, end, days);
-    // Over: the week's own rate, which lands on 100 at runsOutAt. Not over: the line that ends
-    // where the statusline says, also on the first day, when its elapsed time is floored.
-    const rate = p.runsOutAt ? p.rate : left > 0 ? (p.projected - week.pct) / left : 0;
-    projection = bends(now, to, days).map((t) => [t, Math.min(100, week.pct + rate * usableMsBetween(now, t, days))]);
-  }
+  // Keep the snapshot compatible with older versions. The dashboard overlays
+  // a custom forecast on the selected reading, including restored and linked views.
+  const chart = chartForecast(activeTime(start, end, days), week.pct, now);
   return {
     agent, none: false, start, end, now: upto, pct: week.pct, at: lim.at, fiveHour: lim.fiveHour ?? null, ...origin,
-    samples, pace: p, verdict: v, burst: burn(week, lim.at, now), top, times, tops, even, projection,
+    samples, ...chart, burst: burn(week, lim.at, now), top, times, tops,
     cost: round2(cost), tok, est: round2(est), earlier, points, pts: share.slice(0, POINTS_MOST), ptsRest,
     readings: pts.slice(1).map(([t, v]) => [t, v]),
     // Kept so a week made again from `readings` (a restored snapshot's) still falls where it fell.

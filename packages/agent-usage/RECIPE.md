@@ -26,12 +26,13 @@ Start all machines together and give each 120 seconds including remote setup. On
 
 While Herdr is active, refresh the dashboard every five minutes, or every two while an agent works. Publish results to the widget. Poll local Claude and Copilot caches and imported files every minute, Codex every five. The widget’s refresh button requests an immediate local poll. Treat 0% as a reading. Show **Awaiting reading** after the last known window expires.
 
-**Settings** opens Agent Usage inside Power Tools Settings. If the integrated section is unavailable, open the same tabs in a standalone dialog. Tab and Shift-Tab move focus. Enter or Space activates a control. Escape backs out of setup or confirmation before closing Settings.
+**Settings** opens Agent Usage inside Power Tools Settings. If the integrated section is unavailable, open the same tabs in a standalone dialog. Tab and Shift-Tab move focus. Enter or Space activates a control. Escape backs out of setup, day editing or confirmation before closing Settings.
 
 - **Subscriptions** separates visibility from online permission. Show the machine, check progress, result, last success and retry guidance. Always list **Additional sources**, with refresh instructions when empty. Offer separate setup paths for a new Claude statusline and an existing display. Show both Pi paths, profile guidance and reload steps.
 - **Link…** opens a confirmation page. Require explicit verification of the account. Warn before linking to a hidden destination and offer **Same account · link and show**. List included sources under the destination. Its **Show** switch governs the combined reading. Allow unlinking even when a source is missing.
 - **Collection** controls agents and devcontainers. Link a Docker warning directly to that switch.
 - **Models** offers Auto, Other and the original agent, named and wildcard rules, and USD prices per million tokens. Blank cached input uses the input rate. An unpriced third-party model opens its price editor. Keep unsaved prices under **Resume draft** until the dialog closes.
+- **Forecast** sets one local schedule for all agents. Offer multiple active periods per day, days off, copying to selected weekdays and restoring 08:00 to midnight daily. Shade breaks in charts. Pause the weekly and monthly pace and projection then, while counting every reading. Use an average active day for the budget and the first-day minimum. Keep short limits and recent surges on real time.
 
 ## Built from
 

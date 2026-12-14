@@ -6,10 +6,11 @@ import { closeOverlay, settings, theme } from "herdr";
 import { button, segmented } from "./settings-ui.js";
 import { subscriptionSettings } from "./settings-subscriptions.js";
 import { collectionSettings } from "./settings-collection.js";
+import ForecastSettings from "./settings-forecast.js";
 import ModelSettings from "./settings-models.js";
 import { usesOtherRules } from "./usage-agents.js";
 
-const tabs = [["subscriptions", "Subscriptions"], ["collection", "Collection"], ["models", "Models"]];
+const tabs = [["subscriptions", "Subscriptions"], ["collection", "Collection"], ["models", "Models"], ["forecast", "Forecast"]];
 
 export default class UsageSettings {
   init(p, cx, handle = null) {
@@ -36,7 +37,8 @@ export default class UsageSettings {
   }
 
   back(cx) {
-    if (this.guide) this.guide = false;
+    if (this.tab === "forecast" && this.forecast?.day != null) this.forecast.cancel(cx);
+    else if (this.guide) this.guide = false;
     else if (this.linking) this.linking = null;
     else if (this.setup) this.setup = null;
     else return false;
@@ -45,13 +47,21 @@ export default class UsageSettings {
     return true;
   }
 
-  pageId() { return this.linking ? "link" : this.guide ? "statusline" : this.setup || this.tab; }
+  pageId() {
+    if (this.tab === "forecast" && this.forecast?.day != null) return "forecast-edit";
+    return this.linking ? "link" : this.guide ? "statusline" : this.setup || this.tab;
+  }
 
   tabs(t) {
     return segmented(t, "usage-tab", tabs, this.tab, (id, cx) => this.select(id, cx));
   }
 
   content(t, cx) {
+    if (this.tab === "forecast") {
+      if (this.helpers?.forecast === false) return div().child("Update Agent Usage to customize forecast hours.");
+      this.forecast ??= new ForecastSettings();
+      return this.forecast.render(t);
+    }
     return this.tab === "models" ? this.models.render(t)
       : this.tab === "collection" ? collectionSettings(t, this.setup, this.helpers?.simple !== false) : subscriptionSettings(this, t, cx);
   }

@@ -41,7 +41,7 @@ import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { layoutOptions, notify, exec, readTextFile, writeTextFile, home, appHome, checking, machines, spaces, panes, agents, theme, settings, shared, setShared, run, props, nextCommand, openOverlay, closeOverlay, window as app } from "herdr";
 import { prepare, importedViews, onlineViews, windowDigest, digestRows, weekView, rangeView, yearView, burning, tokens, weekSpan, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
-import { HOUR_MS, localMidnight, nextLocalMidnight, usableStart, WEEK_MS, evenAt, MONTH_MAX_DAYS } from "./pace.js";
+import { HOUR_MS, localMidnight, nextLocalMidnight, chartForecast, WEEK_MS } from "./pace.js";
 import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, widgetRows, shortWhen as whenShort } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
 import Glance, { publishLimits, DASHBOARD_LIMITS } from "./glance.js";
@@ -730,7 +730,7 @@ export default class Usage extends View {
     const linked = { ...imports, ...this.codexViewsOf(data.codex, data.rows, quotas, quotaPrefs(shared), now), ...accounts };
     const drawn = { ...weeks };
     for (const [id, w] of Object.entries(linked)) if (w.split && on.includes(id)) drawn[id] = w;
-    const order = byDanger(Object.values(drawn).map((w) => ({ w, block: w.none ? null : limitBlock(w.pct, w.end, windowOf(w), now) })));
+    const order = byDanger(Object.values(drawn).map((w) => ({ w, block: w.none ? null : limitBlock(w.pct, w.end, windowOf(w), now, prefs.schedule) })));
     const claims = [];
     for (const { w } of order) {
       const tops = w.none ? w.top : w.pts.filter(([, v]) => v >= 1).slice(0, TOP).map(([k]) => k);
@@ -1048,11 +1048,15 @@ export default class Usage extends View {
       return true;
     };
     for (const agent of ids) {
-      const w = weeks[agent];
+      let w = weeks[agent];
       if (!w || !current(agent, w.end ?? w.stale) || w.none) continue;
       const forecastAt = w.now ?? now;
-      const b = limitBlock(w.pct, w.end, windowOf(w), forecastAt);
+      const b = limitBlock(w.pct, w.end, windowOf(w), forecastAt, prefs.schedule);
       if (!b) continue;
+      if (b.scheduled) {
+        w = { ...w, ...chartForecast(b.time, b.pct, forecastAt, b.pace), scheduleKey: JSON.stringify(prefs.schedule) };
+        weeks[agent] = w;
+      }
       verdicts.push({ agent, level: b.level, ...verdict(displayName(agent), b, w.burst, forecastAt) });
       const pl = agent === "codex" ? plan(lx?.plan) : w.month && w.entitlement && (!w.source || w.tb != null) ? charge(w.entitlement, w.tb) : null;
       rulers.push({ id: `${agent}-week`, agent, week: true, name: windowName(agent, w), plan: pl, block: b, forecastAt, view: w });
@@ -1063,7 +1067,7 @@ export default class Usage extends View {
       for (const [kind, type] of [["chat", "Chat"], ["completions", "Completions"]]) {
         const balance = w.free[kind];
         if (!balance || !current(agent, balance.resets)) continue;
-        const b = limitBlock(balance.pct, balance.resets, balance.resets - balance.start, now);
+        const b = limitBlock(balance.pct, balance.resets, balance.resets - balance.start, now, prefs.schedule);
         if (!b) continue;
         const label = `${displayName(agent)} ${type}`;
         const plan = `${amount(balance.remaining)} of ${commas(balance.entitlement)} remaining`;
@@ -1077,7 +1081,7 @@ export default class Usage extends View {
       if (fh?.pct == null || !current(agent, fh.resets)) continue;
       const ms = fh.windowMs ?? 5 * HOUR_MS;
       const forecastAt = w.shortForecastAt ?? now;
-      const b = limitBlock(fh.pct, fh.resets, ms, forecastAt);
+      const b = limitBlock(fh.pct, fh.resets, ms, forecastAt, prefs.schedule);
       const label = ms === 5 * HOUR_MS ? "5 hours" : dur(ms);
       if (b) rulers.push({ id: `${agent}-short`, agent, week: false, name: `${displayName(agent)} ${label}`, plan: null, block: b, forecastAt, windowMs: ms });
     }
@@ -1087,7 +1091,7 @@ export default class Usage extends View {
     for (const x of slots) {
       if (x?.windowMinutes === 300 && x !== five) continue;
       if (!x || x.pct == null || !x.windowMinutes || x.windowMinutes >= 10080 || !current("codex", x.resets)) continue;
-      const b = limitBlock(x.pct, x.resets, x.windowMinutes * 60_000, now);
+      const b = limitBlock(x.pct, x.resets, x.windowMinutes * 60_000, now, prefs.schedule);
       if (b) rulers.push({ id: `codex-${x.windowMinutes}`, agent: "codex", week: false, name: x.windowMinutes === 300 ? "Codex 5 hours" : `Codex ${dur(x.windowMinutes * 60_000)}`, plan: null, block: b, windowMs: x.windowMinutes * 60_000 });
     }
     const visible = id => prefs.hidden[id] !== true;
@@ -1116,7 +1120,8 @@ export default class Usage extends View {
     const dir = `${appHome()}/mods/${SETTINGS_MOD}`;
     try {
       return (await readTextFile(dir + "/mod.json")) != null && (await readTextFile(dir + "/settings.js")) != null
-        && (await readTextFile(dir + "/usage-mode.js")) != null;
+        && (await readTextFile(dir + "/usage-mode.js")) != null
+        && (await readTextFile(dir + "/settings-forecast.js")) != null;
     } catch { return false; }
   }
 
@@ -1396,9 +1401,9 @@ export default class Usage extends View {
     const b = r.block;
     const el = div().relative().w(W).h(TICKS_H).flex_none().mt(3);
     const start = b.start, end = b.resets;
-    if (r.week || r.balance) {
+    if ((r.week || r.balance) && b.time) {
       const month = Boolean(r.balance || r.view?.month);
-      const at = (ms) => evenAt(start, end, ms, month ? MONTH_MAX_DAYS : undefined) / 100 * W;
+      const at = (ms) => b.time.even(ms) / 100 * W;
       const today = localMidnight(now);
       for (let d = localMidnight(start); d < end; d = nextLocalMidnight(d)) {
         const a = Math.max(d, start), e = Math.min(nextLocalMidnight(d), end);
@@ -1464,7 +1469,7 @@ export default class Usage extends View {
   // The chart's shapes, made once for a data version, a limit and a size: making them on every
   // draw fills the memory all mods share.
   chartPaths(w, size) {
-    return this.shape(`chart|${this.version}|${w.agent}|${w.end}|${Math.round(size.width)}|${Math.round(size.height)}`, () => this.chartShapes(w, size));
+    return this.shape(`chart|${this.version}|${w.agent}|${w.end}|${w.scheduleKey ?? ""}|${Math.round(size.width)}|${Math.round(size.height)}`, () => this.chartShapes(w, size));
   }
 
   chartShapes(w, size) {
@@ -1554,13 +1559,19 @@ export default class Usage extends View {
   }
 
   // One weekly limit: its title (or the switch), its chart, its Burning now. `last`: the column
-  // at the right, which carries the note on the nights.
+  // at the right, which carries the note on breaks.
   column(t, agent, lay, tabs, last) {
     const title = h_flex().flex_none().h(CHART_TITLE).mb(6).gap(8).items_center()
       .child(tabs ? this.switcher(t) : h_flex().min_w(0).gap(7).items_center().text_size(BODY).font_semibold()
         .child(agentIcon(agent, 14)).child(div().min_w(0).truncate().child(windowName(agent, this.reading().weeks[agent]))))
       .child(div().flex_1());
-    if (last) title.child(div().text_size(LABEL).text_color(t.dim).whitespace_nowrap().child("shaded: 00–08, not counted"));
+    if (last) {
+      const w = this.reading().weeks[agent];
+      const hint = w.scheduleKey ? "Shaded hours are breaks" : "shaded: 00–08, not counted";
+      if (w.even.some((point, i) => i && point[1] === w.even[i - 1][1])) {
+        title.child(div().text_size(LABEL).text_color(t.dim).whitespace_nowrap().child(hint));
+      }
+    }
     return v_flex().flex_1().min_w(0)
       .child(title)
       .child(this.week(t, agent, lay.chart))
@@ -1588,9 +1599,10 @@ export default class Usage extends View {
     const full = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
     const last = w.tops[w.tops.length - 1];
     const usedNow = last[last.length - 1];
-    // Nights, 00:00 to the start of the usable day: the even pace and the projection rest there.
-    for (let d = localMidnight(w.start); d < w.end; d = nextLocalMidnight(d)) {
-      const a = Math.max(d, w.start), b = Math.min(usableStart(d), w.end);
+    // Flat stretches of the even line are the breaks, including whole days off.
+    for (let i = 1; i < w.even.length; i++) {
+      const [a, before] = w.even[i - 1], [b, after] = w.even[i];
+      if (before !== after) continue;
       if (b > a) box.child(div().absolute().left(x(a)).top(y0).w(Math.max(1, x(b) - x(a))).h(y1 - y0).bg(fade(t.hover, 0.5)));
     }
     // The dry stretch: from the moment the projection reaches 100% (to the half hour) to the reset.

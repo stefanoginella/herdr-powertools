@@ -278,6 +278,10 @@ s_settings() {
   req '[{"overlay":{"mod":"powertools-settings","kind":"dialog","width":880,"props":{"section":"usage"}}}]' 3
   shot settings-usage
   h overlay.close
+  req '[{"shared":["agent-usage.forecastSchedule",[[[540,750],[810,1080]],[[540,750],[810,1080]],[[540,750],[810,1080]],[[540,750],[810,1080]],[[540,750],[810,990]],[[600,780]],[]]]},{"overlay":{"mod":"powertools-settings","kind":"dialog","width":880,"props":{"section":"usage","tab":"forecast"}}}]' 3
+  shot usage-forecast
+  h overlay.close
+  req '[{"shared":["agent-usage.forecastSchedule",null]}]' 2
   req '[{"overlay":{"mod":"powertools-settings","kind":"dialog","width":880,"props":{"section":"usage","setup":"statusline"}}}]' 3
   shot claude-statusline
   h overlay.close

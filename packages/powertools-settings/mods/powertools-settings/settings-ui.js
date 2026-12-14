@@ -1,4 +1,4 @@
-// The same controls for all three tabs of Agent Usage.
+// The same controls for all tabs of Agent Usage.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input } from "gpui-base";
 import { agentIcon } from "./usage-icon.js";

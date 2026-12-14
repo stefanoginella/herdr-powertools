@@ -9,7 +9,7 @@ PACKAGES = Path(__file__).resolve().parents[1] / "packages"
 USAGE_PANEL = (
     "usage-agents.js", "usage-mode.js", "model-rules.js", "usage-icon.js", "subscriptions.js",
     "settings.js", "settings-ui.js", "settings-collection.js",
-    "settings-models.js", "settings-subscriptions.js",
+    "forecast-schedule.js", "settings-forecast.js", "settings-models.js", "settings-subscriptions.js",
 )
 
 COPIES = {

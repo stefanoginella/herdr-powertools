@@ -9,7 +9,7 @@
 //   verdict()    the dialog's two lines for one agent's weekly limit
 //   short()      the sidebar widget's few words
 
-import { pace, verdict as gauge, burn, BURN_KEEP_MS, usableMsBetween, formatBudget, formatRate, WEEK_MS, HOUR_MS, USABLE_DAY_MS, localMidnight, MONTH_MAX_DAYS } from "./pace.js";
+import { activeTime, forecast, verdict as gauge, burn, BURN_KEEP_MS, formatBudget, formatRate, WEEK_MS, HOUR_MS, localMidnight, MONTH_MAX_DAYS } from "./pace.js";
 import { pollReadings } from "./subscriptions.js";
 
 const DAY_MS = 86_400_000;
@@ -155,17 +155,16 @@ export function sampledCodexWeek(week, at, sources, cut) {
   return { ...week, at, samples: [...points].sort((a, b) => a[0] - b[0]) };
 }
 
-// One limit. `windowMs`: its window. Weeks are measured in usable hours, as the statusline does;
+// One limit. `windowMs`: its window. Long windows follow the local schedule,
 // a shorter window (five hours) by the clock. → null when there is no reading of this window.
-export function limitBlock(pct, resets, windowMs, now) {
+export function limitBlock(pct, resets, windowMs, now, schedule = null) {
   if (pct == null || !resets || resets <= now) return null;
   const start = resets - windowMs;
-  let even, p;
+  let even, p, time;
   if (windowMs >= DAY_MS) {
-    const days = daysOf(windowMs);
-    const total = usableMsBetween(start, resets, days);
-    even = total > 0 ? 100 * usableMsBetween(start, Math.min(now, resets), days) / total : 0;
-    p = pace(pct, resets, now, windowMs, days);
+    time = activeTime(start, resets, daysOf(windowMs), schedule);
+    even = time.even(now);
+    p = forecast(pct, now, time);
   } else {
     even = 100 * Math.max(0, Math.min(1, (now - start) / windowMs));
     const elapsed = Math.max(now - start, windowMs / 10);
@@ -174,7 +173,7 @@ export function limitBlock(pct, resets, windowMs, now) {
     p = pct >= 100 ? { state: "out" } : { state: "ok", projected, runsOutAt: runsOutAt && runsOutAt < resets ? runsOutAt : null, budgetPerDay: null };
   }
   const level = p ? gauge(p).level : "ok";
-  return { pct, resets, start, even, diff: Math.round(pct - even), level, pace: p };
+  return { pct, resets, start, even, diff: Math.round(pct - even), level, pace: p, time, scheduled: Boolean(time && schedule) };
 }
 
 // "23 points over an even pace".
@@ -186,16 +185,9 @@ export function paceWords(b) {
   return d > 0 ? `${n} points over pace` : `${n} under pace`;
 }
 
-// The week's average per usable day, with the statusline's floor of one usable day. `windowMs`:
-// another window's (Copilot's month).
-export function perDay(pct, resets, now, windowMs = WEEK_MS) {
-  const start = resets - windowMs, days = daysOf(windowMs);
-  const elapsed = Math.min(usableMsBetween(start, resets, days), Math.max(usableMsBetween(start, now, days), USABLE_DAY_MS));
-  return elapsed > 0 ? pct * USABLE_DAY_MS / elapsed : 0;
-}
-// True while that floor holds: less than one usable day of the week has gone by.
-export function firstDay(resets, now, windowMs = WEEK_MS) {
-  return usableMsBetween(resets - windowMs, now, daysOf(windowMs)) < USABLE_DAY_MS;
+export function firstDay(resets, now, windowMs = WEEK_MS, schedule) {
+  const time = activeTime(resets - windowMs, resets, daysOf(windowMs), schedule);
+  return time.firstDay(now);
 }
 
 // How bad a block is, as [rank, projection]: dry 3, runs dry before its reset 2, tight 1, ok 0.
@@ -213,11 +205,10 @@ export function byDanger(list, get = (x) => x.block ?? x) {
 
 // One weekly ruler's forecast, using the same recent pace as its chart. "Pace" is the ruler's even
 // line only ("3 points over pace"): the projection is said as "heading for", because in the week's
-// first usable day perDay() counts what was used as a whole day, and the projection can be far under
+// first usable day the forecast counts what was used as a whole day, and the projection can be far under
 // 100% while the ruler is over its even line. The second line then says so.
 // Copilot's month is said the same way ("Copilot's month is dry.").
 export function verdict(name, b, burst, now) {
-  const windowMs = b.resets - b.start;
   if (b.pace.state === "out") {
     return { one: `${name}'s ${windowWord(b)} is dry.`, two: `Resets ${dayWord(b.resets, now)} ${clock(b.resets)}, in ${dur(b.resets - now)}.` };
   }
@@ -226,9 +217,16 @@ export function verdict(name, b, burst, now) {
   if (burst) {
     const time = shortWhen(burst.runsOutAt, now).replace(/^today /, "");
     detail = `Last hour ${formatRate(burst.perHour)}%/h, dry by ${time} at that rate.`;
+  } else if (!b.time || !b.time.total) {
+    detail = `Resets ${dayWord(b.resets, now)} ${clock(b.resets)}.`;
   } else {
-    const rate = formatRate(perDay(b.pct, b.resets, now, windowMs));
-    detail = firstDay(b.resets, now, windowMs) ? `${rate}% so far, counted as a whole day's use.` : `Using ${rate}% a day.`;
+    const rate = formatRate(p.rate * b.time.dayMs);
+    const first = b.time.firstDay(now);
+    if (b.scheduled) {
+      detail = first ? `${formatRate(b.pct)}% so far, counted as one active day.` : `Using ${rate}% per active day.`;
+    } else {
+      detail = first ? `${rate}% so far, counted as a whole day's use.` : `Using ${rate}% a day.`;
+    }
     if (p.budgetPerDay != null) detail += ` ${b.level === "ok" ? "Up to " : ""}${formatBudget(p.budgetPerDay)}% would last.`;
   }
   if (p.runsOutAt) {
@@ -252,20 +250,20 @@ export function short(b, now) {
 // Turn the lightweight polls into the same subscription inputs as the panel. Keep the
 // native readings separate so changing a link never replaces an agent's own reading.
 export function widgetRows(claude, codex, now, copilot = null, agy = null, quotas = [], prefs, online = []) {
-  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online), now);
+  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online), now, false, prefs?.schedule);
 }
 
 // Both views use the same live windows, pace and stale-reading rules. The
 // sidebar picks one per subscription. The compact list keeps all of them.
 export function limitRows(claude, codex, now, copilot = null, agy = null, quotas = [], prefs, online = []) {
-  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online), now, true);
+  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online), now, true, prefs?.schedule);
 }
 
-function subscriptionRows(subscriptions, now, all = false) {
+function subscriptionRows(subscriptions, now, all, schedule) {
   const blocks = [];
   const expired = new Map();
   const add = (agent, label, x, windowMs, at, source) => {
-    const b = x ? limitBlock(x.pct, x.resets, windowMs, now) : null;
+    const b = x ? limitBlock(x.pct, x.resets, windowMs, now, schedule) : null;
     if (!b) {
       if (x?.resets > 0 && x.resets <= now) expired.set(agent, Math.max(x.resets, expired.get(agent) ?? 0));
       return;

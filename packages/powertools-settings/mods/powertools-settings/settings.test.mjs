@@ -50,6 +50,8 @@ test("Agent Usage renders inside the existing dialog with the saved preferences 
   assert.equal(mod.usage.helpers.claude, false); // Old installed mod without helpers.
   assert.ok(paths.includes("/demo/mods/agent-usage/mod.json"));
   assert.equal(mod.usage.helpers.simple, false);
+  assert.equal(mod.usage.helpers.forecast, false);
+  assert.ok(paths.includes("/demo/mods/agent-usage/forecast-schedule.js"));
   assert.ok(paths.includes("/demo/mods/agent-usage/compact.js"));
   mod.render();
   mod.usage.models.price.in.set_value("2");
