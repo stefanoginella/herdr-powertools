@@ -16,6 +16,8 @@ Click a folder to fold it. Single-click a file to open it temporarily in **File 
 
 When **Git Diff** is installed, offer **Open Diff** for changed and untracked files. Open or reuse the tab’s diff pane with the selected file and its checkout. Start with unstaged changes if the file has both staged and unstaged changes. Offer **Open History** for a file Git has, changed or not, to list the commits that changed it in the same pane. Leave it out for new and ignored files.
 
+On macOS, when a single remote file also exists at the same absolute path on this Mac, end its menu with **Local copy on this Mac**. Offer only **Open with Default App** and **Reveal in Finder** in that section. Check again before launching locally. Keep double-clicks and file operations on the remote machine.
+
 ## Built from
 
 Install `mods/file-explorer/` and merge its shortcuts: undo in `global`, the two path copies and the delete key in `mod:file-explorer`. Set the personal layout's existing `files` block to `file-explorer`. Install **File Editor** for opening files, **Git Diff** for Open Diff and Open History, and **Project Search** for the lens and Find in Folder. Use Herdr file watches, `exec` on the target machine, and Git for change marks. The bundled SVGs and their license are inside the mod. Route changes requested by short-lived menus through the visible panel.

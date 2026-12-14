@@ -178,7 +178,7 @@ The status equalizer moves while Spotify plays. Pause keeps the song, artist and
 
 Three things hold for every feature, so the pages don't repeat them:
 
-- **Other machines.** A space on another machine works the same way: files, search, git and the editor run there through Herdr, with nothing installed. What needs this Mac (opening in an app, Finder, the clipboard, the Trash) is offered only for files here.
+- **Other machines.** Files, search, Git and the editor run on the space’s machine through Herdr, with nothing extra to install. Desktop apps, Finder, the file clipboard and the Trash work on local files. If a remote file also exists at the same path on this Mac, [File Explorer](docs/file-actions.md) can open or reveal the local copy.
 - **Nothing is overwritten or lost quietly.** A file operation onto a name that exists is refused, a save over a change made elsewhere asks first, discarded git changes become a stash, and the Git panel checks that what it showed is still true before it changes anything.
 - **Quiet in the background.** The panels read while they are on screen and Herdr is the active app, and catch up when you come back.
 

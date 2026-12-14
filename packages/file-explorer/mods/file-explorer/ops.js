@@ -17,7 +17,7 @@
 //                                           the system's file picker when it takes this
 //   { op: "clip",    root, on, from }       onto the clipboard, as a file Finder can paste; or
 //                                           `paths` (several) for all of them at once
-//   { op: "open",    app, path, on, dir, repo? }  an external-apps.js choice for an absolute path
+//   { op: "open",    app, path, on, dir, repo?, localCopy? }  an external-apps.js choice for an absolute path
 // The panel also takes, for several rows selected, a move with `moves: [{ from, to }]`, a trash
 // with `paths`, and `{ op: "batch", steps }` (what undo takes back after one): it runs them one
 // item at a time (selection.js `steps()`), so perform() only ever sees one.
@@ -163,8 +163,16 @@ export const filesApp = () => (window()?.platform === "windows" ? "File Explorer
 
 // An absolute path of this computer: `/x`, or on Windows `C:\x`, `C:/x` or `\\server\share`.
 const absolute = (p) => typeof p === "string" && (windows() ? /^(?:[a-z]:[\\/]|\\\\[^\\]+\\)/i.test(p) : p.startsWith("/"));
+
 // A Windows path as this panel writes paths: with `/` between its parts.
 export const slashes = (p) => (windows() ? p.replace(/\\/g, "/") : p);
+
+// A remote file may also exist on this Mac. Check the exact path locally, without reading
+// the file or asking the remote machine. A folder at the same path doesn't count.
+export async function hasLocalCopy(path) {
+  if (!macos() || !absolute(path) || path.split("/").includes("..")) return false;
+  return exec("/bin/test", ["-f", path], { timeout: 2000 }).then(r => r.code === 0, () => false);
+}
 
 // PowerShell: a literal string, and a script run with errors stopping it and UTF-8 out.
 const psQuote = (s) => `'${s.replace(/['‘’‚‛]/g, "$&$&")}'`;
@@ -263,6 +271,9 @@ export async function clipboardFiles() {
 export async function perform(r) {
   try {
     if (r.op === "open") {
+      if (r.localCopy && !await hasLocalCopy(r.path)) {
+        return { title: "Local copy unavailable", error: r.path };
+      }
       if (r.app === "default" && !r.on && window()?.platform === "windows" && settings()?.wsl) {
         const host = await exec("wslpath", ["-w", r.path]);
         const path = host.stdout.replace(/\r?\n$/, "");

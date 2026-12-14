@@ -27,7 +27,7 @@ const ICON = {
 };
 
 // Rows: { label, icon, act(cx), rule? (a line above) } and { section, rule? } (a heading, not a choice).
-function rows(m, apps, diffInstalled) {
+function rows(m, apps, diffInstalled, localCopy) {
   const out = [];
   const opening = (target) => external.choices(apps, target).map(({ id, label }) => ({
     label, icon: external.isReveal(id) ? "reveal" : "open",
@@ -105,6 +105,14 @@ function rows(m, apps, diffInstalled) {
     }
     out.push(copyPath(m.path, false, true), copyPath(m.path, true));
     out.push(remove([{ path: m.path, dir: m.dir }], true));
+    if (m.on && !m.dir && localCopy === abs) {
+      const open = app => ops.request({ op: "open", app, path: abs, dir: false, on: null, localCopy: true });
+      out.push(
+        { section: "Local copy on this Mac", rule: true },
+        { label: "Open with Default App", icon: "open", act: () => open("default") },
+        { label: "Reveal in Finder", icon: "reveal", act: () => open("reveal") },
+      );
+    }
   }
   const project = m.project ? opening({ path: m.project, dir: true }) : [];
   if (project.length) out.push({ section: `Project · ${ops.base(m.project)}`, rule: Boolean(m.path) }, ...project);
@@ -140,12 +148,20 @@ export default class Menu {
       this.at = 0;
       cx.notify();
     });
+    // Append the local actions so the check can't move a choice under the pointer or keyboard.
+    if (menu?.on && menu.path && !menu.dir && !menu.paths) cx.spawn(async (cx) => {
+      const path = ops.under(menu.root, menu.path);
+      if (await ops.hasLocalCopy(path)) {
+        this.localCopy = path;
+        cx.notify();
+      }
+    });
   }
 
   render() {
     const t = theme();
     const p = props() ?? {};
-    const list = rows(p.menu ?? {}, this.apps, this.diffInstalled);
+    const list = rows(p.menu ?? {}, this.apps, this.diffInstalled, this.localCopy);
     const choices = list.filter((r) => r.act);
     // `cx`: the click's or the key's, for what is done at once (the clipboard's text).
     const choose = (r, cx) => {
