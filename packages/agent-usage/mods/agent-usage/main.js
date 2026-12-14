@@ -287,14 +287,15 @@ function startCollection(cx, view) {
   // All machines start together. One timer bounds each outstanding read, including
   // the shared script read, every copy step and the final run. exec can outlive it.
   // Only the timer expires reads. Wall-clock adjustments must not discard replies.
-  const finish = (machine, r, error) => {
+  // `expired`: the deadline ended the read, with no reply from the machine.
+  const finish = (machine, r, error, expired = false) => {
     if (!pending.delete(machine)) return;
-    ready.push({ machine, r, error });
+    ready.push({ machine, r, error, expired });
     wake?.();
     wake = null;
   };
   const deadline = cx.timer.after(COLLECT_TIMEOUT, () => {
-    for (const m of pending) finish(m, null, COLLECT_EXPIRED);
+    for (const m of pending) finish(m, null, COLLECT_EXPIRED, true);
   });
   const read = async machine => {
     const live = () => pending.has(machine) && current();
@@ -611,11 +612,13 @@ export default class Usage extends View {
         if (preview && pending.size && !pending.has(null)) await cx.sleep(100);
         const tRun = Date.now();
         while (ready.length) {
-          const { machine, r, error } = ready.shift();
+          const { machine, r, error, expired } = ready.shift();
           if (!current()) return;
           const answer = parseAnswer(r, error);
           answers.set(machine, answer);
-          checks.get(machine)?.(answer.doc?.limits);
+          // A read the deadline ended brought no reply: its online check stays
+          // unfinished, for Settings to call interrupted at its own deadline.
+          if (!expired) checks.get(machine)?.(answer.doc?.limits);
           checks.delete(machine);
           await cx.sleep(0);
         }
@@ -953,7 +956,8 @@ export default class Usage extends View {
   flipNames() { setShared("names.hidden", !this.hidden()); }
   name(key) {
     if (key === SCRATCH_KEY) return "Other folders";
-    const real = this.snap?.projects?.[key]?.name ?? "";
+    // A kept filter's project can be missing from a preview: it keeps the name it was chosen by.
+    const real = this.snap?.projects?.[key]?.name ?? (key === this.filter ? this.filterName : null) ?? "";
     return this.hidden() ? alias.project(real) : real;
   }
   // This computer is named as its platform names it, and "This Mac" while there is no window to ask.
@@ -986,6 +990,7 @@ export default class Usage extends View {
   toggle(key, cx) {
     if (key !== null && !this.data) return;
     this.filter = this.filter === key ? null : key;
+    this.filterName = this.snap?.projects?.[this.filter]?.name ?? null;
     this.hoverBar = null;
     cx.notify();
   }
@@ -1803,7 +1808,8 @@ export default class Usage extends View {
       line.child(div().text_size(SECTION).font_semibold().max_w(220).truncate().child(this.name(hp.key)));
       fig = { T: hp.T, tok: hp.tok, cost: hp.cost, est: hp.est };
     } else {
-      if (this.filter && (this.snap?.projects?.[this.filter] || this.filter === SCRATCH_KEY)) {
+      // Shown for any filter, also one a preview lacks the project of: the × stays in reach.
+      if (this.filter) {
         line.child(h_flex().gap(4).items_center().px(8).h(24).rounded(5).bg(t.selected)
           .child(div().size(8).rounded(4).flex_none().bg(this.color(this.filter, t)))
           .child(div().ml(2).max_w(200).truncate().font_semibold().child(this.name(this.filter)))

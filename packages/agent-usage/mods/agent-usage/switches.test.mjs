@@ -260,7 +260,7 @@ test("a fast mode round trip invalidates remote preparation and pending full res
 
 // Let the test deliver each reply and fire the dashboard deadline independently
 // of exec's timeout. No wall clock waits or real machines.
-function dashboardScan(names, state = {}, { readTextFile = async () => "collector", clock = Date } = {}) {
+function dashboardScan(names, state = {}, { readTextFile = async () => "collector", clock = Date, host = {} } = {}) {
   const { cx, settle } = events();
   const calls = [], saved = [], published = [], timers = new Set();
   cx.timer.after = (ms, fire) => {
@@ -276,7 +276,7 @@ function dashboardScan(names, state = {}, { readTextFile = async () => "collecto
   const mod = view(source("main.js"), { ...panel, ...reduce, ...rules, seenList: rules.seen, byDanger, limitBlock,
     shared, setShared: (key, value) => { state[key] = value; }, checking: () => false,
     appHome: () => "/fixture", machines: () => names.map(name => ({ name, layout: "ready" })),
-    exec, runRemote, beginCheck, readTextFile, Date: clock, publishLimits: s => published.push(s) });
+    exec, runRemote, beginCheck, readTextFile, Date: clock, publishLimits: s => published.push(s), ...host });
   Object.assign(mod, { version: 0, pending: new Set(), shapes: new Map(), folds: {}, save: async s => saved.push(s) });
   const expire = () => {
     assert.equal(timers.size, 1);
@@ -331,7 +331,14 @@ test("a cold dashboard shows replies progressively and saves only after the rema
   assert.equal(mod.snap.ranges.week.T, 30);
   assert.deepEqual(Array.from(mod.snap.machines, m => m.ok), [true, false, false, false]);
   assert.match(mod.snap.machines[2].error, /timed out/);
-  assert.equal(state["agent-usage.onlineChecks"].find(c => c.host === "stuck").ok, false);
+  // A reply without a quota is a failed check. A read the deadline ended is no reply:
+  // its check stays unfinished, and Settings calls it interrupted at its own deadline.
+  const check = host => state[ONLINE_CHECKS].find(c => c.host === host);
+  assert.equal(check("missing").ok, false);
+  assert.deepEqual([check("stuck").ok, check("copying").ok], [undefined, undefined]);
+  const agy = { id: "agy", name: "Agy", key: "agent-usage.agyQuotaNetwork" };
+  const { checkStatus } = functionsFrom(source("settings-subscriptions.js"), { shared: key => state[key], hostName, ONLINE_CHECKS }, ["checkStatus"]);
+  assert.match(checkStatus(agy, true, false, check("stuck").started + 150_000), /stuck · Check interrupted/);
   assert.deepEqual([saved.length, published.length], [1, 1]);
 
   const previous = mod.snap;
@@ -493,7 +500,17 @@ test("local failure leaves an unfinished remote check interrupted and preserves 
 test("a replacement scan keeps a preview filter until the final reply settles its project", async () => {
   for (const present of [false, true]) {
     const state = {};
-    const { mod, cx, settle, shared, calls } = dashboardScan(["box", "slow"], state);
+    const ids = [], texts = [];
+    const element = () => {
+      const node = new Proxy({}, { get: (_state, method) => arg => {
+        if (method === "id") ids.push(arg);
+        if (method === "child" && typeof arg === "string") texts.push(arg);
+        return node;
+      } });
+      return node;
+    };
+    const { mod, cx, settle, shared, calls } = dashboardScan(["box", "slow"], state, { host: { div: element, h_flex: element } });
+    mod.tabs = element;
     mod.range = "week";
     const job = mod.collect(cx);
     await turn();
@@ -502,6 +519,8 @@ test("a replacement scan keeps a preview filter until the final reply settles it
     await turn();
     const key = mod.snap.ranges.week.projects.find(p => p.T === 20).key;
     mod.toggle(key, cx);
+    const name = mod.name(key);
+    assert.ok(name);
     state["agent-usage.claude"] = false;
     mod.followSettings(cx, agentsOn(shared));
     await settle();
@@ -513,6 +532,11 @@ test("a replacement scan keeps a preview filter until the final reply settles it
     await turn();
     assert.equal(mod.partial, true);
     assert.equal(mod.filter, key);
+    // The preview lacks the project: the filter still shows, by its name, with its ×.
+    assert.equal(mod.snap.projects[key], undefined);
+    mod.toolbar({}, null, {}, {});
+    assert.ok(ids.includes("usage-unfilter"));
+    assert.ok(texts.includes(name));
     calls[4].resolve(usage(50, present ? "/demo/code/app" : "/demo/code/new", "codex"));
     await retry;
     assert.equal(mod.filter, present ? key : null);
