@@ -982,3 +982,40 @@ test("schedule changes update a restored chart and ruler without replacing the s
   delete state["agent-usage.forecastSchedule"];
   assert.equal(mod.reading().weeks.claude, original);
 });
+
+test("an early imported reading stays in history without extending the forecast window", () => {
+  const at = new Date(2026, 0, 5, 8).getTime();
+  const start = at + 5 * 60_000, resets = start + WEEK_MS;
+  const file = { ...pi, at, week: { pct: 14.28, resets } };
+  const imports = reduce.importedViews({ rows: [] }, [file], {}, at);
+  const w = imports[quotaId(file)];
+  assert.ok(w.start < at);
+  assert.deepEqual(w.readings, [[at, 14.28]]);
+  const ruler = limits.limitBlock(14.28, resets, WEEK_MS, at);
+  assert.equal(ruler.pace.runsOutAt, null);
+  assert.deepEqual(w.pace, ruler.pace);
+  assert.deepEqual(w.even.slice(0, 2), [[w.start, 0], [start, 0]]);
+  assert.deepEqual(w.projection.slice(0, 2), [[at, 14.28], [start, 14.28]]);
+  assert.equal(w.projection.at(-1)[0], resets);
+
+  // Restored views may have saved the old, extended forecast.
+  const state = {};
+  const mod = panel(state, { chartForecast, Date: class extends Date { static now() { return at; } } });
+  mod.snap = { at, imports: { [w.agent]: { ...w, windowStart: undefined, pace: null } } };
+  assert.deepEqual(mod.reading().weeks[w.agent].pace, ruler.pace);
+  state["agent-usage.forecastSchedule"] = Array(7).fill([[0, 1440]]);
+  const custom = mod.reading();
+  assert.deepEqual(custom.weeks[w.agent].pace, custom.rulers[0].block.pace);
+  assert.deepEqual(custom.weeks[w.agent].even.slice(0, 2), [[w.start, 0], [start, 0]]);
+});
+
+test("a monthly chart and its ruler agree when an online reading precedes the month", () => {
+  const start = new Date(2026, 0, 1, 8, 5).getTime(), at = start - 60_000;
+  const month = { start, resets: new Date(2026, 1, 1, 8, 5).getTime(), pct: 2 };
+  const w = reduce.weekView({ rows: [], copilot: { source: "CLI", at, month } }, at, "copilot");
+  const mod = panel({}, { Date: class extends Date { static now() { return at; } } });
+  mod.snap = { at, weeks: { copilot: w } };
+  const b = mod.reading().rulers[0].block;
+  assert.equal(b.start, start);
+  assert.deepEqual(w.pace, b.pace);
+});

@@ -35,6 +35,19 @@ export function nextLocalMidnight(ms) {
   return m.getTime();
 }
 
+// Find the first change of UTC offset in a local day. Most days have none.
+// Search real timestamps so an ambiguous local time never picks a side.
+function offsetEnd(start, end, offset) {
+  if (new Date(end - 1).getTimezoneOffset() === offset) return end;
+  let lo = start, hi = end - 1;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (new Date(mid).getTimezoneOffset() === offset) lo = mid;
+    else hi = mid;
+  }
+  return hi;
+}
+
 // Build the active parts of a window once. The same spans drive the elapsed
 // fraction, run-out time, budget, ruler ticks and chart. Clamp to the actual
 // window since resets need not fall on a day boundary.
@@ -46,23 +59,23 @@ export function activeTime(from, to, maxDays = PACE_MAX_DAYS, schedule = null) {
     const end = nextLocalMidnight(day);
     const date = new Date(day);
     const periods = (schedule ?? DEFAULT_WEEK)[(date.getDay() + 6) % 7];
-    const boundary = minute => {
-      if (minute === 1440) return end;
-      const d = new Date(day);
-      d.setHours(Math.floor(minute / 60), minute % 60, 0, 0);
-      // A time skipped when clocks move forward belongs at the first
-      // existing minute after the gap. Keep adjacent periods disjoint.
-      let at = d.getTime();
-      if (d.getHours() * 60 + d.getMinutes() > minute) {
-        while (at > day && new Date(at - 60000).getTimezoneOffset() === d.getTimezoneOffset()) at -= 60000;
+    // Map the same wall-clock periods onto each side of a clock change,
+    // in chronological order. Missing minutes have no intersection and
+    // repeated minutes count on each pass only when scheduled.
+    const midnight = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+    let part = day;
+    while (part < end) {
+      const offset = new Date(part).getTimezoneOffset();
+      const until = offsetEnd(part, end, offset);
+      const base = midnight + offset * 60_000;
+      for (const [a, b] of periods) {
+        const start = Math.max(from, part, base + a * 60_000);
+        const stop = Math.min(to, until, base + b * 60_000);
+        if (stop <= start) continue;
+        spans.push([start, stop]);
+        total += stop - start;
       }
-      return at;
-    };
-    for (const [a, b] of periods) {
-      const start = Math.max(from, boundary(a)), stop = Math.min(to, boundary(b));
-      if (stop <= start) continue;
-      spans.push([start, stop]);
-      total += stop - start;
+      part = until;
     }
     day = end;
   }
@@ -188,9 +201,9 @@ export function bends(from, to, maxDays, schedule) {
   return activeTime(from, to, maxDays, schedule).line(from, to, n => n).map(([t]) => t);
 }
 
-export function chartForecast(time, pct, now, p = forecast(pct, now, time)) {
-  const { from, to, total } = time;
-  const even = time.line(from, to, n => total ? 100 * n / total : 0);
+export function chartForecast(time, pct, now, historyStart = time.from, p = forecast(pct, now, time)) {
+  const { to, total } = time;
+  const even = time.line(historyStart, to, n => total ? 100 * n / total : 0);
   let projection = null;
   if (p?.state === "ok") {
     const left = total - time.elapsed(now);

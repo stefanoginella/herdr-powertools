@@ -198,7 +198,7 @@ const kindOf = (a) => {
   return AGENT_IDS.find((id) => id !== "agy" && name.includes(id)) ?? null;
 };
 // A limit's window: Copilot's month (its view has `month`), else a week.
-const windowOf = (w) => (w?.month ? w.end - w.start : WEEK_MS);
+const windowOf = (w) => (w?.month ? w.end - (w.windowStart ?? w.start) : WEEK_MS);
 const windowName = (agent, w) => `${displayName(agent)} ${w?.month ? "month" : "week"}`;
 // "1,234 requests", "1 request".
 const requests = (n) => `${commas(n)} ${Math.round(n) === 1 ? "request" : "requests"}`;
@@ -1053,8 +1053,10 @@ export default class Usage extends View {
       const forecastAt = w.now ?? now;
       const b = limitBlock(w.pct, w.end, windowOf(w), forecastAt, prefs.schedule);
       if (!b) continue;
-      if (b.scheduled) {
-        w = { ...w, ...chartForecast(b.time, b.pct, forecastAt, b.pace), scheduleKey: JSON.stringify(prefs.schedule) };
+      // Older snapshots could include an early import in the forecast too.
+      if (b.scheduled || (w.start < b.start && w.windowStart == null)) {
+        w = { ...w, ...chartForecast(b.time, b.pct, forecastAt, w.start, b.pace),
+          scheduleKey: b.scheduled ? JSON.stringify(prefs.schedule) : null };
         weeks[agent] = w;
       }
       verdicts.push({ agent, level: b.level, ...verdict(displayName(agent), b, w.burst, forecastAt) });

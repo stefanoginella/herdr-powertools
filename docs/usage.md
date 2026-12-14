@@ -195,7 +195,7 @@ One weekly schedule applies to all agents in the dashboard, sidebar and Simple m
 3. Remove every period for a day off. Keep at least one active period in the week.
 4. Under **Also apply to**, select any other days that should use the same hours. **Save** replaces the hours for those days too. **Restore defaults** resets the whole week.
 
-Saving recalculates the current weekly and monthly forecasts, including the time already elapsed. Actual usage still counts during breaks. If your agents often work through lunch or overnight, include those hours for a better estimate. Five-hour limits, recent surges and terminal statuslines are independent of this schedule.
+Saving recalculates the current weekly and monthly forecasts, including the time already elapsed. When the clocks change, skipped minutes add no time and repeated minutes count each time they fall within your hours. Actual usage still counts during breaks. If your agents often work through lunch or overnight, include those hours for a better estimate. Five-hour limits, recent surges and terminal statuslines are independent of this schedule.
 
 ## Will it last
 

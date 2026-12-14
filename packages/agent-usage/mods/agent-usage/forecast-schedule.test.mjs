@@ -86,3 +86,26 @@ test("local clock changes skip missing minutes and count both repeated hours", (
     else process.env.TZ = zone;
   }
 });
+
+test("both halves of a repeated hour follow the local schedule on each pass", () => {
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = "Europe/Rome";
+    const day = new Date(2026, 9, 25).getTime();
+    const first = Date.parse("2026-10-25T02:00:00+02:00"), second = first + H;
+    const time = ranges => activeTime(day, day + 25 * H, undefined, Array(7).fill(ranges));
+    const late = time([[150, 180]]);
+    assert.equal(late.total, H);
+    assert.deepEqual(late.spans, [[first + H / 2, second], [second + H / 2, second + H]]);
+    assert.equal(late.even(second), late.even(second + H / 2));
+    assert.equal(late.after(first, 0.75 * H), second + 0.75 * H);
+    assert.deepEqual(time([[120, 150]]).spans, [[first, first + H / 2], [second, second + H / 2]]);
+    const split = time([[120, 135], [165, 180]]);
+    assert.equal(split.total, H);
+    assert.equal(split.elapsed(second), H / 2);
+    assert.equal(split.after(first, 0.75 * H), second + H / 4);
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});

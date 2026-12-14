@@ -444,7 +444,8 @@ export function weekView(data, now, agent = "claude") {
   const end = week.resets, upto = Math.min(now, end);
   // A reply at the exact start (or within a producer's reset rounding)
   // still carries a measured value. Keep the start point before that reply.
-  const start = lim.source ? Math.min(end - len, lim.at - 1) : end - len;
+  const windowStart = end - len;
+  const start = lim.source ? Math.min(windowStart, lim.at - 1) : windowStart;
   const rows = windowRows(data, agent, start, upto, month);
   const wt = weigher(rows);
   const ranked = rank(rows, wt);
@@ -530,9 +531,11 @@ export function weekView(data, now, agent = "claude") {
   const ptsRest = round2(share.slice(POINTS_MOST).reduce((a, x) => a + x[1], 0) + (total > 0 ? 0 : week.pct));
   // Keep the snapshot compatible with older versions. The dashboard overlays
   // a custom forecast on the selected reading, including restored and linked views.
-  const chart = chartForecast(activeTime(start, end, days), week.pct, now);
+  // Only history may extend before the window. Pace stays at zero until it opens.
+  const chart = chartForecast(activeTime(windowStart, end, days), week.pct, now, start);
   return {
     agent, none: false, start, end, now: upto, pct: week.pct, at: lim.at, fiveHour: lim.fiveHour ?? null, ...origin,
+    ...(start < windowStart && { windowStart }),
     samples, ...chart, burst: burn(week, lim.at, now), top, times, tops,
     cost: round2(cost), tok, est: round2(est), earlier, points, pts: share.slice(0, POINTS_MOST), ptsRest,
     readings: pts.slice(1).map(([t, v]) => [t, v]),
