@@ -844,3 +844,51 @@ test("the loader replays the accumulated wheel movement once", async () => {
   near(d.flowY, 804);
   assert.equal(d.pendingScroll, null);
 });
+
+test("resizing while a page loads retains and replays the pending scroll distance", async () => {
+  const previews = { binary: () => true, pageImage: async (media, n) => {
+    media.cache.set(n, { asset: "loaded", width: 900, height: 1800 });
+  } };
+  const { open, draw, fire, settle } = editorView({ previews });
+  const d = open("pdf", pagedPreview());
+  d.mediaView = { ...actual };
+  d.media.cache.delete(2);
+  draw();
+  fire(frame, "on_scroll_wheel", { delta: { y: -1000 * appZoom } });
+  fire(frame, "on_size_change", windowSize(360, 601));
+  assert.deepEqual(d.pendingScroll, { page: 2, dy: -93 });
+  await settle();
+  assert.equal(d.page, 2);
+  near(d.flowY, 814);
+  assert.equal(d.pendingScroll, null);
+});
+
+test("an in-flight page redraws after a cached jump, but not after the file changes", async () => {
+  for (const sameRevision of [true, false]) {
+    let finish, started;
+    const ready = new Promise(resolve => { started = resolve; });
+    const job = new Promise(resolve => { finish = resolve; });
+    const previews = { binary: () => true, pageImage: async (media, n) => {
+      media.cache.set(n, job);
+      started();
+      await job;
+      media.cache.set(n, { asset: "loaded", width: 900, height: 1800 });
+    } };
+    const { editor, cx, settle, open } = editorView({ previews });
+    const d = open("pdf", pagedPreview());
+    d.media.cache.delete(2);
+    let redraws = 0;
+    cx.notify = () => { redraws++; };
+    editor.requestPages(d, [2], cx);
+    await ready;
+    const current = sameRevision ? d.media : pagedPreview();
+    d.page = 3;
+    d.media = { ...current, ...current.cache.get(3), page: 3, loading: false };
+    editor.requestPages(d, [2, 3], cx);
+    finish();
+    await settle();
+    assert.equal(redraws, sameRevision ? 1 : 0);
+    assert.equal(d.media.cache.get(2).asset, sameRevision ? "loaded" : "page2");
+    assert.equal(d.page, 3);
+  }
+});

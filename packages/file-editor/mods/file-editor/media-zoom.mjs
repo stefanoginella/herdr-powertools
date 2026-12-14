@@ -107,7 +107,10 @@ export function scrollPages(d, viewport, dx, dy) {
   let page = m.page, at = pageLayout(m, page, viewport, d.mediaView, d.flowY);
   let y = at.panY + dy;
   const pending = d.pendingScroll;
-  d.pendingScroll = null;
+  // A resize remeasures the current page with no vertical input. Keep any
+  // movement waiting for the next page, bounded by the new viewport.
+  if (dy) d.pendingScroll = null;
+  else if (pending) pending.dy = clamp(pending.dy, -viewport.height, viewport.height);
   const direction = dy < 0 ? 1 : -1;
   while (-direction * y > (at.height + GAP) / 2) {
     const next = page + direction;

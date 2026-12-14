@@ -9,14 +9,16 @@ from zipfile import ZipFile
 
 ROWS, COLS, SHEETS = 5000, 256, 64
 LIMIT = 16 * 1024 * 1024
+TEXT_LIMIT = 200000
+CELL_LIMIT = 500
 ODF_TEXT = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
 
 
 class Workbook:
-    def __init__(self):
+    def __init__(self, chars=500000):
         self.sheets = []
         self.remaining = 100000
-        self.chars = 500000
+        self.chars = chars
         self.clipped = False
 
     def add(self, name, records):
@@ -35,7 +37,7 @@ class Workbook:
                     self.clipped = True
                     break
                 value = "" if value is None else str(value)
-                shown = value[:min(500, self.chars)]
+                shown = value[:min(CELL_LIMIT, self.chars)]
                 self.clipped |= len(value) != len(shown)
                 self.remaining -= 1
                 self.chars -= len(shown)
@@ -70,21 +72,44 @@ def attr(node, name, default=""):
     return next((v for k, v in node.attrib.items() if local(k) == name), default)
 
 
+def inline_text(node):
+    # Expand only the separators the reader reaches. Never store runs on the XML tree.
+    tag = local(node.tag)
+    if node.tag == ODF_TEXT + "s":
+        count = attr(node, "c", "1").lstrip("0") or "1"
+        spaces = int(count[:4]) if count.isdecimal() else 1
+        yield " " * min(CELL_LIMIT, spaces)
+    elif tag == "tab" and not attr(node, "val"):  # Exclude Word tab-stop settings.
+        yield "\t"
+    elif tag in ("line-break", "br", "cr"):
+        yield "\n"
+    elif node.text:
+        yield node.text
+    for child in node:
+        yield from inline_text(child)
+        if child.tail:
+            yield child.tail
+
+
 def paragraphs(root):
-    # itertext preserves mixed text and tails, but skips empty separator elements.
-    for node in root.iter():
-        tag = local(node.tag)
-        if node.tag == ODF_TEXT + "s":
-            count = attr(node, "c", "1").lstrip("0") or "1"
-            spaces = int(count[:4]) if count.isdecimal() else 1
-            node.text = " " * min(500, spaces)
-        elif tag == "tab" and not attr(node, "val"):  # Exclude Word tab-stop settings.
-            node.text = "\t"
-        elif tag in ("line-break", "br", "cr"):
-            node.text = "\n"
+    first = True
     for p in root.iter():
         if local(p.tag) in ("p", "h"):
-            yield "".join(p.itertext())
+            if not first:
+                yield "\n"
+            first = False
+            yield from inline_text(p)
+
+
+def bounded_text(chunks, remaining):
+    pieces = []
+    for chunk in chunks:
+        if len(chunk) > remaining:
+            pieces.append(chunk[:remaining])
+            return "".join(pieces), True
+        pieces.append(chunk)
+        remaining -= len(chunk)
+    return "".join(pieces), False
 
 
 def slide_parts(xml, names):
@@ -156,17 +181,32 @@ def xlsx(xml, names):
     return out.result()
 
 
-def ods_rows(table):
+def ods_rows(table, book):
     blanks = 0
     for row in table.iterfind(".//{*}table-row"):
+        if not book.chars:
+            book.clipped = True
+            return
         repeat = max(1, int(attr(row, "number-rows-repeated", 1)))
         cells = []
+        # Workbook.add charges the finished row, including repeated rows. While
+        # building this one, reserve its repeated cells against the same budget.
+        remaining = book.chars
         for cell in row:
             if local(cell.tag) not in ("table-cell", "covered-table-cell"):
                 continue
+            if remaining <= 0:
+                book.clipped = True
+                break
             count = max(1, int(attr(cell, "number-columns-repeated", 1)))
-            value = "\n".join(paragraphs(cell)) or attr(cell, "value")
-            cells.extend([value] * min(count, COLS + 1 - len(cells)))
+            limit = min(CELL_LIMIT, remaining)
+            value, clipped = bounded_text(paragraphs(cell), limit)
+            if not value:
+                value, clipped = bounded_text([attr(cell, "value")], limit)
+            book.clipped |= clipped
+            copies = min(count, COLS + 1 - len(cells))
+            cells.extend([value] * copies)
+            remaining -= len(value) * copies
             if len(cells) > COLS:
                 break
         while cells and not cells[-1]:
@@ -198,19 +238,28 @@ def portable(path):
         if path.suffix == ".xlsx":
             return xlsx(xml, archive.namelist())
         if path.suffix == ".ods":
-            out = Workbook()
+            out = Workbook(chars=TEXT_LIMIT)
             for table in xml("content.xml").findall(".//{*}spreadsheet/{*}table"):
-                if not out.add(attr(table, "name", "Sheet"), ods_rows(table)):
+                if not out.add(attr(table, "name", "Sheet"), ods_rows(table, out)):
                     break
             return out.result()
         if path.suffix == ".pptx":
             parts = slide_parts(xml, set(archive.namelist()))
         else:
             parts = ["word/document.xml" if path.suffix == ".docx" else "content.xml"]
-        text = "\n\n".join("\n".join(paragraphs(xml(n))) for n in parts).strip()
+
+        def chunks():
+            for index, name in enumerate(parts):
+                if index:
+                    yield "\n\n"
+                yield from paragraphs(xml(name))
+
+        text, clipped = bounded_text(chunks(), TEXT_LIMIT)
+        if not clipped:
+            text = text.strip()
         if not text:
             raise ValueError("No readable text")
-        return dict(plain=text[:200000], clipped=len(text) > 200000)
+        return dict(plain=text, clipped=clipped)
 
 
 if __name__ == "__main__":

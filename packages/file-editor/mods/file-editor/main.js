@@ -2083,17 +2083,21 @@ export default class FileEditor extends View {
           if (!key) break;
           try { await previews.pageImage(m, Math.abs(key), key < 0); }
           catch { m.cache.set(key, { failed: true }); }
-          if (d.media !== m || !this.docs.includes(d)) break;
-          if (d.pendingScroll?.page === key && d.page === m.page && this.shown(d)) {
+          // A jump starts a new queue but keeps the revision's in-flight tiles.
+          // Wake its view too, without running the old queue's eviction policy.
+          const current = d.media;
+          if (!this.docs.includes(d) || current?.cache !== m.cache) break;
+          if (d.pendingScroll?.page === key && d.page === current.page && this.shown(d)) {
             mediaZoom.scrollPages(d, mediaViewport(d), 0, d.pendingScroll.dy);
           }
+          cx.notify();
+          if (current !== m) break;
           for (const [k, item] of m.cache) {
             if (k === d.page || m.wanted.includes(k) || (!item.asset && !item.failed)) continue;
             if (Math.abs(Math.abs(k) - m.page) <= (k > 0 ? 2 : 10)) continue;
             m.cache.delete(k);
             if (item.file) previews.removePage(item.file);
           }
-          cx.notify();
         }
       } finally { m.loading = false; }
     });

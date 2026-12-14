@@ -192,3 +192,36 @@ test("portable slides follow r:id order, excluding external links and unused sli
 `);
   assert.equal(slides.plain, "first\n\nlast");
 });
+
+test("text previews stop expanding separator runs at the document and cell limits", () => {
+  const result = portableSample(`
+    # A full expansion would produce five million spaces. Count visited runs
+    # to check the reader stops early, independently of machine memory usage.
+    module = read.__globals__
+    original = module["inline_text"]
+    runs = []
+    def counted(node):
+        if node.tag.endswith("}s"):
+            runs.append(1)
+        yield from original(node)
+    module["inline_text"] = counted
+    p = '<text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">X<text:tab/>Y<text:line-break/>' + '<text:s text:c="500"/>' * 10000 + 'end</text:p>'
+    doc = sample("odt", {"content.xml": p})
+    doc_runs = len(runs)
+    runs.clear()
+    sheet = sample("ods", {"content.xml": '<doc><spreadsheet><table><table-row><table-cell>' + p + '</table-cell></table-row></table></spreadsheet></doc>'})
+    cell = sheet["sheets"][0]["rows"][0][0]
+    print(json.dumps([doc["clipped"], len(doc["plain"]), doc["plain"][:4], doc_runs, sheet["clipped"], len(cell), cell[:4], len(runs)]))
+`);
+  assert.deepEqual(result, [true, 200000, "X\tY\n", 400, true, 500, "X\tY\n", 1]);
+});
+
+test("ODS text shares a character limit across repeated cells, rows and sheets", () => {
+  const result = portableSample(`
+    row = '<table-row number-rows-repeated="100"><table-cell number-columns-repeated="3"><p>' + 'X' * 500 + '</p></table-cell></table-row>'
+    data = '<doc><spreadsheet><table name="A">' + row + '</table><table name="B">' + row + '</table></spreadsheet></doc>'
+    book = sample("ods", {"content.xml": data})
+    print(json.dumps([book["clipped"], [sum(len(cell) for row in s["rows"] for cell in row) for s in book["sheets"]]]))
+`);
+  assert.deepEqual(result, [true, [150000, 50000]]);
+});
