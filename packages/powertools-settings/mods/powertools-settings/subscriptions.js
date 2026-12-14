@@ -96,7 +96,9 @@ export function joinWeek(own, other) {
   const reset = drop >= RESET_POINTS && !held;
   const from = held ? older : newer;
   const week = {
-    ...own.week, resets: from.week.resets,
+    // The earlier reset: the chart then starts no later than the built-in trail does, and the
+    // join is looked at again when the first of the two readings runs out.
+    ...own.week, resets: Math.min(own.week.resets, other.week.resets),
     pct: reset ? newer.week.pct : Math.max(older.week.pct, newer.week.pct),
     trail: [...pairs(own.week.trail), ...(held ? [] : [[older.at, older.week.pct]])],
     restarts: [...pairs(own.week.restarts), ...(reset ? [[newer.at, older.week.pct]] : [])],
@@ -135,8 +137,8 @@ export function copilotReadings(cache, online, prefs, now) {
   }
   const result = { ...latest, id: "copilot", name: "Copilot", source: latest === cache ? "Cache" : "CLI" };
   if (joined) {
-    const { pct, trail, restarts, samples } = joined.week;
-    Object.assign(result, { pct, trail, restarts, samples });
+    const { pct, resets, trail, restarts, samples } = joined.week;
+    Object.assign(result, { pct, resets, trail, restarts, samples });
   }
   if (sources.some(q => q.free)) {
     const free = {};

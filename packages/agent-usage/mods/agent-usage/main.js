@@ -1173,7 +1173,7 @@ export default class Usage extends View {
       // The ruler beside it says how old the reading is.
     } else if (source) {
       row1.child(div().id(`usage-read-${r.id}`).min_w(0).truncate().text_size(LABEL).text_color(t.dim)
-        .tooltip(`Account quota from ${source}, read ${ago(readAt, Date.now())}. ${view.split ? "Its projects are those of the sessions on record: use from other apps shows under them." : "Project usage is tracked separately."}`)
+        .tooltip(`Account quota from ${source}, read ${ago(readAt, Date.now())}. ${r.week && view.split ? "Its projects are those of the sessions on record: use from other apps shows under them." : "Project usage is tracked separately."}`)
         .child(`${source} · ${ago(readAt, Date.now())}`));
     } else if (stale && r.agent === "copilot") {
       const at = r.balance?.at ?? this.snap.weeks.copilot.at;

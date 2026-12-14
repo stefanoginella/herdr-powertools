@@ -132,6 +132,39 @@ test("a linked reading joins the built-in week: noise keeps the higher, a drop i
   assert.equal(widget(cli(44, now - minute)).pct, 44);
 });
 
+test("a joined week ends at the earlier reset: the built-in trail stays in the chart and the first to run out is reselected", () => {
+  let wall = now;
+  // The linked reading's reset is two hours later: the chart still starts with the built-in window.
+  const first = [now - 4 * 24 * HOUR_MS + 30 * 60_000, 3];
+  const own = { at: now - HOUR_MS, week: { pct: 38, resets, trail: [first] } };
+  const later = { ...pi, at: now - 1000, week: { pct: 42, resets: resets + 2 * HOUR_MS } };
+  const view = reduce.importedViews({ rows: [], claude: own }, [later], prefs, now).claude;
+  assert.deepEqual([view.pct, view.end], [42, resets]);
+  assert.deepEqual(view.readings, [first, [own.at, 38], [later.at, 42]]);
+  // An older, higher linked reading runs out an hour before the built-in one: 60, then 59.
+  const live = { at: now - 60_000, week: { pct: 59, resets: now + 2 * HOUR_MS } };
+  const q = { ...pi, at: now - 30 * 60_000, week: { pct: 60, resets: now + HOUR_MS } };
+  const mod = panel({ [QUOTA_LINKS]: prefs.links }, { Date: class extends Date { static now() { return wall; } } });
+  const data = { rows: [], claude: live };
+  mod.snap = JSON.parse(JSON.stringify({ at: now, weeks: { claude: reduce.weekView(data, now) },
+    imports: reduce.importedViews(data, [q], prefs, now) }));
+  for (const [hours, values] of [[0, [60]], [1, [59]], [2, []]]) {
+    wall = now + hours * HOUR_MS;
+    assert.deepEqual(Array.from(mod.reading().rulers, x => x.block.pct), values);
+    const [row] = limits.widgetRows({ ...live, ...live.week }, null, wall, null, null, [q], prefs);
+    assert.ok(values.length ? row.pct === values[0] : row.reset);
+  }
+  // Copilot's month, the same.
+  const start = now - 27 * 24 * HOUR_MS;
+  const cache = { cacheKey: "test", at: now - 60_000, month: { pct: 59, resets: now + 2 * HOUR_MS, start } };
+  const cli = { at: now - 30 * 60_000, pct: 60, resets: now + HOUR_MS, start };
+  const opts = { copilotOnline: true, links: { [subscriptions.cliId(cli)]: subscriptions.copilotTarget(cache) } };
+  const month = reduce.onlineViews(cache, [cli], opts, now).copilot;
+  assert.deepEqual([month.pct, month.end], [60, now + HOUR_MS]);
+  const next = month.fallbacks[0];
+  assert.deepEqual([next.time, next.view.pct, next.view.end, next.view.source], [now + HOUR_MS, 59, now + 2 * HOUR_MS, "Cache"]);
+});
+
 test("a linked reading of another window starts that window, with the projects since its start", () => {
   const native = { at: now - 30 * HOUR_MS, week: { pct: 80, resets: now + 6 * HOUR_MS, trail: [[now - 40 * HOUR_MS, 70]] } };
   const cli = { provider: "codex", source: "CLI", key: "login", at: now - 60_000, week: { pct: 5, resets: now + WEEK_MS - 2 * HOUR_MS } };
@@ -923,6 +956,12 @@ test("the rows kept for a linked chart are the window's, summed by hour and proj
   const view = from => reduce.importedViews({ rows: from, codex: native }, [cli], { links: { [quotaId(cli)]: "codex" } }, now).codex;
   assert.deepEqual(view(reduce.digestRows(JSON.parse(JSON.stringify(digest)), "codex")), view(rows));
   assert.deepEqual(view(rows).pts, [["one", 26.67], ["two", 13.33]]);
+  // Costs under a cent keep their order: rounded away, the restored week would go by tokens.
+  const cheap = [{ a: "codex", t: now - 3 * HOUR_MS, p: "many", T: 4000, cost: 0.00004, est: 0.00004 },
+    { a: "codex", t: now - 2 * HOUR_MS, p: "few", T: 24, cost: 0.000048, est: 0.000048 }];
+  const kept = reduce.digestRows(JSON.parse(JSON.stringify(reduce.windowDigest(cheap, "codex", now))), "codex");
+  assert.deepEqual(view(kept).pts.map(x => x[0]), ["few", "many"]);
+  assert.deepEqual(view(kept).pts, view(cheap).pts);
   assert.deepEqual(reduce.digestRows(undefined, "codex"), []);
   assert.deepEqual(reduce.digestRows({ keys: ["one"], cells: [[now, 3, 1, 1, 1], "x", [null, 0, 1, 1, 1]] }, "codex"), []);
 });

@@ -567,8 +567,10 @@ export function windowDigest(rows, agent, now) {
     c[2] += r.cost; c[3] += r.T; c[4] += r.est;
     cells.set(k, c);
   }
-  const round4 = (v) => Math.round(v * 1e4) / 1e4;
-  return { keys, cells: [...cells.values()].map(([t, i, cost, tok, est]) => [t, i, round4(cost), tok, round4(est)]) };
+  // Six significant digits: short in the snapshot, and a cost under a cent stays a cost (rounded
+  // to nothing, the window would be weighed by tokens once restored).
+  const short = (v) => Number(v.toPrecision(6));
+  return { keys, cells: [...cells.values()].map(([t, i, cost, tok, est]) => [t, i, short(cost), tok, short(est)]) };
 }
 
 // windowDigest()'s rows, as weekView() reads them.
