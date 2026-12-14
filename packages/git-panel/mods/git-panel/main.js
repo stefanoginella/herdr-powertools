@@ -514,7 +514,7 @@ export default class GitPanel extends View {
     const pills = new Map(), add = (sha, pill) => { if (!pills.has(sha)) pills.set(sha, []); pills.get(sha).push(pill); };
     const synced = new Set();
     for (const h of this.heads) {
-      const same = h.upstream && this.remotes.some((r) => r.name === h.upstream && r.sha === h.sha);
+      const same = h.upstream && Boolean(this.remoteIndex().shas.get(h.upstream)?.has(h.sha));
       if (same) synced.add(h.upstream);
       add(h.sha, { kind: "head", name: h.name, current: h.name === this.status.branch, synced: Boolean(same) });
     }
@@ -592,9 +592,35 @@ export default class GitPanel extends View {
   // The open pull request of a branch. One from a fork (the person's own, when this
   // repository is a fork) counts only when it is of the commit the branch, or its upstream,
   // is at: a branch of the same name somewhere else is not this one.
+  // Remote branches and pull requests by name, built once for each list read: `pullOf()` runs for
+  // every local branch on every render, and a scan per branch of thousands of remote branches and
+  // pull requests outlasts the render's time limit ("interrupted").
+  remoteIndex() {
+    if (this._remoteIdx?.src !== this.remotes) {
+      const first = new Map(), shas = new Map();
+      for (const r of this.remotes) {
+        if (!first.has(r.name)) first.set(r.name, r.sha);
+        if (!shas.has(r.name)) shas.set(r.name, new Set());
+        shas.get(r.name).add(r.sha);
+      }
+      this._remoteIdx = { src: this.remotes, first, shas };
+    }
+    return this._remoteIdx;
+  }
+
+  prIndex() {
+    const prs = this.hub?.prs ?? [];
+    if (this._prIdx?.src !== prs) {
+      const map = new Map();
+      for (const p of prs) { if (!map.has(p.branch)) map.set(p.branch, []); map.get(p.branch).push(p); }
+      this._prIdx = { src: prs, map };
+    }
+    return this._prIdx.map;
+  }
+
   pullOf(h) {
-    const upstream = h.upstream ? this.remotes.find((r) => r.name === h.upstream)?.sha : null;
-    return (this.hub?.prs ?? []).find((p) => p.branch === h.name && (!p.cross || p.oid === h.sha || (upstream && p.oid === upstream))) ?? null;
+    const upstream = h.upstream ? this.remoteIndex().first.get(h.upstream) : null;
+    return (this.prIndex().get(h.name) ?? []).find((p) => !p.cross || p.oid === h.sha || (upstream && p.oid === upstream)) ?? null;
   }
 
   // What every request and menu needs to know about the repository as it is shown.

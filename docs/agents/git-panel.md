@@ -24,6 +24,7 @@ The Git Panel replaces Herdr's `changes` view. Its gallery title and panel headi
 
 ## Behavior to preserve
 
+- Nothing that runs per row in `render()` or `history()` scans `remotes` or the pull requests: a repository can hold a hundred local branches and over ten thousand remote ones, and a scan per branch outlasts the render's time limit (the panel then shows "interrupted"). `remoteIndex()` and `prIndex()` look them up by name, rebuilt when `read()` or the GitHub read replaces the list. `pulls.test.mjs` checks they answer as a scan did.
 - It never rebases, merges, cherry-picks, resets or forces a push. A pull is `--ff-only`.
 - **Delete Branch…** first runs `git branch -d` with `LC_ALL=C`. Only Git’s unmerged refusal returns `{ unmerged: true }`. After clearing the busy state, `act()` opens a second confirmation. **Delete Anyway** sends the original request with `force: true` for `git branch -D`. Both attempts guard the original checkout, current branch, HEAD commit and target tip. Other failures never offer a forced retry.
 - Branch deletion errors can carry `refresh` for a changed selection or `checkout` for a branch in use. After a failed delete, `ops.js` checks the exact local ref and worktree again. The buttons under the error reload the panel or run the existing **Go to Open Checkout** lookup. Neither retries deletion.
