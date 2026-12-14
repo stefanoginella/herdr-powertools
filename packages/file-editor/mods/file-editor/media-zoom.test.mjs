@@ -696,3 +696,82 @@ test("an unsized SVG keeps its source links and steps relative to fit; HTML keep
   editor.command("zoom-in", cx);
   assert.equal(html.mediaView, undefined);
 });
+
+function pagedPreview() {
+  const tiles = new Map();
+  for (let n = 1; n <= 3; n++) {
+    for (const key of [n, -n]) tiles.set(key, { asset: "page" + key, width: 900, height: 1800 });
+  }
+  return { ...page, ...tiles.get(1), cache: tiles };
+}
+
+test("continuous wheel movement shows both pages and keeps the gap steady in either direction", () => {
+  const { open, draw, fire, nodes } = editorView();
+  const d = open("pdf", pagedPreview());
+  draw();
+  const wheel = dy => { fire(frame, "on_scroll_wheel", { delta: { y: dy * appZoom } }); draw(); };
+  wheel(50);
+  assert.equal(d.flowY, 0);
+  wheel(-290);
+  assert.equal(d.page, 1);
+  const items = nodes.get(frame).items;
+  near(items[0].props.top, -278);
+  near(items[1].props.top, 312);
+  wheel(-10);
+  assert.equal(d.page, 2);
+  near(nodes.get(frame).items[0].props.top, 302);
+  assert.equal(nodes.get("fe-thumb-1-2").props.bg, "selected");
+  wheel(10);
+  assert.equal(d.page, 1);
+  near(nodes.get(frame).items[0].props.top, -278);
+  wheel(-2000);
+  assert.equal(d.page, 3);
+  near(d.flowY, 0);
+  fire("fe-thumbs-1", "on_click");
+  draw();
+  assert.equal(nodes.has("fe-rail-1"), false);
+  fire(frame, "on_scroll_wheel", { delta: { y: 80 }, modifiers: { control: true } });
+  assert.equal(d.page, 3);
+  assert.equal(d.mediaView.mode, "custom");
+});
+
+test("scrolling waits at a missing neighbour, then crosses to a different sized page", () => {
+  const media = pagedPreview();
+  const d = { media, page: 1, mediaView: { ...actual } };
+  media.cache.delete(2);
+  mediaZoom.scrollPages(d, split, 0, -1800);
+  assert.equal(d.page, 1);
+  near(d.flowY, -907);
+  media.cache.set(2, { asset: "landscape", width: 1800, height: 900 });
+  mediaZoom.scrollPages(d, split, 0, -15);
+  assert.equal(d.page, 2);
+  near(d.flowY, 442);
+  assert.equal(media.width, 1800);
+  mediaZoom.scrollPages(d, split, 0, 15);
+  mediaZoom.scrollPages(d, split, 0, 1);
+  assert.equal(d.page, 1);
+  near(d.flowY, -906);
+});
+
+test("a thumbnail requests the selected page and loading stays bounded in a long PDF", async () => {
+  const calls = [];
+  const previews = { binary: () => true, fileSize: () => "1 KiB", stamp: async () => ({ key: "a", size: 1024 }),
+    pageImage: async (media, n, thumb) => {
+      const key = thumb ? -n : n;
+      calls.push(key);
+      media.cache.set(key, { asset: "page" + key, width: 900, height: 1800 });
+    },
+    readMedia: async (_path, _on, _kind, _info, media, n) => ({ ...media, ...media.cache.get(n), page: n }) };
+  const { open, draw, fire, settle } = editorView({ previews });
+  const d = open("pdf", { ...pagedPreview(), pages: 5000 });
+  draw();
+  await settle();
+  assert.deepEqual(calls, [-4, -5]);
+  fire("fe-thumb-1-3", "on_click");
+  await settle();
+  assert.equal(d.page, 3);
+  draw();
+  await settle();
+  assert.ok(calls.includes(4));
+  assert.ok(calls.length < 10);
+});

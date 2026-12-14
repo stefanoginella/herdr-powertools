@@ -95,9 +95,9 @@ const REFOCUS = 300, REFOCUS_SOON = 60, KEEP_FOR = 1000;
 const CSV_WIDTH = 150, CSV_MIN_WIDTH = 64, CSV_MAX_WIDTH = 800, CSV_GUTTER = 52;
 const CSV_ROW = 27, CSV_EDIT_ROW = 76;
 const csvWidth = width => Math.max(CSV_MIN_WIDTH, Math.min(CSV_MAX_WIDTH, width));
-const zoomable = d => d?.media && !d.mediaError && (d.kind === "image" || d.kind === "pdf" || (d.kind === "svg" && d.preview));
+const zoomable = d => d?.media && !d.mediaError && (d.kind === "image" || d.media.pages || (d.kind === "svg" && d.preview));
 const mediaViewport = d => d.side.mediaSize ?? { width: 360, height: 360 };
-const mediaLayout = d => mediaZoom.layout(mediaZoom.dimensions(d.kind, d.media), mediaViewport(d), d.mediaView);
+const mediaLayout = d => mediaZoom.layout(mediaZoom.dimensions(d.media.pages ? "pdf" : d.kind, d.media), mediaViewport(d), d.mediaView);
 const sameMediaView = (a, b) => a.mode === b.mode && (a.mode === "fit"
   || (a.scale === b.scale && a.panX === b.panX && a.panY === b.panY));
 function constrainMedia(d) {
@@ -384,6 +384,8 @@ export default class FileEditor extends View {
       diff: NO_MARKS, drawn: "", // the lines that differ from `head` (diff.js), and the same as drawn
       stale: false, marking: false, cost: 0, heading: false, headAt: 0,
     };
+    // Older versions could edit RTF source. Preserve existing unsaved drafts.
+    if (draft !== null && previews.binary(d.kind)) d.kind = null;
     d.markdown = d.kind === "markdown";
     d.preview = Boolean(d.kind && !previews.binary(d.kind) && d.preview);
     // Each side has one temporary tab, used again in place.
@@ -601,14 +603,17 @@ export default class FileEditor extends View {
     if (!binary && !force && d.media?.text === text && d.media.path === path) return;
     const job = d.previewJob = { text, path, kind }, old = d.media;
     const current = () => d.previewJob === job && this.docs.includes(d) && d.path === path && d.kind === kind && (binary || d.text === text);
-    if (force) d.mediaError = null;
+    if (force) {
+      d.mediaError = null;
+      if (binary && kind !== "image") previews.retryTools?.();
+    }
     if (kind === "image") cx.timer.after(on ? 45000 : 20000, cx => {
       if (d.previewJob !== job) return;
       const wasCurrent = current();
       d.previewJob = null;
       if (wasCurrent) {
         d.mediaError = "Image preview timed out";
-        d.imageFailed = { path, key: job.key };
+        d.previewFailed = { path, key: job.key };
       }
       if (d.previewAgain) { d.previewAgain = false; this.refreshPreview(d, cx, true); }
       cx.notify();
@@ -621,7 +626,7 @@ export default class FileEditor extends View {
           if (!current()) return;
           d.info = info;
           job.key = info?.key ?? null;
-          if (kind === "image" && !force && d.imageFailed?.path === path && d.imageFailed.key === job.key) return;
+          if (!force && d.previewFailed?.path === path && d.previewFailed.key === job.key) return;
           result = await previews.readMedia(path, on, kind, info, force ? null : old, d.page);
         } else {
           if (d.readonly) throw new Error(d.readonly);
@@ -629,24 +634,28 @@ export default class FileEditor extends View {
         }
         if (!current()) {
           if (result.dir !== old?.dir) await previews.discard(result.dir);
-          else if (result.file !== old?.file) await previews.removePage(result.file);
+          else if (!result.cache && result.file !== old?.file) await previews.removePage(result.file);
           return;
         }
         d.media = binary ? result : { ...result, text, path };
         d.mediaError = null;
-        d.imageFailed = null;
-        if (result.page) d.page = result.page;
-        if (kind === "pdf" && old && result.page !== old.page && d.mediaView?.mode === "custom") {
+        d.previewFailed = null;
+        if (result !== old) {
+          d.pendingScroll = d.flowY = d.thumbY = null;
+          if (result.sheets) this.selectSheet(d, Math.min(d.sheet ?? 0, result.sheets.length - 1));
+          if (result.page) d.page = result.page;
+        }
+        if (result.pages && old && result.page !== old.page && d.mediaView?.mode === "custom") {
           d.mediaView.alignTop = true;
           if (this.mediaDrag?.doc === d) this.mediaDrag = null;
           if (this.shown(d) && d.side.measuredPdf === d) constrainMedia(d);
         }
         if (old?.dir && old.dir !== result.dir) await previews.discard(old.dir);
-        else if (old?.file && old.file !== result.file) await previews.removePage(old.file);
+        else if (!old?.cache && old?.file && old.file !== result.file) await previews.removePage(old.file);
       } catch (e) {
         if (current()) {
           d.mediaError = String(e.message ?? e);
-          if (kind === "image") d.imageFailed = { path, key: job.key };
+          if (binary) d.previewFailed = { path, key: job.key };
         }
       } finally {
         if (d.previewJob === job) {
@@ -665,19 +674,29 @@ export default class FileEditor extends View {
     if (d.kind === "html" || d.kind === "svg") d.sourceLinks = edit.sourceUrls(text);
   }
 
+  selectSheet(d, index) {
+    d.sheet = index;
+    d.csv = null;
+    d.csvPage = d.csvColumnPage = 0;
+    this.loadCsv(d);
+    d.csvScroll.scroll_to_item(0);
+  }
+
   loadCsv(d) {
-    if (d.readonly || (d.csv?.text === d.text && d.csv.page === d.csvPage && d.csv.columnPage === d.csvColumnPage)) return;
+    if (d.readonly || (d.csv && d.csv.text === d.text && d.csv.page === d.csvPage && d.csv.columnPage === d.csvColumnPage)) return;
     d.csvScroll ??= VirtualListScrollHandle.new();
-    let result = previews.csv(d.text, d.csvPage, d.csvColumnPage);
+    const read = () => d.kind === "sheet" ? previews.sheetPage(d.media.sheets[d.sheet], d.csvPage, d.csvColumnPage)
+      : previews.csv(d.text, d.csvPage, d.csvColumnPage);
+    let result = read();
     const lastRowPage = Math.max(0, Math.ceil(result.rowCount / previews.CSV_ROWS) - 1);
     const lastColumnPage = Math.max(0, Math.ceil(result.columns / previews.CSV_COLS) - 1);
     if (d.csvPage > lastRowPage || d.csvColumnPage > lastColumnPage) {
       d.csvPage = Math.min(d.csvPage, lastRowPage);
       d.csvColumnPage = Math.min(d.csvColumnPage, lastColumnPage);
-      result = previews.csv(d.text, d.csvPage, d.csvColumnPage);
+      result = read();
     }
     for (const row of result.rows) for (const cell of row.cells) {
-      cell.link = Boolean(edit.firstUrl(cell.display));
+      cell.link = d.kind === "csv" && Boolean(edit.firstUrl(cell.display));
       cell.label = cell.display.replace(/\r\n|\r|\n/g, " ↵ ");
     }
     d.csv = { ...result, text: d.text, page: d.csvPage, columnPage: d.csvColumnPage };
@@ -726,11 +745,20 @@ export default class FileEditor extends View {
 
   previewPage(d, step, cx) {
     if (!d || d.previewJob) return;
-    if (d.kind === "pdf" && d.media) {
+    if (d.media?.pages) {
+      d.pendingScroll = null;
+      if (!step) {
+        d.flowY = null;
+        if (d.mediaView?.mode === "custom") {
+          d.mediaView.alignTop = true;
+          constrainMedia(d);
+        }
+        return;
+      }
       d.page = Math.max(1, Math.min(d.media.pages, d.media.page + step));
       if (d.page !== d.media.page) this.refreshPreview(d, cx);
     }
-    if (d.kind === "csv" && d.preview && d.csv) {
+    if (((d.kind === "csv" && d.preview) || d.kind === "sheet") && d.csv) {
       this.finishCsv(d, cx);
       d.csvPage = Math.max(0, Math.min(Math.ceil(d.csv.rowCount / previews.CSV_ROWS) - 1, d.csvPage + step));
       this.loadCsv(d);
@@ -1633,6 +1661,16 @@ export default class FileEditor extends View {
         out.push(this.button(t, `fe-save-${k}`, d.saving ? "Saving…" : "Save", hint(dirty ? "Save" : "Nothing to save", "save"), does("save"), { off: !dirty }));
       }
     }
+    if (["document", "sheet", "pdf"].includes(d?.kind)) {
+      out.push(this.button(t, `fe-external-${k}`, d.on ? "Open local copy" : "Open externally",
+        d.on ? "Open a temporary copy. Changes will not be sent back" : "Open in the default application", cx => {
+          const { path, on } = d;
+          cx.spawn(async () => {
+            try { await previews.openExternal(path, on); }
+            catch { notify({ title: "Could not open this file externally", level: "info" }); }
+          });
+        }));
+    }
     if (d?.kind === "html") out.push(this.button(t, `fe-browser-${k}`, "Open in Browser",
       "Open the saved HTML file and its project assets in your browser", does("open-browser")));
     if (d?.kind === "image" && d.media && !d.mediaError) out.push(this.button(t, `fe-reload-image-${k}`, "Reload",
@@ -1789,10 +1827,11 @@ export default class FileEditor extends View {
   csvTable(t, d, empty) {
     if (d.readonly) return empty(d.readonly);
     const result = d.csv;
-    if (!result?.rowCount) return empty("This CSV file is empty");
+    const sheet = d.kind === "sheet";
+    if (!result?.rowCount) return empty(sheet ? "This sheet is empty" : "This CSV file is empty");
     const firstCol = result.columnPage * previews.CSV_COLS;
     const cols = Math.min(result.columns - firstCol, previews.CSV_COLS);
-    const id = `fe-csv-${d.n}-${result.page}-${result.columnPage}`, first = result.page * previews.CSV_ROWS;
+    const id = `fe-csv-${d.n}-${d.sheet ?? "csv"}-${result.page}-${result.columnPage}`, first = result.page * previews.CSV_ROWS;
     const widths = Array.from({ length: cols }, (_, i) => {
       const width = d.csvWidths?.[firstCol + i];
       return Number.isFinite(width) ? csvWidth(width) : CSV_WIDTH;
@@ -1831,7 +1870,7 @@ export default class FileEditor extends View {
             }));
       }));
     const hitCell = (e, cx) => {
-      if (!e.local_position || (!linkModifier(e) && e.click_count !== 2)) return;
+      if (sheet || !e.local_position || (!linkModifier(e) && e.click_count !== 2)) return;
       const zoom = settings().zoom || 1;
       let x = e.local_position.x / zoom - CSV_GUTTER;
       if (x < 0) return;
@@ -1890,7 +1929,7 @@ export default class FileEditor extends View {
               .track_scroll(d.csvScroll).flex_1().min_h(0))
             .child(Scrollbar.vertical(id).absolute().inset_0()))))
       .child(h_flex().h(29).flex_none().items_center().px(8).gap(6).border_t(1).border_color(t.border).text_size(11).text_color(t.muted)
-        .child(div().flex_1().min_w(0).truncate().child(editing ? "Editing cell · changes are saved with the file" : "Double-click a cell to edit · drag a column edge to resize"))
+        .child(div().flex_1().min_w(0).truncate().child(sheet ? "Read-only · drag a column edge to resize" : editing ? "Editing cell · changes are saved with the file" : "Double-click a cell to edit · drag a column edge to resize"))
         .when(Boolean(editing), el => el
           .child(this.button(t, `fe-csv-cancel-${d.n}`, "Cancel", "Discard typing in this cell", cx => this.finishCsv(d, cx, true)))
           .child(this.button(t, `fe-csv-apply-${d.n}`, "Apply cell", "Apply to the unsaved CSV draft", cx => this.finishCsv(d, cx), { on: true }))));
@@ -1907,8 +1946,9 @@ export default class FileEditor extends View {
     else if (name === "zoom-actual") {
       next = current.mode === "fit" ? { mode: "custom", scale: 1, panX: 0, panY: 0 } : mediaZoom.zoomAt(current, 1);
     } else next = mediaZoom.zoomAt(current, mediaZoom.stepScale(current, name === "zoom-in" ? 1 : -1));
-    if (!d.mediaView?.alignTop && sameMediaView(next, current)) return;
+    if (d.flowY == null && !d.mediaView?.alignTop && sameMediaView(next, current)) return;
     if (this.mediaDrag?.doc === d) this.mediaDrag = null;
+    d.pendingScroll = d.flowY = null;
     d.mediaView = next;
   }
 
@@ -1932,8 +1972,12 @@ export default class FileEditor extends View {
       this.enter(d.side); this.handle.focus(); this.zoomCommand(d, name);
     }, options);
     const row = h_flex().min_w("100%").flex_none().gap(2).px(4).items_center().justify_center();
-    if (d.kind === "pdf") {
+    if (d.media.pages) {
       const { page, pages } = d.media;
+      if (d.media.cache && pages > 1) row.child(this.button(t, `fe-thumbs-${d.n}`, "Pages", "Toggle page thumbnails", () => {
+        d.hideThumbs = !d.hideThumbs;
+        d.thumbY = null;
+      }, { on: !d.hideThumbs }));
       const label = current.vw < 420 ? `${page} / ${pages}` : `Page ${page} of ${pages}`;
       row.children(this.pageButtons(t, d, label, !d.previewJob && page > 1, !d.previewJob && page < pages))
         .child(div().w(1).h(14).mx(3).flex_none().bg(t.border));
@@ -1952,6 +1996,7 @@ export default class FileEditor extends View {
     const panX = mediaZoom.clamp(x, -current.maxPanX, current.maxPanX);
     const panY = mediaZoom.clamp(y, -current.maxPanY, current.maxPanY);
     if (panX === current.panX && panY === current.panY) return false;
+    d.pendingScroll = d.flowY = null;
     d.mediaView = { mode: "custom", scale: current.scale, panX, panY };
     return true;
   }
@@ -1964,11 +2009,12 @@ export default class FileEditor extends View {
       const next = mediaZoom.zoomAt(at, at.scale * Math.exp(delta), point(e, zoom));
       cx.stop_propagation();
       if (sameMediaView(next, at)) return;
+      d.pendingScroll = d.flowY = null;
       d.mediaView = next;
       if (this.mediaDrag?.doc === d) this.mediaDrag = null;
       cx.notify();
     };
-    return frame.relative().overflow_hidden()
+    const interactive = frame.relative().overflow_hidden()
       .when(this.mediaDrag?.doc === d, el => el.cursor_grabbing())
       .when(this.mediaDrag?.doc !== d && current.canPan, el => el.cursor_grab())
       .on_pinch((e, cx) => {
@@ -1984,6 +2030,14 @@ export default class FileEditor extends View {
           return;
         }
         const at = mediaLayout(d);
+        if (d.media.cache && d.media.pages > 1 && dy && !e.modifiers?.shift) {
+          cx.stop_propagation();
+          if (this.mediaDrag?.doc !== d && d.page === d.media.page) {
+            mediaZoom.scrollPages(d, mediaViewport(d), dx, dy);
+            cx.notify();
+          }
+          return;
+        }
         if (!at.canPan) return;
         cx.stop_propagation();
         if (this.mediaDrag?.doc === d) return;
@@ -1996,6 +2050,7 @@ export default class FileEditor extends View {
         const at = mediaLayout(d);
         if (e.click_count === 2) {
           this.mediaDrag = null;
+          d.pendingScroll = d.flowY = null;
           d.mediaView = mediaZoom.doubleClick(at, point(e, settings().zoom || 1));
         } else if (e.click_count === 1 && at.canPan) {
           this.mediaDrag = { doc: d, x: e.position.x, y: e.position.y, panX: at.panX, panY: at.panY };
@@ -2005,12 +2060,92 @@ export default class FileEditor extends View {
         }
         this.drag = null; this.sizing = false;
         cx.stop_propagation(); cx.notify();
-      })
-      .child(div().absolute().left(current.left).top(current.top).w(current.width).h(current.height).flex_none()
+      });
+    if (!shown) return interactive;
+    return interactive.child(div().absolute().left(current.left).top(current.top).w(current.width).h(current.height).flex_none()
         .child(shown.w(current.width).h(current.height)));
   }
 
-  previewContent(t, d, empty) {
+  // Only render the visible strip and its immediate neighbours. Re-evaluate the
+  // queue after each render so jumping far ahead never queues the intervening pages.
+  requestPages(d, wanted, cx) {
+    const m = d.media;
+    m.wanted = wanted;
+    if (m.loading || !wanted.some(key => !m.cache.has(key))) return;
+    m.loading = true;
+    cx.spawn(async cx => {
+      await step(cx);
+      try {
+        while (this.docs.includes(d) && d.media === m && this.shown(d)) {
+          const key = m.wanted.find(k => !m.cache.has(k));
+          if (!key) break;
+          try { await previews.pageImage(m, Math.abs(key), key < 0); }
+          catch { m.cache.set(key, { failed: true }); }
+          if (d.media !== m || !this.docs.includes(d)) break;
+          if (d.pendingScroll?.page === key && d.page === m.page && this.shown(d)) {
+            mediaZoom.scrollPages(d, mediaViewport(d), 0, d.pendingScroll.dy);
+          }
+          for (const [k, item] of m.cache) {
+            if (k === d.page || m.wanted.includes(k) || (!item.asset && !item.failed)) continue;
+            if (Math.abs(Math.abs(k) - m.page) <= (k > 0 ? 2 : 10)) continue;
+            m.cache.delete(k);
+            if (item.file) previews.removePage(item.file);
+          }
+          cx.notify();
+        }
+      } finally { m.loading = false; }
+    });
+  }
+
+  pageStrip(t, d, frame, current, cx) {
+    const m = d.media, { page, pages } = m;
+    const items = mediaZoom.visiblePages(d, mediaViewport(d), current);
+    const wanted = items.map(item => item.page);
+    const canvas = this.mediaFrame(d, frame, null, current);
+    for (const item of items) {
+      const tile = m.cache.get(item.page), at = item.at;
+      const box = div().absolute().left(at.left).top(item.top).w(at.width).h(at.height).flex_none();
+      canvas.child(tile?.asset ? box.child(image(tile.asset).w(at.width).h(at.height))
+        : box.bg(t.raised).flex().items_center().justify_center().text_color(t.muted)
+          .child(tile?.failed ? "Page unavailable" : String(item.page)));
+    }
+    const row = h_flex().flex_1().min_h(0).min_w(0).items_stretch();
+    if (!d.hideThumbs) {
+      const height = 120, max = Math.max(0, pages * height - current.vh);
+      const offset = mediaZoom.clamp(d.thumbY ?? (page - 0.5) * height - current.vh / 2, 0, max);
+      const rail = div().id(`fe-rail-${d.n}`).w(94).flex_none().relative().overflow_hidden().bg(t.surface)
+        .border_r(1).border_color(t.border)
+        .on_scroll_wheel((e, cx) => {
+          cx.stop_propagation();
+          d.thumbY = mediaZoom.clamp((d.thumbY ?? offset) - e.delta.y / (settings().zoom || 1), 0, max);
+          cx.notify();
+        });
+      const end = Math.min(pages, Math.ceil((offset + current.vh) / height));
+      for (let i = Math.floor(offset / height); i < end; i++) {
+        const n = i + 1, tile = m.cache.get(-n), active = n === page;
+        wanted.push(-n);
+        const scale = tile?.asset && Math.min(70 / tile.width, 88 / tile.height);
+        rail.child(v_flex().id(`fe-thumb-${d.n}-${n}`).absolute().left(5).top(i * height - offset + 4)
+          .w(83).h(height - 8).items_center().justify_center().gap(2).rounded(5).cursor_pointer()
+          .border(1).border_color(active ? t.accent : t.surface).bg(active ? t.selected : t.surface)
+          .hover(s => s.border_color(t.accent)).text_color(active ? t.accent : t.muted).text_size(11)
+          .on_click((_e, cx) => {
+            this.enter(d.side);
+            this.handle.focus();
+            this.previewPage(d, n - d.media.page, cx);
+            cx.notify();
+          })
+          .child(tile?.asset ? image(tile.asset).w(tile.width * scale).h(tile.height * scale)
+            : div().w(60).h(80).bg(t.raised))
+          .child(String(n)));
+      }
+      row.child(rail);
+    }
+    this.requestPages(d, wanted, cx);
+    return row.child(canvas);
+  }
+
+  previewContent(t, d, empty, cx) {
     if (d.kind === "csv") return this.csvTable(t, d, empty);
     const media = d.media;
     const message = d.mediaError ?? "Loading preview…";
@@ -2018,18 +2153,31 @@ export default class FileEditor extends View {
       .child(empty(message))
       .when(!d.previewJob && Boolean(d.mediaError), el => el.child(h_flex().justify_center().pb(16)
         .child(this.button(t, `fe-retry-${d.n}`, "Retry", "Try the preview again", cx => this.refreshPreview(d, cx, true)))));
+    if (media.plain != null) return v_flex().flex_1().min_h(0)
+      .child(div().px(12).py(6).text_color(t.muted).bg(t.surface).child("Text-only preview"))
+      .child(div().id(`fe-plain-${d.n}`).flex_1().min_h(0).overflow_y_scrollbar().p(18)
+        .child(div().w_full().child(media.plain)));
+    if (media.sheets) return v_flex().flex_1().min_h(0)
+      .child(this.csvTable(t, d, empty))
+      .child(h_flex().id(`fe-sheets-${d.n}`).h(32).flex_none().items_center().overflow_x_scroll().px(6).gap(4)
+        .children(media.sheets.map((sheet, i) => this.button(t, `fe-sheet-${d.n}-${i}`, sheet.name, sheet.name, () => {
+          this.selectSheet(d, i);
+        }, { on: i === d.sheet }))));
     const shown = image(media.asset);
     const isHtml = d.kind === "html";
     const side = d.side;
     const frame = div().id(`fe-media-frame-${d.n}`).flex_1().min_h(0).min_w(0)
       .on_size_change((size, cx) => {
         if (d.side !== side || !this.shown(d)) return;
-        if (d.kind === "pdf") side.measuredPdf = d;
+        if (media.pages) side.measuredPdf = d;
         const zoom = settings().zoom || 1, width = size.width / zoom, height = size.height / zoom;
         const old = side.mediaSize;
         const resized = !old || Math.abs(old.width - width) >= 0.5 || Math.abs(old.height - height) >= 0.5;
         if (!resized && !d.mediaView?.alignTop) return;
-        if (resized) side.mediaSize = { width, height };
+        if (resized) {
+          side.mediaSize = { width, height };
+          if (media.cache && d.flowY != null) mediaZoom.scrollPages(d, side.mediaSize, 0, 0);
+        }
         if (d.mediaView?.alignTop) constrainMedia(d);
         cx.notify();
       });
@@ -2039,7 +2187,8 @@ export default class FileEditor extends View {
       const width = Math.min(1080, Math.max(20, mediaViewport(d).width - 26));
       const ratio = (media.displayHeight || media.height || 150) / (media.displayWidth || media.width || 300);
       body = frame.overflow_y_scrollbar().px(10).py(10).child(shown.w(width).h(width * ratio));
-    } else body = this.mediaFrame(d, frame, shown, current);
+    } else if (media.cache && media.pages > 1) body = this.pageStrip(t, d, frame, current, cx);
+    else body = this.mediaFrame(d, frame, shown, current);
     return v_flex().flex_1().min_h(0)
       .when(!isHtml, el => el.child(this.zoomBar(t, d, current)))
       .when(d.kind === "html", el => el.child(h_flex().h(32).flex_none().px(8).items_center()
@@ -2066,17 +2215,18 @@ export default class FileEditor extends View {
       if (stats.eol) items.push([stats.eol, "Line endings"]);
     }
     const dimensions = d.kind === "svg" ? stats?.dimensions : media;
-    if (d.kind === "pdf" && media) items.push([`${media.pages.toLocaleString()} ${media.pages === 1 ? "page" : "pages"}`]);
+    if (media?.pages) items.push([`${media.pages.toLocaleString()} ${media.pages === 1 ? "page" : "pages"}`]);
     if ((d.kind === "image" || d.kind === "svg") && dimensions?.width && dimensions.height) {
       items.push([`${dimensions.width} × ${dimensions.height}${dimensions.viewBox ? " viewBox" : " px"}`]);
     }
     if (d.kind === "image" && media && mediaZoom.dimensions(d.kind, media).downsampled)
       items.push([`Preview ${media.displayWidth} × ${media.displayHeight} px`, "Downsampled to 2400 px max"]);
-    if (d.kind === "pdf" && media?.width && media.height)
+    if (media?.pages && media.width && media.height)
       items.push([`Preview ${media.width} × ${media.height} px`, "Rendered PDF page (1800 px on its long edge)"]);
-    if (d.kind === "csv" && d.csv) items.push([`${d.csv.rowCount.toLocaleString()} rows × ${d.csv.columns.toLocaleString()} cols`]);
+    if ((d.kind === "csv" || d.kind === "sheet") && d.csv) items.push([`${d.csv.rowCount.toLocaleString()} rows × ${d.csv.columns.toLocaleString()} cols`]);
     if (d.dirty || d.csvEdit?.changed) items.push(["Unsaved"]);
-    else if (d.readonly) items.push(["Read-only"]);
+    else if (d.readonly || ["pdf", "document", "sheet"].includes(d.kind)) items.push(["Read-only"]);
+    if (media?.clipped) items.push(["Partial preview", "Some content exceeded the preview limits"]);
     if (d.on) items.push(["SSH", "Remote file"]);
     return h_flex().id(`fe-status-${n}`).h(24).flex_none().min_w(0).px(10).gap(12).items_center().overflow_x_scroll()
       .border_t(1).border_color(t.border).bg(t.surface).text_color(t.muted).text_size(11)
@@ -2323,7 +2473,7 @@ export default class FileEditor extends View {
         : d.of ? div().id(`fe-view-${d.n}`).flex_1().min_h(0).overflow_y_scrollbar().px(28).py(20)
             .on_mouse_down("left", () => this.handle.focus())
             .child(div().w_full().max_w(820).child(this.page(t, d.of, d)))
-        : previews.binary(d.kind) || (d.preview && d.state && d.kind !== "markdown") ? this.previewContent(t, d, empty)
+        : previews.binary(d.kind) || (d.preview && d.state && d.kind !== "markdown") ? this.previewContent(t, d, empty, cx)
         : !d.state ? empty(d.error ?? "Loading…")
         : d.preview ? div().id(`fe-view-${d.n}`).flex_1().min_h(0).overflow_y_scrollbar().px(28).py(20)
             .on_mouse_down("left", () => this.handle.focus())
@@ -2348,7 +2498,7 @@ export default class FileEditor extends View {
     this.arrived(cx);
     this.tell(cx);
     const t = theme(), g = this.csvDrag?.doc;
-    if (g && !(this.docs.includes(g) && this.shown(g) && g.kind === "csv" && g.preview)) this.csvDrag = null;
+    if (g && !(this.docs.includes(g) && this.shown(g) && (g.kind === "sheet" || (g.kind === "csv" && g.preview)))) this.csvDrag = null;
     const panning = this.mediaDrag?.doc;
     if (panning && (this.doc() !== panning || !zoomable(panning) || !mediaLayout(panning).canPan)) this.mediaDrag = null;
     const two = this.sides.length > 1, down = this.split?.dir === "down", ratio = this.split?.ratio ?? 1;

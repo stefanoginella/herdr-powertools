@@ -110,7 +110,7 @@ Under each machine in the sidebar, how busy it is: CPU, GPU, RAM and disk, with 
 ![A Markdown file in the editor, and its rendered preview](docs/images/file-editor.webp)
 
 - **From a terminal:** Cmd-click `src/app.ts:42:7` and it opens at that line and column.
-- **Previews:** Markdown, images, PDF, CSV, SVG and HTML, with file details in the footer.
+- **Previews:** Markdown, images, PDF, Office and OpenDocument files, CSV, SVG and HTML. Scroll through pages, jump by thumbnail or browse a workbook by sheet. Some formats need optional local tools.
 - **Two files at once:** <kbd>Cmd</kbd>+<kbd>\\</kbd> or a dragged tab puts a file on a second side, beside the first or under it. Markdown can show its preview there while you type.
 - **Since the last commit:** a strip beside the text marks the lines added, changed and deleted.
 - **The usual tools:** find and replace, several cursors, line and comment commands.
@@ -254,7 +254,7 @@ The feature recipes explain where to place the mods and which companion tools th
 - The mods run their file and Git scripts with Git for Windows' `sh.exe`: Herdr's own `exec` finds no `sh` on the Windows PATH (`sh.js`).
 - Move to Recycle Bin, its undo, and Copy and Paste of files go through File Explorer's Recycle Bin and clipboard. On a drive with no Recycle Bin (a network drive, a USB stick) Move to Recycle Bin refuses, rather than have Windows delete the file for good, and a file too big for the bin gets Windows' own question, as in File Explorer.
 - The shortcuts are `keys.windows.json`: Alt+O Go to File, Alt+E Editor, Alt+G Git, Alt+Shift+F Search (F4 and Shift+F4 step through matches), Alt+Shift+U Usage, Ctrl+Shift+H hide names, Alt+Shift+Left and Right Back and Forward, Alt+Shift+Z undo in Files, Alt+Shift+C and Alt+Shift+R Copy Path and Copy Relative Path in Files, Delete to move the selected entries to the Recycle Bin in Files, Alt+Shift+1 to 9 an agent, Alt+Q Quick Actions; in the editor Ctrl+S, Ctrl+F, Ctrl+H, F3, Ctrl+D and the rest as in VS Code. Ctrl+Enter commits in the Git panel. Herdr's own Windows keys are left as they are.
-- Not on Windows yet: the editor's image and PDF previews and the pictures in Markdown previews (they run `mktemp`, `rm`, `find` and `sh` directly), and Hide Names showing names again when Herdr starts (its check uses `ps`): names hidden when Herdr closed stay hidden until you switch them back.
+- Not on Windows yet: the pictures in Markdown previews, and Hide Names showing names again when Herdr starts (its check uses `ps`): names hidden when Herdr closed stay hidden until you switch them back.
 
 ### Upgrading an earlier install
 
