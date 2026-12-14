@@ -74,21 +74,30 @@ def attr(node, name, default=""):
 
 def inline_text(node):
     # Expand only the separators the reader reaches. Never store runs on the XML tree.
-    tag = local(node.tag)
-    if node.tag == ODF_TEXT + "s":
-        count = attr(node, "c", "1").lstrip("0") or "1"
-        spaces = int(count[:4]) if count.isdecimal() else 1
-        yield " " * min(CELL_LIMIT, spaces)
-    elif tag == "tab" and not attr(node, "val"):  # Exclude Word tab-stop settings.
-        yield "\t"
-    elif tag in ("line-break", "br", "cr"):
-        yield "\n"
-    elif node.text:
-        yield node.text
-    for child in node:
-        yield from inline_text(child)
-        if child.tail:
-            yield child.tail
+    root = node
+    stack = [(None, iter((root,)))]
+    while stack:
+        parent, children = stack[-1]
+        node = next(children, None)
+        if node is None:
+            stack.pop()
+            # A tail belongs after the whole subtree, outside its element.
+            if parent is not None and parent is not root and parent.tail:
+                yield parent.tail
+            continue
+
+        tag = local(node.tag)
+        if node.tag == ODF_TEXT + "s":
+            count = attr(node, "c", "1").lstrip("0") or "1"
+            spaces = int(count[:4]) if count.isdecimal() else 1
+            yield " " * min(CELL_LIMIT, spaces)
+        elif tag == "tab" and not attr(node, "val"):  # Exclude Word tab-stop settings.
+            yield "\t"
+        elif tag in ("line-break", "br", "cr"):
+            yield "\n"
+        elif node.text:
+            yield node.text
+        stack.append((node, iter(node)))
 
 
 def paragraphs(root):

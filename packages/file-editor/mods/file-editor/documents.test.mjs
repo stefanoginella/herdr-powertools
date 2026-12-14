@@ -193,18 +193,33 @@ test("portable slides follow r:id order, excluding external links and unused sli
   assert.equal(slides.plain, "first\n\nlast");
 });
 
+test("portable ODT and ODS previews read inline text beyond Python's recursion limit", () => {
+  const result = portableSample(`
+    depth = sys.getrecursionlimit() + 100
+    p = '<text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">A'
+    p += '<text:span>' * depth + 'B<text:s text:c="2"/>C</text:span>D'
+    p += '</text:span>' * (depth - 1) + 'E<text:tab/>F</text:p>'
+    doc = sample("odt", {"content.xml": p})
+    sheet = sample("ods", {"content.xml": '<doc><spreadsheet><table><table-row><table-cell>' + p + '</table-cell></table-row></table></spreadsheet></doc>'})
+    print(json.dumps([doc, sheet]))
+`);
+  const text = "AB  CDE\tF";
+  assert.deepEqual(result, [{ plain: text, clipped: false },
+    { sheets: [{ name: "Sheet", rows: [[text]] }], clipped: false }]);
+});
+
 test("text previews stop expanding separator runs at the document and cell limits", () => {
   const result = portableSample(`
     # A full expansion would produce five million spaces. Count visited runs
     # to check the reader stops early, independently of machine memory usage.
     module = read.__globals__
-    original = module["inline_text"]
+    original = module["attr"]
     runs = []
-    def counted(node):
-        if node.tag.endswith("}s"):
+    def counted(node, name, default=""):
+        if name == "c" and node.tag.endswith("}s"):
             runs.append(1)
-        yield from original(node)
-    module["inline_text"] = counted
+        return original(node, name, default)
+    module["attr"] = counted
     p = '<text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">X<text:tab/>Y<text:line-break/>' + '<text:s text:c="500"/>' * 10000 + 'end</text:p>'
     doc = sample("odt", {"content.xml": p})
     doc_runs = len(runs)
