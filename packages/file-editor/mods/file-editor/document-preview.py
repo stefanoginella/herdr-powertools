@@ -9,6 +9,7 @@ from zipfile import ZipFile
 
 ROWS, COLS, SHEETS = 5000, 256, 64
 LIMIT = 16 * 1024 * 1024
+ODF_TEXT = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
 
 
 class Workbook:
@@ -70,9 +71,41 @@ def attr(node, name, default=""):
 
 
 def paragraphs(root):
+    # itertext preserves mixed text and tails, but skips empty separator elements.
+    for node in root.iter():
+        tag = local(node.tag)
+        if node.tag == ODF_TEXT + "s":
+            count = attr(node, "c", "1").lstrip("0") or "1"
+            spaces = int(count[:4]) if count.isdecimal() else 1
+            node.text = " " * min(500, spaces)
+        elif tag == "tab" and not attr(node, "val"):  # Exclude Word tab-stop settings.
+            node.text = "\t"
+        elif tag in ("line-break", "br", "cr"):
+            node.text = "\n"
     for p in root.iter():
         if local(p.tag) in ("p", "h"):
             yield "".join(p.itertext())
+
+
+def slide_parts(xml, names):
+    manifest = "ppt/presentation.xml"
+    rels = "ppt/_rels/presentation.xml.rels"
+    if manifest not in names or rels not in names:
+        # Best effort for incomplete archives without a presentation index.
+        return sorted((n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
+                      key=lambda n: int(re.search(r"\d+", n).group()))
+    links = {r.get("Id"): r.get("Target") for r in xml(rels)
+             if r.get("TargetMode") != "External" and r.get("Type", "").endswith("/slide")}
+    parts = []
+    for slide in xml(manifest).findall("{*}sldIdLst/{*}sldId"):
+        # The plain id is numeric. The namespaced r:id points into the relationships.
+        rid = next((v for k, v in slide.attrib.items() if k.endswith("}id")), None)
+        target = links.get(rid)
+        if target:
+            part = posixpath.normpath(posixpath.join("ppt", target)).lstrip("/")
+            if part.startswith("ppt/slides/") and part in names:
+                parts.append(part)
+    return parts
 
 
 def xlsx_rows(root, strings):
@@ -171,8 +204,7 @@ def portable(path):
                     break
             return out.result()
         if path.suffix == ".pptx":
-            parts = sorted((n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
-                           key=lambda n: int(re.search(r"\d+", n).group()))
+            parts = slide_parts(xml, set(archive.namelist()))
         else:
             parts = ["word/document.xml" if path.suffix == ".docx" else "content.xml"]
         text = "\n\n".join("\n".join(paragraphs(xml(n))) for n in parts).strip()

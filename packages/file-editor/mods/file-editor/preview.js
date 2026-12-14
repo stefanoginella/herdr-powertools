@@ -74,7 +74,7 @@ async function checked(command, args, options, run = exec) {
 export async function stamp(path, on, run = exec) {
   const r = !on && app()?.platform === "windows"
     ? await run("powershell.exe", ["-NoProfile", "-Command",
-      `$f = Get-Item -LiteralPath '${path.replace(/['‘’‚‛]/g, "$&$&")}' -ErrorAction Stop; if (!$f.PSIsContainer) { Write-Output "$($f.Length) $($f.LastWriteTimeUtc.Ticks)" }`], { timeout: 5000 })
+      `$f = Get-Item -LiteralPath ${literal(path)} -ErrorAction Stop; if (!$f.PSIsContainer) { Write-Output "$($f.Length) $($f.LastWriteTimeUtc.Ticks)" }`], { timeout: 5000 })
     : await run("sh", ["-c", STAT, "preview-stat", path], { on, timeout: 5000 });
   if (r.code === 2) return null;
   const key = r.stdout.trim(), size = Number(key.split(" ")[0]);
@@ -100,7 +100,7 @@ done`;
 }
 
 const windows = () => app()?.platform === "windows";
-const literal = path => "'" + path.replace(/['‘’‚‛]/g, "''") + "'";
+const literal = path => "'" + path.replace(/['‘’‚‛]/g, "$&$&") + "'";
 function powershell(script, timeout = 5000) {
   return checked("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + script], { timeout });
 }

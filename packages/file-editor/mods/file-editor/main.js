@@ -97,7 +97,9 @@ const CSV_ROW = 27, CSV_EDIT_ROW = 76;
 const csvWidth = width => Math.max(CSV_MIN_WIDTH, Math.min(CSV_MAX_WIDTH, width));
 const zoomable = d => d?.media && !d.mediaError && (d.kind === "image" || d.media.pages || (d.kind === "svg" && d.preview));
 const mediaViewport = d => d.side.mediaSize ?? { width: 360, height: 360 };
-const mediaLayout = d => mediaZoom.layout(mediaZoom.dimensions(d.media.pages ? "pdf" : d.kind, d.media), mediaViewport(d), d.mediaView);
+const mediaLayout = d => d.media.cache
+  ? mediaZoom.pageLayout(d.media, d.media.page, mediaViewport(d), d.mediaView, d.flowY)
+  : mediaZoom.layout(mediaZoom.dimensions(d.media.pages ? "pdf" : d.kind, d.media), mediaViewport(d), d.mediaView);
 const sameMediaView = (a, b) => a.mode === b.mode && (a.mode === "fit"
   || (a.scale === b.scale && a.panX === b.panX && a.panY === b.panY));
 function constrainMedia(d) {
@@ -1944,7 +1946,7 @@ export default class FileEditor extends View {
     let next;
     if (name === "zoom-fit") next = { mode: "fit" };
     else if (name === "zoom-actual") {
-      next = current.mode === "fit" ? { mode: "custom", scale: 1, panX: 0, panY: 0 } : mediaZoom.zoomAt(current, 1);
+      next = current.mode === "fit" && !current.panY ? { mode: "custom", scale: 1, panX: 0, panY: 0 } : mediaZoom.zoomAt(current, 1);
     } else next = mediaZoom.zoomAt(current, mediaZoom.stepScale(current, name === "zoom-in" ? 1 : -1));
     if (d.flowY == null && !d.mediaView?.alignTop && sameMediaView(next, current)) return;
     if (this.mediaDrag?.doc === d) this.mediaDrag = null;
@@ -1994,7 +1996,7 @@ export default class FileEditor extends View {
 
   panMedia(d, current, x, y) {
     const panX = mediaZoom.clamp(x, -current.maxPanX, current.maxPanX);
-    const panY = mediaZoom.clamp(y, -current.maxPanY, current.maxPanY);
+    const panY = mediaZoom.clampPanY(current, y);
     if (panX === current.panX && panY === current.panY) return false;
     d.pendingScroll = d.flowY = null;
     d.mediaView = { mode: "custom", scale: current.scale, panX, panY };

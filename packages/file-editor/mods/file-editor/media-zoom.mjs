@@ -41,9 +41,8 @@ export function zoomAt(current, target, point) {
   // The same spot in the picture stays under the pointer until an edge reaches the frame.
   const rx = point ? point.x - current.vw / 2 : 0, ry = point ? point.y - current.vh / 2 : 0;
   const maxX = panLimit(current.size.width * scale, current.vw);
-  const maxY = panLimit(current.size.height * scale, current.vh);
   return { mode: "custom", scale, panX: clamp(rx - (rx - current.panX) * ratio, -maxX, maxX),
-    panY: clamp(ry - (ry - current.panY) * ratio, -maxY, maxY) };
+    panY: clampPanY(current, ry - (ry - current.panY) * ratio, current.size.height * scale) };
 }
 
 export function stepScale(current, direction) {
@@ -85,16 +84,29 @@ export function labels(current) {
 // Position the current page relative to the frame centre. Unlike image pan,
 // a scroll can carry the centre through the gap and onto another page.
 const GAP = 14;
-export function pageLayout(media, page, viewport, view) {
+// A page with a neighbour can move to the middle of the gap on that side.
+// At the ends of the document keep the usual single-image limits.
+export function clampPanY(at, y, height = at.height) {
+  const edge = panLimit(height, at.vh), gap = (height + GAP) / 2;
+  return clamp(y, at.hasNext ? -gap : -edge, at.hasPrevious ? gap : edge);
+}
+
+export function pageLayout(media, page, viewport, view, flowY) {
   const tile = media.cache.get(page);
-  return layout(dimensions("pdf", tile?.asset ? tile : media), viewport, view);
+  const at = layout(dimensions("pdf", tile?.asset ? tile : media), viewport, view);
+  at.hasPrevious = page > 1;
+  at.hasNext = page < media.pages;
+  const y = view?.mode === "custom" && !view.alignTop ? view.panY : at.panY;
+  at.panY = clampPanY(at, flowY ?? y ?? 0);
+  at.top = (at.vh - at.height) / 2 + at.panY;
+  return at;
 }
 
 export function scrollPages(d, viewport, dx, dy) {
   const m = d.media;
-  let page = m.page, at = pageLayout(m, page, viewport, d.mediaView);
-  const origin = clamp(d.flowY ?? at.panY, -(at.height + GAP) / 2, (at.height + GAP) / 2);
-  let y = origin + dy;
+  let page = m.page, at = pageLayout(m, page, viewport, d.mediaView, d.flowY);
+  let y = at.panY + dy;
+  const pending = d.pendingScroll;
   d.pendingScroll = null;
   const direction = dy < 0 ? 1 : -1;
   while (-direction * y > (at.height + GAP) / 2) {
@@ -104,7 +116,8 @@ export function scrollPages(d, viewport, dx, dy) {
       // Keep the edge on screen until the neighbour arrives.
       const limit = -direction * (at.height + GAP) / 2;
       if (!m.cache.get(next)?.failed) {
-        d.pendingScroll = { page: next, dy: clamp(y - limit, -viewport.height, viewport.height) };
+        const carried = pending?.page === next && pending.dy * dy > 0 ? pending.dy : 0;
+        d.pendingScroll = { page: next, dy: clamp(carried + y - limit, -viewport.height, viewport.height) };
       }
       y = limit;
       break;
@@ -114,8 +127,7 @@ export function scrollPages(d, viewport, dx, dy) {
     at = pageLayout(m, page, viewport, d.mediaView);
     y += direction * ((before + at.height) / 2 + GAP);
   }
-  if (page === 1) y = Math.min(y, at.maxPanY);
-  if (page === m.pages) y = Math.max(y, -at.maxPanY);
+  y = clampPanY(at, y);
   if (page !== m.page) {
     Object.assign(m, m.cache.get(page), { page });
     d.page = page;
@@ -124,12 +136,12 @@ export function scrollPages(d, viewport, dx, dy) {
   d.flowY = y;
   if (at.mode === "custom") {
     d.mediaView = { mode: "custom", scale: at.scale,
-      panX: clamp(at.panX + dx, -at.maxPanX, at.maxPanX), panY: clamp(y, -at.maxPanY, at.maxPanY) };
+      panX: clamp(at.panX + dx, -at.maxPanX, at.maxPanX), panY: y };
   }
 }
 
 export function visiblePages(d, viewport, current) {
-  const m = d.media, top = (current.vh - current.height) / 2 + (d.flowY ?? current.panY);
+  const m = d.media, top = current.top;
   const items = [{ page: m.page, at: current, top }];
   for (const dir of [-1, 1]) {
     let edge = dir < 0 ? top : top + current.height;

@@ -89,7 +89,7 @@ test("sheets use the grid's row and column pages and never enter CSV editing", (
   assert.equal(d.csvEdit, undefined);
 });
 
-test("portable readers handle sparse sheets, repeated cells, slide order and oversized repeats", () => {
+function portableSample(body) {
   const helper = fileURLToPath(new URL("./document-preview.py", import.meta.url));
   const script = `
 import json, tempfile, runpy, sys, zipfile
@@ -102,6 +102,14 @@ with tempfile.TemporaryDirectory() as folder:
             for name, value in parts.items():
                 archive.writestr(name, value)
         return read(path)
+${body}
+`;
+  const result = execFileSync(process.platform === "win32" ? "python" : "python3", ["-B", "-c", script, helper]);
+  return JSON.parse(result);
+}
+
+test("portable readers handle sparse sheets, repeated cells, missing slide indexes and oversized repeats", () => {
+  const result = portableSample(`
     book = sample("xlsx", {
         "xl/workbook.xml": '<workbook><sheets><sheet name="First" id="r9"/></sheets></workbook>',
         "xl/_rels/workbook.xml.rels": '<Relationships><Relationship Id="r9" Target="/xl/worksheets/sheet2.xml"/></Relationships>',
@@ -110,9 +118,8 @@ with tempfile.TemporaryDirectory() as folder:
     ods = sample("ods", {"content.xml": '<doc><spreadsheet><table name="T"><table-row number-rows-repeated="9999999"><table-cell number-columns-repeated="2"><p>X</p></table-cell></table-row></table></spreadsheet></doc>'})
     slides = sample("pptx", {"ppt/slides/slide10.xml":"<p>B</p>", "ppt/slides/slide2.xml":"<p>A</p>"})
     print(json.dumps([book, ods["clipped"], len(ods["sheets"][0]["rows"]), ods["sheets"][0]["rows"][0], slides]))
-`;
-  const result = execFileSync(process.platform === "win32" ? "python" : "python3", ["-B", "-c", script, helper]);
-  assert.deepEqual(JSON.parse(result), [{ sheets: [{ name: "First", rows: [[], ["", "Hello", "3"]] }], clipped: false },
+`);
+  assert.deepEqual(result, [{ sheets: [{ name: "First", rows: [[], ["", "Hello", "3"]] }], clipped: false },
     true, 5000, ["X", "X"], { plain: "A\n\nB", clipped: false }]);
 });
 
@@ -135,4 +142,53 @@ test("a jump during prefetch retains the cache but the new page starts its own q
   assert.equal(page.cache, cache);
   assert.equal(page.loading, false);
   assert.equal(page.asset, "two.png");
+});
+
+test("Windows staging, metadata and opening preserve each kind of apostrophe", async () => {
+  const commands = [];
+  const windows = functionsFrom(moduleURL, {
+    app: () => ({ platform: "windows" }),
+    exec: async (cmd, args) => {
+      assert.equal(cmd, "powershell.exe");
+      commands.push(args.at(-1));
+      return ok("3 1234");
+    },
+  }, ["stage", "openExternal", "literal"]);
+  const path = "C:/files/a'b‘c’d‚e‛f.docx";
+  const quoted = "'C:/files/a''b‘‘c’’d‚‚e‛‛f.docx'";
+  await windows.stage(path, null, { size: 3, key: "3 1234" }, "C:/cache/file.docx");
+  await windows.openExternal(path, null);
+  assert.ok(commands[0].includes("Copy-Item -LiteralPath " + quoted));
+  assert.ok(commands[2].includes("Get-Item -LiteralPath " + quoted));
+  assert.ok(commands[3].includes("Invoke-Item -LiteralPath " + quoted));
+  if (process.platform === "win32") {
+    const output = execFileSync("powershell.exe", ["-NoProfile", "-Command",
+      "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Write-Output " + windows.literal(path)]);
+    assert.equal(output.toString().trim(), path);
+  }
+});
+
+test("portable previews preserve explicit spaces, tabs and breaks in paragraphs and sheet cells", () => {
+  const result = portableSample(`
+    p = '<text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">A<text:s/>B<text:span><text:s text:c="3"/>C</text:span><text:tab text:tab-ref="1"/>D<text:line-break/>E</text:p>'
+    doc = sample("odt", {"content.xml": p})
+    big = sample("odt", {"content.xml": p.replace('c="3"', 'c="999999999"')})
+    sheet = sample("ods", {"content.xml": '<doc><spreadsheet><table><table-row><table-cell>' + p + '</table-cell></table-row></table></spreadsheet></doc>'})
+    word = sample("docx", {"word/document.xml": '<w:p xmlns:w="urn:word"><w:r><w:t>one</w:t><w:tab/><w:t>two</w:t><w:br/>three<w:cr/>four</w:r></w:p>'})
+    print(json.dumps([doc["plain"], sheet["sheets"][0]["rows"][0][0], word["plain"], len(big["plain"])]))
+`);
+  const text = "A B   C\tD\nE";
+  assert.deepEqual(result, [text, text, "one\ttwo\nthree\nfour", text.length - 3 + 500]);
+});
+
+test("portable slides follow r:id order, excluding external links and unused slide parts", () => {
+  const slides = portableSample(`
+    slides = sample("pptx", {
+        "ppt/presentation.xml": '<p:presentation xmlns:p="urn:p" xmlns:r="urn:r"><p:sldIdLst><p:sldId id="256" r:id="r9"/><p:sldId id="257" r:id="r2"/><p:sldId id="258" r:id="r1"/></p:sldIdLst></p:presentation>',
+        "ppt/_rels/presentation.xml.rels": '<Relationships><Relationship Id="r1" Type="rel/slide" Target="slides/slide1.xml"/><Relationship Id="r9" Type="rel/slide" Target="/ppt/slides/slide2.xml"/><Relationship Id="r2" Type="rel/slide" TargetMode="External" Target="slides/slide3.xml"/></Relationships>',
+        "ppt/slides/slide1.xml": "<p>last</p>", "ppt/slides/slide2.xml": "<p>first</p>",
+        "ppt/slides/slide3.xml": "<p>external</p>", "ppt/slides/slide4.xml": "<p>unused</p>"})
+    print(json.dumps(slides))
+`);
+  assert.equal(slides.plain, "first\n\nlast");
 });
