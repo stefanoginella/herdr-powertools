@@ -8,11 +8,12 @@ test("a delayed writer preserves manual edits and drafts follow the resolved wor
   const { cx, settle } = events();
   let finish, ready;
   const entered = new Promise(resolve => { ready = resolve; });
-  const write = { writer: () => ({}), gather: async () => ({}), prompt: () => "",
+  const write = { writer: () => ({ id: "codex:gpt-6-luna", tool: "codex" }), gather: async () => ({}), prompt: () => "",
     write: () => { ready(); return new Promise(resolve => { finish = resolve; }); } };
   const panel = view(main, { write });
   let field = "";
   Object.assign(panel, { root: "/work", on: null, status: { staged: [1], unstaged: [] }, drafts: new Map(), writers: new Map(), pending: {},
+    writerTools: new Set(["codex"]), displayedWriter: "codex:gpt-6-luna", view: "graph", sel: { kind: "work" },
     input: { value: () => field, set_value: value => { field = value; } } });
   const local = JSON.stringify([null, "/work"]), remote = JSON.stringify(["host", "/work"]);
   panel.showDraft(local);

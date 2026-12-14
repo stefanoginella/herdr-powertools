@@ -176,7 +176,7 @@ export default class GitPanel extends View {
     // Which repository is shown for a folder, when it is not the one the folder is in:
     // { folder's key: top folder }. And who writes commit messages.
     try { this.choice = JSON.parse(localStorage.getItem("choice") ?? "{}") ?? {}; } catch { this.choice = {}; }
-    this.writer = write.writer(localStorage.getItem("writer")).id;
+    this.writer = localStorage.getItem("writer");
     const split = Number(localStorage.getItem("split"));
     this.split = split > 0 && split < 1 ? split : null;
     this.surveys = new Map();
@@ -212,11 +212,12 @@ export default class GitPanel extends View {
     this.reset();
     if (typeof p?.hot === "string") this.hot = p.hot;
     if (checking()) return;
+    this.checkWriters(cx);
     cx.timer.every(TICK, (cx) => this.tick(cx));
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        if (c === "refresh") { this.stale = true; this.refresh(cx); }
+        if (c === "refresh") { this.checkWriters(cx); this.stale = true; this.refresh(cx); }
         else if (c === "fetch") this.ask({ op: "fetch" }, cx);
         else if (c === "pull") this.pull(cx);
         else if (c === "push") this.push(cx);
@@ -640,7 +641,13 @@ export default class GitPanel extends View {
     if (r.op === "pick-branch") { await this.pickBranch(r, cx); return; }
     if (r.op === "repo") { this.choose(r.to); this.refresh(cx); return; }
     if (r.op === "open-checkout") { await this.openCheckout(r, cx); return; }
-    if (r.op === "writer") { this.writer = write.writer(r.id).id; this.remember("writer", this.writer); return; }
+    if (r.op === "writer") {
+      if (!write.writer(r.id)) return;
+      this.writer = r.id;
+      this.remember("writer", r.id);
+      if (this.note?.writer) this.note = null;
+      return;
+    }
     if (this.busy) { this.note = { error: "Something is still running: try again in a moment", at: Date.now() }; return; }
     this.job = r;
     this.busy = r.op; this.busyAt = Date.now(); this.note = null;
@@ -759,11 +766,59 @@ export default class GitPanel extends View {
     if (h && to) this.ask({ op: "push", branch: h.name, remote: to.remote, remoteBranch: to.remoteBranch, track: to.track, expect: { refs: [[`refs/heads/${h.name}`, h.sha]] } }, cx);
   }
 
+  // Only a picker selection is saved. A choice made while the check runs still wins.
+  checkWriters(cx) {
+    if (this.checkingWriters) return;
+    this.checkingWriters = true;
+    this.displayedWriter = null;
+    if (this.note?.writer) this.note = null;
+    cx.spawn(async (cx) => {
+      try {
+        this.writerTools = await write.available();
+        this.writerCheckError = null;
+      } catch (e) {
+        this.writerTools = new Set();
+        this.writerCheckError = `Could not check local writers. ${e.message ?? e}`;
+      }
+      this.checkingWriters = false;
+      if (this.note?.writer && !this.note.error) this.note = null;
+      cx.notify();
+    });
+  }
+
+  chooseWriter() {
+    const writers = write.WRITERS.map(({ id, label, tool }) => ({
+      id, label: this.writerTools && !this.writerCheckError && !this.writerTools.has(tool) ? `${label} (missing)` : label,
+    }));
+    this.menu({ kind: "writer", writers, writer: write.writer(this.writer, this.writerTools)?.id });
+  }
+
+  writerProblem(who) {
+    if (this.checkingWriters) return "Checking local writers…";
+    if (this.writerCheckError) return this.writerCheckError;
+    if (!who && this.writer) return "The saved writer is no longer supported. Choose another writer.";
+    if (!who) return "Install and sign in to Claude Code, Codex or Copilot CLI on this computer, then run Git: Refresh.";
+    if (!this.writerTools?.has(who.tool)) return `${who.label} is unavailable. Install ${who.tool} locally and run Git: Refresh, or choose another writer.`;
+    return null;
+  }
+
   // Asks the chosen program for the commit message, and puts what it wrote in the field.
   generate(cx) {
     const st = this.status, root = this.root, on = this.on;
     if (this.writing || !root || !(st.staged.length + st.unstaged.length)) return;
-    const who = write.writer(this.writer), key = this.draftKey;
+    const who = write.writer(this.writer, this.writerTools), key = this.draftKey;
+    const problem = this.writerProblem(who);
+    if (problem) {
+      this.note = this.checkingWriters ? { text: problem, writer: true, at: Date.now() } : { error: problem, writer: true, at: Date.now() };
+      return;
+    }
+    // The palette can run from Refs, a selected commit or before a new check has drawn.
+    if (this.view !== "graph" || this.sel?.kind !== "work" || this.displayedWriter !== who.id) {
+      this.setView("graph");
+      this.pick({ kind: "work" });
+      this.note = { text: `Click the sparkle or repeat the command to send the diff to ${who.label}.`, writer: true, at: Date.now() };
+      return;
+    }
     const draft = this.drafts.get(key) ?? { text: "", revision: 0 };
     this.drafts.set(key, draft);
     const revision = draft.revision, job = { at: Date.now(), who };
@@ -781,7 +836,7 @@ export default class GitPanel extends View {
       if (this.writers.get(key) !== job) return;
       this.writers.delete(key);
       if (done.error) {
-        if (key === this.draftKey) this.note = { error: done.error, at: Date.now() };
+        if (key === this.draftKey) this.note = { error: done.error, writer: true, at: Date.now() };
       } else if (draft.revision === revision) {
         delete draft.suggestion;
         this.setDraft(key, done.message);
@@ -1181,7 +1236,9 @@ export default class GitPanel extends View {
       .when(Boolean(this.state), (e) => e.child(div().px(14).py(5).text_size(11.5).bg(t.blocked + "22").text_color(t.foreground).child(`${this.state} in progress: finish or abort it in a terminal. Actions wait until then.`)))
       .when(Boolean(this.note), (e) => e.child(h_flex().id("git-note").px(14).py(5).gap(8).items_start().text_size(11.5)
         .text_color(this.note?.error ? t.ansi1 : t.muted)
-        .child(div().flex_1().min_w(0).child(this.note?.error ?? this.note?.text ?? ""))
+        .child(v_flex().flex_1().min_w(0).child(this.note?.error ?? this.note?.text ?? "")
+          .when(Boolean(this.note?.writer && this.note.error), (x) => x.child(this.button(t, "git-note-writer", ICON("write"), "Choose commit-message writer",
+            () => this.chooseWriter(), { label: "Choose writer…" }))))
         .when(Boolean(this.note?.error), (x) => x.child(div().id("git-note-x").flex_none().cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { this.note = null; cx.notify(); }).child("✕")))));
   }
@@ -1385,6 +1442,25 @@ export default class GitPanel extends View {
     return h_flex().h(24).flex_none().px(8).gap(6).items_center().text_size(11).text_color(t.dim).child(div().flex_1().child(label.toUpperCase())).children(after ?? []);
   }
 
+  writerButton(t, total) {
+    const who = this.writing?.who ?? write.writer(this.writer, this.writerTools);
+    this.displayedWriter = this.checkingWriters ? null : who?.id;
+    const problem = this.writing ? null : this.writerProblem(who);
+    const label = this.checkingWriters && !this.writing ? "Checking writers…" : who?.label ?? "Set up writer…";
+    const tip = this.writing ? `${who.label} is writing…` : problem ?? `Send the diff to ${who.label}. Right-click to choose who writes`;
+    return h_flex().min_w(0).items_center()
+      .child(h_flex().id("git-write").min_w(0).h(24).px(5).gap(4).items_center().rounded(6).text_size(11.5)
+        .text_color(this.writing ? t.accent : total ? t.muted : t.dim).tooltip(tip)
+        .when(Boolean(total) && !this.writing && !this.checkingWriters, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
+        .on_click((_e, cx) => { cx.stop_propagation(); this.generate(cx); cx.notify(); })
+        .on_mouse_down("right", () => this.chooseWriter())
+        .child(this.writing ? svg(CHROME("spinner")).size(13).spin(900) : svg(ICON("write")).size(13).flex_none())
+        .when(Boolean(who), (e) => e.child(svg(who.tool === "copilot" ? "icons/copilot.svg" : ICON(who.tool)).size(11).flex_none()
+          .when(who.tool === "claude", (icon) => icon.text_color(CLAUDE))))
+        .child(div().min_w(0).truncate().child(label)))
+      .child(this.button(t, "git-choose-writer", CHROME("chevron-down"), "Choose commit-message writer", () => this.chooseWriter()));
+  }
+
   work(t) {
     const st = this.status, here = { branch: st.branch };
     const total = st.staged.length + st.unstaged.length;
@@ -1396,8 +1472,6 @@ export default class GitPanel extends View {
     const to = this.pushTarget(), h = this.current();
     const offering = Boolean(this.offer && !this.message.trim() && to && h && h.sha === st.oid && (st.ahead > 0 || to.track) && !this.state);
     const pushable = offering && !this.busy;
-    const who = this.writing?.who ?? write.writer(this.writer);
-    const chooseWriter = () => this.menu({ kind: "writer", writers: write.WRITERS.map(w => ({ id: w.id, label: w.label })), writer: this.writer });
     const rows = [];
     const list = (group, files) => files.slice(0, FILES).map((f, i) => this.file(t, `git-w-${group}-${i}`, { ...f, ...(this.stats[group][f.path] ?? {}) }, {
       click: () => this.show(f.path, group),
@@ -1426,22 +1500,14 @@ export default class GitPanel extends View {
       .when(Boolean(this.drafts.get(this.draftKey)?.suggestion), el => el.child(
         h_flex().px(10).pt(4).child(this.button(t, "git-use-generated", ICON("write"), "Replace the draft with the generated message",
           () => this.useGenerated(), { label: "Use generated message" }))))
-      .child(h_flex().flex_none().p(10).gap(8).items_end().border_t(1).border_color(t.border)
-        // The message, and at its right the button that has it written.
-        .child(h_flex().id("git-message").flex_1().min_w(0).min_h(32).pl(10).pr(3).py(3).gap(4).items_start().rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text()
+      .child(v_flex().flex_none().px(10).pt(10).border_t(1).border_color(t.border)
+        .child(h_flex().id("git-message").min_w(0).min_h(32).px(10).py(6).items_start().rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text()
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           // Cmd+Enter (Ctrl+Enter on Windows and Linux), should the field pass it on instead of saying "submit".
           .on_key_down((e, cx) => { if (e.key === "enter" && (app()?.platform === "macos" ? e.modifiers?.platform : e.modifiers?.control)) { this.commit(cx); cx.stop_propagation(); cx.notify(); } })
-          .child(div().flex_1().min_w(0).py(3).child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground)))
-          // The sparkle and the writer's glyph; Copilot uses Herdr's built-in icon.
-          .child(h_flex().id("git-write").flex_none().h(24).px(5).gap(3).items_center().justify_center().rounded(6).text_color(this.writing ? t.accent : total ? t.muted : t.dim)
-            .tooltip(this.writing ? `${who.label} is writing…` : `Write the message with ${who.label}. Right-click to choose who writes`)
-            .when(Boolean(total) && !this.writing, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
-            .on_click((_e, cx) => { cx.stop_propagation(); this.generate(cx); cx.notify(); })
-            .on_mouse_down("right", chooseWriter)
-            .child(this.writing ? svg(CHROME("spinner")).size(13).spin(900) : svg(ICON("write")).size(13))
-            .child(svg(who.tool === "copilot" ? "icons/copilot.svg" : ICON(who.tool)).size(11).flex_none().when(who.tool === "claude", (e) => e.text_color(CLAUDE))))
-          .child(this.button(t, "git-choose-writer", CHROME("chevron-down"), "Choose commit-message writer", chooseWriter)))
+          .child(div().flex_1().min_w(0).child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground)))))
+      .child(h_flex().flex_none().px(10).py(8).gap(6).items_center().justify_between()
+        .child(this.writerButton(t, total))
         .child(offering
           ? h_flex().id("git-offer-push").h(32).px(12).gap(5).flex_none().items_center().rounded(8).bg(pushable ? t.solid : t.raised).text_color(pushable ? t.solid_foreground : t.dim).text_size(12)
             .tooltip(`Push to ${to.label}`)

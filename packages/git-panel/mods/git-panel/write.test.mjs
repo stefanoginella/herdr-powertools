@@ -19,6 +19,7 @@ function panelWith(exec, id = "copilot:auto", servers = { code: 0, stdout: '{"mc
   let field = "";
   Object.assign(panel, {
     root: "/work", on: null, writer: id, status: { staged: [1], unstaged: [], branch: "main" },
+    writerTools: new Set(["copilot"]), displayedWriter: id, view: "graph", sel: { kind: "work" },
     drafts: new Map(), writers: new Map(), pending: {},
     input: { value: () => field, set_value: value => { field = value; } },
   });
@@ -73,11 +74,6 @@ test("Copilot MCP inventory failure preserves the draft and does not launch gene
   assert.equal(field(), "My draft");
   assert.equal(panel.note.error, "Copilot · Auto could not list MCP servers: MCP configuration is unreadable");
   assert.equal(panel.drafts.get(panel.draftKey).suggestion, undefined);
-});
-
-test("a panel with no saved writer uses Claude Haiku", () => {
-  const { writer } = functionsFrom(source("write"), {}, ["writer"]);
-  assert.equal(writer(undefined).id, "claude:haiku");
 });
 
 for (const stdout of ["not JSON", "null", "{}", '{"mcpServers":null}', '{"mcpServers":false}', '{"mcpServers":[]}', '{"mcpServers":["example"]}', '{"mcpServers":"example"}']) {

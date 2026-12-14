@@ -8,8 +8,9 @@
 
 import { exec, home } from "herdr";
 import { READ } from "./git.js";
+import { needsGit, sh } from "./sh.js";
 
-// Who can write, and with which model. The first is the default. A model's name is the
+// With no saved choice, use the first model whose CLI is installed. A model's name is the
 // program's own: `copilot --model`, `claude --model`, `codex exec --model`. Copilot's
 // "auto" picks an available model. The button uses Herdr's Copilot icon or the tool's glyph
 // (`claude.svg`, `codex.svg` in this folder). No other agent runner is needed.
@@ -21,7 +22,24 @@ export const WRITERS = [
   { id: "copilot:auto", tool: "copilot", model: "auto", label: "Copilot · Auto" },
   { id: "copilot:gpt-5.3-codex", tool: "copilot", model: "gpt-5.3-codex", label: "Copilot · GPT-5.3 Codex" },
 ];
-export const writer = (id) => WRITERS.find((w) => w.id === id) ?? WRITERS[0];
+export const writer = (id, tools) => WRITERS.find((w) => id ? w.id === id : tools?.has(w.tool));
+
+// Check the local PATH from the same folder as write(), even for remote worktrees.
+// Never run a writer to detect it. Native Windows exec needs an .exe, not an npm .cmd shim.
+const FIND = `
+suffix=$1; shift
+for tool do
+  path=$(command -v "$tool$suffix") || continue
+  [ -f "$path" ] && [ -x "$path" ] && printf '%s\\n' "$tool"
+done
+exit 0`;
+
+export async function available() {
+  const tools = new Set(WRITERS.map(w => w.tool));
+  const r = await sh(["-c", FIND, "sh", needsGit() ? ".exe" : "", ...tools], { cwd: home(), timeout: 5000 });
+  if (r.code !== 0) throw new Error(r.stderr.trim() || "Could not check the local PATH");
+  return new Set(r.stdout.split(/\r?\n/).filter(tool => tools.has(tool)));
+}
 
 // How much of a diff is sent (characters), of one new file, and of new files in all. The
 // whole prompt is one argument of the program, which the system limits.
