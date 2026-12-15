@@ -162,6 +162,18 @@ test("a link the app refuses breaks nothing", async () => {
   try { panel.open("docs/usage.md", { open_url() { throw new Error("not an http(s) address"); } }); } finally { console.log = log; }
 });
 
+test("the scrollbar waits for the second draw, when the scroll area has a size", async () => {
+  const { panel, cx } = await open();
+  let notified = 0;
+  cx.notify = () => { notified++; };
+  panel.render(cx);
+  assert.equal(app.bars, 0);
+  await settle();
+  assert.ok(notified >= 1, "a second draw is asked for");
+  panel.render(cx);
+  assert.equal(app.bars, 1);
+});
+
 // Two groups: a bug (3), and two issues without a type (2 and 1, the newer first).
 async function keyboard() {
   const p = await open({ labels: [], issues: [node(1), node(2), node(3, { names: ["bug"] })], panes: [{ pane: "p1", tab: "t1", terminal: "x1", cwd: "/a" }], pane: { pane: "p1", tab: "t1", cwd: "/a" } });

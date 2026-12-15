@@ -19,6 +19,7 @@ The open GitHub issues of the focused repository, in the right panel. It is not 
 - **The frame holds the keyboard, not the row.** Herdr counts Enter and Space on the element that holds the keyboard as a click on it: with the handle on the row, the key unfolded an issue and the click folded it again. `panel.test.mjs` fails if what tracks the handle ever takes clicks.
 - The frame's border is a `focus()` style, which the app draws. Drawn from `is_focused()`, it stayed after the keyboard had left: the panel is not drawn again then.
 - `rows()` gives one entry for each child of the list, since `scroll_to_item()` takes a child's index. Keep them one to one.
+- The scrollbar is left out of the first draw (`drawn`). After a reload of the mod the window still knows the bar while the scroll handle is new and has no size, and Herdr 0.1.21 then logs that the bar drives nothing (`warn_if_unclaimed()` in its `scrollbar.rs`).
 - While a search has text its groups start unfolded, and folds made then are kept apart (`foldedInSearch`) from the saved ones.
 - The view a repository starts on is settled once a visit (`startOn()`): its first priority label must not change the list under the pointer. The query also reads the repository's first 100 labels, so that priority labels no open issue carries count.
 - `forAgent()` leaves out control characters. An escape sequence in an issue could end a terminal's bracketed paste and have the rest taken as typed.

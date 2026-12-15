@@ -41,7 +41,7 @@ export const nextCommand = () => new Promise(() => {}), checking = () => false;
 writeFileSync(join(dir, "kit.mjs"), `
 export class View {}
 const e = globalThis.issuesElement, a = globalThis.issuesApp;
-export const div = e, svg = e, v_flex = e, h_flex = e, Popover = e(), Scrollbar = e(), TextView = e(), Input = e();
+export const div = e, svg = e, v_flex = e, h_flex = e, Popover = e(), Scrollbar = { vertical: () => { a.bars++; return e(); } }, TextView = e(), Input = e();
 export const ScrollHandle = { new: e };
 export const InputState = { new: ({ value = "" } = {}) => ({ value: () => value, set_value(v) { value = v; }, on() {}, focus() { a.focus = "search"; }, blur() { this.left = true; } }) };
 `);
@@ -71,7 +71,7 @@ export async function open({ kept = {}, ...state } = {}) {
   stored.data.clear();
   for (const [k, v] of Object.entries(kept)) stored.setItem(k, JSON.stringify(v));
   Object.assign(app, { folder: "/a", visible: true, active: true, layout: tree(), refs: "1", issues: [], labels: ["P1"], shared: {},
-    commands: [], panes: [], pane: null, copied: undefined, focus: null, programs: [], urls: [], sleeping: null, drawn: null }, state);
+    commands: [], bars: 0, panes: [], pane: null, copied: undefined, focus: null, programs: [], urls: [], sleeping: null, drawn: null }, state);
   app.exec = async (cmd, args, { cwd } = {}) => {
     app.programs.push(`${cmd} ${args[0]}`);
     const out = args[0] === "rev-parse" ? cwd : args[0] === "for-each-ref" ? app.refs : args[0] === "repo" ? `me${cwd}`
