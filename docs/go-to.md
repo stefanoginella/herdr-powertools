@@ -20,11 +20,11 @@ Type words in any order to search across spaces, machines, named tabs, pane name
 
 The selected agent's preview shows its reported message when available. Otherwise Go To looks for a recent reply or approval prompt on that agent's current terminal screen. This works best with Claude Code and Codex. It can miss a message that scrolled away or mistake other output for a reply. The preview is a short excerpt. Opening the pane shows the full context.
 
-Go To keeps no message history and reads no transcript files. [Hide Names](hide-names.md) disables the preview and replaces names in results. Text you type in the search field stays visible.
+Go To keeps no message history and reads no transcript files. [Hide Names](hide-names.md) disables the preview and replaces names in results. Search accepts both the displayed names and the originals. Text you type in the search field stays visible.
 
 ## Jump without opening Go To
 
-With [Agents Sidebar](unread-agents.md) installed, **Cmd+Alt+P** on Mac or **Alt+Shift+P** on Windows steps through Needs you and Finished & unread. From another pane it starts at the top. It wraps at the end and leaves working and idle agents alone.
+With [Agents Sidebar](unread-agents.md) installed, **Cmd+Alt+P** on Mac or **Alt+Shift+P** on Windows steps through Needs you and Finished & unread. From another pane it starts at the top. When opening a reply clears its unread mark, the next jump continues down the list. It wraps at the end and skips working and idle agents.
 
 ## Install the shortcuts
 

@@ -14,7 +14,7 @@ A standalone popup in `packages/go-to/mods/go-to/`. Cmd+P (Windows Alt+P) runs `
 
 - Keep the sidebar's navigation order untouched. Never call `setAgentOrder` or change a mark in the popup. Use `agent.focus` with the full address, including any machine prefix. Other panes use `pane.focus`, a tab without a pane uses `tab.select`.
 - Open with Idle collapsed. A query reveals matching idle agents without changing the fold. Skip section labels with the arrow keys except the Idle toggle. Preserve the selected identity when live statuses reorder results. Enter comes from the field's submit event. Handle raw keys only when the popup itself has focus.
-- Hide Names uses the same aliases as the sidebar. Suppress preview reads and clear preview text while hidden or inactive. Never put previews in tooltips, search terms or persistent storage. The typed query remains visible. Wait 100 ms before a screen read and discard stale replies, including a previous read of the same address. No screen polling.
+- Hide Names uses the same aliases as the sidebar. Match the displayed title and details as well as the original search fields. Suppress preview reads and clear preview text while hidden or inactive. Never put previews in tooltips, search terms or persistent storage. The typed query remains visible. Wait 100 ms before a screen read and discard stale replies, including a previous read of the same address. No screen polling.
 - Keep the popup content sized, with a bounded scroll area. Its field uses the `mod:go-to > Input` section for arrows.
 
 ## Trying it

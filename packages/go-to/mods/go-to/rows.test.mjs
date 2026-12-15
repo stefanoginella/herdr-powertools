@@ -97,3 +97,36 @@ test("jump cycles only attention rows and includes a blocked nested helper exact
   assert.equal(nextAttention(list, "b").address, "e");
   assert.equal(nextAttention([agents[0]], "a"), null);
 });
+
+test("Hide Names accepts the visible project, title and machine as well as the original query", () => {
+  const data = model([agent("remote/t1", "idle", 1, "Fix paging")], { hidden: true, expanded: true });
+  const [shown] = items(rows(data));
+  for (const query of [shown.title, ...shown.detail.split(" · "), "atlas remote paging"]) {
+    const matches = items(rows({ ...data, query, expanded: false }));
+    assert.deepEqual(matches.map(r => r.id), [shown.id], query);
+  }
+});
+
+test("clearing a mark or seeing a finished reply advances to the following unread agent", () => {
+  const blocked = agent("a", "blocked", 1);
+  const b = agent("b", "idle", 3), c = agent("c", "idle", 2);
+  for (const first of [b, { ...b, status: "done" }]) {
+    const cycle = {};
+    const initial = byAttention([blocked, first, c], [], { b: {}, c: {} });
+    assert.equal(nextAttention(initial, "a", cycle).address, "b");
+    const after = byAttention([blocked, b, c], [], { c: {} });
+    assert.equal(nextAttention(after, "b", cycle).address, "c");
+    assert.equal(nextAttention([blocked, b, c], "c", cycle).address, "a");
+  }
+});
+
+test("the shortcut ignores a previous position from another pane and skips cleared successors", () => {
+  const agents = [agent("a", "blocked", 1), agent("b", "idle", 4), agent("c", "idle", 3), agent("d", "idle", 2)];
+  const initial = byAttention(agents, [], { b: {}, c: {}, d: {} });
+  const after = byAttention(agents, [], { d: {} });
+  const cycle = {};
+  assert.equal(nextAttention(initial, "a", cycle).address, "b");
+  assert.equal(nextAttention(after, "b", cycle).address, "d");
+  assert.equal(nextAttention(initial, "a", cycle).address, "b");
+  assert.equal(nextAttention(after, "other", cycle).address, "a");
+});

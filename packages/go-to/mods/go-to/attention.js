@@ -36,11 +36,20 @@ export function byAttention(agents, terminals, marks) {
   });
 }
 
-export function nextAttention(list, current) {
+// Opening a reply turns it idle. Remember which addresses followed it so
+// the next jump can continue even after the sidebar clears its unread mark.
+export function nextAttention(list, current, cycle = {}) {
   const waiting = list.filter(a => a.status === "blocked" || a.status === "done");
-  if (!waiting.length) return null;
   const i = waiting.findIndex(a => a.address === current);
-  return waiting[(i + 1) % waiting.length];
+  let next = i + 1;
+  if (i < 0 && current && current === cycle.reply && list.some(a => a.address === current && a.status === "idle")) {
+    next = waiting.findIndex(a => cycle.following.has(a.address));
+  }
+  if (next < 0 || next >= waiting.length) next = 0;
+  const target = waiting[next];
+  cycle.reply = target?.status === "done" ? target.address : null;
+  cycle.following = cycle.reply ? new Set(waiting.slice(next + 1).map(a => a.address)) : null;
+  return target ?? null;
 }
 
 export function agentAction(agent) {

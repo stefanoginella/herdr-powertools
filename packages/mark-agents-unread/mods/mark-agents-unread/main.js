@@ -83,6 +83,7 @@ export default class Agents extends View {
     this.folded = new Set(); // groups folded this session (the Idle section is `idleOpen`)
     // The Idle section starts folded and remembers whether it is open (as sheet-side).
     this.idleOpen = localStorage.getItem("idle.open") === "true";
+    this.attentionCycle = {};
     this.missing = {}; // marked agent -> since when it hasn't been listed
     // Each agent's last state and when it changed (ms), kept across restarts.
     try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
@@ -215,7 +216,7 @@ export default class Agents extends View {
   command(c) {
     if (c === "next-attention") {
       const list = byAttention(agents(), terminals(), marks());
-      const target = nextAttention(list, focused()?.terminal);
+      const target = nextAttention(list, focused()?.terminal, this.attentionCycle);
       if (target) run(...agentAction(target));
       else notify({ title: "No agents need your attention" });
       return;

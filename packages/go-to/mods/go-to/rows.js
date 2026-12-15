@@ -53,7 +53,7 @@ function destination(space, tab, item, agent, hidden) {
     tag: item.unread ? "Unread" : status === "blocked" ? reasons[item.report?.kind] : "",
     since: item.since, agent: agent ? item : null,
     action: agent ? agentAction(item) : pane ? ["pane.focus", { pane }] : ["tab.select", { id: tab.id }],
-    search: [space.name, space.machine, named, name, live, app, item.mod, item.title, item.app, item.branch].join(" ").toLowerCase(),
+    search: [space.name, space.machine, named, name, live, app, item.mod, item.title, item.app, item.branch, primary, ...details].join(" ").toLowerCase(),
   };
 }
 
