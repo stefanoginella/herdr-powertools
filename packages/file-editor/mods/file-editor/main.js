@@ -135,6 +135,20 @@ const share = n => Math.max(SHARE_MIN, Math.min(SHARE_MAX, Number(n) || 0.5));
 const DRAG_FROM = 6, EDGE = 0.3, STRIP = 36, STRIP_PAD = 6, TAB_SPACE = 2, TAB_HEIGHT = 26;
 const SPLIT_SAYS = { left: "Split left", right: "Split right", up: "Split up", down: "Split down" };
 
+// Resolve dot segments without walking above a filesystem root, drive or network share.
+// Only Windows paths treat a backslash as a separator.
+function normalizedPath(path) {
+  if (/^(?:[a-z]:|\\\\)/i.test(path)) path = path.replaceAll("\\", "/");
+  const anchor = path.match(/^(?:[a-z]:\/|\/\/[^/]+\/[^/]+(?:\/|$)|\/)/i)?.[0];
+  if (!anchor) return null;
+  const parts = [];
+  for (const part of path.slice(anchor.length).split("/")) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  return anchor + parts.join("/");
+}
+
 const base = path => path.slice(path.lastIndexOf("/") + 1);
 const same = (a, b) => Boolean(a && b) && a.start === b.start && a.end === b.end;
 const idOf = (path, on) => `${on ?? ""}\n${path}`;
@@ -334,7 +348,7 @@ export default class FileEditor extends View {
   // `kept`: what was unsaved the last time ({ draft, base: the file's text the draft began from }).
   load(o, cx, show = true) {
     // A newly split editor hasn't seen which terminal supplied the Files folder.
-    if (o.filesRoot) this.filesRoot = o.filesRoot;
+    if (typeof o.filesRoot === "string" && o.filesRoot) this.filesRoot = o.filesRoot;
     const id = idOf(o.path, o.on);
     let d = this.docs.find(d => d.id === id);
     // `keep`: the keyboard stays where it is (a single click in Files, which keeps it), and the
@@ -1430,7 +1444,7 @@ export default class FileEditor extends View {
       cx.spawn(async cx => {
         await step(cx);
         if (shared(OPEN)?.at === o.at) setShared(OPEN, null);
-        if (Date.now() - o.at < FRESH) this.load({ path: o.path, on: o.on ?? null, select: o.select ?? null, temporary: o.temporary === true, aside: o.aside === true, keep: o.keep === true }, cx);
+        if (Date.now() - o.at < FRESH) this.load({ path: o.path, on: o.on ?? null, filesRoot: o.filesRoot, select: o.select ?? null, temporary: o.temporary === true, aside: o.aside === true, keep: o.keep === true }, cx);
         cx.notify();
       });
     }
@@ -1556,9 +1570,10 @@ export default class FileEditor extends View {
     const terminals = panes().filter(p => p.terminal && p.cwd);
     const root = this.filesRoot ?? terminals.find(p => p.tab === this.tab)?.cwd
       ?? terminals.find(p => space.tabs.some(t => t.id === p.tab))?.cwd ?? space.folder;
-    if (!root) return null;
-    const prefix = root.endsWith("/") ? root : root + "/";
-    return d.path.startsWith(prefix) ? d.path.slice(prefix.length) : null;
+    const folder = root && normalizedPath(root), path = normalizedPath(d.path);
+    if (!folder || !path) return null;
+    const prefix = folder.endsWith("/") ? folder : folder + "/";
+    return path.startsWith(prefix) ? path.slice(prefix.length) : null;
   }
 
   // The tab's menu: what closes, the pin, and the other side. With one side a tab can make a

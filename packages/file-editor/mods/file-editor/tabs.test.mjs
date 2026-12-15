@@ -536,16 +536,24 @@ test("a close that waits goes back to a file that is still there, and Escape can
   assert.deepEqual(strips(), ["[note.md]", "[y]"]);
 });
 
-test("copy paths use the clicked tab and the folder Files kept from the last focused terminal", () => {
-  let menu, copied;
+test("copy paths use the clicked tab and the folder Files kept from the last focused terminal", async () => {
+  let menu, copied, job;
+  const board = new Map();
   const terminal = { tab: "t", terminal: "second", cwd: "/project/sub", focused: true };
   const { editor, open, cx } = editorTabs({
+    shared: key => board.get(key),
+    setShared: (key, value) => board.set(key, value),
     spaces: () => [{ active: true, machine: "remote", tabs: [{ id: "t" }] }],
     panes: () => [{ tab: "t", terminal: "first", cwd: "/project" }, terminal],
     openOverlay: overlay => { menu = overlay.props.tabMenu; },
   });
   editor.tab = "t";
-  editor.load({ path: "/project/sub/a", on: "remote", filesRoot: "/project/sub" }, cx);
+  editor.seen = { open: null, moved: 0 };
+  editor.editor = "editor";
+  board.set("file-editor.open", { tab: "t", at: Date.now(), path: "/project/sub/a", on: "remote", filesRoot: "/project/sub" });
+  cx.sleep = async () => {};
+  editor.requests({ spawn(fn) { job = fn(cx); } });
+  await job;
   assert.equal(editor.relativePath(editor.doc()), "a");
   terminal.cwd = "/project/sub/docs";
   editor.arrived(cx);
@@ -565,6 +573,21 @@ test("copy paths use the clicked tab and the folder Files kept from the last foc
   assert.equal(relative()[2], false);
   editor.openTabMenu(open(file.path));
   assert.equal(relative()[2], false);
+});
+
+test("relative paths resolve dot segments before checking the Files folder", () => {
+  const { editor, open } = editorTabs({ spaces: () => [{ active: true }], panes: () => [] });
+  editor.filesRoot = "/project";
+  const relative = path => editor.relativePath(open(path));
+  assert.equal(relative("/project/../outside/a"), null);
+  assert.equal(relative("/project/src/.././docs/a"), "docs/a");
+  editor.filesRoot = "/other/../project/./";
+  assert.equal(relative("/project/docs/a"), "docs/a");
+  editor.filesRoot = "/";
+  assert.equal(relative("/project/../a"), "a");
+  editor.filesRoot = "C:\\project";
+  assert.equal(relative("C:\\project/src/../a"), "a");
+  assert.equal(relative("C:\\project/../outside/a"), null);
 });
 
 test("a tab's menu opens the file's history in the diff pane, named as git has the file", async () => {
