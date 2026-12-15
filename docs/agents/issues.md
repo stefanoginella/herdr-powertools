@@ -1,0 +1,35 @@
+# `issues`
+
+Notes for agents on the mod in `packages/issues/mods/issues/`. The index and what holds for every mod are in `AGENTS.md`.
+
+The open GitHub issues of the focused repository, in the right panel. It is not a clone. It only reads (`data.test.mjs` checks the sources for a write).
+
+## What is where
+
+- `main.js`: the panel. `location()` is the focused terminal's folder and machine, kept while a mod pane has the focus; `shown()` says whether it may work at all; `due()` decides what to read, on a 20 s timer and from `render()` when the panel comes back or the folder changed; `refresh()` finds the repository and reads it; `checkRefs()` sees branches move. `rows()` is what the list shows, `at()` the row the keyboard is on, `listKey()` its keys, `framed()` the element that holds the keyboard.
+- `data.js`: the two `gh` calls (`repoOf()`, `fetchIssues()`, one GraphQL query per 100 issues, at most 5), what labels say (`priorityOf()`, `typeOf()`, `areaOf()`, `isBlockedLabel()`), the groups and their order (`grouped()`, `sorted()`), `search()` and `forAgent()`. It touches nothing of the app but `exec`.
+- `issues.svg`: the panel's icon, for a tab bar button.
+- State, in the mod's `localStorage`: `views` (repository → chosen view), `places` (folder and machine → git root and repository, the last 60), `cache` (the last 6 repositories' issues) and `collapsed` (folded groups).
+- The switch: `issues` in shared `powertools.features`, on unless it is `false`. `hide-names` shows and hides the layout's `issues` block by it (`feature-blocks.js`).
+- Keys: none in `keys.json`. `pane.go` reaches the panel (`"focusable": true`), and the rest is `on_key_down`.
+
+## Behavior to preserve
+
+- **Nothing runs out of sight.** No `git` or `gh` while the panel or Herdr's window is hidden, another app is in front, or the feature is off, not even for a new folder. `wasShown` is how a draw tells that the panel came back. A branch seen moving just before the panel was hidden is forgotten again (`checkRefs()`), so that it is found when the panel shows. An explicit refresh still runs.
+- **The frame holds the keyboard, not the row.** Herdr counts Enter and Space on the element that holds the keyboard as a click on it: with the handle on the row, the key unfolded an issue and the click folded it again. `panel.test.mjs` fails if what tracks the handle ever takes clicks.
+- The frame's border is a `focus()` style, which the app draws. Drawn from `is_focused()`, it stayed after the keyboard had left: the panel is not drawn again then.
+- `rows()` gives one entry for each child of the list, since `scroll_to_item()` takes a child's index. Keep them one to one.
+- While a search has text its groups start unfolded, and folds made then are kept apart (`foldedInSearch`) from the saved ones.
+- The view a repository starts on is settled once a visit (`startOn()`): its first priority label must not change the list under the pointer. The query also reads the repository's first 100 labels, so that priority labels no open issue carries count.
+- `forAgent()` leaves out control characters. An escape sequence in an issue could end a terminal's bracketed paste and have the rest taken as typed.
+- The store refuses a value over 1 MiB and the write throws. `keep()` drops the oldest repositories until the issues fit in 900 KiB, counted in UTF-8 bytes, and `store()` never throws.
+- A priority, type, area or blocked label is recognized by the spellings many repositories use, never by one repository's own. `data.test.mjs` lists what counts and what only looks like it.
+- Links open with `cx.open_url()`, which takes http(s) addresses only, on this computer whichever machine the project is on.
+- The letters in `HANGUL` are the list's keys as a Korean keyboard types them.
+- A long unfolded issue can't be scrolled by keyboard: a `ScrollHandle` only brings a child into view.
+
+## Trying it
+
+- `node --test packages/issues/mods/issues/*.test.mjs`. The stand-ins for Herdr are in `docs/tests/issues-host.mjs`.
+- In the screenshot sandbox, `./shoot.sh issues`. `gh` is a stub there, with issues of its own (`build.sh`).
+- Tried in the sandbox on macOS with Herdr 0.1.21: the Flow view, the switch turned off with the panel open (it goes back to Files, and no `gh` runs on going to another project) and on again. In the standalone version this mod comes from: every view, search, an unfolded issue, the panel at 280 px and `pane.go` in the sandbox, and clicks, typing and the keys by hand on macOS. Not tried on Windows or Linux.

@@ -20,6 +20,7 @@ body:
         - Git Diff
         - File Editor
         - Project Search
+        - Issues
         - Go to File
         - File Explorer
         - Hide Names

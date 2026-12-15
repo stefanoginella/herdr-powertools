@@ -1,7 +1,7 @@
 #!/bin/bash
 # shoot.sh [step ...]: the raw shots the pictures are made from, each the whole window as the app
 # drew it, into the sandbox's raw/. After scene.sh. With no step named, all of them, in this order:
-#   diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings panes providers
+#   diff images editor guides split files search goto issues git sidebar stats window usage review history ci tools spotify settings panes providers
 # A step sets the zoom and the panels it needs. The crop boxes in pictures.json are in these shots'
 # pixels: a step that changes a zoom, a panel's width or a pane's place moves them.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -146,6 +146,15 @@ s_goto() {
   req '[{"overlay":{"mod":"go-to-file","kind":"popup","at":"top","offset":40,"width":640,"height":0.66,"props":{"query":"main git"}}}]' 7
   shot goto
   h overlay.close; nap 0.8
+}
+
+# The Issues panel in its Flow view (build.sh chose it), beside an agent at work.
+s_issues() {
+  zoom 1.6; h layout.hide '{"id":"sidebar"}'; h layout.show '{"id":"issues"}'; h layout.show '{"id":"panel"}'
+  h layout.select '{"stack":"panel-body","child":"issues"}'; h layout.resize '{"id":"panel","px":430}'
+  nap 2; draw 6; nap 3; draw 4
+  shot issues
+  h layout.select '{"stack":"panel-body","child":"files"}'
 }
 
 # The Git panel: the graph in its place, the Refs view in a window of the same size.
@@ -359,7 +368,7 @@ s_providers() {
   req '[{"shared":["agent-usage.simpleMode",false]}]' 2
 }
 
-steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto git sidebar stats window usage review history ci tools spotify settings panes providers)
+steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto issues git sidebar stats window usage review history ci tools spotify settings panes providers)
 for s in "${steps[@]}"; do
   declare -F "s_$s" >/dev/null || { echo "shoot: no step $s"; exit 1; }
   echo "== $s"; "s_$s"
