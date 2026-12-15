@@ -12,6 +12,8 @@ Open **Agent Usage** from the command palette, click the widget above Spaces or 
 
 Install Node.js 18 or later on each machine you want to read. Open the dashboard and press `r` to refresh. **Session tracking works without a quota reading.** A provider can report tokens and costs without telling you how much of your subscription is left.
 
+On Windows, if you selected a WSL distribution for **This computer**, install Node.js inside that distribution. The dashboard, sidebar and Simple mode read usage there. The distribution needs access to the Windows folder where Herdr installed Agent Usage.
+
 | App | Session usage | Where limits come from |
 |---|---|---|
 | Claude Code | Transcripts and reported costs | [Statusline cache](#set-up-claude-code) for weekly and five-hour limits. A helper is included. |
@@ -257,6 +259,8 @@ Tokens include input, output, cache writes and cache reads. Claude Code and Open
 - **Codex prices.** Each refresh applies the dated `CODEX_PRICES` table in `collect.mjs` to saved usage, including past GPT-6.3 Astra sessions. A missing model shows “no price”.
 
 On the first scan, the dashboard shows local figures as soon as they are ready and adds other machines as they reply. **Partial** means the totals can still change. Look under **Machines** to see which ones are still reading. If this computer fails to answer within 120 seconds, use **Try again**.
+
+If the local collector fails, hover over the error beside **Try again** for details. **Hide Names** conceals error details that could include personal paths.
 
 On refresh, the previous complete figures stay visible until the scan finishes. If those figures no longer match your agent selection, the dashboard shows partial results as on the first scan. The dashboard keeps your project filter while waiting for replies, with its **×** to clear it, and clears it if the finished scan no longer includes that project. The full dashboard refreshes every five minutes while open and Herdr is active, or every two minutes while an agent is working.
 

@@ -1,6 +1,7 @@
+import { usageView as view } from "../../../../docs/tests/usage-host.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { events, view } from "../../../../docs/tests/mod-view.mjs";
+import { events } from "../../../../docs/tests/mod-view.mjs";
 import { AGENTS, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, quotaAgentsOn } from "./usage-agents.js";
 import { mergeAgy, codexFiveHour, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId } from "./subscriptions.js";
 import { widgetRows, dur } from "./limits.js";
@@ -393,4 +394,21 @@ test("Codex online is opt-in, local, active-only and independent of the session 
   assert.deepEqual(mod.render(cx), []);
   await settle();
   assert.deepEqual(calls, [local]);
+});
+
+test("WSL launches both limits polls with the installed collector and their own flags and deadlines", async () => {
+  const calls = [];
+  const { mod, cx } = widget({ [AGY_QUOTA_NETWORK]: true, "agent-usage.codex": false, "agent-usage.claude": false }, {
+    appHome: () => "D:/Demo App", settings: () => ({ wsl: "Debian" }),
+    sh: async (args, opts) => {
+      calls.push([[...args.slice(3)], opts.timeout]);
+      return { code: 0, stdout: '{"limits":{}}' };
+    },
+  });
+  await mod.look(cx, true);
+  const file = "D:\\Demo App\\mods\\agent-usage\\collect.mjs";
+  assert.deepEqual(calls, [
+    [[file, "--limits", "--no-claude"], 20_000],
+    [[file, "--agy-limits", "--agy-quota-network"], 35_000],
+  ]);
 });

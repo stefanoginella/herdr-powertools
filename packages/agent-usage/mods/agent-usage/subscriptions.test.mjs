@@ -1,8 +1,9 @@
+import { usageView as view } from "../../../../docs/tests/usage-host.mjs";
 import * as mode from "./usage-mode.js";
 import { prepareRemote } from "./remote-run.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { events, view, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
+import { events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 import * as registry from "./usage-agents.js";
 import * as subscriptions from "./subscriptions.js";
 import * as limits from "./limits.js";

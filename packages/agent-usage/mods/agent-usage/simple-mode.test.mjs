@@ -1,3 +1,4 @@
+import { usageHost } from "../../../../docs/tests/usage-host.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
@@ -31,7 +32,7 @@ function setup(state = { "agent-usage.simpleMode": true, "agent-usage.codex": fa
       return { code: 0, stdout: JSON.stringify({ limits: { claude: { at: Date.now(), week }, codexOnline } }) };
     },
   };
-  const { Glance } = functionsFrom(source("glance"), { ...host }, ["Glance"]);
+  const { Glance } = functionsFrom(source("glance"), usageHost(source("glance"), host), ["Glance"]);
   const { Usage } = functionsFrom(source("main"), { ...host, Glance }, ["Usage"]);
   function open(p) {
     props = p;

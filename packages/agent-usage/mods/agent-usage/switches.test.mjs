@@ -1,9 +1,10 @@
+import { usageView as view } from "../../../../docs/tests/usage-host.mjs";
 import { prepareRemote, runRemote } from "./remote-run.js";
 import * as mode from "./usage-mode.js";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
+import { events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 import { AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENTS, QUOTA_AGENT_IDS, agentKey, agentOf, agentsOn, quotaAgentsOn } from "./usage-agents.js";
 import * as reduce from "./reduce.js";
 import { HOUR_MS, WEEK_MS } from "./pace.js";
@@ -577,4 +578,38 @@ test("a replacement scan keeps a preview filter until the final reply settles it
     await settle();
     assert.equal(mod.ensure(cx).T, present ? 50 : 120);
   }
+});
+
+test("WSL runs only the local dashboard in Linux and reads the remote source from Windows", async () => {
+  const paths = [], launches = [];
+  const { mod, cx, calls } = dashboardScan(["box"], { [COLLECT_DEVCONTAINERS]: false }, {
+    readTextFile: async path => { paths.push(path); return "collector"; },
+    host: {
+      appHome: () => "D:\\Demo App", settings: () => ({ wsl: "Debian" }),
+      sh: async (args, opts) => { launches.push([[...args.slice(3)], opts.timeout]); return usage(10); },
+    },
+  });
+  const job = mod.collect(cx);
+  await turn();
+  assert.deepEqual(paths, ["D:\\Demo App/mods/agent-usage/collect.mjs"]);
+  assert.deepEqual(launches, [[["D:\\Demo App\\mods\\agent-usage\\collect.mjs", "--no-devcontainers"], 120_000]]);
+  assert.deepEqual(calls.map(c => c.machine), ["box"]);
+  calls[0].resolve(usage(20));
+  await job;
+  assert.equal(mod.failed, null);
+  assert.equal(mod.snap.ranges.week.T, 30);
+});
+
+test("the dashboard shows the Node error and keeps its details out of Hide Names", async () => {
+  const { mod, cx, calls } = dashboardScan([]);
+  const job = mod.collect(cx);
+  const reason = "Error: Cannot find module '/fixture/collect.mjs'";
+  const stderr = "node:internal/modules/cjs/loader:1520\n  throw err;\n  ^\n\n" + reason + "\n    at loader";
+  calls[0].resolve({ code: 1, stderr });
+  await job;
+  const { failureMessage } = functionsFrom(source("main.js"), { ...panel, View: class {} }, ["failureMessage"]);
+  assert.equal(mod.failed, stderr);
+  assert.equal(failureMessage(mod.failed, false), reason);
+  assert.doesNotMatch(failureMessage(mod.failed, true), /fixture/);
+  assert.equal(failureMessage("node: not found\nmore", false), "node: not found");
 });

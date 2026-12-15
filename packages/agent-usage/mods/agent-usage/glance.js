@@ -18,17 +18,17 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { layoutOptions, readTextFile, exec, home, appHome, theme, settings, layout, run, checking, agents, shared, setShared, window as app } from "herdr";
+import { layoutOptions, readTextFile, exec, home, theme, settings, layout, run, checking, agents, shared, setShared, window as app } from "herdr";
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, limitRows, widgetForecast, levelColor, dur } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
 import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
 import { quotaPrefs, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour } from "./subscriptions.js";
 import { WEEK_MS } from "./pace.js";
+import { runLocal } from "./local-run.js";
 import { sh } from "./sh.js";
 
 const usageOn = () => (shared("powertools.features") ?? layoutOptions()).agent_usage !== false;
 const CACHE = () => `${home()}/.claude/statusline/.usage-cache.json`;
-const COLLECT = () => `${appHome()}/mods/agent-usage/collect.mjs`;
 // The state lock can take up to 15 s after any online request has finished.
 const LIMITS_TIMEOUT = 20_000, ONLINE_TIMEOUT = 35_000;
 const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
@@ -324,7 +324,7 @@ export default class Glance {
         flags.push("--codex-quota-network");
         finishCodex = beginCodexCheck(shared, setShared);
       }
-      const r = await exec("node", [COLLECT(), "--limits", ...flags], { timeout: onlineCopilot || onlineCodex ? ONLINE_TIMEOUT : LIMITS_TIMEOUT });
+      const r = await runLocal(["--limits", ...flags], onlineCopilot || onlineCodex ? ONLINE_TIMEOUT : LIMITS_TIMEOUT);
       if (r.code === 0) doc = JSON.parse(r.stdout);
     } catch {} finally {
       if (usageOn()) {
@@ -397,7 +397,7 @@ export default class Glance {
     const finish = beginCheck(shared, setShared, "agy");
     let reading;
     try {
-      const r = await exec("node", [COLLECT(), "--agy-limits", "--agy-quota-network"], { timeout: ONLINE_TIMEOUT });
+      const r = await runLocal(["--agy-limits", "--agy-quota-network"], ONLINE_TIMEOUT);
       const a = r.code === 0 ? JSON.parse(r.stdout)?.limits?.agy : null;
       if (a?.week?.pct != null || a?.fiveHour?.pct != null) {
         reading = { pct: a.week?.pct ?? null, resets: a.week?.resets ?? null, samples: a.week?.samples ?? [], fiveHour: a.fiveHour ?? null, at: a.at };

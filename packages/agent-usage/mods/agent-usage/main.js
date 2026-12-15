@@ -46,6 +46,7 @@ import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt,
 import { agentIcon } from "./usage-icon.js";
 import Glance, { publishLimits, DASHBOARD_LIMITS } from "./glance.js";
 import * as alias from "./alias.js";
+import { collectorPath, runLocal } from "./local-run.js";
 import { prepareRemote, runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
 import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, COLLECT_DEVCONTAINERS } from "./usage-agents.js";
@@ -56,7 +57,6 @@ import UsageSettings from "./settings.js";
 
 const currentKey = enabled => collectionKey(enabled, quotaPrefs(shared));
 const displayName = id => AGENTS[id] ?? subscriptionName(id, shared("names.hidden") === true);
-const HERE = () => `${appHome()}/mods/agent-usage`;
 const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
 const SNAPSHOT_V = 6;
 const collectDevcontainers = () => shared(COLLECT_DEVCONTAINERS) !== false;
@@ -276,7 +276,6 @@ function startCollection(cx, view) {
     });
   };
   const pending = new Set([null]);
-  const dir = HERE();
   // Align remote days and hours with the local history.
   const tz = view.localTz ?? null;
   const flags = [...(withDevcontainers ? [] : ["--no-devcontainers"]), ...AGENT_IDS.filter((a) => !on.includes(a)).map((a) => `--no-${a}`), ...quotaFlags(on, prefs)];
@@ -303,9 +302,9 @@ function startCollection(cx, view) {
       let r;
       if (machine === null) {
         startChecks(null);
-        r = await exec("node", [`${dir}/collect.mjs`, ...flags], { timeout: COLLECT_TIMEOUT });
+        r = await runLocal(flags, COLLECT_TIMEOUT);
       } else {
-        script ??= readTextFile(`${dir}/collect.mjs`);
+        script ??= readTextFile(collectorPath());
         const text = await script;
         if (!live()) return finish(machine, null, "cancelled");
         // All launches resume in one Herdr task. Repeated hashing can exhaust its 500 ms budget.
@@ -341,13 +340,23 @@ function startCollection(cx, view) {
   };
 }
 
-function parseAnswer(r, error = null) {
+function parseAnswer(r, error, local) {
   if (error != null) return { error: error || "Collection failed" };
-  if (r.code !== 0) return { error: (r.stderr ?? "").trim().split("\n")[0] || `exit code ${r.code}` };
+  if (r.code !== 0) {
+    const message = (r.stderr ?? "").trim() || `exit code ${r.code}`;
+    // Only the local error stays in the dialog. Remote summaries enter the snapshot.
+    return { error: local ? message : message.split("\n")[0] };
+  }
   try {
     const doc = JSON.parse(r.stdout);
     return Array.isArray(doc?.rows) ? { doc, error: null } : { error: "unreadable answer: missing rows" };
   } catch (e) { return { error: `unreadable answer: ${e.message}` }; }
+}
+
+function failureMessage(message, hidden) {
+  if (hidden && message !== COLLECT_EXPIRED) return "Collection failed. Show names to see details.";
+  // Node's loader prints a source location and code before the actual error.
+  return message.match(/^\w*Error(?: \[\w+\])?: .+/m)?.[0] ?? message.split("\n")[0];
 }
 
 // ---------------------------------------------------------------- the view
@@ -616,7 +625,7 @@ export default class Usage extends View {
         while (ready.length) {
           const { machine, r, error, expired } = ready.shift();
           if (!current()) return;
-          const answer = parseAnswer(r, error);
+          const answer = parseAnswer(r, error, machine === null);
           answers.set(machine, answer);
           // A read the deadline ended brought no reply: its online check stays
           // unfinished, for Settings to call interrupted at its own deadline.
@@ -2551,8 +2560,10 @@ export default class Usage extends View {
       .child(this.header(t));
     const body = v_flex().id("usage-body").flex_1().min_h(0).overflow_y_scroll();
     if (this.failed) {
+      const hidden = this.hidden();
       body.child(h_flex().flex_none().px(PAD).py(8).gap(12).items_center().border_b(1).border_color(t.border).text_size(BODY)
-        .child(div().flex_1().min_w(0).truncate().text_color(t.ansi1).child(this.failed))
+        .child(div().id("usage-failure").flex_1().min_w(0).truncate().text_color(t.ansi1)
+          .when(!hidden, el => el.tooltip(this.failed)).child(failureMessage(this.failed, hidden)))
         .child(div().id("usage-retry").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).px(8).py(3).rounded(5).cursor_pointer().text_color(t.muted)
           .hover((st) => st.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => cx.spawn(async (cx) => this.collect(cx)))
