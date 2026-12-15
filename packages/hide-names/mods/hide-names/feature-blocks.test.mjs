@@ -45,7 +45,7 @@ test("late migration cannot overwrite a change or an active layout switch", asyn
 test("the status block shows only installed, enabled features and hides them without editing the layout file", async () => {
   const h = setup(async path => path.includes("/spotify-mini/") ? null : "{}");
   assert.equal(h.find(layout, "status").content.props.manageFeatures, true);
-  h.values[key] = { agent_usage: false };
+  h.values[key] = { agent_usage: false, issues: false };
   await h.syncBlocks();
   assert.deepEqual(h.calls, [["layout.show", "machine-stats"]]);
   const block = h.find(layout, "machine-stats");
@@ -58,11 +58,28 @@ test("the status block shows only installed, enabled features and hides them wit
   } finally { block.hidden = true; }
 });
 
+test("turning Issues off while it is the panel shown goes back to Files first", async () => {
+  const h = setup(async () => "{}");
+  const block = h.find(layout, "issues"), body = h.find(layout, "panel-body");
+  assert.equal(block.hidden, true);
+  h.values[key] = { agent_usage: false, machine_stats: false, spotify_mini: false, issues: false };
+  block.hidden = false;
+  try {
+    await h.syncBlocks();
+    assert.deepEqual(h.calls.splice(0), [["layout.hide", "issues"]], "another panel stays");
+    body.active = "issues";
+    const selected = [];
+    h.host.run = (command, args) => selected.push([command, { ...args }]);
+    await h.syncBlocks();
+    assert.deepEqual(selected, [["layout.select", { stack: "panel-body", child: "files" }], ["layout.hide", { id: "issues" }]]);
+  } finally { block.hidden = true; body.active = "files"; }
+});
+
 test("late manifest replies do not show disabled blocks", async () => {
   const h = setup(async () => "{}");
   h.values[key] = {};
   const pending = h.syncBlocks();
-  h.values[key] = { agent_usage: false, machine_stats: false, spotify_mini: false };
+  h.values[key] = { agent_usage: false, machine_stats: false, spotify_mini: false, issues: false };
   await pending;
   assert.deepEqual(h.calls, []);
 });
@@ -79,7 +96,7 @@ test("watch only for missing enabled packages, and release the watch on disable"
     pending.cancel = () => { cancels++; resolve([]); };
     return pending;
   };
-  h.values[key] = { machine_stats: false, agent_usage: false };
+  h.values[key] = { machine_stats: false, agent_usage: false, issues: false };
   h.followBlocks(owner, cx);
   h.followBlocks(owner, cx);
   await new Promise(resolve => setImmediate(resolve));

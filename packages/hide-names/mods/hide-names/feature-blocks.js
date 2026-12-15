@@ -8,12 +8,22 @@ const blocks = [
   ["spotify_mini", "spotify-status", "spotify-mini"],
   ["machine_stats", "machine-stats", "machine-stats"],
   ["agent_usage", "usage-side", "agent-usage"],
+  ["issues", "issues", "issues"],
 ];
 
 function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
     const match = find(child, id);
+    if (match) return match;
+  }
+}
+
+// The stack that shows the block now, when another of its children could be shown instead.
+function stackShowing(node, id) {
+  if (node?.type === "stack" && node.active === id && node.children[0].id !== id) return node;
+  for (const child of node?.children ?? []) {
+    const match = stackShowing(child, id);
     if (match) return match;
   }
 }
@@ -49,6 +59,9 @@ export async function syncBlocks() {
     const manifest = await readTextFile(appHome() + "/mods/" + mod + "/mod.json").catch(() => null);
     if (shared("layout") !== name || (supported && shared(KEY)?.[key] !== false) !== on) return;
     if (manifest == null) return on;
+    // A panel turned off while it is the one shown gives its place to the stack's first.
+    const stack = on ? null : stackShowing(layout(), id);
+    if (stack) run("layout.select", { stack: stack.id, child: stack.children[0].id });
     run(on ? "layout.show" : "layout.hide", { id });
   }));
   return missing.some(Boolean);
