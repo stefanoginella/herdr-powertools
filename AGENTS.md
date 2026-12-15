@@ -16,7 +16,7 @@ The mod sources are under `packages/<feature>/mods/<name>/`. Herdr reads real co
 |---|---|---|
 | `spaces-sidebar` | A clone of Herdr's `spaces` sidebar (from version 0.1.21), drawn as 0.1.19's `sheet-side` spaces list with its Space marks option, with one level of named, foldable folders of spaces, and each space's containers (DDEV, Docker Compose) and agents | `docs/agents/spaces-sidebar.md` |
 | `machine-stats` | CPU, GPU, RAM, disk, power and temperature of every machine, collected for `spaces-sidebar` to draw under each machine header. Not a clone | `docs/agents/machine-stats.md` |
-| `mark-agents-unread` | A clone of Herdr's `agents` list (from version 0.1.21), drawn as 0.1.19's `sheet-side` agents list with its Helpers option, where an idle agent can be marked unread | `docs/agents/agents-unread.md` |
+| `mark-agents-unread` | Agents Sidebar, a clone of Herdr's `agents` list (from version 0.1.21), drawn as 0.1.19's `sheet-side` agents list with its Helpers option, task lists, pins and unread marks | `docs/agents/agents-unread.md` |
 | `file-explorer` | A clone of Herdr's `files` panel (from version 0.1.21) without its preview, with file type icons, a right-click menu, drag to move, drops from Finder and undo | `docs/agents/files-actions.md` |
 | `file-editor` | A text editor that opens as a pane beside the terminals. Not a clone | `docs/agents/file-editor.md` |
 | `editor-links` | A link handler: Cmd-click on a file path in a terminal opens it in `file-editor`. Not a clone | `docs/agents/editor-links.md` |

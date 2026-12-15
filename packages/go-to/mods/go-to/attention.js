@@ -1,4 +1,4 @@
-// Shared by Go To and Mark Agents Unread. Reading this list never settles a mark
+// Shared by Go To and Agents Sidebar. Reading this list never settles a mark
 // or changes the sidebar order used by agent.next and the number keys.
 const priority = { blocked: 0, done: 1, working: 2, idle: 3 };
 

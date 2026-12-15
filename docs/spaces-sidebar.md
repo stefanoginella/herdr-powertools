@@ -13,7 +13,7 @@ Each machine has folders of its own, drawn under its header, and a folder holds 
 - **Move a folder:** drag its header. Drop it on another folder's header to put it inside, or on that header's top edge to place it before. Or right-click it: **Move to** lists the folders it can go into, and **Top level** takes it out of every folder. A folder never goes into itself or a folder inside it.
 - **New space in a folder:** the `+` on a folder's header, shown while the pointer is on it, makes a space in that machine's home folder and files it there. The folder menu’s **New space here** uses the same action. Both file the specific space they create.
 - **Rename or remove a folder:** right-click it. Removing a folder hands its spaces and folders to the folder that held it, or leaves them at the root. Nothing is closed.
-- **Fold:** click the header. A folded folder shows how many spaces it holds, its folders' included, and a dot when one of them needs you or has an agent [marked unread](unread-agents.md).
+- **Fold:** click the header. A folded folder shows how many spaces it holds, its folders' included, and a warning when an agent needs you or has [unread work](unread-agents.md).
 
 A space's row also says what runs in it:
 
@@ -28,13 +28,15 @@ Right-click a running local DDEV project for **Open site** and **Open Mailpit**.
 
 ## Agents under their spaces
 
-In the Power Tools layout, **Settings → Look → Agents** chooses where agents are listed. **Separate list**, the default, keeps the [Agents list](unread-agents.md) under the spaces. **Under their spaces** drops that list and shows each space's agents right under it, each followed by its helpers.
+In the Power Tools layout, **Settings → Look → Agents** chooses where agents are listed. **Separate list**, the default, keeps the [Agents Sidebar](unread-agents.md) below the spaces. **Under their spaces** shows each space's agents directly beneath it, each followed by its helpers.
 
-![The Spaces sidebar shows agents and a helper under their spaces. The Power Tools options show Under their spaces selected.](images/agents-under-spaces.webp)
+Waiting agents and helpers show **Needs you**, or `!` when space is tight. A folded folder shows `!` when someone inside needs you. Finished and unread agents have a solid dot and a heavier name. A spinner means working and a ring means idle.
+
+![The rate limits agent shows Needs you. The folded Lab folder shows an exclamation mark for a waiting helper.](images/agents-under-spaces.webp)
 
 An agent's row works as it does in the Agents list. Click it to go to the agent, and click its ring or dot to mark it unread or read. Hover it to pin it or, for an idle agent, close it. Right-click it for the same actions, with the key that marks the agent you're looking at. A pinned agent goes first among its space's agents. Click the agent's icon or the chevron on its row to fold its helpers. The **Helpers** option sets how they start, and your own folds are kept in both modes.
 
-To fold a space's agents, click the chevron at the end of its row: it shows while the pointer is on the row, and stays while the agents are folded. The space's number still counts them, in the color of the most urgent one. The sidebar remembers which spaces are folded. `agent.next`, `agent.prev` and `agent.select:N` follow the order drawn: spaces from top to bottom, folded ones included, and pinned agents first within each space. On the rail, each space keeps its mark and its status glyph, and there are no agent rows.
+Click the arrow at the end of a space’s row to hide or show its agents. The arrow stays visible whenever the space has agent rows. Docker and DDEV buttons line up whether or not a space has agents. The space's number still counts them, in the color of the most urgent one. The sidebar remembers which spaces are folded. `agent.next`, `agent.prev` and `agent.select:N` follow the order drawn: spaces from top to bottom, folded ones included, and pinned agents first within each space. On the rail, each space keeps its mark and its status glyph, and there are no agent rows.
 
 [Agent tasks](unread-agents.md#agent-tasks) show in the Agents list only, for now.
 

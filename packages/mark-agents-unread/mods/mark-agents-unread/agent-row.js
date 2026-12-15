@@ -165,6 +165,11 @@ function fold(t, a, subs, { folded, forced }, listed) {
 
 const NO_HELPERS = { folded: false, forced: false };
 
+function helperName(k, hidden) {
+  const name = k.name || k.template;
+  return name ? (hidden ? alias.label(name, k.program?.name) : name) : k.program?.name || (hidden ? "Helper" : k.address);
+}
+
 // An agent's row. `a`: the agent as drawn (pins.drawn(), an unread one's status "done" with
 // `unread`). `o`:
 //   name, more?, full?   what it says; `full` adds "· more" after the name (a row with no space above)
@@ -174,12 +179,13 @@ const NO_HELPERS = { folded: false, forced: false };
 //   onMenu               opens its right-click menu
 //   subs?, helpers?, listed   its helpers (tree()), their fold (helpersOf()), address -> status
 //   chip?                the task count (the agents list's tasks.js)
+//   unified?             emphasize waiting and finished agents in the spaces tree
 //   compactMark?         the mark's "!" in place of "Needs you"
 //   pl?, h?              its left padding and height: 8 and 30 in the list
 export function agentRow(t, a, o) {
   const { name, more = null, full = false, machine = null, tip = "", when = 0, now = Date.now(), hovered = false,
     setHovered = () => {}, onMenu = () => {}, subs = [], helpers = NO_HELPERS, listed = new Map(), chip = null,
-    compactMark = false, pl = 8, h = 30 } = o;
+    compactMark = false, unified = false, pl = 8, h = 30 } = o;
   const pic = icon(a.program, 15, t.foreground);
   const idle = a.status === "idle" && !a.focused;
   const isPinned = a.pinned;
@@ -263,7 +269,8 @@ export function agentRow(t, a, o) {
     .when(Boolean(pic), (el) => el.child(div().id(`agent-fold-${a.address}`).flex_none()
       .when(subs.length > 0 && !helpers.forced, (el) => el.on_click(toggleHelpers(a, helpers.folded))).child(pic)))
     .child(h_flex().flex_1().min_w(0).items_center().gap(5)
-      .child(div().min_w(0).max_w(full && more ? 112 : 200).truncate().text_color(idle ? t.muted : t.foreground).child(name))
+      .child(div().min_w(0).max_w(full && more ? 112 : 200).truncate().text_color(idle ? t.muted : t.foreground)
+        .when(unified && a.status === "done", (el) => el.font_semibold()).child(name))
       .when(full && Boolean(more), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${more}`))))
     .when(Boolean(machine), (el) => el.child(div().text_size(10).text_color(t.dim).child(machine)))
     .when(Boolean(chip), (el) => el.child(chip))
@@ -278,7 +285,7 @@ export function agentRow(t, a, o) {
 // block shows), hidden (names), chip?, compact? (the mark's "!"), pl? (28 in the list) }.
 // A click focuses a kept helper and peeks at any other.
 export function subRow(t, s, o) {
-  const { listed, shown = null, hidden = false, chip = null, compact = false, pl = 28 } = o;
+  const { listed, shown = null, hidden = false, chip = null, compact = false, unified = false, pl = 28 } = o;
   const k = s.t;
   const st = kidStatus(k, listed);
   const pic = icon(k.program, 14, t.foreground);
@@ -299,7 +306,8 @@ export function subRow(t, s, o) {
       .when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))
       .when(l === "└" || l === "├", (el) => el.border_b(1.5).rounded_bl(6))))
     .when(Boolean(pic), (el) => el.child(div().mr(8).child(pic)))
-    .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(hidden && (k.name || k.template) ? alias.label(k.name || k.template, k.program?.name) : k.name || k.template || k.program?.name || k.address))
+    .child(div().flex_1().truncate().text_color(on || (unified && (st === "blocked" || st === "done")) ? t.foreground : t.muted)
+      .when(unified && st === "done", (el) => el.font_semibold()).child(helperName(k, hidden)))
     .when(Boolean(chip), (el) => el.child(chip))
     .child(status(t, { status: st }, compact));
 }

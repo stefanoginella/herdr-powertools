@@ -59,7 +59,6 @@ function find(node, id) {
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const sidebarWidth = () => find(layout(), "sidebar")?.size?.px ?? Infinity;
-const narrow = () => sidebarWidth() < 160;
 
 // A repo's name from its git folder: the folder holding .git, a bare repo's own
 // name, or the folder holding a hidden bare repo (<project>/.bare).
@@ -211,7 +210,6 @@ export default class Spaces extends View {
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
     this.resetStacks();
     this.hotFolder = null; // the folder whose header the pointer is on: its + shows
-    this.hotSpace = null; // the space whose row the pointer is on: its agents' fold shows
     this.agentsUnder = new UnderSpaces(); // the agents under their spaces (agents.js), when the layout says so
     // Background work: not in a check, which would run `hc` for real and leave the host calls,
     // timers and loop stranded. What the first draw needs is set above.
@@ -937,7 +935,7 @@ export default class Spaces extends View {
   // and master/main go: nearly every space is on one. When the row is full, it
   // and the name both start from their text's width and give way in proportion.
   // Its tooltip (as sheet-side's) says it all: the repo, the branch and how far ahead and behind.
-  gitTail(g, tree, name, t, id) {
+  gitTail(g, tree, name, t, id, compact = false) {
     const raw = g.branch ?? "detached";
     const fullName = name.toLowerCase();
     const emoji = EMOJI.exec(name)?.[0];
@@ -954,7 +952,8 @@ export default class Spaces extends View {
     const full = [`${names.repo(g.name)} \u00b7 ${names.branch(raw)}`, counts].filter(Boolean).join(" ");
     return h_flex()
       .flex_auto()
-      .min_w(where ? SIDE_MIN : 0)
+      .min_w(where && !compact ? SIDE_MIN : 0)
+      .when(compact, el => el.overflow_hidden())
       .justify_end()
       .items_center()
       .text_size(11.5)
@@ -1034,7 +1033,7 @@ export default class Spaces extends View {
 
   // A folder's header: click folds, drag reorders it, a space dropped on it goes in (on a top-level
   // folder's top edge: before it), and so does a folder dropped on its lower part. Folded, it speaks
-  // for its spaces and its subfolders': how many, and a dot when one needs you.
+  // for its spaces and its subfolders': how many, and a warning when one needs you.
   // Hovered (and nothing dragged), a + makes a new space in it. `depth`: 0 at the top.
   folderRow(f, inside, t, collapsed, depth = 0) {
     const indent = INDENT * depth;
@@ -1042,6 +1041,7 @@ export default class Spaces extends View {
     const aimed = o?.on === "folder" && o.id === f.id;
     const into = aimed && o.pos === "into";
     const urgent = f.folded ? ["blocked", "done"].find((s) => inside.some((w) => this.statusOf(w) === s)) : null;
+    const warning = this.showAgents && urgent === "blocked" ? "!" : glyph(urgent);
     const active = f.folded && inside.some((w) => w.active);
     const toggle = () => this.change((m) => model.setFolded(m, f.id, !f.folded));
     const open = () => this.menu("folder", { id: f.id });
@@ -1061,7 +1061,7 @@ export default class Spaces extends View {
         .on_click(toggle)
         .on_mouse_down("right", open)
         .child(svg("mods/workspace-chrome/folder.svg").size(13).flex_none().text_color(f.folded ? t.muted : t.dim))
-        .when(Boolean(urgent), (el) => el.child(div().absolute().right(5).text_color(tone(t, urgent)).child(glyph(urgent)))));
+        .when(Boolean(urgent), (el) => el.child(div().absolute().right(5).text_color(tone(t, urgent)).when(warning === "!", el => el.font_semibold()).child(warning))));
     return h_flex()
       .relative()
       .id(`folder-${f.id}`)
@@ -1104,7 +1104,7 @@ export default class Spaces extends View {
       .child(h_flex().size(18).flex_none().items_center().justify_center()
         .child(svg("mods/workspace-chrome/folder.svg").size(14).flex_none().text_color(active ? t.muted : t.dim)))
       .child(div().flex_1().min_w(0).truncate().font_medium().child(label))
-      .when(Boolean(urgent), (el) => el.child(div().flex_none().text_color(tone(t, urgent)).child(glyph(urgent))))
+      .when(Boolean(urgent), (el) => el.child(div().flex_none().text_color(tone(t, urgent)).when(warning === "!", el => el.font_semibold()).child(warning)))
       .when(f.folded && inside.length > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(String(inside.length))))
       .when(this.hotFolder === f.id && !d, (el) => el.child(h_flex()
         .id(`folder-new-${f.id}`)
@@ -1181,6 +1181,10 @@ export default class Spaces extends View {
     const fill = markFill(t, (shared("space.colors") ?? {})[w.id], letters);
     const own = this.stackMap[w.id] ?? [];
     const sessions = this.activity.get(w.id)?.count ?? 0;
+    const canFold = this.showAgents && this.agentsUnder.count(w.id) > 0;
+    const foldSlot = canFold || (this.showAgents && own.length > 0);
+    // Leave the fold and container buttons reachable when the branch and name compete for room.
+    const compact = foldSlot && this.width - inset < 230;
     const urgent = this.statusOf(w);
     const label = names.space(w.name); // hide names
     // With dots, a leading emoji is the mark and leaves the name (as sheet-side).
@@ -1211,10 +1215,6 @@ export default class Spaces extends View {
         const upper = (e.local_position?.y ?? 0) < (e.bounds?.height ?? 0) / 2;
         this.aimAt(w, at, at.first && upper ? "before" : "after", cx);
       })
-      .on_hover((hovered, cx) => {
-        const next = hovered ? w.id : this.hotSpace === w.id ? null : this.hotSpace;
-        if (next !== this.hotSpace) { this.hotSpace = next; cx.notify(); }
-      })
       .on_mouse_up("left", (_e, cx) => this.release(cx, (d) => { if (d.row === w.id) run("space.select", { id: w.id }); }))
       .on_mouse_down("right", () => this.menu("space", { id: w.id, git: g ? (g.linked ? "linked" : "main") : null, nested: Boolean(tree), kids: tree ? [] : at.kids, open: this.project(w, g), stacks: own.map((s) => ({ ...s, acting: this.acting[s.id] ?? null })), on: w.machine ?? null, local: !w.machine }))
       .child(
@@ -1227,12 +1227,12 @@ export default class Spaces extends View {
             .when(sessions > 0, el => el.child(this.sessionBadge(sessions, urgent, on, t)))))
           .when(!tree && !letters, el => el.child(this.dotMark(emoji, fill, sessions > 0 ? this.sessionBadge(sessions, urgent, on, t, "dot") : null)))
           .when(Boolean(tree) && sessions > 0, el => el.child(this.sessionBadge(sessions, urgent, on, t, "inline")))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(text))
-          .child(g ? this.gitTail(g, tree, w.name, t, w.id) : div().flex_1())
+          .child(div().flex_initial().min_w(compact ? 32 : SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(text))
+          .child(g ? this.gitTail(g, tree, w.name, t, w.id, compact) : div().flex_1())
           // A dev container's stacks have a button of their own, after the project's.
           .when(own.some((s) => !s.dev), el => el.child(this.stackButton(w, own.filter((s) => !s.dev), t, "stack")))
           .when(own.some((s) => s.dev), el => el.child(this.stackButton(w, own.filter((s) => s.dev), t, "dev")))
-          .when(this.showAgents && this.agentsUnder.count(w.id) > 0 && (this.hotSpace === w.id || this.agentsUnder.isFolded(w.id)), el => el.child(this.agentsFold(w, t))),
+          .when(foldSlot, el => el.child(this.agentsFold(w, t, canFold))),
       );
   }
 
@@ -1275,14 +1275,13 @@ export default class Spaces extends View {
     return (RANK[own] ?? 0) > (RANK[w.status] ?? 0) ? own : w.status;
   }
 
-  // The fold of a space's agents, at the end of its row: shown while the row is hovered or folded.
-  agentsFold(w, t) {
+  // Keep container buttons aligned even on a row without agents. The empty slot has no handlers.
+  agentsFold(w, t, canFold) {
+    const slot = h_flex().size(18).mr(-4).flex_none();
+    if (!canFold) return slot;
     const folded = this.agentsUnder.isFolded(w.id);
-    return h_flex()
+    return slot
       .id(`agents-fold-${w.id}`)
-      .size(18)
-      .mr(-4)
-      .flex_none()
       .rounded(4)
       .items_center()
       .justify_center()
@@ -1478,7 +1477,8 @@ export default class Spaces extends View {
       this.runStacks(r.op, r.stacks, r.on ?? null, cx);
     });
     const t = theme();
-    const collapsed = narrow();
+    this.width = sidebarWidth();
+    const collapsed = this.width < 160;
     const sp = spaces();
     this.assignColors(sp);
     const raw = agents();
@@ -1488,7 +1488,7 @@ export default class Spaces extends View {
     // leaves the order to this one.
     this.showAgents = under();
     if (this.showAgents) {
-      this.agentsUnder.prepare(snapshot);
+      this.agentsUnder.prepare(snapshot, this.width);
       if (!checking()) {
         this.agentsUnder.prune(sp);
         this.agentsUnder.wake(cx);

@@ -92,7 +92,12 @@ test("a nested helper error outranks unread marks through a folded subfolder, ev
     for (const rail of [false, true]) {
       warnings.length = 0;
       panel.section([parent], theme, rail);
+      assert.deepEqual(warnings, [folder ? "!" : rail ? "●" : "1"]);
+      panel.showAgents = false;
+      warnings.length = 0;
+      panel.section([parent], theme, rail);
       assert.deepEqual(warnings, [folder || rail ? "●" : "1"]);
+      panel.showAgents = true;
     }
     if (folder) folder.f.folded = false;
   }
@@ -107,4 +112,42 @@ test("a helper must still be live and reachable to warn its parent's space", () 
     live("t2", "t1", "error"), // A kept helper uses its listed status.
   ];
   assert.deepEqual({ ...agentSnapshot(agents, all, {}).activity.get("a") }, { count: 2, status: "idle" });
+});
+
+test("container buttons reserve the fold arrow's width even without agents, only in unified mode", () => {
+  function element() {
+    const el = new Proxy({ children: [], props: {} }, { get: (target, key) => {
+      if (key in target) return target[key];
+      return (a, b) => {
+        if (key === "when" && a) b(el);
+        else if (key === "child") target.children.push(a);
+        else target.props[key] = a;
+        return el;
+      };
+    } });
+    return el;
+  }
+  const panel = view(source("./main.js"), {
+    model: {}, RANK: rows.RANK, h_flex: element, v_flex: element, div: element, svg: element,
+    names: { space: s => s }, shared: () => ({}), lettersOn: () => false, markFill: () => "blue",
+  });
+  const w = { id: "s", name: "App", status: "idle" };
+  panel.activity = new Map();
+  panel.stackMap = { s: [{ dev: false }] };
+  panel.stackButton = () => "container";
+  panel.agentsUnder = new UnderSpaces();
+  panel.agentsUnder.groups = new Map();
+  const row = () => panel.row({ w }, {}, {}).children.at(-1).children;
+  panel.showAgents = true;
+  const empty = row();
+  assert.equal(empty.at(-2), "container");
+  assert.deepEqual(empty.at(-1).children, []);
+  assert.equal(empty.at(-1).props.on_click, undefined);
+  panel.agentsUnder.groups.set("s", [agent("t1", "s")]);
+  const active = row();
+  assert.equal(active.at(-2), "container");
+  assert.equal(active.at(-1).props.id, "agents-fold-s");
+  for (const key of ["size", "mr"]) assert.equal(empty.at(-1).props[key], active.at(-1).props[key]);
+  panel.showAgents = false;
+  assert.equal(row().at(-1), "container");
 });

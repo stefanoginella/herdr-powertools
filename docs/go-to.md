@@ -24,7 +24,7 @@ Go To keeps no message history and reads no transcript files. [Hide Names](hide-
 
 ## Jump without opening Go To
 
-With [Mark Agents Unread](unread-agents.md) in the sidebar, **Cmd+Alt+P** on Mac or **Alt+Shift+P** on Windows steps through Needs you and Finished & unread. From another pane it starts at the top. It wraps at the end and leaves working and idle agents alone.
+With [Agents Sidebar](unread-agents.md) installed, **Cmd+Alt+P** on Mac or **Alt+Shift+P** on Windows steps through Needs you and Finished & unread. From another pane it starts at the top. It wraps at the end and leaves working and idle agents alone.
 
 ## Install the shortcuts
 

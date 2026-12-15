@@ -2,7 +2,9 @@
 
 Notes for agents on the mod in `packages/mark-agents-unread/mods/mark-agents-unread/`. The index and what holds for every mod are in `AGENTS.md`.
 
-The gallery calls this mod Mark Agents Unread, and the sidebar heading is Agents. It is a clone of Herdr's `agents` list (from version 0.1.21) where an idle agent can be marked unread. A marked agent is drawn with the done dot and appears in the Done section in the priority view. Since 0.1.19 it is drawn as Herdr's `sheet-side` agents list (`mods/sheet-side/agents.js` and `main.js`), the list of Herdr's `main`, and reads that layout's Helpers option.
+The gallery and docs call this mod **Agents Sidebar**. The heading in Herdr is **Agents**. Keep the package folder and mod ID `mark-agents-unread` so existing installs, layouts, shortcuts and task hooks keep working.
+
+This clone of Herdr's `agents` list (from version 0.1.21) groups agents by priority or space, shows their tasks and helpers, and supports pins and unread marks. An idle agent marked unread gets the done dot and appears under Done in the priority view unless pinned. Since 0.1.19 it is drawn as Herdr's `sheet-side` agents list (`mods/sheet-side/agents.js` and `main.js`), the list of Herdr's `main`, and reads that layout's Helpers option.
 
 ## What is where
 
@@ -44,7 +46,7 @@ The gallery calls this mod Mark Agents Unread, and the sidebar heading is Agents
 - A mark whose agent is not listed is dropped only after its machine's layout has been readable for 10 seconds. Before that the agent may only be unlisted while a layout loads.
 - The row's dot target takes the same room as the dot it wraps, so rows with and without it line up.
 - A pin shows at once and its look lasts 4 s at most; only one write per row runs at a time, and a slow pin never overwrites a later unpin. A request is written by the list, never by the menu popup, and is never dropped unwritten except when its write fails. The old localStorage `pins` keep migrating.
-- Under their spaces, this copy must keep running in its 0 px block, never `hidden`: it settles the marks, writes the pins and takes the toggle key for the sidebar. Two copies never write one pin or set the agent order: only this list writes pins, and only the sidebar sets the order then.
+- Under their spaces, this copy must keep running in its 0 px block, never `hidden`: it settles the marks, writes the pins and takes the toggle key for the sidebar. The shared rows take an optional `unified` flag for the sidebar’s brighter waiting helper labels and heavier done and unread text. The separate list leaves it off. In both views, with names hidden, a helper with no name, template or program name reads “Helper” so a remote address stays private. Two copies never write one pin or set the agent order: only this list writes pins, and only the sidebar sets the order then.
 
 The instant pin was tried in a screenshot sandbox on stock Herdr, through the menu's rows (a sandbox-only hook in the popup's `init` ran the row's act): Pin to the top put the row in Pinned and `hc get` showed `herdr.pinned` `1`; Unpin removed the label; the requests left `agents.pendingPins` once served. A request for a terminal that doesn't exist was dropped (`hc label` exits 3). A request left while the mod was reloaded was written by the new copy. `pins.test.mjs` covers the look, its expiry and when a request has served. Not tried: the row's pin button (a click), two quick clicks on one row, and an agent on another machine (the sandbox has none).
 

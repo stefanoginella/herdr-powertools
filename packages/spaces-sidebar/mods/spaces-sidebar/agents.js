@@ -86,7 +86,8 @@ export class UnderSpaces {
   }
 
   // Once per render, before the rows.
-  prepare({ list, all, listed }) {
+  prepare({ list, all, listed }, width) {
+    this.width = width;
     this.now = Date.now();
     this.listed = listed;
     this.all = all;
@@ -142,22 +143,29 @@ export class UnderSpaces {
       const helpers = helpersOf(a, subs, this.listed, this.choices);
       const r = this.row(t, a, pl, subs, helpers);
       if (helpers.folded) return [r];
-      return [r, ...subs.map((s) => subRow(t, s, { listed: this.listed, shown: this.shown, hidden: this.hidden, pl: pl + 4 }))];
+      return [r, ...subs.map((s) => subRow(t, s, {
+        unified: true, listed: this.listed, shown: this.shown, hidden: this.hidden, pl: pl + 4,
+        compact: this.width - pl - 13 * s.lines.length < 205,
+      }))];
     });
   }
 
   row(t, a, pl, subs, helpers) {
     const { label, more } = this.labelOf(a);
-    const name = nameUnder({ label, more }, a);
+    const name = nameUnder({ label, more }, a) || a.program?.name || "Agent";
+    // Use the short warning and drop the age before squeezing out the name.
+    const compactMark = a.status === "blocked" && this.width - pl < 205;
     const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
     const hidden = this.hidden;
     const shownMore = hidden && more ? alias.label(more, a.program?.name) : more;
     const shownMachine = hidden && machine ? alias.machine(machine) : machine;
     return agentRow(t, a, {
+      unified: true,
+      compactMark,
       name: hidden ? alias.label(name, a.program?.name) : name,
       machine: shownMachine,
       tip: [shownMore, shownMachine].filter(Boolean).join(" · "),
-      when: typeof a.since === "number" ? Math.min(a.since, this.now) : 0,
+      when: !compactMark && typeof a.since === "number" ? Math.min(a.since, this.now) : 0,
       now: this.now,
       hovered: this.hovered === a.address,
       setHovered: (h) => { this.hovered = h; },

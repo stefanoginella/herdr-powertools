@@ -8,7 +8,7 @@ It is not an IDE. It covers what a session with an agent needs: reading the code
 
 ![Herdr Power Tools showing a weekly usage forecast, project folders and a Git graph](docs/images/power-tools.webp)
 
-**Agent support.** Agent Usage reads Claude Code, Codex, GitHub Copilot CLI, OpenCode and Antigravity CLI. Pi can supply quota readings. The optional Git commit-message writer can use Claude, Codex or Copilot. The file editor, search, Git tools and the Spaces sidebar work with ordinary terminals. You can mark agents unread when Herdr recognizes their status.
+**Agent support.** Agent Usage reads Claude Code, Codex, GitHub Copilot CLI, OpenCode and Antigravity CLI. Pi can supply quota readings. The optional Git commit-message writer can use Claude, Codex or Copilot. The file editor, search, Git tools and the Spaces sidebar work with ordinary terminals. Agents appear in the [Agents Sidebar](docs/unread-agents.md) once they report their status to Herdr.
 
 [See the whole window](docs/images/overview.webp) · [Install and update](#install) · [Upgrading an earlier install](#upgrading-an-earlier-install)
 
@@ -23,7 +23,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 | [Agent Usage](docs/usage.md) | Track subscription limits, token use and costs across machines | `agent-usage` |
 | [Spaces Sidebar](docs/spaces-sidebar.md) | Group spaces, see agent activity and open local DDEV services | `spaces-sidebar` |
 | [Machine Stats](docs/machine-stats.md) | CPU, GPU, RAM, disk, power and temperature of every machine, under its name in the sidebar | `machine-stats` |
-| [Mark Agents Unread](docs/unread-agents.md) | Flag idle agents to come back to later | `mark-agents-unread` |
+| [Agents Sidebar](docs/unread-agents.md) | Track tasks, pin agents and mark idle agents unread | `mark-agents-unread` |
 | [Git Panel](docs/git-panel.md) | Commit history, refs, branch review and everyday Git actions | `git-panel` |
 | [Git Diff](docs/git-diff.md) | A diff pane, side by side, with the changed words marked | `git-diff` |
 | [File Editor](docs/file-editor.md) | Edit and preview files in a pane, also from a path Cmd-clicked in a terminal | `file-editor`, `editor-links` |
@@ -74,15 +74,18 @@ Under each machine in the sidebar, how busy it is: CPU, GPU, RAM and disk, with 
 
 ![The Spaces sidebar with CPU, GPU, RAM and SSD figures, power and temperature under This computer](docs/images/machine-stats.webp)
 
-### Mark Agents Unread
+<a id="mark-agents-unread"></a>
 
-**Mark an agent as unread.** Click the ring on an idle agent’s row to give it a done dot until you return or it starts working again. In the priority list it also moves under Done.
+### Agents Sidebar
 
-![The Agents list before and after an idle agent is marked unread: it moves from Idle to Done](docs/images/unread-agents.webp)
+See who needs you and what each agent is working on. Group agents by priority or space, pin an agent to the top and expand its helpers.
 
-**What each agent is doing.** In the separate Agents list, OMP, Claude Code and Codex show their task lists for the agent you're looking at and any agent that needs your attention. Lists longer than eight lines start folded. Other working agents show just their current task.
+![The Agents list before and after an idle agent moves from Idle to Done when marked unread](docs/images/unread-agents.webp)
 
-<kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>9</kbd> jump to the first nine agents, in the order drawn. [Everything about unread agents](docs/unread-agents.md)
+- **Follow tasks.** The separate Agents list shows [task progress for Claude Code, Codex and OMP](docs/unread-agents.md#set-up-task-lists). It expands the checklist for the agent you're looking at and any agent that needs you. Other working agents show their current task.
+- **Come back to an answer.** Click the ring on an idle agent to mark it unread. The dot stays until you return, clear it or the agent starts working again.
+
+<kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>9</kbd> jump to the first nine agents in list order. [Everything about the Agents Sidebar](docs/unread-agents.md)
 
 ### Git Panel
 

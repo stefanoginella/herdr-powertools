@@ -205,13 +205,14 @@ s_stats() {
   h layout.show '{"id":"agents"}'
 }
 
-# The Agents option and a live helper under the first agent. Restore the demo's settings and
-# end the helper before taking the pictures that use the separate Agents list.
+# A visible helper and one waiting inside the folded Lab folder. Restore the demo's settings
+# and end both helpers before taking the pictures that use the separate Agents list.
 s_agents() (
-  local helper=""
+  local helper="" waiting=""
   cp "$A/settings.json" "$DEMO/before-agents.json" || exit 1
   trap '
     if [ -n "$helper" ]; then hc kill "$helper" >/dev/null; fi
+    if [ -n "$waiting" ]; then hc kill "$waiting" >/dev/null; fi
     cp "$DEMO/before-agents.json" "$A/settings.json"
     nap 1
   ' EXIT
@@ -232,6 +233,9 @@ PY
   h overlay.close
   helper=$(hc run --bg --json --no-notify --parent "$TERM1" --cwd "$R" --name test-runner -- \
     "$DEMO/agents/run.sh" codex working "Run tests" "$DEMO/agents/herdr-codex.txt" |
+    py -c 'import json, sys; print(json.load(sys.stdin)["address"])') || exit 1
+  waiting=$(hc run --bg --json --no-notify --parent "$(terminal_of quarry parquet)" --cwd "$D/quarry" --name schema-check -- \
+    "$DEMO/agents/run.sh" codex blocked:kind=permission "Check schema" "$DEMO/agents/quarry-codex.txt" |
     py -c 'import json, sys; print(json.load(sys.stdin)["address"])') || exit 1
   zoom 2
   shot agents-under-spaces
