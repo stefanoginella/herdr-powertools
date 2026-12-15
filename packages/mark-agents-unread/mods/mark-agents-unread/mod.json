@@ -7,6 +7,12 @@
   },
   "palette": [
     {
+      "title": "Go to Next Agent Needing Attention",
+      "command": "mark-agents-unread.next-attention",
+      "group": "Agents",
+      "words": "waiting blocked finished unread"
+    },
+    {
       "title": "Mark Agent Unread / Read",
       "command": "mark-agents-unread.toggle",
       "group": "Agents",

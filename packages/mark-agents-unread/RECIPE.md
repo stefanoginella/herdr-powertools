@@ -10,7 +10,7 @@ Keep the familiar Agents sidebar and its priority groups for agents that need at
 
 ## How it behaves
 
-Click the ring or right-click a row to mark it unread or read. Marking the currently focused agent leaves it marked until the user visits another pane and returns. New work clears the mark. Cmd+Alt+1 through 9 select the corresponding visible agents in list order. Keep Herdr's space grouping, priority sorting, pinning and sub-agent navigation. A pin or unpin shows at once for up to four seconds while `hc label <address> herdr.pinned=1|` is written, and reverts if the write fails.
+Cmd+Alt+P steps through agents needing attention, longest wait first, then finished and marked unread replies, newest first. Click the ring or right-click a row to mark it unread or read. Marking the currently focused agent leaves it marked until the user visits another pane and returns. New work clears the mark. Cmd+Alt+1 through 9 select the corresponding visible agents in list order. Keep Herdr's space grouping, priority sorting, pinning and sub-agent navigation. A pin or unpin shows at once for up to four seconds while `hc label <address> herdr.pinned=1|` is written, and reverts if the write fails.
 
 Under an agent's row, its task list (OMP's todos, Claude Code's tasks or TodoWrite list, Codex's plan): whole for the focused agent and a blocked one, done tasks ticked and struck through, folded past 8 lines into "N earlier" (saying how many of those aren't done) and "N more"; one line with the current task for another working agent; a count chip ("2/5", "✓ 3/3") on the row that folds and unfolds it.
 

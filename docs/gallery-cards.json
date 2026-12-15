@@ -69,6 +69,12 @@
       {"crop": [180, 60, 1318, 600], "at": [578, 193], "width": 786}
     ]
   },
+  "go-to": {
+    "caption": "See who needs you and jump straight to their pane.",
+    "shots": [
+      {"crop": [347, 55, 986, 940], "at": [580, 81], "width": 668}
+    ]
+  },
   "go-to-file": {
     "caption": "Find a file by name. Jump straight to a line.",
     "shots": [

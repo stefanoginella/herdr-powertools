@@ -16,7 +16,8 @@
     "cmd-[": "agent.prev",
     "cmd-shift-l": "layout.switch",
     "cmd-n": "space.new",
-    "cmd-p": "mod.open:picker",
+    "cmd-p": "mod.open:go-to",
+    "cmd-alt-p": "mark-agents-unread.next-attention",
     "cmd-o": "mod.open:go-to-file",
     "cmd-shift-e": "tabs-names.toggle-editor",
     "ctrl-cmd-g": "tabs-names.toggle-git",
@@ -154,6 +155,10 @@
     "down": "project-search.list",
     "tab": "project-search.tab",
     "shift-tab": "project-search.back-tab"
+  },
+  "mod:go-to > Input": {
+    "up": "go-to.up",
+    "down": "go-to.down"
   },
   "mod:go-to-file > Input": {
     "up": "go-to-file.up",

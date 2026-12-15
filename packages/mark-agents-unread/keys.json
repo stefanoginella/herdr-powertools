@@ -1,5 +1,6 @@
 {
   "global": {
+    "cmd-alt-p": "mark-agents-unread.next-attention",
     "cmd-alt-1": "agent.select:1",
     "cmd-alt-2": "agent.select:2",
     "cmd-alt-3": "agent.select:3",

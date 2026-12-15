@@ -157,6 +157,11 @@
         {"src": "raw/search.png", "crop": [1715, 67, 493, 1302], "at": [1020, 70], "radius": 16}
       ]
     },
+    "go-to": {
+      "cards": [
+        {"src": "raw/switcher.png", "crop": [615, 60, 990, 945], "at": "center", "radius": 14}
+      ]
+    },
     "go-to-file": {
       "cards": [
         {"src": "raw/goto.png", "crop": [534, 72, 1152, 801], "at": "center", "radius": 14}

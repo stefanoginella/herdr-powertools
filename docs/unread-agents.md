@@ -13,7 +13,9 @@ Marks an idle agent as unread: it goes back under Done, with the done dot, as a 
 
 Marking the agent you are looking at keeps it marked until you leave and come back. Herdr itself still sees the agent as idle, and so do the tab bar and the sounds. The [Spaces sidebar](spaces-sidebar.md) counts it as done, on its space's number and on a folded folder.
 
-One command can be bound in `keys.json`: `mark-agents-unread.toggle` marks the agent you are looking at, or clears its mark. It is also in the command palette.
+The optional `mark-agents-unread.toggle` command marks the agent you are looking at, or clears its mark. It is also in the command palette.
+
+**Jump to the next agent needing attention.** Cmd+Alt+P (Windows Alt+Shift+P) runs `mark-agents-unread.next-attention`. It steps through waiting agents, then finished and manually unread replies, in the same order as [Go To](go-to.md). It works with either sidebar arrangement. The command palette calls it **Go to Next Agent Needing Attention**.
 
 **Jump to an agent:** Cmd+Alt+1 to Cmd+Alt+9 go to the first to ninth agent, in the order the list draws them.
 

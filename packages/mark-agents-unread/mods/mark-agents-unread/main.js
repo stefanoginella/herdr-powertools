@@ -12,8 +12,9 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, machines, run, hc, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, layoutOptions, nextCommand, checking } from "herdr";
+import { agents, terminals, panes, focused, spaces, machines, run, notify, hc, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, layoutOptions, nextCommand, checking } from "herdr";
 import AgentMenu, { openAgentMenu } from "./agent-menu.js";
+import { byAttention, nextAttention, agentAction } from "./attention.js";
 import { KEY as UNREAD, marks, toggle } from "./unread.js";
 import { RANK, kidStatus, tree, icon, status, labelsOf, nameUnder, helperChoices, saveHelperChoices, helpersOf, agentRow, subRow } from "./agent-row.js";
 import * as pins from "./agent-pins.js";
@@ -212,6 +213,13 @@ export default class Agents extends View {
 
   // Key commands: "toggle" marks the agent being looked at unread, or read again.
   command(c) {
+    if (c === "next-attention") {
+      const list = byAttention(agents(), terminals(), marks());
+      const target = nextAttention(list, focused()?.terminal);
+      if (target) run(...agentAction(target));
+      else notify({ title: "No agents need your attention" });
+      return;
+    }
     if (c !== "toggle") return;
     const a = agents().find((a) => a.focused);
     if (a) toggle(a.address);

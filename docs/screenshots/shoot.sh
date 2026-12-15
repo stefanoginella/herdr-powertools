@@ -1,7 +1,7 @@
 #!/bin/bash
 # shoot.sh [step ...]: the raw shots the pictures are made from, each the whole window as the app
 # drew it, into the sandbox's raw/. After scene.sh. With no step named, all of them, in this order:
-#   diff images editor guides split files search goto git sidebar stats agents window usage review history ci tools spotify settings panes providers
+#   diff images editor guides split files search goto switcher git sidebar stats agents window usage review history ci tools spotify settings panes providers
 # A step sets the zoom and the panels it needs. The crop boxes in pictures.json are in these shots'
 # pixels: a step that changes a zoom, a panel's width or a pane's place moves them.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -145,6 +145,15 @@ s_goto() {
   zoom 1.8
   req '[{"overlay":{"mod":"go-to-file","kind":"popup","at":"top","offset":40,"width":640,"height":0.66,"props":{"query":"main git"}}}]' 7
   shot goto
+  h overlay.close; nap 0.8
+}
+
+# Go To, with the selected agent waiting for approval.
+s_switcher() {
+  zoom 1.5
+  h mod.open --name go-to
+  draw 3
+  shot switcher
   h overlay.close; nap 0.8
 }
 
@@ -391,7 +400,7 @@ s_providers() {
   req '[{"shared":["agent-usage.simpleMode",false]}]' 2
 }
 
-steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto git sidebar stats agents window usage review history ci tools spotify settings panes providers)
+steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto switcher git sidebar stats agents window usage review history ci tools spotify settings panes providers)
 for s in "${steps[@]}"; do
   declare -F "s_$s" >/dev/null || { echo "shoot: no step $s"; exit 1; }
   echo "== $s"; "s_$s"

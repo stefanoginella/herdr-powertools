@@ -1,0 +1,9 @@
+{
+  "global": {
+    "cmd-p": "mod.open:go-to"
+  },
+  "mod:go-to > Input": {
+    "up": "go-to.up",
+    "down": "go-to.down"
+  }
+}
