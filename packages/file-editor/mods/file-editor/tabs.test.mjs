@@ -22,6 +22,7 @@ function editorTabs(host = {}) {
     ScrollHandle: { new: () => ({ offset: () => ({ x: 0, y: 0 }), viewport_size: () => ({ width: 0, height: 0 }), release() {} }) },
     edit: { markdownLinks: () => null, tabGap, tabEdge, tabSlot, moveTab },
     settings: () => ({ zoom: 1 }),
+    spaces: () => [],
     notify: note => notes.push(note.title),
     ...host,
   });
@@ -533,6 +534,37 @@ test("a close that waits goes back to a file that is still there, and Escape can
   editor.command("escape", cx);
   assert.equal(editor.closing, null);
   assert.deepEqual(strips(), ["[note.md]", "[y]"]);
+});
+
+test("copy paths use the clicked tab and the folder Files kept from the last focused terminal", () => {
+  let menu, copied;
+  const terminal = { tab: "t", terminal: "second", cwd: "/project/sub", focused: true };
+  const { editor, open, cx } = editorTabs({
+    spaces: () => [{ active: true, machine: "remote", tabs: [{ id: "t" }] }],
+    panes: () => [{ tab: "t", terminal: "first", cwd: "/project" }, terminal],
+    openOverlay: overlay => { menu = overlay.props.tabMenu; },
+  });
+  editor.tab = "t";
+  editor.load({ path: "/project/sub/a", on: "remote", filesRoot: "/project/sub" }, cx);
+  assert.equal(editor.relativePath(editor.doc()), "a");
+  terminal.cwd = "/project/sub/docs";
+  editor.arrived(cx);
+  terminal.focused = false;
+  const file = open("/project/sub/docs/my note.md", false, "remote");
+  const other = open("/project/sub/docs-old/b", false, "remote");
+  cx.write_to_clipboard = text => { copied = text; };
+  editor.openTabMenu(file);
+  const relative = () => menu.items.find(([name]) => name === "copy-relative-path");
+  assert.deepEqual([...relative()], ["copy-relative-path", "Copy Relative Path", true]);
+  editor.tabAction("copy-path", file, cx);
+  assert.equal(copied, file.path);
+  editor.tabAction("copy-relative-path", file, cx);
+  assert.equal(copied, "my note.md");
+  assert.equal(editor.doc(), other);
+  editor.openTabMenu(other);
+  assert.equal(relative()[2], false);
+  editor.openTabMenu(open(file.path));
+  assert.equal(relative()[2], false);
 });
 
 test("a tab's menu opens the file's history in the diff pane, named as git has the file", async () => {

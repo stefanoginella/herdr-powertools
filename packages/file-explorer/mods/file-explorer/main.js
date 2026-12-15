@@ -896,7 +896,7 @@ export default class Files extends View {
   open(path, temporary = false, aside = false, cx = null) {
     if (!this.root) return;
     const turn = this.opens = (this.opens ?? 0) + 1;
-    ops.openPane(EDITOR, focused()?.tab, { path: ops.under(this.root, path), on: this.on ?? null, temporary, ...(aside ? { aside: true } : {}), ...(cx ? { keep: true } : {}) });
+    ops.openPane(EDITOR, focused()?.tab, { filesRoot: this.root, path: ops.under(this.root, path), on: this.on ?? null, temporary, ...(aside ? { aside: true } : {}), ...(cx ? { keep: true } : {}) });
     if (cx) this.holdKeys(turn, cx);
   }
 

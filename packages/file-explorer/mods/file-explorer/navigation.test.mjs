@@ -12,7 +12,10 @@ test("a file row requests a preview on one click and a permanent tab on double-c
     shared: () => null,
     focused: () => ({ tab: "tab", pane: focusedPane }),
     panes: () => [{ pane: "pane", tab: "tab", mod: "file-editor" }, { pane: "shell", tab: "tab", mod: null }],
-    setShared: (key, request) => requests.push([key, request.temporary, request.keep === true]),
+    setShared: (key, request) => {
+      assert.equal(request.filesRoot, "/project");
+      requests.push([key, request.temporary, request.keep === true]);
+    },
     run() {},
   };
   const panel = view(source("main"), { ...host, ops: paneOps(host) });

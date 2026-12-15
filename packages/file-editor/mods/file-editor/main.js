@@ -5,7 +5,7 @@
 // One editor a tab. The Files panel (`file-explorer`) and the Search panel (`project-search`)
 // split it in with props { tab } and ask for a file through shared state; the editor that
 // belongs to that tab takes the request:
-//   file-editor.open   { tab, path, on, at, select?, temporary?, aside?, keep? }   path is absolute; on:
+//   file-editor.open   { tab, path, on, at, select?, temporary?, aside?, keep?, filesRoot? }   path is absolute; on:
 //                      the machine, null for here; select: { line (from 1), start, end (in that line) },
 //                      what a search found there, to show selected; aside: on the other side;
 //                      keep: shown without taking the keyboard (a single click in Files)
@@ -38,7 +38,7 @@
 // line-up, line-down, duplicate, next-same, next-change, prev-change, search-project.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextareaState, Textarea, TextView, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Scrollbar } from "gpui-base";
-import { props, shared, setShared, readTextFile, writeTextFile, exec, theme, settings, nextCommand, notify, keys, checking, panes, focused, layout, run, openOverlay, closeOverlay, appHome, window as app } from "herdr";
+import { props, shared, setShared, readTextFile, writeTextFile, exec, theme, settings, nextCommand, notify, keys, checking, spaces, panes, focused, layout, run, openOverlay, closeOverlay, appHome, window as app } from "herdr";
 import * as edit from "./edit.js";
 import * as diff from "./diff.js";
 import * as remote from "./remote.js";
@@ -333,6 +333,8 @@ export default class FileEditor extends View {
   // there is none), on `side` when it is given (restore()). One open already is shown where it is.
   // `kept`: what was unsaved the last time ({ draft, base: the file's text the draft began from }).
   load(o, cx, show = true) {
+    // A newly split editor hasn't seen which terminal supplied the Files folder.
+    if (o.filesRoot) this.filesRoot = o.filesRoot;
     const id = idOf(o.path, o.on);
     let d = this.docs.find(d => d.id === id);
     // `keep`: the keyboard stays where it is (a single click in Files, which keeps it), and the
@@ -1139,6 +1141,14 @@ export default class FileEditor extends View {
 
   tabAction(action, d, cx) {
     if (!d) return;
+    if (action === "copy-path" || action === "copy-relative-path") {
+      const src = d.of ?? d, relative = action === "copy-relative-path";
+      const text = relative ? this.relativePath(src) : src.path;
+      if (!text) return;
+      cx.write_to_clipboard(text);
+      notify({ title: `Copied the ${relative ? "relative path" : "path"} of “${src.name}”`, body: text });
+      return;
+    }
     // What it asks, it asks on the tab's side: the keyboard goes there.
     this.enter(d.side);
     if (action === "split-right" || action === "split-down") return this.send(d, action === "split-down" ? "down" : "right", cx);
@@ -1539,6 +1549,18 @@ export default class FileEditor extends View {
     });
   }
 
+  // Match Files' location() while a mod pane has focus, including after a reload.
+  relativePath(d) {
+    const space = spaces().find(s => s.active);
+    if (!space || (space.machine ?? null) !== (d.on ?? null)) return null;
+    const terminals = panes().filter(p => p.terminal && p.cwd);
+    const root = this.filesRoot ?? terminals.find(p => p.tab === this.tab)?.cwd
+      ?? terminals.find(p => space.tabs.some(t => t.id === p.tab))?.cwd ?? space.folder;
+    if (!root) return null;
+    const prefix = root.endsWith("/") ? root : root + "/";
+    return d.path.startsWith(prefix) ? d.path.slice(prefix.length) : null;
+  }
+
   // The tab's menu: what closes, the pin, and the other side. With one side a tab can make a
   // second one (not the only tab: send()); with two it goes across.
   openTabMenu(d) {
@@ -1552,6 +1574,7 @@ export default class FileEditor extends View {
     const src = d.of ?? d;
     if (this.pageBeside(src)) items.push(["preview-aside", "Close Preview to the Side", true]);
     else if (src.markdown && src.state) items.push(["preview-aside", "Preview to the Side", true]);
+    items.push(["copy-path", "Copy Path", true], ["copy-relative-path", "Copy Relative Path", !!this.relativePath(src)]);
     if (this.diffThere && src.path) items.push(["history", "Open History", true]);
     openOverlay({ mod: MOD, kind: "popup", width: 208, height: items.length * 28 + 14,
       props: { tabMenu: { editor: this.editor, tab: d.n, items } } });
@@ -2271,8 +2294,9 @@ export default class FileEditor extends View {
   // pane no keyboard by that, so it is taken here. A moment later, and not from a find field,
   // which a click may just have given it.
   arrived(cx) {
-    const me = panes().find(p => p.mod === MOD && p.tab === this.tab);
-    const focused = Boolean(me?.focused);
+    const here = panes().find(p => p.tab === this.tab && p.focused);
+    if (here?.terminal && here.cwd) this.filesRoot = here.cwd;
+    const focused = here?.mod === MOD;
     // Not just after a file asked for with `keep` (load()): Files keeps the keyboard then.
     const kept = () => Date.now() - (this.keptAt ?? 0) < KEEP_FOR;
     if (focused && !this.wasFocused && !kept()) cx.timer.after(REFOCUS_SOON, () => { if (!this.cur.find.focused && !kept()) this.focus(); });
