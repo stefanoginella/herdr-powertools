@@ -14,7 +14,7 @@ Press **Cmd+P** on Mac or **Alt+P** on Windows. The first agent waiting for you 
 
 Use ↑ and ↓ to move, Enter or a click to open, and Esc to dismiss. A helper without its own pane opens in a peek. Looking through the list leaves unread marks alone.
 
-Type words in any order to search across spaces, machines, named tabs, pane names, agent titles and programs. For example, `atlas codex` finds Codex in Atlas. Matches include idle agents even when Idle is closed. A name you gave a pane comes first, then the agent's title, then a named tab. If none helps, the project takes the lead. Tab and pane numbers distinguish otherwise identical rows.
+Type words in any order to search across spaces, machines, named tabs, pane names, agent titles and programs. For example, `atlas codex` finds Codex in Atlas. Matches include idle agents even when Idle is closed. A name you gave a pane comes first, then the agent's title, then a named tab. If none helps, the project takes the lead. Tab and pane numbers distinguish otherwise identical rows. You can search those labels too, such as `Pane 2`.
 
 ## Preview
 

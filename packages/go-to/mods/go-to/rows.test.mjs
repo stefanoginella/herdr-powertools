@@ -44,9 +44,13 @@ test("split agents go to their own terminals, using pane names or live titles, n
   const fallback = items(rows(model([agent("t3", "done", 1, "t3")])))[0];
   assert.equal(fallback.title, "Atlas");
   assert.equal(fallback.detail, "Codex · remote");
-  const twins = items(rows(model([agent("t4", "working", 1), agent("t5", "blocked", 1)])));
+  const split = model([agent("t4", "working", 1), agent("t5", "blocked", 1)]);
+  const twins = items(rows(split));
   assert.match(twins[0].detail, /Pane 2/);
   assert.match(twins[1].detail, /Pane 1/);
+  const filtered = items(rows({ ...split, query: "tab 1 pane 2" }));
+  assert.deepEqual(filtered.map(r => r.id), ["agent-t5"]);
+  assert.equal(filtered[0].detail, twins[0].detail);
 });
 
 test("search reaches idle agents, named tabs, other panes and tabs with no panes", () => {

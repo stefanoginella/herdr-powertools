@@ -53,7 +53,7 @@ function destination(space, tab, item, agent, hidden) {
     tag: item.unread ? "Unread" : status === "blocked" ? reasons[item.report?.kind] : "",
     since: item.since, agent: agent ? item : null,
     action: agent ? agentAction(item) : pane ? ["pane.focus", { pane }] : ["tab.select", { id: tab.id }],
-    search: [space.name, space.machine, named, name, live, app, item.mod, item.title, item.app, item.branch, primary, ...details].join(" ").toLowerCase(),
+    search: [space.name, space.machine, named, name, live, app, item.mod, item.title, item.app, item.branch].join(" "),
   };
 }
 
@@ -95,7 +95,8 @@ export function rows({ spaces, panes, agents, terminals, marks, hidden, query, e
   for (const row of targets) {
     const k = key(row);
     if (counts.get(k) > 1) row.detail += " · " + row.where;
-    if (terms.every(term => row.search.includes(term))) buckets.get(row.status).push(row);
+    const search = [row.search, row.title, row.detail].join(" ").toLowerCase();
+    if (terms.every(term => search.includes(term))) buckets.get(row.status).push(row);
   }
 
   const out = [];
