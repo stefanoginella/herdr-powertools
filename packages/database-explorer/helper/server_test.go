@@ -112,7 +112,14 @@ func TestServers(t *testing.T) {
 			if engine != "postgres" {
 				return
 			}
-			// The key's INCLUDE columns are not the key.
+			// The key's INCLUDE columns are not the key. INCLUDE came with PostgreSQL 11.
+			var version int
+			if err = db.QueryRow("SELECT current_setting('server_version_num')::int").Scan(&version); err != nil {
+				t.Fatal(err)
+			}
+			if version < 110000 {
+				return
+			}
 			if _, err = db.Exec("CREATE TABLE covered (id INTEGER, part INTEGER, note TEXT, PRIMARY KEY (part, id) INCLUDE (note))"); err != nil {
 				t.Fatal(err)
 			}

@@ -31,6 +31,10 @@ const FIELDS = ["Database", "User", "Port", "Password"];
 // The keyring entries the form writes for a new connection, noted until the panel looks
 // again (sweep()): `[{ space, Secret }]`. Never a password.
 const NOTES = "keyring:new";
+// How long after its note a keyring write may still land. A delete before that may find
+// nothing, the write landing after it, so the note stays for a later sweep. The helper's
+// request is given up after 20 s (client.js).
+const SETTLE = 60000;
 const ENGINES = ["mysql", "mariadb", "postgres"].map((e) => [e, ENGINE[e]]);
 
 // A connection in a few words, for its menu and the question before forgetting it.
@@ -179,9 +183,11 @@ export default class Explorer extends View {
     for (const n of todo) this.deleting.add(n.Secret);
     this.work(cx, async () => {
       let failed = null;
-      for (const { Secret } of todo) {
+      for (const { Secret, at = 0 } of todo) {
+        // A note younger than SETTLE may belong to a save still running, of a copy that
+        // reloaded: its entry is deleted now and again next time.
         await request({ Action: "forget", Conn: { Secret } }).then(
-          () => this.cleared.add(Secret),
+          () => Date.now() - at > SETTLE && this.cleared.add(Secret),
           (e) => (failed = e),
         );
         this.deleting.delete(Secret);
@@ -206,9 +212,11 @@ export default class Explorer extends View {
         const fresh = values[3] && !secretOf(c) ? conn.Secret : "";
         if (fresh) {
           const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
-          localStorage.setItem(NOTES, JSON.stringify([...notes, { space: this.space, Secret: fresh }]));
+          localStorage.setItem(NOTES, JSON.stringify([...notes, { space: this.space, Secret: fresh, at: Date.now() }]));
         }
         if (values[3]) await request({ Action: "save", Conn: conn, SQL: values[3] });
+        // The save has settled, so a delete now finds what it wrote. One that fails is not
+        // reported, since the panel shows something else now: its note stays for sweep().
         if (!live()) {
           if (fresh) await request({ Action: "forget", Conn: conn }).then(() => this.cleared.add(fresh), () => {});
           return;
