@@ -85,6 +85,22 @@ test("Codex: a literal plan inside exec, including JavaScript keys, quotes and t
   ]);
 });
 
+test("Codex: JavaScript string escapes in an exec plan are decoded, a malformed one drops the plan", () => {
+  const input = (step) => `await tools.update_plan({plan: [{step: ${step}, status: "pending"}]});`;
+  assert.deepEqual(parse("codex", codexExec(input(String.raw`'Phase\x20one\u0021 \u{1F600}\t\v\0end'`))), [
+    { text: "Phase one! \u{1F600}\t\v\0end", status: "pending" },
+  ]);
+  assert.deepEqual(parse("codex", codexExec(input(String.raw`"say \"hi\" \q"`))), [{ text: 'say "hi" q', status: "pending" }]);
+  assert.equal(parse("codex", codexExec(input(String.raw`'bad \x2'`))), null);
+  assert.equal(parse("codex", codexExec(input(String.raw`'octal \12'`))), null);
+  // A line continuation, LF or CRLF, joins the lines; a raw line break is not JavaScript.
+  assert.deepEqual(parse("codex", codexExec(input("'Phase\\\none'"))), [{ text: "Phaseone", status: "pending" }]);
+  assert.deepEqual(parse("codex", codexExec(input('"Phase\\\r\none"'))), [{ text: "Phaseone", status: "pending" }]);
+  assert.equal(parse("codex", codexExec(input("'Phase\none'"))), null);
+  assert.equal(parse("codex", codexExec(input('"Phase\rone"'))), null);
+  assert.deepEqual(parse("codex", codexExec(input("'Phase\u2028one'"))), [{ text: "Phase\u2028one", status: "pending" }]);
+});
+
 test("Codex: ignore quoted examples, unrelated calls, failed calls and computed plans", () => {
   const call = 'await tools.update_plan({plan:[{step:"Example",status:"pending"}]})';
   for (const line of [
@@ -241,9 +257,10 @@ function taskHost(t) {
     },
   }, ["sh"]);
   const agents = [], terminals = [];
-  let runs = 0, intercept, processRows, processReads = 0;
+  let runs = 0, intercept, processRows, processReads = 0, features;
   const { TaskReader } = functionsFrom(new URL("./tasks.js", import.meta.url), {
     ...data, ...processes, home, window, agents: () => agents, terminals: () => terminals,
+    checking: () => false, shared: (key) => (key === "powertools.features" ? features : undefined),
     needsGit: () => processRows !== undefined,
     async exec() {
       processReads++;
@@ -263,6 +280,7 @@ function taskHost(t) {
     get runs() { return runs; },
     get processReads() { return processReads; },
     processRows(rows) { processRows = rows; },
+    features(value) { features = value; },
     add(address, app, pid, labels = {}) {
       agents.push({ address, app });
       const terminal = { address, foreground: pid ? { pid } : null, labels };
@@ -430,6 +448,30 @@ test("PowerShell-wrapped Claude and OMP use their own live child processes", asy
   assert.equal(await h.poll("t2"), null);
 });
 
+test("an agent herdr-core resumed after a restart is found under its hc.exe __resume wrapper", async (t) => {
+  const h = taskHost(t), transcript = `${h.dir}/omp.jsonl`;
+  writeFileSync(transcript, edited("Resumed tasks"));
+  const omp = h.add("t1", "omp", 41, { "powertools.tasks": native("omp", 102, { started: "1", transcript }) });
+  omp.foreground.name = "pwsh.exe";
+  const wrapper = { pid: 50, parent: 41, name: "hc.exe", started: "1", resume: true };
+  const o = { pid: 102, parent: 50, name: "omp.exe", started: "1" };
+  h.processRows([wrapper, o]);
+  assert.deepEqual(await h.poll(), listWith("Resumed tasks"));
+  // Only `__resume`: another hc.exe (a `hc run` from the shell) is not looked through.
+  h.processRows([{ ...wrapper, resume: false }, o]);
+  assert.equal(await h.poll(), null);
+  // Two wrappers, or a wrapper beside an agent of the shell's own, are ambiguous.
+  h.processRows([wrapper, { ...wrapper, pid: 51 }, o]);
+  assert.equal(await h.poll(), null);
+  h.processRows([wrapper, o, { ...o, pid: 103, parent: 41 }]);
+  assert.equal(await h.poll(), null);
+  // Even when the wrapper has not started its agent yet: the direct one is not taken.
+  h.processRows([wrapper, { ...o, parent: 41 }]);
+  assert.equal(await h.poll(), null);
+  h.processRows([wrapper, o]);
+  assert.deepEqual(await h.poll(), listWith("Resumed tasks"));
+});
+
 test("Codex reads the current native transcript, then its rollout by exact session ID", async (t) => {
   const h = taskHost(t), exact = `${h.dir}/exact rollout.jsonl`;
   const folder = `${h.codex}/sessions/2026/12/15`;
@@ -545,4 +587,85 @@ test("an in-flight result cannot restore tasks after a foreground change or a mi
   });
   assert.equal(await h.poll(), null); // even a switch away and back invalidates the old read
   assert.deepEqual(await h.poll(), listWith("New tasks"));
+});
+
+test("the Agent tasks switch: off reads nothing and shows nothing, on again reads afresh", async (t) => {
+  const h = taskHost(t), path = `${h.dir}/omp.jsonl`;
+  h.add("t1", "omp", 11, { "powertools.tasks": native("omp", 11, { transcript: path }) });
+  writeFileSync(path, edited("First tasks"));
+  assert.deepEqual(await h.poll(), listWith("First tasks"));
+  h.features({ agent_tasks: false });
+  assert.equal(h.reader.get("t1"), null);
+  // A tick while off forgets the lists and runs no shell.
+  const timers = [];
+  const runs = h.runs;
+  h.reader.start({ ...h.cx, timer: { every: (_ms, fn) => timers.push(fn) } });
+  assert.equal(h.runs, runs);
+  assert.equal(h.reader.bindings.size, 0);
+  h.features({ agent_tasks: true, machine_stats: false });
+  writeFileSync(path, edited("Later tasks"));
+  assert.deepEqual(await h.poll(), listWith("Later tasks"));
+  h.features(undefined); // no shared preferences: on
+  assert.deepEqual(h.reader.get("t1"), listWith("Later tasks"));
+});
+
+test("the switch turned off mid-read drops the read, and a quick off and on reads afresh", async (t) => {
+  const h = taskHost(t), path = `${h.dir}/omp.jsonl`;
+  h.add("t1", "omp", 11, { "powertools.tasks": native("omp", 11, { transcript: path }) });
+  writeFileSync(path, edited("First tasks"));
+  assert.deepEqual(await h.poll(), listWith("First tasks"));
+  appendFileSync(path, edited("Read while turning off"));
+  h.intercept((result) => {
+    h.features({ agent_tasks: false });
+    assert.equal(h.reader.get("t1"), null); // observed: forgets and invalidates the read in flight
+    return result;
+  });
+  assert.equal(await h.poll(), null);
+  assert.equal(h.reader.bindings.size, 0);
+  const runs = h.runs;
+  h.reader.poll(h.cx); // off: a poll started anyway runs no shell
+  await h.settle();
+  assert.equal(h.runs, runs);
+  // Off and on again between two ticks: observed by a read (a render), the next read starts cold.
+  h.features({ agent_tasks: true });
+  assert.deepEqual(await h.poll(), listWith("Read while turning off"));
+  h.features({ agent_tasks: false });
+  h.reader.observe();
+  h.features({ agent_tasks: true });
+  assert.equal(h.reader.get("t1"), null);
+  assert.deepEqual(await h.poll(), listWith("Read while turning off"));
+});
+
+test("a read stops between pages when the other mod starts drawing the agents", async (t) => {
+  const h = taskHost(t), path = `${h.dir}/omp.jsonl`;
+  h.add("t1", "omp", 11, { "powertools.tasks": native("omp", 11, { transcript: path }) });
+  // The newest 128 KiB match but hold no list: the list is on a second page.
+  const miss = '{"message":{"toolName":"todo","isError":true}}\n';
+  writeFileSync(path, edited("Deep tasks") + miss.repeat(Math.ceil(160 * 1024 / miss.length)));
+  let wanted = true;
+  h.reader.wanted = () => wanted;
+  const runs = h.runs;
+  assert.deepEqual(await h.poll(), listWith("Deep tasks"));
+  assert.equal(h.runs, runs + 2);
+  // Again cold, and the mode changes while the first page is read: no second page.
+  h.reader.reset();
+  h.intercept((result) => { wanted = false; return result; });
+  assert.equal(await h.poll(), null);
+  assert.equal(h.runs, runs + 3);
+  wanted = true;
+  assert.deepEqual(await h.poll(), listWith("Deep tasks"));
+});
+
+test("a read checks before every command that its mod still draws the agents", async (t) => {
+  const h = taskHost(t), path = `${h.dir}/omp.jsonl`;
+  h.add("t1", "omp", 11, { "powertools.tasks": native("omp", 11, { transcript: path }) });
+  writeFileSync(path, edited("Tasks"));
+  let wanted = false;
+  h.reader.wanted = () => wanted;
+  const runs = h.runs;
+  // poll() itself doesn't look at the mode (the tick does): the page loop must stop the read.
+  assert.equal(await h.poll(), null);
+  assert.equal(h.runs, runs);
+  wanted = true;
+  assert.deepEqual(await h.poll(), listWith("Tasks"));
 });

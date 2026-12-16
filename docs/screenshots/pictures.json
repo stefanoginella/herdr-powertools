@@ -113,7 +113,7 @@
     "agents-under-spaces": {
       "canvas": [1680, 1120],
       "cards": [
-        {"src": "raw/agents-under-spaces.png", "crop": [0, 260, 580, 1012], "at": [52, 54]},
+        {"src": "raw/agents-under-spaces.png", "crop": [0, 234, 580, 1012], "at": [52, 54]},
         {"src": "raw/agents-option.png", "crop": [778, 317, 949, 749], "at": [679, 185]}
       ]
     },

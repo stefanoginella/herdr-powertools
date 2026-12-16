@@ -215,11 +215,12 @@ s_stats() {
 # A visible helper and one waiting inside the folded Lab folder. Restore the demo's settings
 # and end both helpers before taking the pictures that use the separate Agents list.
 s_agents() (
-  local helper="" waiting=""
+  local helper="" waiting="" session=""
   cp "$A/settings.json" "$DEMO/before-agents.json" || exit 1
   trap '
     if [ -n "$helper" ]; then hc kill "$helper" >/dev/null; fi
     if [ -n "$waiting" ]; then hc kill "$waiting" >/dev/null; fi
+    if [ -n "$session" ]; then rm -f "$session"; fi
     cp "$DEMO/before-agents.json" "$A/settings.json"
     nap 1
   ' EXIT
@@ -227,6 +228,14 @@ s_agents() (
   h layout.resize '{"id":"sidebar","px":290}'; widget_grown
   h pane.focus "{\"terminal\":\"$TERM1\"}"
   req "$(folders_json)" 3
+  # Bind a sample Claude checklist to the focused stand-in for this shot only.
+  local pid tasks="$HOME/.claude/tasks/initials"
+  pid=$(hc get "$TERM1" --json | py -c 'import json, sys; print(int(json.load(sys.stdin)["foreground"]["pid"]))') || exit 1
+  mkdir -p "$HOME/.claude/sessions" "$tasks" || exit 1
+  echo '{"subject":"Update author initials","status":"completed"}' > "$tasks/1.json"
+  echo '{"subject":"Run Git panel tests","status":"in_progress"}' > "$tasks/2.json"
+  session="$HOME/.claude/sessions/$pid.json"
+  echo '{"sessionId":"initials"}' > "$session"
   py - "$A/settings.json" <<'PY'
 import json, sys
 p = sys.argv[1]
@@ -244,7 +253,9 @@ PY
   waiting=$(hc run --bg --json --no-notify --parent "$(terminal_of quarry parquet)" --cwd "$D/quarry" --name schema-check -- \
     "$DEMO/agents/run.sh" codex blocked:kind=permission "Check schema" "$DEMO/agents/quarry-codex.txt" |
     py -c 'import json, sys; print(json.load(sys.stdin)["address"])') || exit 1
-  zoom 2
+  # Fit the checklist and the folded Lab warning in the same card.
+  h layout.resize '{"id":"sidebar","px":322}'
+  zoom 1.8
   shot agents-under-spaces
 )
 

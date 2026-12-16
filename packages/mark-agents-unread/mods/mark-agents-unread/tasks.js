@@ -11,15 +11,24 @@
 // 8 lines: task-data.js, `windowed`); another agent shows one line, the task it is on, while it
 // works, and only its count, on its row, once it is done. The count on the row folds and unfolds
 // the list by hand; that choice lasts until the mod reloads.
+//
+// This file is the same in mark-agents-unread and spaces-sidebar (docs/check-shared.py): the list
+// reads and draws tasks in its own rows, the sidebar under its spaces' agents, never both at once.
+// The Agent tasks switch (shared `powertools.features`, `agent_tasks`) turns both off: no reads,
+// and no chip or rows.
 
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, terminals, exec, home, window, checking } from "herdr";
+import { agents, terminals, exec, home, window, checking, shared } from "herdr";
 import { needsGit, sh } from "./sh.js";
 import { isPowerShell, windowsTaskChildren } from "./task-processes.mjs";
 import { KINDS, CLAUDE_SESSION_BYTES, kindOf, foregroundPid, locate, parse, nextState, readOutput, windowed, earlier, current, drawnStatus } from "./task-data.js";
 
 const EVERY_MS = 4000;
+
+// The Agent tasks switch in Power Tools Settings → Features. On unless set to false, so an install
+// without the shared preferences shows tasks.
+export const enabled = () => (shared("powertools.features") ?? {}).agent_tasks !== false;
 // The home folder with forward slashes, as the script's globs want it on Windows too.
 const homeDir = () => String(home() ?? "").replace(/\\/g, "/");
 
@@ -85,7 +94,9 @@ const SCRIPT = [
   "        s=\"t$(cat \"$d\"/*.json | cksum | tr ' ' .)||$d\"",
   "        if [ \"$s\" = \"$prev\" ]; then printf '%s\\tsame\\n' \"$key\"; return; fi",
   "        line=\"[$(for j in \"$d\"/*.json; do tr -d '\\r\\n\\t' < \"$j\"; printf ','; done)\"",
-  "        out \"$s\" \"$(printf '%s]\\n' \"${line%,}\" | page)\"; return",
+  "        p=$(printf '%s]\\n' \"${line%,}\" | page)",
+  // The files can change between the checksum and the read: stamp only a list read whole.
+  "        [ \"$s\" = \"t$(cat \"$d\"/*.json | cksum | tr ' ' .)||$d\" ] && out \"$s\" \"$p\"; return",
   "      fi",
   "      f=$(ls \"$c\"/projects/*/\"$id\".jsonl 2>/dev/null | head -n 1); all=1 ;;",
   "    @codex:*) f=$(ls \"$x\"/sessions/*/*/*/rollout-*-\"${f#@codex:}\".jsonl 2>/dev/null | head -n 1) ;;",
@@ -168,17 +179,44 @@ export class TaskReader {
     this.bindings = new Map(); // agent address -> current source, cursor and checklist
     this.children = new Map(); // validated agent children of Windows shells
     this.busy = false;
+    this.gen = 0; // bumped by reset(): a read begun before it accepts nothing after
+    this.wanted = () => true;
   }
 
-  // From `init`: reads now and every 4 s, while the window shows and `wanted()` says so. Not in a check.
+  // From `init`: reads now and every 4 s, while the window shows, the switch is on and `wanted()`
+  // says so. Not in a check.
   start(cx, wanted = () => true) {
     if (checking()) return;
-    const tick = (cx) => { if (window()?.visible !== false && wanted()) this.poll(cx); };
+    this.wanted = wanted;
+    const tick = (cx) => {
+      if (this.observe() && this.live()) this.poll(cx);
+    };
     tick(cx);
     cx.timer.every(EVERY_MS, tick);
   }
 
+  // Whether a read may go on: checked again before every command, so a read already running stops
+  // once the switch is off, the window hides or the other mod draws the agents.
+  live() {
+    return enabled() && window()?.visible !== false && this.wanted();
+  }
+
+  // Off, it forgets what it read and invalidates a read in flight: turned on again, lists start
+  // fresh. Called on every tick, every get() and every render, so a quick off and on is seen too.
+  observe() {
+    if (enabled()) return true;
+    if (this.bindings.size || this.children.size || this.busy) this.reset();
+    return false;
+  }
+
+  reset() {
+    this.gen++;
+    this.bindings.clear();
+    this.children.clear();
+  }
+
   get(address) {
+    if (!this.observe()) return null;
     return this.bindings.get(address)?.tasks ?? null;
   }
 
@@ -226,11 +264,15 @@ export class TaskReader {
     if (this.sync(roots)) cx.notify();
     if (this.busy || (!this.bindings.size && !roots.size)) return;
     this.busy = true;
+    const gen = this.gen;
     cx.spawn(async (cx) => {
       let changed = false;
       try {
         if (roots.size || this.children.size) {
-          this.children = roots.size ? await windowsTaskChildren(roots, exec) : new Map();
+          // A process lookup already running may finish; after a reset its answer is dropped.
+          const children = roots.size ? await windowsTaskChildren(roots, exec) : new Map();
+          if (gen !== this.gen) return;
+          this.children = children;
           if (this.sync()) cx.notify();
         }
         const head = [homeDir(), KINDS.omp.needle, KINDS.claude.needle, KINDS.codex.needle];
@@ -246,7 +288,7 @@ export class TaskReader {
         }
         for (const run of runs) {
           let pending = run;
-          while (pending.length && window()?.visible !== false) {
+          while (pending.length && gen === this.gen && this.live()) {
             const args = [];
             for (const w of pending) {
               if (this.bindings.get(w.binding.address) === w.binding) args.push(...w.args, w.page?.next ?? "0", w.binding.resolvePid);
@@ -255,6 +297,7 @@ export class TaskReader {
             let result;
             try { result = await sh(["-c", SCRIPT, "sh", ...head, ...args], { timeout: 20000 }); }
             catch { /* no shell, or it timed out: retry next poll */ }
+            if (gen !== this.gen) return;
             if (this.sync()) cx.notify();
             if (result?.code !== 0) break;
             const sessions = new Map();
