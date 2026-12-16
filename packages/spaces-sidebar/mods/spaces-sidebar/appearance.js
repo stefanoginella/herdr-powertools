@@ -1,8 +1,8 @@
 // The menu opens this dialog for one id. Apply each choice without closing it.
 import { div } from "gpui-kit";
-import { h_flex, v_flex, InputState, Input, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
+import { h_flex, v_flex, InputState, Input, TextareaState, Textarea, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { appHome, closeOverlay, exec, pickFiles, props, settings, shared, setShared, spaces, theme, window } from "herdr";
-import { mkdir, unlink, writeFile } from "fs/promises";
+import { mkdir, unlink, readFile, writeFile } from "fs/promises";
 import { pastedSvg } from "./pasted-svg.js";
 import { sh } from "./sh.js";
 import * as model from "./model.js";
@@ -97,19 +97,29 @@ async function newAsset(ext) {
   return ASSETS + "/" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + "." + ext;
 }
 
+// Both pickFiles() and appHome() return native Windows paths in WSL mode.
+async function linuxPath(path) {
+  const result = await exec("wslpath", ["-u", path]);
+  const converted = result.stdout.trimEnd();
+  if (result.code !== 0 || !converted.startsWith("/")) throw new IconError("Could not convert the image path for WSL.");
+  return converted;
+}
+
 async function importIcon(path) {
   const ext = /\.(svg|png|jpe?g)$/i.exec(path)?.[1].toLowerCase();
   if (!ext) throw new IconError("Choose an SVG, PNG or JPEG file.");
   const asset = await newAsset(ext);
-  let dest = appHome() + "/" + asset;
+  const local = appHome() + "/" + asset;
+  let dest = local;
   if (window()?.platform === "windows" && settings()?.wsl) {
-    dest = (await exec("wslpath", ["-u", dest])).stdout.trim();
+    path = await linuxPath(path);
+    dest = await linuxPath(dest);
   }
   const result = await sh(["-c", `
     [ -f "$1" ] && [ -s "$1" ] || exit 1
     [ "$(wc -c < "$1")" -le 2097152 ] || exit 2
     case "$3" in
-      svg) grep -qi '<svg[[:space:]>]' "$1" || exit 1 ;;
+      svg) ;;
       png) [ "$(od -An -tx1 -N8 "$1" | tr -d '[:space:]')" = 89504e470d0a1a0a ] || exit 1 ;;
       *) [ "$(od -An -tx1 -N3 "$1" | tr -d '[:space:]')" = ffd8ff ] || exit 1 ;;
     esac
@@ -117,6 +127,18 @@ async function importIcon(path) {
   `, "icon", path, dest, ext]);
   if (result.code === 2) throw new IconError("Choose an image up to 2 MB.");
   if (result.code !== 0) throw Error("Could not import this image.");
+  if (ext === "svg") {
+    // Read the copy inside the app home, even when the source is outside it.
+    try {
+      const original = await readFile(local, "utf8");
+      const code = pastedSvg(original, 2 * 1024 * 1024);
+      if (!code) throw new IconError("Choose a complete, self-contained SVG.");
+      if (code !== original) await writeFile(local, code);
+    } catch (error) {
+      await removeImport(asset);
+      throw error;
+    }
+  }
   return asset;
 }
 
@@ -132,7 +154,8 @@ export default class Appearance {
     this.group = Object.keys(ICON_GROUPS).find(key => ICON_GROUPS[key].includes(this.icon)) ?? "Symbols";
     this.color = style.color;
     this.hex = InputState.new({ placeholder: "#RRGGBB" });
-    this.emoji = InputState.new({ placeholder: "Paste emoji or SVG" });
+    // A single-line Input removes pasted line breaks, joining SVG attributes or coordinates.
+    this.emoji = TextareaState.new({ placeholder: "Paste emoji or SVG", rows: 1 });
     this.sliders = CHANNELS.map(() => SliderState.new({ max: 255 }));
     this.showColor(this.color);
     if (EMOJI.test(this.icon)) this.emoji.set_value(this.icon);
@@ -280,7 +303,7 @@ export default class Appearance {
     const button = (label, action, primary = false) => h_flex().id(label).px(10).h(30).rounded(7).items_center()
       .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
       .cursor_pointer().hover(s => s.opacity(0.82)).on_click((_, cx) => { action(cx); cx.notify(); }).child(label);
-    const input = (state, width) => Input.new(state).w(width).h(30).px(8).rounded(6).border_1().border_color(t.input).bg(t.background);
+    const input = (state, width) => (state === this.emoji ? Textarea.new(state).py(6) : Input.new(state)).w(width).h(30).px(8).rounded(6).border_1().border_color(t.input).bg(t.background);
     const grid = (items, columns, draw) => v_flex().gap(4).children(
       Array.from({ length: Math.ceil(items.length / columns) }, (_, i) =>
         h_flex().justify_between().children(items.slice(i * columns, (i + 1) * columns).map(draw))));

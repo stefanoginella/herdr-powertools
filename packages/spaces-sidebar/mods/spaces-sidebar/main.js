@@ -1222,12 +1222,12 @@ export default class Spaces extends View {
           .gap(MARK_GAP)
           .items_center()
           .when(Boolean(tree), el => el.pl(WORKTREE_INSET).child(markSlot()
-            .child(icon ? spaceTile(icon, fill) : svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim))))
+            .child(icon ? spaceTile(icon, fill) : svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim))
+            .when(sessions > 0, mark => mark.child(this.sessionBadge(sessions, urgent, on, t)))))
           .when(!tree && (letters || Boolean(icon)), el => el.child(markSlot()
             .child(icon ? spaceTile(icon, fill) : letterMark(label, fill))
             .when(sessions > 0, el => el.child(this.sessionBadge(sessions, urgent, on, t)))))
           .when(!tree && !letters && !icon, el => el.child(this.dotMark(emoji, fill, sessions > 0 ? this.sessionBadge(sessions, urgent, on, t, "dot") : null)))
-          .when(Boolean(tree) && sessions > 0, el => el.child(this.sessionBadge(sessions, urgent, on, t, "inline")))
           .child(div().flex_initial().min_w(compact ? 32 : SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(text))
           .child(g ? this.gitTail(g, tree, w.name, t, w.id, compact) : div().flex_1())
           // A dev container's stacks have a button of their own, after the project's.
@@ -1308,7 +1308,7 @@ export default class Spaces extends View {
   }
 
   // How many agent sessions a space has. `at`: undefined on the letter's corner, "dot" beside the
-  // dot's top right, "inline" beside a worktree row's branch icon. The color is the space's most
+  // dot's top right. Worktrees also use the corner. The color is the space's most
   // urgent agent's; idle is quiet. Top right, where a count goes. Its ring is cut out of the row's
   // own color, so where it overlaps the mark it reads as set on it.
   sessionBadge(n, status, selected, t, at) {
@@ -1324,7 +1324,6 @@ export default class Spaces extends View {
     // stays whole enough to read and a single digit keeps clear of the name.
     return div().when(!at, (el) => el.absolute().top(-5).right(-6))
       .when(at === "dot", (el) => el.absolute().top(-4).left(11))
-      .when(at === "inline", (el) => el.ml(-6))
       .flex_none().child(cutout(badge, selected, t, 7));
   }
 

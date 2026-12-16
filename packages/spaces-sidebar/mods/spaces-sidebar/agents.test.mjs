@@ -183,3 +183,21 @@ test("container buttons reserve the fold arrow's width even without agents, only
   panel.showAgents = false;
   assert.equal(row().at(-1), "container");
 });
+
+test("a worktree badge stays inside the mark and does not move the label", () => {
+  const panel = sidebarForRows();
+  panel.stackMap = {};
+  const w = { id: "s", name: "App", status: "idle" };
+  for (const icon of [null, "star"]) {
+    panel.spaceIcons = { s: icon };
+    for (const count of [0, 1, 12]) {
+      panel.activity = new Map([["s", { count, status: "idle" }]]);
+      const content = panel.row({ w, tree: "└─" }, {}, {}).children.at(-1);
+      const [slot, label] = content.children;
+      assert.equal(content.props.pl + slot.props.size + content.props.gap, 44);
+      assert.equal(label.children[0], w.name);
+      assert.equal(slot.children.length, count ? 2 : 1);
+      if (count) assert.ok("absolute" in slot.children[1].props);
+    }
+  }
+});

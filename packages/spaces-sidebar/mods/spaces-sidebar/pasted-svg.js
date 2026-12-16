@@ -22,8 +22,8 @@ function attributes(raw) {
 
 // Accept a single, self-contained SVG. Check the original markup in order.
 // Keep comments intact so removing one can never join fragments into a tag.
-export function pastedSvg(input) {
-  if (input.length > 512 * 1024) return null;
+export function pastedSvg(input, limit = 512 * 1024) {
+  if (input.length > limit) return null;
   const source = input.trim();
   if (/<(?:script|foreignObject|iframe|image|object|embed)\b|\son\w+\s*=|@import|url\((?!\s*#)/i.test(source)) return null;
   if (/\b(?:href|src)\s*=\s*["'](?!#)/i.test(source)) return null;

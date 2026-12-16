@@ -19,19 +19,19 @@ function dialog(folder = false) {
     spaces: () => [{ id: "a" }], model: { load() {}, folder: () => ({ id: "a" }) },
     theme: () => ({ dim: "#898989", ansi6: "#00ffff" }), closeOverlay() {},
   };
-  const field = { new() {
+  const field = { new({ rows } = {}) {
     const listeners = {};
     let value = "";
     return {
       value: () => value, set_value: v => value = v,
       on: (key, handler) => listeners[key] = handler,
-      edit(v, cx = { notify() {} }) { value = v; listeners.change(v, cx); },
+      edit(v, cx = { notify() {} }) { value = typeof v === "string" && !rows ? v.replaceAll("\n", "") : v; listeners.change(v, cx); },
       release() { listeners.release(); },
     };
   } };
-  const picker = view(source("appearance.js"), { ...host, InputState: field, SliderState: field });
+  const picker = view(source("appearance.js"), { ...host, InputState: field, TextareaState: field, SliderState: field });
   picker.init();
-  return { picker, state, host: { ...host, InputState: field, SliderState: field } };
+  return { picker, state, host: { ...host, InputState: field, TextareaState: field, SliderState: field } };
 }
 
 test("a subfolder starts independent, saves only its own style and resets without touching its parent", () => {
@@ -84,7 +84,8 @@ test("space reset chooses a least used preset and clears just its icon", () => {
 test("only generated image paths are drawn, the chosen path stays a separate argument", async () => {
   let args;
   const { importIcon } = functionsFrom(source("appearance.js"), {
-    ...marks, ...colors, appHome: () => "app", mkdir() {}, window: () => null,
+    ...marks, ...colors, pastedSvg, appHome: () => "app", mkdir() {}, window: () => null,
+    readFile: async () => drawing, writeFile: async () => {},
     sh: async a => { args = a; return { code: 0 }; },
   }, ["importIcon"]);
   for (const ext of ["PNG", "jpeg", "jpg", "svg"]) {
@@ -195,7 +196,7 @@ test("every icon is unique and available in one of three equal grids", () => {
   assert.equal(new Set(marks.SYMBOLS).size, 108);
 });
 
-const drawing = '<svg viewBox="0 0 16 16">\n<g><circle cx="8" cy="8" r="6"/></g>\n</svg>';
+const drawing = '<svg\nviewBox="0 0 16 16">\n<g><circle cx="8" cy="8" r="6"/></g>\n</svg>';
 
 test("SVG paste accepts multiline drawings and rejects incomplete or externally linked markup", () => {
   assert.match(pastedSvg('<?xml version="1.0"?>\n<!-- sample -->' + drawing), /xmlns="http/);
@@ -257,7 +258,7 @@ test("pruning waits for ready machines and keeps an image still used by a folder
 test("SVG comments remain intact and cannot split a tag or hide an incomplete drawing", () => {
   const comment = "<!-- <svg> sample -->";
   const code = comment + drawing.replace("<g>", "<g><!-- layer -->");
-  assert.equal(pastedSvg(code), code.replace('<svg viewBox', '<svg xmlns="http://www.w3.org/2000/svg" viewBox'));
+  assert.equal(pastedSvg(code), code.replace('<svg\n', '<svg xmlns="http://www.w3.org/2000/svg"\n'));
   assert.equal(pastedSvg(drawing.replace("<circle", "<cir<!-- layer -->cle")), null);
   assert.equal(pastedSvg(drawing.replace("<g>", "<g><!-- unfinished")), null);
   assert.equal(pastedSvg(drawing.replace("<g>", "<g><!-- outer <!-- inner --> -->")), null);
@@ -279,4 +280,53 @@ test("unreadable SVG attributes and empty paths leave the existing icon in place
   }
   const valid = '<svg xmlns="http://www.w3.org/2000/svg"><title>A &amp; B</title><path d="M1 1H3V4Z"/></svg>';
   assert.equal(pastedSvg(valid), valid);
+});
+
+test("WSL converts both native icon paths and stops on a failed or empty conversion", async () => {
+  const input = "D:\\Icon Set\\mark.png";
+  let fail, copied;
+  const { importIcon } = functionsFrom(source("appearance.js"), {
+    ...marks, ...colors, appHome: () => "C:\\App", mkdir() {},
+    window: () => ({ platform: "windows" }), settings: () => ({ wsl: true }),
+    exec: async (cmd, [flag, path]) => {
+      assert.equal(cmd, "wslpath");
+      assert.equal(flag, "-u");
+      if (fail === "input" && path === input) return { code: 1, stdout: "/unused" };
+      if (fail === "dest" && path !== input) return { code: 0, stdout: "" };
+      const linux = "/mnt/" + path[0].toLowerCase() + path.slice(2).replaceAll("\\", "/");
+      return { code: 0, stdout: linux + "\n" };
+    },
+    sh: async args => { copied = args.slice(3, 5); return { code: 0 }; },
+  }, ["importIcon"]);
+  const asset = await importIcon(input);
+  assert.deepEqual([...copied], ["/mnt/d/Icon Set/mark.png", "/mnt/c/App/" + asset]);
+  for (fail of ["input", "dest"]) {
+    copied = null;
+    await assert.rejects(importIcon(input), /WSL/);
+    assert.equal(copied, null);
+  }
+});
+
+test("choosing an incomplete SVG keeps the active icon and removes only the failed copy", async () => {
+  const { host, state } = dialog();
+  const original = marks.ASSETS + "/previous.svg";
+  state["space.icons"].a = original;
+  const { cx, settle } = events();
+  const removed = [];
+  let copied;
+  const picker = view(source("appearance.js"), {
+    ...host, appHome: () => "app", window: () => null, mkdir() {},
+    pickFiles: async () => ["art/broken.svg"],
+    sh: async args => { copied = args[4]; return { code: 0 }; },
+    readFile: async () => "<svg>",
+    unlink: async file => removed.push(file),
+  });
+  picker.init();
+  picker.pick(cx);
+  await settle();
+  assert.match(picker.problem(), /SVG/);
+  await picker.close();
+  assert.equal(state["space.icons"].a, original);
+  assert.notEqual(copied, "app/" + original);
+  assert.deepEqual(removed, [copied]);
 });
