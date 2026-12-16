@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -65,32 +67,61 @@ type querier interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
+// How far apart two readings of a MySQL or MariaDB start time may be and still be one start.
+const startSlack = 3
+
 // Which database a statement reaches: the SQLite file itself (not its path), or the
-// server and database answering on the port. A write's token holds it, so a write
-// reviewed on one database never runs on another that took its place: a file replaced
-// at the same path, another server on a reused port. Changes to the rows don't alter it.
-func identity(ctx context.Context, db querier, c Connection) (string, error) {
+// server and database answering on the port, since it last started. A write's token
+// holds it, so a write reviewed on one database is refused on another that took its
+// place: a file replaced at the same path, another server or a restart on the port.
+// Rows changing don't alter it. The first is the reading; the others count as the same
+// database too (a MySQL or MariaDB start time is known to a second or two).
+func identities(ctx context.Context, db querier, c Connection) ([]string, error) {
 	switch c.Engine {
 	case "sqlite":
-		return fileID(c.Database)
+		id, err := fileID(c.Database)
+		return []string{id}, err
 	case "postgres":
 		var s string
 		err := db.QueryRowContext(ctx, "SELECT CAST(pg_postmaster_start_time() AS TEXT) || ' ' || CAST(oid AS TEXT) FROM pg_database WHERE datname=current_database()").Scan(&s)
-		return s, err
+		return []string{s}, err
 	}
-	var host, dir, version string
-	err := db.QueryRowContext(ctx, "SELECT @@hostname, @@datadir, @@version").Scan(&host, &dir, &version)
-	return host + " " + dir + " " + version, err
+	// MySQL and MariaDB keep no start time: it is now less the uptime, both in whole
+	// seconds and read one after the other.
+	var name, uptime, host, dir, version string
+	var now int64
+	if err := db.QueryRowContext(ctx, "SHOW GLOBAL STATUS LIKE 'Uptime'").Scan(&name, &uptime); err != nil {
+		return nil, err
+	}
+	if err := db.QueryRowContext(ctx, "SELECT @@hostname, @@datadir, @@version, UNIX_TIMESTAMP()").Scan(&host, &dir, &version, &now); err != nil {
+		return nil, err
+	}
+	up, err := strconv.ParseInt(uptime, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("server uptime %q: %w", uptime, err)
+	}
+	// MySQL's own id for the server. MariaDB has none: it answers with an error, which
+	// a transaction there survives.
+	var uuid string
+	if db.QueryRowContext(ctx, "SELECT @@server_uuid").Scan(&uuid) != nil {
+		uuid = ""
+	}
+	ids := []string{}
+	for _, d := range []int64{0, -1, 1, -2, 2, -startSlack, startSlack} {
+		ids = append(ids, fmt.Sprintf("%s %s %s %s %d", host, dir, version, uuid, now-up+d))
+	}
+	return ids, nil
 }
 
-// The confirmation digest of a write: the connection, the statement and the database it reaches.
-func token(ctx context.Context, db querier, q Request) (string, error) {
-	id, err := identity(ctx, db, q.Conn)
-	if err != nil {
-		return "", err
+// The confirmation digests of a write: the connection, the statement and the database it
+// reaches, one for each reading of that database (identities()). The first is the token.
+func tokens(q Request, ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		b, _ := json.Marshal([]any{q.Conn, q.SQL, id})
+		out = append(out, fmt.Sprintf("%x", sha256.Sum256(b)))
 	}
-	b, _ := json.Marshal([]any{q.Conn, q.SQL, id})
-	return fmt.Sprintf("%x", sha256.Sum256(b)), nil
+	return out
 }
 
 func execute(ctx context.Context, q Request) (Result, error) {
@@ -126,9 +157,11 @@ func execute(ctx context.Context, q Request) (Result, error) {
 	// No execute command is sent on this path.
 	mysql := q.Conn.Engine == "mysql" || q.Conn.Engine == "mariadb"
 	if mysql && !write && r.Write != "" {
-		if r.Token, err = token(ctx, db, q); err != nil {
+		ids, err := identities(ctx, db, q.Conn)
+		if err != nil {
 			return Result{}, err
 		}
+		r.Token = tokens(q, ids)[0]
 		stmt, err := db.PrepareContext(ctx, q.SQL)
 		if err != nil {
 			return Result{}, err
@@ -145,6 +178,14 @@ func execute(ctx context.Context, q Request) (Result, error) {
 		}
 		q.SQL = r.Preview
 	}
+	// A SQLite file is read by its path both before the transaction opens it and after:
+	// one replaced in between could be what a token names, and not what was read.
+	before := ""
+	if sqlite && r.Write != "" {
+		if before, err = fileID(q.Conn.Database); err != nil {
+			return Result{}, err
+		}
+	}
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: !write && !sqlite})
 	if err != nil {
 		return Result{}, err
@@ -155,10 +196,16 @@ func execute(ctx context.Context, q Request) (Result, error) {
 	}
 	// Taken once the transaction holds the connection: what it reaches is what the write changes.
 	if r.Write != "" {
-		if r.Token, err = token(ctx, tx, q); err != nil {
+		ids, err := identities(ctx, tx, q.Conn)
+		if err != nil {
 			return Result{}, err
 		}
-		if write && r.Token != q.Confirm {
+		if sqlite && ids[0] != before {
+			return Result{}, errors.New("the database file changed while it was read: run the statement again")
+		}
+		t := tokens(q, ids)
+		r.Token = t[0]
+		if write && !slices.Contains(t, q.Confirm) {
 			return Result{}, again
 		}
 	}

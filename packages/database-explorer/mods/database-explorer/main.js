@@ -49,6 +49,10 @@ export default class Explorer extends View {
     if (p?.tab) this.viewer = new Viewer(p, cx);
     // A layout may say outright that the panel has no frame of its own (render()).
     this.bare = p?.bare === true;
+    // Keyring entries of `keyring:new` being deleted (sweep()), and those deleted, whose
+    // notes the next render drops: after an await, localStorage may answer for another copy.
+    this.deleting = new Set();
+    this.cleared = new Set();
     this.search = InputState.new({ placeholder: "Filter tables" });
     this.search.on("change", (_, cx) => this.refilter(cx));
     this.fields = FIELDS.map((name) => InputState.new({ placeholder: name === "Password" ? "Optional" : "" }));
@@ -164,39 +168,58 @@ export default class Explorer extends View {
   sweep(cx) {
     const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
     if (!notes.length) return;
-    localStorage.setItem(NOTES, "[]");
     const savedOf = (space) =>
       space === this.space ? this.saved : JSON.parse(localStorage.getItem("connections:" + space) || "[]");
+    // A note a saved connection owns goes now. The others stay until their delete succeeds
+    // (render() drops them then), so a failed or cut-off delete is tried again next time.
     const left = unclaimed(notes, savedOf);
-    if (!left.length) return;
+    localStorage.setItem(NOTES, JSON.stringify(left));
+    const todo = left.filter((n) => !this.deleting.has(n.Secret));
+    if (!todo.length) return;
+    for (const n of todo) this.deleting.add(n.Secret);
     this.work(cx, async () => {
       let failed = null;
-      for (const { Secret } of left) await request({ Action: "forget", Conn: { Secret } }).catch((e) => (failed = e));
+      for (const { Secret } of todo) {
+        await request({ Action: "forget", Conn: { Secret } }).then(
+          () => this.cleared.add(Secret),
+          (e) => (failed = e),
+        );
+        this.deleting.delete(Secret);
+      }
       if (failed)
         throw Error("A password for a connection that was not saved is still in the system keyring. " + failed.message);
     });
   }
 
   // The form's connection, saved and opened. A typed password goes to the keyring first.
+  // One at a time: until it settles the form's buttons and Enter do nothing, since the
+  // keyring's answer cannot be called back.
   submit(c, old, cx) {
+    if (this.submitting) return;
+    this.submitting = true;
     this.work(cx, async (live, cx) => {
-      const values = this.fields.map((f) => f.value());
-      const conn = connection(c, values, () => this.space + "-" + Date.now());
-      // A new entry is noted before it is written, here before the first await, in this
-      // copy's store. One the panel does not save is deleted below or by the next sweep().
-      const fresh = values[3] && !secretOf(c) ? conn.Secret : "";
-      if (fresh) {
-        const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
-        localStorage.setItem(NOTES, JSON.stringify([...notes, { space: this.space, Secret: fresh }]));
+      try {
+        const values = this.fields.map((f) => f.value());
+        const conn = connection(c, values, () => this.space + "-" + Date.now());
+        // A new entry is noted before it is written, here before the first await, in this
+        // copy's store. One the panel does not save is deleted below or by the next sweep().
+        const fresh = values[3] && !secretOf(c) ? conn.Secret : "";
+        if (fresh) {
+          const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
+          localStorage.setItem(NOTES, JSON.stringify([...notes, { space: this.space, Secret: fresh }]));
+        }
+        if (values[3]) await request({ Action: "save", Conn: conn, SQL: values[3] });
+        if (!live()) {
+          if (fresh) await request({ Action: "forget", Conn: conn }).then(() => this.cleared.add(fresh), () => {});
+          return;
+        }
+        this.fields[3].set_value("");
+        this.save(conn, old);
+        if (fresh) this.cleared.add(fresh);
+        this.connect(conn, cx);
+      } finally {
+        this.submitting = false;
       }
-      if (values[3]) await request({ Action: "save", Conn: conn, SQL: values[3] });
-      if (!live()) {
-        if (fresh) await request({ Action: "forget", Conn: conn }).catch(() => {});
-        return;
-      }
-      this.fields[3].set_value("");
-      this.save(conn, old);
-      this.connect(conn, cx);
     });
   }
 
@@ -359,12 +382,22 @@ export default class Explorer extends View {
           .gap(6)
           .justify_end()
           .child(
-            button("cancel", "Cancel", () => {
-              this.form = this.editing = null;
-              this.fields[3].set_value("");
-            }),
+            button(
+              "cancel",
+              "Cancel",
+              () => {
+                this.form = this.editing = null;
+                this.fields[3].set_value("");
+              },
+              { off: this.submitting },
+            ),
           )
-          .child(button("save-server", old ? "Save" : "Connect", (cx) => this.submit(c, old, cx), { kind: "primary" })),
+          .child(
+            button("save-server", old ? "Save" : "Connect", (cx) => this.submit(c, old, cx), {
+              kind: "primary",
+              off: this.submitting,
+            }),
+          ),
       );
   }
 
@@ -487,7 +520,8 @@ export default class Explorer extends View {
         .hover((s) => s.text_color(t.foreground))
         .active((s) => s.bg(t.selected))
         .on_click((_, cx) => {
-          this.connect(c, cx, page);
+          // A filter typed since the list came is a new list: it starts on its first page.
+          this.connect(c, cx, this.search.value().trim() === this.filter ? page : 0);
           cx.notify();
         })
         .child(text);
@@ -502,6 +536,11 @@ export default class Explorer extends View {
     if (this.other) return this.other.render();
     if (this.store) localStorage.setItem(...this.store);
     this.store = null;
+    if (this.cleared.size) {
+      const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
+      localStorage.setItem(NOTES, JSON.stringify(notes.filter((n) => !this.cleared.has(n.Secret))));
+      this.cleared.clear();
+    }
     const t = theme();
     const off = shared("powertools.features")?.database_explorer === false;
     const space = spaces().find((s) => s.id === focused()?.space);

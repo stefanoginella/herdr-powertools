@@ -66,6 +66,12 @@ test("a project is found from a folder inside it, or a few levels above it", () 
     ]).map((c) => c.Engine),
     ["mariadb", "mysql"],
   );
+  // A project two levels down is one, from its folder or from inside it. A disk is not.
+  const shallow = [["<no value>", "/opt/shop", "db", "", "5434"]];
+  assert.equal(connections("/opt/shop/src", shallow).length, 1);
+  assert.equal(connections("/opt/shop", shallow).length, 1);
+  for (const disk of ["/opt", "/Volumes/Disk", "/mnt/disk", "/media/me", "/media/me/Disk", "/run/media/me/Disk"])
+    assert.deepEqual(connections(disk, [[disk + "/shop", "", "db", "3306", ""]]), [], disk);
   // Too far below the folder.
   assert.deepEqual(connections("/srv/a/b", [["/srv/a/b/1/2/3/4", "", "db", "3306", ""]]), []);
   // Windows paths.

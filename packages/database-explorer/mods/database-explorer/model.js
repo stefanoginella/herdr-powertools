@@ -5,10 +5,15 @@ const under = (p, dir) => p === dir || p.startsWith(dir + "/");
 // How far below a space's folder a project may be, as the sidebar looks for its containers.
 const DEPTH = 3;
 
-// A folder too wide to stand for one project: the root, a home folder or one holding it, or
-// one just under the root (a disk). A space at home has no project.
+// A folder too wide to stand for one project: the root, a folder just under it (/srv, a
+// Windows drive), a disk (/Volumes/Disk, /mnt/disk, /media/me/Disk), or a home folder or one
+// holding it. A space at home has no project. A project two levels down (/opt/shop) is one.
 function tooWide(folder, home) {
-  return folder.split("/").filter(Boolean).length < 3 || (Boolean(home) && under(home, folder));
+  const parts = folder.split("/").filter(Boolean);
+  const disk =
+    (["Volumes", "mnt", "media"].includes(parts[0]) && parts.length <= (parts[0] === "media" ? 3 : 2)) ||
+    (parts[0] === "run" && parts[1] === "media" && parts.length <= 4);
+  return parts.length < 2 || disk || (Boolean(home) && under(home, folder));
 }
 
 // Whether a project in `dir` is the one a space in `folder` works on: the project is the

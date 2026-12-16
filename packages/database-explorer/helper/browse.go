@@ -28,35 +28,56 @@ func tablesQuery(engine, filter string, page int) (string, []any) {
 	return s + fmt.Sprintf(" ORDER BY 1,2 LIMIT 101 OFFSET %d", 100*max(page, 0)), args
 }
 
-// A table's primary key columns, read from the catalog after its page: one lookup
-// per engine. It only marks the grid's headers, so a failure leaves them unmarked.
+// A table's primary key columns in the key's order, read from the catalog before its
+// page: one lookup per engine. A failure leaves the headers unmarked and the page in
+// the order of every column (rowOrder()).
 func primaryKey(ctx context.Context, tx *sql.Tx, q Request, name string) []string {
 	s := "SELECT column_name FROM information_schema.key_column_usage WHERE constraint_name='PRIMARY' AND table_schema=? AND table_name=? ORDER BY ordinal_position"
 	args := []any{q.Schema, q.Table}
 	switch q.Conn.Engine {
 	case "postgres":
-		s = "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=ANY(i.indkey) WHERE i.indisprimary AND i.indrelid=to_regclass($1)"
+		// indkey also lists a key's INCLUDE columns, after its own: only the first
+		// indnkeyatts are the key. Read through to_jsonb, that column is null before
+		// PostgreSQL 11, which has no INCLUDE, and the lookup still runs there.
+		s = "SELECT a.attname FROM pg_index i CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, n) JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.attnum WHERE i.indisprimary AND i.indrelid=to_regclass($1) AND k.n <= COALESCE((to_jsonb(i)->>'indnkeyatts')::int, i.indnatts) ORDER BY k.n"
 		args = []any{name}
+		// An error ends a PostgreSQL transaction, and the page comes after this: a
+		// savepoint keeps it going.
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT primary_key"); err != nil {
+			return nil
+		}
+		keys, err := readKeys(ctx, tx, s, args)
+		if err != nil {
+			tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT primary_key")
+			return nil
+		}
+		tx.ExecContext(ctx, "RELEASE SAVEPOINT primary_key")
+		return keys
 	case "sqlite":
 		s, args = "SELECT name FROM pragma_table_info(?) WHERE pk>0 ORDER BY pk", []any{q.Table}
 	}
+	keys, _ := readKeys(ctx, tx, s, args)
+	return keys
+}
+
+func readKeys(ctx context.Context, tx *sql.Tx, s string, args []any) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, s, args...)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
 	var keys []string
 	for rows.Next() {
 		var key string
-		if rows.Scan(&key) != nil {
-			return nil
+		if err = rows.Scan(&key); err != nil {
+			return nil, err
 		}
 		keys = append(keys, key)
 	}
-	if rows.Err() != nil {
-		return nil
+	if err = rows.Err(); err != nil {
+		return nil, err
 	}
-	return keys
+	return keys, nil
 }
 
 // The order of a table's pages, which must be unique: without one, LIMIT and OFFSET may

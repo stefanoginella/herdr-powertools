@@ -102,21 +102,25 @@ export class Viewer {
     // Whether the SQL has the keyboard: the Run key acts only then (run()).
     tab.editor.on("focus", () => void (tab.typing = true));
     tab.editor.on("blur", () => void (tab.typing = false));
-    tab.editor.on("change", (_, cx) => {
-      tab.pending = null;
-      tab.message = tab.error = "";
-      const version = (tab.version = {});
-      this.later(cx);
-      cx.notify();
-      cx.spawn(async (cx) => {
-        await cx.sleep(650);
-        if (tab.version !== version) return;
-        // A request still running: the text is checked when it ends (load()).
-        if (tab.task) tab.recheck = version;
-        else this.validate(tab, cx);
-      });
-    });
+    tab.editor.on("change", (_, cx) => this.edited(tab, cx));
     return tab;
+  }
+
+  // The SQL changed, typed or put there from the history (set_value sends no change
+  // event): what was said of the old text goes, and the new one is saved and checked.
+  edited(tab, cx) {
+    tab.pending = null;
+    tab.message = tab.error = "";
+    const version = (tab.version = {});
+    this.later(cx);
+    cx.notify();
+    cx.spawn(async (cx) => {
+      await cx.sleep(650);
+      if (tab.version !== version) return;
+      // A request still running: the text is checked when it ends (load()).
+      if (tab.task) tab.recheck = version;
+      else this.validate(tab, cx);
+    });
   }
 
   open({ Conn, Schema, Table }, cx) {
@@ -257,8 +261,10 @@ export class Viewer {
         }
         tab.grid = grid;
         tab.task = null;
-        // A pause in typing that came while this ran: check the text it left now.
-        const due = tab.recheck && tab.recheck === tab.version;
+        // A pause in typing that came while this ran: check the text it left now. Not after
+        // an execution: the check would replace what it says, and its outcome must stay on
+        // screen. That text is checked on its next change, and by Run.
+        const due = tab.recheck && tab.recheck === tab.version && Action !== "apply";
         tab.recheck = null;
         if (due) this.validate(tab, cx);
         cx.notify();
@@ -706,7 +712,7 @@ export class Viewer {
           .on_click((_, cx) => {
             tab.editor.set_value(SQL);
             tab.history = false;
-            cx.notify();
+            this.edited(tab, cx);
           });
       list.child(row);
     });

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
@@ -95,6 +97,29 @@ func TestServers(t *testing.T) {
 			q.Action = "validate"
 			if _, err := execute(context.Background(), q); err == nil {
 				t.Fatal("invalid column accepted")
+			}
+			// A token from another database, or one taken after a restart, is refused.
+			q.SQL = "DELETE FROM sample_books WHERE id=1"
+			r = check("run")
+			b, _ := json.Marshal([]any{q.Conn, q.SQL, "another server"})
+			q.Confirm = fmt.Sprintf("%x", sha256.Sum256(b))
+			q.Action = "apply"
+			if _, err := execute(context.Background(), q); err == nil {
+				t.Fatal("applied with another database's token")
+			}
+			q.Confirm = r.Token
+			check("apply")
+			if engine != "postgres" {
+				return
+			}
+			// The key's INCLUDE columns are not the key.
+			if _, err = db.Exec("CREATE TABLE covered (id INTEGER, part INTEGER, note TEXT, PRIMARY KEY (part, id) INCLUDE (note))"); err != nil {
+				t.Fatal(err)
+			}
+			defer db.Exec("DROP TABLE IF EXISTS covered")
+			q.Table, q.SQL, q.Filter = "covered", "", ""
+			if r := check("data"); fmt.Sprint(r.Keys) != "[part id]" {
+				t.Fatal("keys", r.Keys)
 			}
 		})
 	}
