@@ -59,6 +59,37 @@ func primaryKey(ctx context.Context, tx *sql.Tx, q Request, name string) []strin
 	return keys
 }
 
+// The order of a table's pages, which must be unique: without one, LIMIT and OFFSET may
+// show a row twice and another never. `sort` is a column's number, negative for
+// descending, 0 for none. Then come the primary key's columns or, in a table without
+// one, every column: PostgreSQL's as text, since some of its types have no order.
+func rowOrder(sort int, keys, names []string, pg bool, quote func(string) string) string {
+	var by []string
+	if sort != 0 {
+		dir := " ASC"
+		if sort < 0 {
+			sort, dir = -sort, " DESC"
+		}
+		by = append(by, fmt.Sprintf("%d%s", sort, dir))
+	}
+	for _, k := range keys {
+		by = append(by, quote(k))
+	}
+	if len(keys) == 0 {
+		for i, col := range names {
+			if pg {
+				by = append(by, "CAST("+quote(col)+" AS TEXT)")
+			} else {
+				by = append(by, fmt.Sprint(i+1))
+			}
+		}
+	}
+	if len(by) == 0 {
+		return ""
+	}
+	return " ORDER BY " + strings.Join(by, ",")
+}
+
 func browse(ctx context.Context, tx *sql.Tx, q Request) (Result, error) {
 	pg := q.Conn.Engine == "postgres"
 	lite := q.Conn.Engine == "sqlite"
@@ -73,18 +104,21 @@ func browse(ctx context.Context, tx *sql.Tx, q Request) (Result, error) {
 	}
 	quote := func(s string) string { return delim + strings.ReplaceAll(s, delim, delim+delim) + delim }
 	name := quote(q.Schema) + "." + quote(q.Table)
+	columns := func() ([]string, error) {
+		cols, e := tx.QueryContext(ctx, "SELECT * FROM "+name+" LIMIT 0")
+		if e != nil {
+			return nil, e
+		}
+		defer cols.Close()
+		return cols.Columns()
+	}
 	// The rows a filter keeps: every column as text, matched against one bound value.
 	// A page and its count share it, so the total is of the rows the pages show.
 	filter := func() (string, []any, error) {
 		if q.Filter == "" {
 			return "", nil, nil
 		}
-		cols, e := tx.QueryContext(ctx, "SELECT * FROM "+name+" LIMIT 0")
-		if e != nil {
-			return "", nil, e
-		}
-		names, e := cols.Columns()
-		cols.Close()
+		names, e := columns()
 		if e != nil {
 			return "", nil, e
 		}
@@ -117,19 +151,16 @@ func browse(ctx context.Context, tx *sql.Tx, q Request) (Result, error) {
 		if e != nil {
 			return Result{}, e
 		}
-		s := "SELECT * FROM " + name + where
-		if q.Sort != 0 {
-			dir := " ASC"
-			if q.Sort < 0 {
-				q.Sort = -q.Sort
-				dir = " DESC"
+		keys := primaryKey(ctx, tx, q, name)
+		var names []string
+		if len(keys) == 0 {
+			if names, e = columns(); e != nil {
+				return Result{}, e
 			}
-			s += fmt.Sprintf(" ORDER BY %d%s", q.Sort, dir)
 		}
+		s := "SELECT * FROM " + name + where + rowOrder(q.Sort, keys, names, pg, quote)
 		r, e := run(s+fmt.Sprintf(" LIMIT 101 OFFSET %d", 100*q.Page), args...)
-		if e == nil {
-			r.Keys = primaryKey(ctx, tx, q, name)
-		}
+		r.Keys = keys
 		return r, e
 	}
 	if lite {

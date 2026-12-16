@@ -19,6 +19,7 @@ import {
   sessionOf,
   shownTable,
   spaceFolders,
+  unclaimed,
 } from "./model.js";
 
 test("discovery is limited to this project's published database ports", () => {
@@ -88,6 +89,21 @@ test("a space is where its terminals are, not where it was made", () => {
 test("only a saved password has a keyring entry to delete", () => {
   assert.equal(secretOf({ Secret: "space-1" }), "space-1");
   for (const c of [{ Secret: "ddev" }, { Secret: "" }, {}, null]) assert.equal(secretOf(c), "");
+});
+
+test("a noted keyring entry no saved connection of its space owns is left to delete", () => {
+  const saved = { s1: [{ Secret: "s1-a" }, { Secret: "ddev" }], s2: [{ Secret: "s2-a" }] };
+  const notes = [
+    { space: "s1", Secret: "s1-a" },
+    { space: "s1", Secret: "s1-lost" },
+    { space: "s2", Secret: "s1-a" },
+    { space: "gone", Secret: "gone-a" },
+  ];
+  assert.deepEqual(
+    unclaimed(notes, (space) => saved[space] ?? []).map((n) => n.Secret),
+    ["s1-lost", "s1-a", "gone-a"],
+  );
+  assert.deepEqual(unclaimed([], () => []), []);
 });
 
 test("an edited connection keeps its keyring entry unless it had none", () => {

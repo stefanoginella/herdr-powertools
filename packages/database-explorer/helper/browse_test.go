@@ -213,3 +213,67 @@ func TestSecretGuardsKeyring(t *testing.T) {
 		t.Fatal("still stored", e)
 	}
 }
+
+func TestRowOrderIsUnique(t *testing.T) {
+	quote := func(s string) string { return `"` + s + `"` }
+	cases := []struct {
+		sort  int
+		keys  []string
+		names []string
+		pg    bool
+		want  string
+	}{
+		{0, []string{"id"}, nil, false, ` ORDER BY "id"`},
+		{-3, []string{"sku", "shop"}, nil, false, ` ORDER BY 3 DESC,"sku","shop"`},
+		{2, nil, []string{"a", "b"}, false, ` ORDER BY 2 ASC,1,2`},
+		{0, nil, []string{"a", "b"}, true, ` ORDER BY CAST("a" AS TEXT),CAST("b" AS TEXT)`},
+		{0, nil, nil, false, ``},
+	}
+	for _, c := range cases {
+		if got := rowOrder(c.sort, c.keys, c.names, c.pg, quote); got != c.want {
+			t.Errorf("rowOrder(%d, %v, %v, %v) = %q, want %q", c.sort, c.keys, c.names, c.pg, got, c.want)
+		}
+	}
+}
+
+// Sorted by a column full of ties, the pages still show every row once.
+func TestPagesShowEveryRowOnce(t *testing.T) {
+	c := Connection{Engine: "sqlite", Database: filepath.Join(t.TempDir(), "pages.db")}
+	db, e := sql.Open("sqlite", c.Database)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	if _, e = db.Exec("CREATE TABLE keyed (id INTEGER PRIMARY KEY, tie INT); CREATE TABLE loose (n INT, tie INT)"); e != nil {
+		t.Fatal(e)
+	}
+	for i := range 250 {
+		if _, e = db.Exec("INSERT INTO keyed VALUES(?,?); INSERT INTO loose VALUES(?,?)", i, i%3, i, i%3); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for _, table := range []string{"keyed", "loose"} {
+		for _, sort := range []int{0, 2, -2} {
+			q := Request{Conn: c, Schema: "main", Table: table, Action: "data", Sort: sort}
+			seen := map[string]bool{}
+			for q.Page = 0; ; q.Page++ {
+				r, e := execute(context.Background(), q)
+				if e != nil {
+					t.Fatalf("%s sort %d: %v", table, sort, e)
+				}
+				for _, row := range r.Rows {
+					if seen[fmt.Sprint(row[0])] {
+						t.Fatalf("%s sort %d: row %v twice", table, sort, row[0])
+					}
+					seen[fmt.Sprint(row[0])] = true
+				}
+				if !r.More {
+					break
+				}
+			}
+			if len(seen) != 250 {
+				t.Fatalf("%s sort %d: %d rows, want 250", table, sort, len(seen))
+			}
+		}
+	}
+}

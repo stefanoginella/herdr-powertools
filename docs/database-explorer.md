@@ -15,7 +15,7 @@ On Windows, run `go build -o herdr-db.exe .` inside the helper folder and put th
 
 ## Connect
 
-Open **Databases** beside Git, press **Ctrl+Cmd+D**, or choose **Databases** in the command palette. The button and the key close the panel again. Turn the feature off in Power Tools Settings → Features. Only local spaces are supported. Each space keeps its own connections.
+Open **Databases** beside Git, press **Ctrl+Cmd+D**, or choose **Databases** in the command palette. The button and the key close the panel again. The feature must be on in Power Tools Settings → Features to connect: turn it off there only to hide it. Only local spaces are supported. Each space keeps its own connections.
 
 The panel's header has three buttons. Hover one to read what it does.
 
@@ -33,7 +33,7 @@ Passwords use the system credential store under `herdr-db`. If a password cannot
 
 ## Browse and query
 
-Click a table or view to browse 100 rows at a time. A view has an eye for its icon. The table that the pane is showing is highlighted in the panel's list. The paging shows which rows are on screen and how many the table has, as in `101–200 of 2,340`. The total is counted apart from the page and appears when it is ready. It is left out if the count fails or takes too long. Click a heading to sort. Filter matches text across columns with SQL LIKE patterns, and the total follows the filter. Press Enter in the filter field to apply it. Use Structure, Indexes and Relations to inspect metadata.
+Click a table or view to browse 100 rows at a time. A view has an eye for its icon. The table that the pane is showing is highlighted in the panel's list. The paging shows which rows are on screen and how many the table has, as in `101–200 of 2,340`. The total is counted apart from the page and appears when it is ready. It is left out if the count fails or takes too long. Click a heading to sort. Rows come in a fixed order, so no row shows on two pages or on none: the sorted column, then the primary key, or every column in a table without one. Filter matches text across columns with SQL LIKE patterns, and the total follows the filter. Press Enter in the filter field to apply it. Use Structure, Indexes and Relations to inspect metadata.
 
 The headings stay in place while the rows scroll. Each shows the column's type, and **PK** on a primary key column of a table. A column is as wide as its heading and the values of the page need, up to a limit, so long text is cut in the grid. Numbers are right-aligned.
 
@@ -60,6 +60,8 @@ Nothing runs by itself when the tabs come back. A table tab loads its first page
 The editor checks the statement after a pause. **Validate** asks the engine to compile it and reports errors below the editor. Checks depend on the engine. **Explain** requests a plan without ANALYZE. For MySQL and MariaDB writes it can only explain a supported preview.
 
 **Run** checks again. Reads use read-only transactions or a read-only SQLite file. The grid never edits data. INSERT, UPDATE, DELETE, DROP TABLE and TRUNCATE require separate confirmation for each execution. The confirmation shows the engine's warning, the connection in full (a SQLite file with its whole path) and the exact statement, with the red **Execute** button at the end. Check the connection and SQL. For DROP TABLE and TRUNCATE also type the table name. The engine must support the statement.
+
+Execute runs only on the database that was reviewed. If a different file now sits at the SQLite path, or a different server answers on the port (another container, or the same one restarted), Execute refuses and asks you to run the statement again. Rows that change in the same database don't stop it. On SQLite, writes enforce foreign keys: a row that others still point at can't be deleted, and `ON DELETE CASCADE` runs.
 
 For simple single-table updates and deletes with literal values, **Preview rows** runs a separate SELECT for up to 100 matching rows. Run the original again to review and confirm. Data can change between requests. A preview cannot predict triggers or cascading changes.
 

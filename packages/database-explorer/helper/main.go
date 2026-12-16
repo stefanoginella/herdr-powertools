@@ -50,8 +50,10 @@ func (c Connection) open(write bool) (*sql.DB, error) {
 			path = "/" + path
 		}
 		u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=query_only(1)"}
+		// SQLite enforces foreign keys only on a connection that asks: without it a
+		// confirmed DELETE could leave rows pointing at nothing, and no cascade would run.
 		if write {
-			u.RawQuery = "mode=rw"
+			u.RawQuery = "mode=rw&_pragma=foreign_keys(1)"
 		}
 		return sql.Open("sqlite", u.String())
 	}

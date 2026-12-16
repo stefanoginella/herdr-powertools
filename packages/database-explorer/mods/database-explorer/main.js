@@ -18,7 +18,7 @@ import {
 } from "herdr";
 import { cancel, discover, request } from "./client.js";
 import * as fieldKeys from "./fieldkeys.js";
-import { ENGINE, connection, describe, panelPath, secretOf, shownTable, spaceFolders } from "./model.js";
+import { ENGINE, connection, describe, panelPath, secretOf, shownTable, spaceFolders, unclaimed } from "./model.js";
 import { Confirm, Launch, Menu, menuHeight } from "./overlays.js";
 import { CHROME, ICON, button, empty, field, finder, heading, icon, segmented, working } from "./ui.js";
 import { Viewer } from "./viewer.js";
@@ -28,6 +28,9 @@ const MOD = "database-explorer";
 const ROW = 26;
 // The server form: its fields, each under its name, and the engines as they are called.
 const FIELDS = ["Database", "User", "Port", "Password"];
+// The keyring entries the form writes for a new connection, noted until the panel looks
+// again (sweep()): `[{ space, Secret }]`. Never a password.
+const NOTES = "keyring:new";
 const ENGINES = ["mysql", "mariadb", "postgres"].map((e) => [e, ENGINE[e]]);
 
 // A connection in a few words, for its menu and the question before forgetting it.
@@ -99,6 +102,7 @@ export default class Explorer extends View {
     this.error = this.form = this.editing = null;
     this.search.set_value("");
     this.discovery = {};
+    this.sweep(cx);
     this.find(space, cx);
   }
 
@@ -154,13 +158,42 @@ export default class Explorer extends View {
     this.fields.forEach((f, i) => f.set_value(String([c.Database, c.User, c.Port, ""][i] ?? "")));
   }
 
+  // Deletes the noted keyring entries that no saved connection owns, and the notes. Each
+  // was written for a connection the panel never saved: the space changed, or the panel
+  // reloaded, while the keyring answered. Called from load(), after its sleep(0).
+  sweep(cx) {
+    const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
+    if (!notes.length) return;
+    localStorage.setItem(NOTES, "[]");
+    const savedOf = (space) =>
+      space === this.space ? this.saved : JSON.parse(localStorage.getItem("connections:" + space) || "[]");
+    const left = unclaimed(notes, savedOf);
+    if (!left.length) return;
+    this.work(cx, async () => {
+      let failed = null;
+      for (const { Secret } of left) await request({ Action: "forget", Conn: { Secret } }).catch((e) => (failed = e));
+      if (failed)
+        throw Error("A password for a connection that was not saved is still in the system keyring. " + failed.message);
+    });
+  }
+
   // The form's connection, saved and opened. A typed password goes to the keyring first.
   submit(c, old, cx) {
     this.work(cx, async (live, cx) => {
       const values = this.fields.map((f) => f.value());
       const conn = connection(c, values, () => this.space + "-" + Date.now());
+      // A new entry is noted before it is written, here before the first await, in this
+      // copy's store. One the panel does not save is deleted below or by the next sweep().
+      const fresh = values[3] && !secretOf(c) ? conn.Secret : "";
+      if (fresh) {
+        const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
+        localStorage.setItem(NOTES, JSON.stringify([...notes, { space: this.space, Secret: fresh }]));
+      }
       if (values[3]) await request({ Action: "save", Conn: conn, SQL: values[3] });
-      if (!live()) return;
+      if (!live()) {
+        if (fresh) await request({ Action: "forget", Conn: conn }).catch(() => {});
+        return;
+      }
       this.fields[3].set_value("");
       this.save(conn, old);
       this.connect(conn, cx);

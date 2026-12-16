@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -63,4 +64,75 @@ func TestExplorer(t *testing.T) {
 	call("apply", false)
 	q.Typed = "items"
 	call("apply", true)
+}
+
+// A confirmed write on SQLite keeps foreign keys: a parent still referenced stays, and a cascade runs.
+func TestWritesKeepForeignKeys(t *testing.T) {
+	c := Connection{Engine: "sqlite", Database: filepath.Join(t.TempDir(), "keys.db")}
+	db, e := sql.Open("sqlite", c.Database)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	_, e = db.Exec("CREATE TABLE parents(id INTEGER PRIMARY KEY); CREATE TABLE kept(p INTEGER REFERENCES parents(id));" +
+		"CREATE TABLE cascaded(p INTEGER REFERENCES parents(id) ON DELETE CASCADE);" +
+		"INSERT INTO parents VALUES(1),(2); INSERT INTO kept VALUES(1); INSERT INTO cascaded VALUES(2)")
+	if e != nil {
+		t.Fatal(e)
+	}
+	apply := func(s string) error {
+		q := Request{Conn: c, Action: "run", SQL: s}
+		r, e := execute(context.Background(), q)
+		if e != nil {
+			t.Fatal(e)
+		}
+		q.Action, q.Confirm = "apply", r.Token
+		_, e = execute(context.Background(), q)
+		return e
+	}
+	if apply("DELETE FROM parents WHERE id=1") == nil {
+		t.Fatal("deleted a parent that a row still points at")
+	}
+	if e = apply("DELETE FROM parents WHERE id=2"); e != nil {
+		t.Fatal(e)
+	}
+	var n int
+	if e = db.QueryRow("SELECT COUNT(*) FROM cascaded").Scan(&n); e != nil || n != 0 {
+		t.Fatal("cascade did not run", n, e)
+	}
+}
+
+// A write reviewed on one file does not run on another put at the same path.
+func TestWriteNeedsTheReviewedFile(t *testing.T) {
+	dir := t.TempDir()
+	c := Connection{Engine: "sqlite", Database: filepath.Join(dir, "shop.db")}
+	create := func(path string) {
+		db, e := sql.Open("sqlite", path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer db.Close()
+		if _, e = db.Exec("CREATE TABLE items(id INTEGER PRIMARY KEY); INSERT INTO items VALUES(1)"); e != nil {
+			t.Fatal(e)
+		}
+	}
+	create(c.Database)
+	q := Request{Conn: c, Action: "run", SQL: "DELETE FROM items WHERE id=1"}
+	r, e := execute(context.Background(), q)
+	if e != nil {
+		t.Fatal(e)
+	}
+	// Rows changing in the same file leave the review standing.
+	if again, _ := execute(context.Background(), q); again.Token != r.Token {
+		t.Fatal("same file, another token")
+	}
+	other := filepath.Join(dir, "other.db")
+	create(other)
+	if e = os.Rename(other, c.Database); e != nil {
+		t.Fatal(e)
+	}
+	q.Action, q.Confirm = "apply", r.Token
+	if _, e = execute(context.Background(), q); e == nil {
+		t.Fatal("wrote to a file that was not reviewed")
+	}
 }

@@ -58,9 +58,39 @@ func classify(q Request) (Result, error) {
 		return r, errors.New("unsupported statement")
 	}
 	r.Write = op
-	b, _ := json.Marshal([]any{q.Conn, s})
-	r.Token = fmt.Sprintf("%x", sha256.Sum256(b))
 	return r, nil
+}
+
+type querier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// Which database a statement reaches: the SQLite file itself (not its path), or the
+// server and database answering on the port. A write's token holds it, so a write
+// reviewed on one database never runs on another that took its place: a file replaced
+// at the same path, another server on a reused port. Changes to the rows don't alter it.
+func identity(ctx context.Context, db querier, c Connection) (string, error) {
+	switch c.Engine {
+	case "sqlite":
+		return fileID(c.Database)
+	case "postgres":
+		var s string
+		err := db.QueryRowContext(ctx, "SELECT CAST(pg_postmaster_start_time() AS TEXT) || ' ' || CAST(oid AS TEXT) FROM pg_database WHERE datname=current_database()").Scan(&s)
+		return s, err
+	}
+	var host, dir, version string
+	err := db.QueryRowContext(ctx, "SELECT @@hostname, @@datadir, @@version").Scan(&host, &dir, &version)
+	return host + " " + dir + " " + version, err
+}
+
+// The confirmation digest of a write: the connection, the statement and the database it reaches.
+func token(ctx context.Context, db querier, q Request) (string, error) {
+	id, err := identity(ctx, db, q.Conn)
+	if err != nil {
+		return "", err
+	}
+	b, _ := json.Marshal([]any{q.Conn, q.SQL, id})
+	return fmt.Sprintf("%x", sha256.Sum256(b)), nil
 }
 
 func execute(ctx context.Context, q Request) (Result, error) {
@@ -81,8 +111,9 @@ func execute(ctx context.Context, q Request) (Result, error) {
 		return r, errors.New("unknown action")
 	}
 	write := q.Action == "apply"
-	if write && (r.Write == "" || r.Token != q.Confirm || r.Target != q.Typed) {
-		return Result{}, errors.New("review the statement and connection again")
+	again := errors.New("review the statement and connection again")
+	if write && (r.Write == "" || q.Confirm == "" || r.Target != q.Typed) {
+		return Result{}, again
 	}
 	db, err := q.Conn.open(write)
 	if err != nil {
@@ -95,6 +126,9 @@ func execute(ctx context.Context, q Request) (Result, error) {
 	// No execute command is sent on this path.
 	mysql := q.Conn.Engine == "mysql" || q.Conn.Engine == "mariadb"
 	if mysql && !write && r.Write != "" {
+		if r.Token, err = token(ctx, db, q); err != nil {
+			return Result{}, err
+		}
 		stmt, err := db.PrepareContext(ctx, q.SQL)
 		if err != nil {
 			return Result{}, err
@@ -118,6 +152,15 @@ func execute(ctx context.Context, q Request) (Result, error) {
 	defer tx.Rollback()
 	if !custom {
 		return browse(ctx, tx, q)
+	}
+	// Taken once the transaction holds the connection: what it reaches is what the write changes.
+	if r.Write != "" {
+		if r.Token, err = token(ctx, tx, q); err != nil {
+			return Result{}, err
+		}
+		if write && r.Token != q.Confirm {
+			return Result{}, again
+		}
 	}
 	// SQLite's driver prepares lazily. EXPLAIN forces compilation without stepping the original.
 	if sqlite {

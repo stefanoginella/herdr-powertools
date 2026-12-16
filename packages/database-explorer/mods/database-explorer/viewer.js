@@ -110,15 +110,10 @@ export class Viewer {
       cx.notify();
       cx.spawn(async (cx) => {
         await cx.sleep(650);
-        if (
-          tab.version === version &&
-          this.active() &&
-          tab === this.current &&
-          !tab.task &&
-          tab.editor.value().trim()
-        ) {
-          this.load(tab, cx, "validate", tab.editor.value(), true);
-        }
+        if (tab.version !== version) return;
+        // A request still running: the text is checked when it ends (load()).
+        if (tab.task) tab.recheck = version;
+        else this.validate(tab, cx);
       });
     });
     return tab;
@@ -191,6 +186,12 @@ export class Viewer {
     );
   }
 
+  // The check after typing pauses: only the shown tab's text, and only when there is some.
+  validate(tab, cx) {
+    if (this.active() && tab === this.current && this.tabs.includes(tab) && tab.editor.value().trim())
+      this.load(tab, cx, "validate", tab.editor.value(), true);
+  }
+
   load(tab, cx, Action = tab.mode, SQL = "", automatic = false) {
     if (!this.active() || tab.task) return;
     // The first request of a table tab that came back with the pane.
@@ -237,7 +238,9 @@ export class Viewer {
           this.history = [{ Conn, SQL }, ...this.history].slice(0, 20);
         }
       } catch (e) {
-        if (!automatic || version === tab.version) tab[e.message === "Cancelled" ? "message" : "error"] = e.message;
+        // An error of a text since changed is dropped, as its answer would be. Not an
+        // execution's: its write may have run.
+        if (version === tab.version || Action === "apply") tab[e.message === "Cancelled" ? "message" : "error"] = e.message;
         // A kept sort is a column's number, and the table may have other columns by now:
         // without it Data works again.
         if (first && Action === "data" && e.message !== "Cancelled") tab.Sort = 0;
@@ -254,6 +257,10 @@ export class Viewer {
         }
         tab.grid = grid;
         tab.task = null;
+        // A pause in typing that came while this ran: check the text it left now.
+        const due = tab.recheck && tab.recheck === tab.version;
+        tab.recheck = null;
+        if (due) this.validate(tab, cx);
         cx.notify();
       }
     });

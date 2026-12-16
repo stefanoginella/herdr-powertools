@@ -64,6 +64,12 @@ export function secretOf(c) {
   return c?.Secret && c.Secret !== "ddev" ? c.Secret : "";
 }
 
+// The noted keyring entries (`{ space, Secret }`) that no saved connection of their space
+// owns: written for a connection that was never saved. `savedOf(space)` is that space's list.
+export function unclaimed(notes, savedOf) {
+  return notes.filter((n) => !savedOf(n.space).some((c) => secretOf(c) === n.Secret));
+}
+
 // The connection the form describes, from `base` and its fields. A typed password goes to the
 // entry `base` already owns, else to a new one. An empty field keeps what is there.
 export function connection(base, [Database, User, port, password], mint) {
