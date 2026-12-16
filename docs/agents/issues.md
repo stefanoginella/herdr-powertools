@@ -24,6 +24,7 @@ The open GitHub issues of the focused repository, in the right panel. It is not 
 - The view a repository starts on is settled once a visit (`startOn()`): its first priority label must not change the list under the pointer. The query also reads the repository's first 100 labels, so that priority labels no open issue carries count.
 - `forAgent()` leaves out control characters. An escape sequence in an issue could end a terminal's bracketed paste and have the rest taken as typed.
 - The store refuses a value over 1 MiB and the write throws. `keep()` drops the oldest repositories until the issues fit in 900 KiB, counted in UTF-8 bytes, and `store()` never throws.
+- The query asks for as many labels, assignees and related issues as GitHub lets an issue have. With less, an open blocker past the limit was left out without a word and the issue stood under Ready to start.
 - A priority, type, area or blocked label is recognized by the spellings many repositories use, never by one repository's own. `data.test.mjs` lists what counts and what only looks like it.
 - Links open with `cx.open_url()`, which takes http(s) addresses only, on this computer whichever machine the project is on.
 - The letters in `HANGUL` are the list's keys as a Korean keyboard types them.

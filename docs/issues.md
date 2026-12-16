@@ -17,7 +17,7 @@ The open GitHub issues of the project you are in, in the right panel: what is re
   | Type | GitHub's issue type, else `type:*` and `kind/*` labels and common ones such as `bug`, `feature` and `documentation` |
 
   The choice is remembered per repository. Until you make one, a repository without priority labels starts on Type, any other on Priority.
-- **Search** narrows every view to the issues that match all the words typed: in the title, the labels, the issue type, the assignees or the start of the number. `#12` is that issue, `@name` an assignee. Escape or × clears it.
+- **Search** narrows every view to the issues that match all the words typed: in the title, the labels, the issue type, the assignees or the start of the number. `#12` is that issue, or the ones whose number starts with 12 when there is no open issue 12 in the list. `@name` is an assignee. Escape or × clears it.
 - **Order in a group:** priority, then issues labelled `release`, bugs, those that hold up the most others, and the last changed.
 - **What waits on what:** `waits #12` must be done first, `→ #12` waits on this one, and `parent #12` and `sub 1/3` are GitHub's sub-issues. Click a number to go to that issue in the list. One that is not in it opens on GitHub.
 - **Read an issue:** click it to unfold its description under it.
