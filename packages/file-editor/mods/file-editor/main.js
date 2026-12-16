@@ -5,7 +5,7 @@
 // One editor a tab. The Files panel (`file-explorer`) and the Search panel (`project-search`)
 // split it in with props { tab } and ask for a file through shared state; the editor that
 // belongs to that tab takes the request:
-//   file-editor.open   { tab, path, on, at, select?, temporary?, aside?, keep?, filesRoot? }   path is absolute; on:
+//   file-editor.open   { tab, path, on, at, select?, temporary?, aside?, keep? }   path is absolute; on:
 //                      the machine, null for here; select: { line (from 1), start, end (in that line) },
 //                      what a search found there, to show selected; aside: on the other side;
 //                      keep: shown without taking the keyboard (a single click in Files)
@@ -38,8 +38,8 @@
 // line-up, line-down, duplicate, next-same, next-change, prev-change, search-project.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextareaState, Textarea, TextView, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Scrollbar } from "gpui-base";
-import { props, shared, setShared, readTextFile, writeTextFile, exec, theme, settings, nextCommand, notify, keys, checking, spaces, panes, focused, layout, run, openOverlay, closeOverlay, appHome, window as app } from "herdr";
-import { needsGit as nativeWindows, sh } from "./sh.js";
+import { props, shared, setShared, readTextFile, writeTextFile, exec, theme, settings, nextCommand, notify, keys, checking, panes, focused, layout, run, openOverlay, closeOverlay, appHome, window as app } from "herdr";
+import { needsGit as nativeWindows } from "./sh.js";
 import * as edit from "./edit.js";
 import * as diff from "./diff.js";
 import * as remote from "./remote.js";
@@ -138,17 +138,21 @@ const SPLIT_SAYS = { left: "Split left", right: "Split right", up: "Split up", d
 
 // Resolve dot segments without walking above a filesystem root, drive or network share.
 // Only Windows paths treat a backslash as a separator.
-function normalizedPath(path, windows, keepParents = false) {
+function normalizedPath(path, windows) {
   if (windows) path = path.replaceAll("\\", "/");
   const anchor = windows ? path.match(/^(?:[a-z]:\/|\/\/[^/]+\/[^/]+(?:\/|$))/i)?.[0]
     : path.startsWith("/") ? "/" : null;
   if (!anchor) return null;
   const parts = [];
   for (const part of path.slice(anchor.length).split("/")) {
-    if (part === ".." && !keepParents) parts.pop();
+    if (part === "..") {
+      // Unix resolves links before .., so removing a segment can change the file.
+      if (!windows) return null;
+      parts.pop();
+    }
     else if (part && part !== ".") parts.push(part);
   }
-  return anchor + parts.join("/");
+  return (/^[a-z]:/i.test(anchor) ? anchor.toUpperCase() : anchor) + parts.join("/");
 }
 
 const base = path => path.slice(path.lastIndexOf("/") + 1);
@@ -177,7 +181,10 @@ export default class FileEditor extends View {
     const menu = props()?.tabMenu;
     if (menu) {
       this.menu = menu;
-      this.prepareCopy(cx);
+      if (menu.file?.tab) {
+        this.request = `${menu.editor}-${Math.random()}`;
+        setShared("file-explorer.folder", { request: this.request, tab: menu.file.tab });
+      }
       this.menuAt = menu.items.findIndex(([, , enabled]) => enabled);
       this.handle = cx.focus_handle();
       this.handle.focus();
@@ -230,7 +237,10 @@ export default class FileEditor extends View {
 
   // The pane is going (or the app): what was typed is kept for the next time.
   async close() {
-    if (this.menu) return;
+    if (this.menu) {
+      if (this.request && shared("file-explorer.folder")?.request === this.request) setShared("file-explorer.folder", null);
+      return;
+    }
     this.store();
     if (this.tab) this.say(null);
     await Promise.all(this.docs.map(d => this.clearMarkdown(d)));
@@ -350,8 +360,6 @@ export default class FileEditor extends View {
   // there is none), on `side` when it is given (restore()). One open already is shown where it is.
   // `kept`: what was unsaved the last time ({ draft, base: the file's text the draft began from }).
   load(o, cx, show = true) {
-    // A newly split editor hasn't seen which terminal supplied the Files folder.
-    if (typeof o.filesRoot === "string" && o.filesRoot) this.filesRoot = o.filesRoot;
     const id = idOf(o.path, o.on);
     let d = this.docs.find(d => d.id === id);
     // `keep`: the keyboard stays where it is (a single click in Files, which keeps it), and the
@@ -1439,7 +1447,7 @@ export default class FileEditor extends View {
       cx.spawn(async cx => {
         await step(cx);
         if (shared(OPEN)?.at === o.at) setShared(OPEN, null);
-        if (Date.now() - o.at < FRESH) this.load({ path: o.path, on: o.on ?? null, filesRoot: o.filesRoot, select: o.select ?? null, temporary: o.temporary === true, aside: o.aside === true, keep: o.keep === true }, cx);
+        if (Date.now() - o.at < FRESH) this.load({ path: o.path, on: o.on ?? null, select: o.select ?? null, temporary: o.temporary === true, aside: o.aside === true, keep: o.keep === true }, cx);
         cx.notify();
       });
     }
@@ -1558,67 +1566,26 @@ export default class FileEditor extends View {
     });
   }
 
-  // Match Files' location() while a mod pane has focus, including after a reload.
-  filesFolder(d) {
-    const space = spaces().find(s => s.active);
-    if (!space || (space.machine ?? null) !== (d.on ?? null)) return null;
-    const folder = shared("file-explorer.folder");
-    if (folder && folder.tab === this.tab) return folder.on === (d.on ?? null) ? folder.root : null;
-    const terminals = panes().filter(p => p.terminal && p.cwd);
-    return this.filesRoot ?? terminals.find(p => p.tab === this.tab)?.cwd
-      ?? terminals.find(p => space.tabs.some(t => t.id === p.tab))?.cwd ?? space.folder;
-  }
-
-  relativePath(d, root = this.filesFolder(d)) {
-    const windows = nativeWindows(d.on);
-    // Keep the actual Unix traversal in the clipboard. If a link is retargeted
-    // while the menu is open, the full and relative paths still follow it together.
-    const folder = root && normalizedPath(root, windows, !windows);
-    const path = normalizedPath(d.path, windows, !windows);
-    if (!folder || !path) return null;
-    const prefix = folder.endsWith("/") ? folder : folder + "/";
-    if (!path.startsWith(prefix)) return null;
-    const relative = path.slice(prefix.length);
-    if (!relative) return null;
-    let depth = 0;
-    for (const part of relative.split("/")) {
-      depth += part === ".." ? -1 : 1;
-      if (depth < 0) return null;
-    }
-    return depth > 0 ? relative : null;
-  }
-
-  // Check link/.. while the menu is open. An async completion can only enable
-  // a row, never write over a later copy from another panel or application.
-  prepareCopy(cx) {
+  // The popup asks Files for its displayed folder. Never borrow another
+  // menu's answer or guess a terminal when Files is absent or out of date.
+  copyText(relative) {
     const file = this.menu.file;
-    if (!file?.relative || nativeWindows(file.on) || !file.relative.split("/").includes("..")) return;
-    this.verified = false;
-    cx.spawn(async cx => {
-      const { root, path, relative, on } = file;
-      const simplified = normalizedPath("/" + relative, false);
-      const candidate = root.replace(/\/+$/, "") + simplified;
-      const result = await sh(["-c", 'test "$1" -ef "$2"', "sh", path, candidate], { on, timeout: 5000 }).catch(() => null);
-      this.verified = result?.code === 0;
-      cx.notify();
-    });
-  }
-
-  canCopy(relative) {
-    const file = this.menu.file;
-    if (!file || focused()?.tab !== file.tab || (shared(MOVED)?.at ?? null) !== file.moved) return false;
-    if (!relative) return true;
+    if (!file || focused()?.tab !== file.tab || (shared(MOVED)?.at ?? null) !== file.moved) return null;
+    if (!relative) return file.path;
     const folder = shared("file-explorer.folder");
-    return !!file.relative && this.verified !== false && (!folder || folder.tab !== file.tab ||
-      (folder.root === file.root && folder.on === file.on));
+    if (!folder?.root || folder.request !== this.request || folder.tab !== file.tab || folder.on !== file.on) return null;
+    const windows = nativeWindows(file.on);
+    const root = normalizedPath(folder.root, windows), path = normalizedPath(file.path, windows);
+    if (!root || !path) return null;
+    const prefix = root.endsWith("/") ? root : root + "/";
+    return path.startsWith(prefix) ? path.slice(prefix.length) : null;
   }
 
   copyPath(relative, cx) {
-    if (!this.canCopy(relative)) return;
-    const file = this.menu.file;
-    const text = relative ? file.relative : file.path;
+    const text = this.copyText(relative);
+    if (!text) return;
     cx.write_to_clipboard(text);
-    notify({ title: `Copied the ${relative ? "relative path" : "path"} of “${file.name}”`, body: text });
+    notify({ title: `Copied the ${relative ? "relative path" : "path"} of “${this.menu.file.name}”`, body: text });
   }
 
   // The tab's menu: what closes, the pin, and the other side. With one side a tab can make a
@@ -1634,10 +1601,8 @@ export default class FileEditor extends View {
     const src = d.of ?? d;
     if (this.pageBeside(src)) items.push(["preview-aside", "Close Preview to the Side", true]);
     else if (src.markdown && src.state) items.push(["preview-aside", "Preview to the Side", true]);
-    const root = this.filesFolder(src);
-    const file = { tab: this.tab, path: src.path, name: src.name, on: src.on, root,
-      relative: this.relativePath(src, root), moved: shared(MOVED)?.at ?? null };
-    items.push(["copy-path", "Copy Path", true], ["copy-relative-path", "Copy Relative Path", !!file.relative]);
+    const file = { tab: this.tab, path: src.path, name: src.name, on: src.on, moved: shared(MOVED)?.at ?? null };
+    items.push(["copy-path", "Copy Path", true], ["copy-relative-path", "Copy Relative Path", false]);
     if (this.diffThere && src.path) items.push(["history", "Open History", true]);
     openOverlay({ mod: MOD, kind: "popup", width: 208, height: items.length * 28 + 14,
       props: { tabMenu: { editor: this.editor, tab: d.n, items, file } } });
@@ -1648,14 +1613,14 @@ export default class FileEditor extends View {
     const { editor, tab } = this.menu;
     const items = this.menu.items;
     const available = name => {
-      if (name === "copy-path" || name === "copy-relative-path") return this.canCopy(name === "copy-relative-path");
+      if (name === "copy-path" || name === "copy-relative-path") return !!this.copyText(name === "copy-relative-path");
       return items.some(item => item[0] === name && item[2]);
     };
     const choose = (name, cx) => {
       if (!available(name)) return;
+      if (name === "copy-path" || name === "copy-relative-path") this.copyPath(name === "copy-relative-path", cx);
+      else setShared(TAB_ACTION, { editor, tab, name });
       closeOverlay(props().overlay);
-      if (name === "copy-path" || name === "copy-relative-path") return this.copyPath(name === "copy-relative-path", cx);
-      setShared(TAB_ACTION, { editor, tab, name });
     };
     return v_flex().id("fe-tab-menu").w_full().p(5).bg(t.popover).text_size(12.5).track_focus(this.handle)
       .on_key_down((e, cx) => {
@@ -2361,9 +2326,8 @@ export default class FileEditor extends View {
   // pane no keyboard by that, so it is taken here. A moment later, and not from a find field,
   // which a click may just have given it.
   arrived(cx) {
-    const here = panes().find(p => p.tab === this.tab && p.focused);
-    if (here?.terminal && here.cwd) this.filesRoot = here.cwd;
-    const focused = here?.mod === MOD;
+    const me = panes().find(p => p.mod === MOD && p.tab === this.tab);
+    const focused = Boolean(me?.focused);
     // Not just after a file asked for with `keep` (load()): Files keeps the keyboard then.
     const kept = () => Date.now() - (this.keptAt ?? 0) < KEEP_FOR;
     if (focused && !this.wasFocused && !kept()) cx.timer.after(REFOCUS_SOON, () => { if (!this.cur.find.focused && !kept()) this.focus(); });

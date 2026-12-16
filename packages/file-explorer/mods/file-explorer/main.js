@@ -303,7 +303,12 @@ export default class Files extends View {
     this.refresh(cx);
     // Background work: not in a check, which would leave the timer and the loop stranded.
     if (checking()) return;
-    cx.timer.every(500, cx => this.refreshIfDue(cx));
+    cx.timer.every(500, cx => {
+      const requested = !p?.overlay && shared("file-explorer.folder")?.request;
+      if (requested && key() !== this.context?.key) this.refresh(cx);
+      else this.refreshIfDue(cx);
+      if (requested) this.publishFolder();
+    });
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
@@ -896,7 +901,7 @@ export default class Files extends View {
   open(path, temporary = false, aside = false, cx = null) {
     if (!this.root) return;
     const turn = this.opens = (this.opens ?? 0) + 1;
-    ops.openPane(EDITOR, focused()?.tab, { filesRoot: this.root, path: ops.under(this.root, path), on: this.on ?? null, temporary, ...(aside ? { aside: true } : {}), ...(cx ? { keep: true } : {}) });
+    ops.openPane(EDITOR, focused()?.tab, { path: ops.under(this.root, path), on: this.on ?? null, temporary, ...(aside ? { aside: true } : {}), ...(cx ? { keep: true } : {}) });
     if (cx) this.holdKeys(turn, cx);
   }
 
@@ -1112,16 +1117,13 @@ export default class Files extends View {
     if (!d.moving && Math.hypot(e.position.x - d.x, e.position.y - d.y) > DRAG_FROM) { d.moving = true; cx.notify(); }
   }
 
-  // The editor can open from Search without ever seeing this tab's last focused terminal.
+  // Answer only a live tab menu. Publish in the same draw as the folder
+  // header, or from the panel's normal timer while another panel is shown.
   publishFolder() {
-    const tab = focused()?.tab;
-    if (!tab || (this.publishedTab === tab && this.publishedContext === this.context)) return;
-    this.publishedTab = tab;
-    this.publishedContext = this.context;
-    // Publish in the same draw as the header. A later task can miss a focus change.
-    const folder = { tab, root: this.root ?? null, on: this.on ?? null };
-    const last = shared("file-explorer.folder");
-    if (last?.tab !== tab || last.root !== folder.root || last.on !== folder.on) setShared("file-explorer.folder", folder);
+    const folder = shared("file-explorer.folder");
+    if (!folder?.request || folder.tab !== focused()?.tab) return;
+    const root = this.root ?? null, on = this.on ?? null;
+    if (folder.root !== root || folder.on !== on) setShared("file-explorer.folder", { ...folder, root, on });
   }
 
   render(cx) {
