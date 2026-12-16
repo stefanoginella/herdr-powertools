@@ -111,3 +111,238 @@ test("hidden connections reject form submission, file picking and queued menu ac
   assert.deepEqual(panel.saved, [Conn]);
   assert.equal(panel.form, undefined);
 });
+
+test("hidden connection overlays keep focus and only Escape closes the overlay", () => {
+  const closed = [];
+  const { Menu, Confirm } = load("overlays", "Menu, Confirm", {
+    shared: (key) => key === "names.hidden",
+    theme: () => ({}),
+    closeOverlay: (id) => closed.push(id),
+    div: () => ({
+      id() {
+        return this;
+      },
+      track_focus(handle) {
+        this.handle = handle;
+        return this;
+      },
+      on_key_down(fn) {
+        this.key = fn;
+        return this;
+      },
+      p() {
+        return this;
+      },
+      text_color() {
+        return this;
+      },
+      child(text) {
+        this.text = text;
+        return this;
+      },
+    }),
+  });
+  for (const [Role, kind] of [
+    [Menu, "menu"],
+    [Confirm, "confirm"],
+  ]) {
+    const handle = { focus() {} };
+    const props = { overlay: kind, [kind]: { label: "private" } };
+    const el = new Role(props, { focus_handle: () => handle }).render();
+    assert.equal(el.handle, handle);
+    assert.equal(el.text, "Names hidden · Esc to close");
+    el.key({ key: "enter" }, {});
+    assert.deepEqual(closed, []);
+    let stopped = false;
+    el.key(
+      { key: "escape" },
+      {
+        stop_propagation() {
+          stopped = true;
+        },
+      },
+    );
+    assert.equal(stopped, true);
+    assert.deepEqual(closed.splice(0), [kind]);
+  }
+});
+
+test("failed helper launch clears only an unconsumed request", async () => {
+  for (const failure of ["launch", "cancel", "consumed", "changed"]) {
+    let file = null;
+    const { request } = load("client", "request", {
+      async exec(_, [arg]) {
+        if (arg === "new") return { stdout: "request" };
+        if (failure === "consumed") file = null;
+        if (failure === "changed") file = "other";
+        throw Error("failed");
+      },
+      async readTextFile() {
+        return file;
+      },
+      async writeTextFile(path, text, expected) {
+        if (path.endsWith(".cancel")) throw Error("failed");
+        assert.equal(expected, file);
+        file = text;
+      },
+    });
+    const task = { cancelled: failure === "cancel" };
+    await assert.rejects(request({ Action: "save", SQL: "private" }, task), /failed/);
+    assert.equal(file, failure === "consumed" ? null : failure === "changed" ? "other" : "");
+    assert.equal(task.path, null);
+  }
+});
+
+function panelFixture(request) {
+  const saved = { ...Conn, Secret: "old" };
+  const key = "connections:s";
+  const storage = new Map([[key, JSON.stringify([saved])]]);
+  const jobs = [];
+  const cx = {
+    notify() {},
+    async sleep() {},
+    spawn(fn) {
+      jobs.push(fn(cx));
+    },
+  };
+  const { Explorer } = load("main", "Explorer", {
+    View: class {},
+    focused: () => ({ space: "s" }),
+    shared: () => false,
+    request,
+    localStorage: {
+      getItem: (key) => storage.get(key),
+      setItem: (key, value) => storage.set(key, value),
+      async flush() {},
+    },
+  });
+  const panel = Object.assign(new Explorer(), {
+    space: "s",
+    key,
+    saved: [saved],
+    found: [],
+    deleting: new Set(),
+    cleared: new Set(),
+    fields: ["db", "user", "5433", "replacement"].map((value) => ({ value: () => value, set_value() {} })),
+    form: { ...saved },
+    connect() {},
+  });
+  return {
+    panel,
+    cx,
+    saved,
+    storage,
+    async settle() {
+      while (jobs.length) await jobs.shift();
+    },
+  };
+}
+
+test("replacing a password only retires the old entry after the new connection is stored", async () => {
+  for (const discard of [true, false]) {
+    const calls = [];
+    const { panel, cx, saved, storage, settle } = panelFixture(async ({ Action, Conn }) => {
+      calls.push([Action, Conn.Secret, JSON.parse(storage.get(panel.key))[0].Secret]);
+      if (Action === "save" && discard) panel.discovery = {};
+    });
+    panel.submit(panel.form, saved, cx);
+    await settle();
+    const fresh = calls[0][1];
+    assert.notEqual(fresh, "old");
+    if (panel.store) panel.persist(cx);
+    await settle();
+    assert.equal(panel.saved[0].Secret, discard ? "old" : fresh);
+    assert.deepEqual(calls, [["save", fresh, "old"], discard ? ["forget", fresh, "old"] : ["forget", "old", fresh]]);
+    assert.doesNotMatch([...storage.values()].join(" "), /replacement/);
+  }
+});
+
+test("Forget retries a failed deletion after reload and respects shared entries", async () => {
+  let attempts = 0;
+  const { panel, cx, saved, storage, settle } = panelFixture(async () => {
+    if (++attempts === 1) throw Error("locked");
+  });
+  panel.saved.push({ ...saved, Port: 5555 });
+  panel.act({ op: "forget", conn: saved });
+  panel.persist(cx);
+  await settle();
+  assert.equal(attempts, 0);
+  panel.act({ op: "forget", conn: panel.saved[0] });
+  panel.persist(cx);
+  await settle();
+  assert.match(panel.error.text, /locked/);
+  assert.equal(JSON.parse(storage.get("keyring:new"))[0].Secret, "old");
+  panel.sweep(cx);
+  await settle();
+  assert.equal(attempts, 2);
+  assert.ok(panel.cleared.has("old"));
+});
+
+test("edits during Execute preserve its result and discard old counts even on an uncertain outcome", async () => {
+  for (const fail of [true, false]) {
+    const jobs = [];
+    const cx = {
+      notify() {},
+      spawn(fn) {
+        jobs.push(fn(cx));
+      },
+    };
+    const calls = [];
+    const { Viewer } = load("viewer", "Viewer", {
+      shared: () => false,
+      cancel(task) {
+        if (task) task.cancelled = true;
+      },
+      async request({ Action }) {
+        calls.push(Action);
+        if (fail) throw Error("check outcome");
+        return { Message: "saved" };
+      },
+    });
+    const sql = "UPDATE books SET copies = 1";
+    const tab = {
+      Conn,
+      pending: { sql, Token: "review" },
+      editor: { value: () => sql, selected_range: () => ({ start: 0, end: 0 }) },
+      typed: { value: () => "", set_value() {} },
+    };
+    const counting = {};
+    const table = { Conn, Table: "books", total: { n: 401 }, counting: { task: counting } };
+    const viewer = Object.assign(Object.create(Viewer.prototype), {
+      active: () => true,
+      current: tab,
+      tabs: [tab, table],
+      history: [],
+      later() {},
+    });
+    viewer.load(tab, cx, "apply", sql);
+    viewer.edited(tab, cx);
+    await Promise.all(jobs);
+    assert.deepEqual(calls, ["apply"]);
+    assert.match(fail ? tab.error : tab.message, fail ? /check outcome/ : /saved/);
+    assert.equal(table.total, null);
+    assert.ok(counting.cancelled);
+    await viewer.countRows(table, cx, "", {});
+    await Promise.all(jobs);
+    assert.deepEqual(calls, ["apply", "count"]);
+  }
+});
+
+test("discovery distinguishes a Linux mount with a space in its name from an ordinary project", async () => {
+  const { discover } = load("client", "discover", {
+    readTextFile: async () => "1 2 0:3 / /mnt/real\\040disk rw - ext4 /dev/example rw\n",
+    async exec(_, [op]) {
+      return {
+        stdout:
+          op === "ps"
+            ? "abc"
+            : "<no value>\t/mnt/real disk\tdisk\t3306\t\tmysql\n<no value>\t/mnt/shop\tshop\t3307\t\tmysql",
+      };
+    },
+  });
+  const result = await discover(["/mnt/real disk", "/mnt/shop/src"]);
+  assert.deepEqual(
+    result.map((c) => c.Port),
+    [3307],
+  );
+});

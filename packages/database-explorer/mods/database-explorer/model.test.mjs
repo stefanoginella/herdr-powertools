@@ -72,6 +72,11 @@ test("a project is found from a folder inside it, or a few levels above it", () 
   assert.equal(connections("/opt/shop", shallow).length, 1);
   for (const disk of ["/opt", "/Volumes/Disk", "/mnt/disk", "/media/me", "/media/me/Disk", "/run/media/me/Disk"])
     assert.deepEqual(connections(disk, [[disk + "/shop", "", "db", "3306", ""]]), [], disk);
+  const mounted = [["", "/mnt/shop", "db", "3306", ""]];
+  for (const folder of ["/mnt/shop", "/mnt/shop/src"]) {
+    assert.equal(connections(folder, mounted, "", new Set(["/mnt/disk"])).length, 1);
+    assert.deepEqual(connections(folder, mounted, "", new Set(["/mnt/shop"])), []);
+  }
   // Too far below the folder.
   assert.deepEqual(connections("/srv/a/b", [["/srv/a/b/1/2/3/4", "", "db", "3306", ""]]), []);
   // Windows paths.
@@ -112,7 +117,7 @@ test("a noted keyring entry no saved connection of its space owns is left to del
   assert.deepEqual(unclaimed([], () => []), []);
 });
 
-test("an edited connection keeps its keyring entry unless it had none", () => {
+test("an edit uses a new entry only when a password is typed", () => {
   const mint = () => "new";
   const saved = { Engine: "mysql", Source: "Host", Database: "old", User: "u", Port: 3306, Secret: "kept" };
   assert.deepEqual(connection(saved, ["shop", "app", "3307", ""], mint), {
@@ -121,7 +126,7 @@ test("an edited connection keeps its keyring entry unless it had none", () => {
     User: "app",
     Port: 3307,
   });
-  assert.equal(connection(saved, ["shop", "app", "3307", "typed"], mint).Secret, "kept");
+  assert.equal(connection(saved, ["shop", "app", "3307", "typed"], mint).Secret, "new");
   assert.equal(connection({ ...saved, Secret: "" }, ["shop", "app", "3307", "typed"], mint).Secret, "new");
   assert.equal(connection({ ...saved, Secret: "ddev" }, ["db", "db", "3307", "typed"], mint).Secret, "new");
   assert.equal(connection({ Engine: "postgres", Source: "Host" }, ["shop", "app", "5432", ""], mint).Secret, "");
@@ -208,6 +213,8 @@ test("the paging says which rows are shown and how many there are", () => {
   assert.equal(rangeText(0, 100, true, 2340), "1–100 of 2,340");
   assert.equal(rangeText(23, 40, false), "2,301–2,340 of 2,340");
   assert.equal(rangeText(12, 100, true, 1234567), "1,201–1,300 of 1,234,567");
+  assert.equal(rangeText(1, 100, true, 401, true), "101–200 · last count 401");
+  assert.equal(rangeText(1, 20, false, 401, true), "101–120 of 120");
   assert.equal(rangeText(0, 7, false), "1–7 of 7");
   // The last page knows the total itself: a count taken before rows were deleted is not shown.
   assert.equal(rangeText(1, 30, false, 500), "101–130 of 130");
@@ -229,6 +236,12 @@ test("the panel is found in a layout, and the pane's copies are not taken for it
   assert.equal(panelPath({ id: "root", children: [{ content: { mod: "database-explorer", props: { tab: "t" } } }] }), null);
   assert.equal(panelPath({ id: "root", children: [{ content: { tab: "active" } }] }), null);
   assert.equal(panelPath(null), null);
+  for (const props of [{}, { bare: true }, { bare: false }]) {
+    const custom = { content: { mod: "database-explorer", props } };
+    assert.deepEqual(panelPath(custom), [custom]);
+  }
+  for (const props of [{ menu: {} }, { overlay: "o1" }, { confirm: {} }, { tab: "t", bare: true }])
+    assert.equal(panelPath({ content: { mod: "database-explorer", props } }), null);
 });
 
 const sqlite = { Engine: "sqlite", Database: "/data/catalog.sqlite", Source: "File" };

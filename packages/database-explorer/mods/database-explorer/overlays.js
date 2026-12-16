@@ -30,6 +30,21 @@ function rows(m) {
 }
 export const menuHeight = (m) => rows(m).reduce((h, r) => h + ROW + (r.rule ? 9 : 0), 36);
 
+// Keep the focus target when Hide Names replaces an already open menu or dialog.
+function hiddenOverlay(handle, overlay, t) {
+  return div()
+    .id("hidden-connection")
+    .track_focus(handle)
+    .on_key_down((e, cx) => {
+      if (e.key !== "escape") return;
+      cx.stop_propagation();
+      closeOverlay(overlay);
+    })
+    .p(10)
+    .text_color(t.muted)
+    .child("Names hidden · Esc to close");
+}
+
 export class Menu {
   constructor(p, cx) {
     this.p = p;
@@ -40,7 +55,7 @@ export class Menu {
 
   render() {
     const t = theme();
-    if (shared("names.hidden")) return div().p(10).text_color(t.muted).child("Names hidden · Esc to close");
+    if (shared("names.hidden")) return hiddenOverlay(this.handle, this.p.overlay, t);
     const { menu, overlay } = this.p;
     const list = rows(menu);
     const choose = (r) => {
@@ -122,7 +137,7 @@ export class Confirm {
 
   render() {
     const t = theme();
-    if (shared("names.hidden")) return div().p(10).text_color(t.muted).child("Names hidden · Esc to close");
+    if (shared("names.hidden")) return hiddenOverlay(this.handle, this.p.overlay, t);
     const { confirm: c, overlay } = this.p;
     const yes = () => {
       closeOverlay(overlay);

@@ -1,4 +1,4 @@
-import { exec, writeTextFile } from "herdr";
+import { exec, readTextFile, writeTextFile } from "herdr";
 import { connections } from "./model.js";
 
 export async function request(payload, task = {}) {
@@ -10,12 +10,28 @@ export async function request(payload, task = {}) {
     throw Error("Install herdr-db on PATH. See Database Explorer setup in the Power Tools docs.");
   }
   if (!path) throw Error("Could not create database request");
-  await writeTextFile(path, JSON.stringify(payload), null);
-  task.path = path;
-  if (task.cancelled) await writeTextFile(path + ".cancel", "", null);
-  const response = await exec("herdr-db", [path], { timeout: 20000 });
-  if (response.code) throw Error("Database helper stopped. Check the database before retrying a write.");
-  const result = JSON.parse(response.stdout);
+  const text = JSON.stringify(payload);
+  let result;
+  try {
+    await writeTextFile(path, text, null);
+    task.path = path;
+    if (task.cancelled) await writeTextFile(path + ".cancel", "", null);
+    const response = await exec("herdr-db", [path], { timeout: 20000 });
+    if (response.code) throw Error("Database helper stopped. Check the database before retrying a write.");
+    result = JSON.parse(response.stdout);
+  } catch (error) {
+    // The helper normally unlinks the request before processing it. If launch failed,
+    // blank only our own snapshot, including a partial write. Never recreate a consumed file.
+    try {
+      const remaining = await readTextFile(path);
+      if (remaining && text.startsWith(remaining)) await writeTextFile(path, "", remaining);
+    } catch {
+      throw Error("Database request failed. Check the database and temporary request file before retrying: " + path);
+    }
+    throw error;
+  } finally {
+    task.path = null;
+  }
   if (result.Error) throw Error(result.Error);
   return result;
 }
@@ -49,6 +65,21 @@ export async function discover(folders, home) {
     .filter((id) => /^[a-f0-9]+$/.test(id));
   if (!ids.length) return [];
   const result = await exec("docker", ["inspect", "--format", format, ...ids], { timeout: 5000 });
+  // Only consult the Linux mount table when /mnt could affect the match.
+  let mounts = null;
+  if (folders.some((f) => f.startsWith("/mnt/"))) {
+    const info = await readTextFile("/proc/self/mountinfo").catch(() => null);
+    if (info) {
+      mounts = new Set(
+        info
+          .trim()
+          .split("\n")
+          .map((line) =>
+            line.split(" ")[4]?.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))),
+          ),
+      );
+    }
+  }
   return connections(
     folders,
     result.stdout
@@ -56,5 +87,6 @@ export async function discover(folders, home) {
       .split("\n")
       .map((line) => line.split("\t")),
     home,
+    mounts,
   );
 }

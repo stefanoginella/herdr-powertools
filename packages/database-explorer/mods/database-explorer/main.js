@@ -29,8 +29,7 @@ const MOD = "database-explorer";
 const ROW = 26;
 // The server form: its fields, each under its name, and the engines as they are called.
 const FIELDS = ["Database", "User", "Port", "Password"];
-// The keyring entries the form writes for a new connection, noted until the panel looks
-// again (sweep()): `[{ space, Secret }]`. Never a password.
+// New and retired keyring entries awaiting cleanup: [{ space, Secret, at? }]. Never passwords.
 const NOTES = "keyring:new";
 // How long after its note a keyring write may still land. A delete before that may find
 // nothing, the write landing after it, so the note stays for a later sweep. The helper's
@@ -154,7 +153,7 @@ export default class Explorer extends View {
     const i = this.saved.indexOf(old);
     if (i < 0) this.saved.push(c);
     else this.saved[i] = c;
-    this.store = [this.key, JSON.stringify(this.saved)];
+    this.queueSave(old);
     this.found = this.found.filter((x) => x.Port !== c.Port);
     if (old && this.active === old) this.shut();
     this.form = this.editing = null;
@@ -168,9 +167,27 @@ export default class Explorer extends View {
     this.fields.forEach((f, i) => f.set_value(String([c.Database, c.User, c.Port, ""][i] ?? "")));
   }
 
-  // Deletes the noted keyring entries that no saved connection owns, and the notes. Each
-  // was written for a connection the panel never saved: the space changed, or the panel
-  // reloaded, while the keyring answered. Called from load(), after its sleep(0).
+  // Record retired entries before replacing the stored list, in render's own scope.
+  // A shared entry is kept as long as another saved connection owns it.
+  queueSave(old) {
+    const retired = this.store?.retired ?? [];
+    const Secret = secretOf(old);
+    if (Secret && !this.saved.some((c) => c.Secret === Secret)) retired.push({ space: this.space, Secret });
+    this.store = { key: this.key, text: JSON.stringify(this.saved), retired };
+  }
+
+  persist(cx) {
+    const { key, text, retired } = this.store;
+    if (retired.length) {
+      const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
+      localStorage.setItem(NOTES, JSON.stringify([...notes, ...retired]));
+    }
+    localStorage.setItem(key, text);
+    this.store = null;
+    if (retired.length) this.sweep(cx);
+  }
+
+  // Retry unclaimed entries on load and after removing or replacing a password.
   sweep(cx) {
     const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
     if (!notes.length) return;
@@ -180,10 +197,19 @@ export default class Explorer extends View {
     // (render() drops them then), so a failed or cut-off delete is tried again next time.
     const left = unclaimed(notes, savedOf);
     localStorage.setItem(NOTES, JSON.stringify(left));
-    const todo = left.filter((n) => !this.deleting.has(n.Secret));
+    const todo = left.filter((n) => n.Secret !== this.saving && !this.deleting.has(n.Secret));
     if (!todo.length) return;
     for (const n of todo) this.deleting.add(n.Secret);
-    this.work(cx, async () => {
+    this.work(cx, async (_, cx) => {
+      // persist() runs during render. Wait for the updated list and cleanup notes
+      // to reach disk before deleting any password the old list referenced.
+      await cx.sleep(0);
+      try {
+        await localStorage.flush();
+      } catch (error) {
+        for (const n of todo) this.deleting.delete(n.Secret);
+        throw error;
+      }
       let failed = null;
       for (const { Secret, at = 0 } of todo) {
         // A note younger than SETTLE may belong to a save still running, of a copy that
@@ -195,7 +221,7 @@ export default class Explorer extends View {
         this.deleting.delete(Secret);
       }
       if (failed)
-        throw Error("A password for a connection that was not saved is still in the system keyring. " + failed.message);
+        throw Error("An unused password is still in the system keyring. Cleanup will retry on reload. " + failed.message);
     });
   }
 
@@ -208,18 +234,23 @@ export default class Explorer extends View {
     this.work(cx, async (live, cx) => {
       try {
         const values = this.fields.map((f) => f.value());
-        const conn = connection(c, values, () => this.space + "-" + Date.now());
+        const mint = () => this.space + "-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+        const conn = connection(c, values, mint);
+        const current = () => live() && this.form === c && (!old || this.saved.includes(old)) && !shared("names.hidden");
         // A new entry is noted before it is written, here before the first await, in this
         // copy's store. One the panel does not save is deleted below or by the next sweep().
-        const fresh = values[3] && !secretOf(c) ? conn.Secret : "";
+        const fresh = values[3] ? conn.Secret : "";
         if (fresh) {
+          this.saving = fresh;
           const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
           localStorage.setItem(NOTES, JSON.stringify([...notes, { space: this.space, Secret: fresh, at: Date.now() }]));
+          await localStorage.flush();
+          if (!current()) return void this.cleared.add(fresh);
+          await request({ Action: "save", Conn: conn, SQL: values[3] });
         }
-        if (values[3]) await request({ Action: "save", Conn: conn, SQL: values[3] });
         // The save has settled, so a delete now finds what it wrote. One that fails is not
         // reported, since the panel shows something else now: its note stays for sweep().
-        if (!live()) {
+        if (!current()) {
           if (fresh) await request({ Action: "forget", Conn: conn }).then(() => this.cleared.add(fresh), () => {});
           return;
         }
@@ -228,6 +259,7 @@ export default class Explorer extends View {
         if (fresh) this.cleared.add(fresh);
         this.connect(conn, cx);
       } finally {
+        this.saving = null;
         this.submitting = false;
       }
     });
@@ -300,24 +332,17 @@ export default class Explorer extends View {
   }
 
   // What the menu or its dialog asked for, on the saved connection it was opened on.
-  act({ op, conn }, cx) {
+  act({ op, conn }) {
     if (shared("names.hidden")) return;
     const c = this.saved.find((s) => JSON.stringify(s) === JSON.stringify(conn));
     if (!c) return;
     if (op === "edit") return this.edit(c, c);
     if (op !== "forget") return;
     this.saved = this.saved.filter((x) => x !== c);
-    this.store = [this.key, JSON.stringify(this.saved)];
+    this.queueSave(c);
     if (this.active === c) this.shut();
     if (this.editing === c) this.form = this.editing = null;
     if (this.error?.conn === c) this.error = null;
-    const Secret = secretOf(c);
-    if (!Secret || this.saved.some((s) => s.Secret === Secret)) return;
-    this.work(cx, async () => {
-      await request({ Action: "forget", Conn: c }).catch((e) => {
-        throw Error("Connection forgotten, but its password is still in the system keyring. " + e.message);
-      });
-    });
   }
 
   // Opens a SQLite file the person picks, saved and connected.
@@ -550,8 +575,7 @@ export default class Explorer extends View {
 
   render(cx) {
     if (this.other) return this.other.render();
-    if (this.store) localStorage.setItem(...this.store);
-    this.store = null;
+    if (this.store) this.persist(cx);
     if (this.cleared.size) {
       const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
       localStorage.setItem(NOTES, JSON.stringify(notes.filter((n) => !this.cleared.has(n.Secret))));
@@ -614,7 +638,7 @@ export default class Explorer extends View {
         await cx.sleep(0);
         if (shared("database.connection")?.time !== ask.time) return;
         setShared("database.connection", null);
-        if (Date.now() - ask.time < 10000 && ask.space === this.space) this.act(ask, cx);
+        if (Date.now() - ask.time < 10000 && ask.space === this.space) this.act(ask);
         cx.notify();
       });
     }

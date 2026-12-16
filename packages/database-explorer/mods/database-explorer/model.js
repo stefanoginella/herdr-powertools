@@ -8,20 +8,21 @@ const DEPTH = 3;
 // A folder too wide to stand for one project: the root, a folder just under it (/srv, a
 // Windows drive), a disk (/Volumes/Disk, /mnt/disk, /media/me/Disk), or a home folder or one
 // holding it. A space at home has no project. A project two levels down (/opt/shop) is one.
-function tooWide(folder, home) {
+function tooWide(folder, home, mounts) {
   const parts = folder.split("/").filter(Boolean);
   const disk =
-    (["Volumes", "mnt", "media"].includes(parts[0]) && parts.length <= (parts[0] === "media" ? 3 : 2)) ||
+    (["Volumes", "media"].includes(parts[0]) && parts.length <= (parts[0] === "media" ? 3 : 2)) ||
+    (parts[0] === "mnt" && parts.length === 2 && (!mounts || mounts.has(folder))) ||
     (parts[0] === "run" && parts[1] === "media" && parts.length <= 4);
   return parts.length < 2 || disk || (Boolean(home) && under(home, folder));
 }
 
 // Whether a project in `dir` is the one a space in `folder` works on: the project is the
 // folder or a few levels under it, or the folder is somewhere inside the project.
-function near(dir, folder, home) {
-  if (!dir || !folder || tooWide(folder, home)) return false;
+function near(dir, folder, home, mounts) {
+  if (!dir || !folder || tooWide(folder, home, mounts)) return false;
   const below = under(dir, folder) && dir.slice(folder.length).split("/").filter(Boolean).length <= DEPTH;
-  return below || (under(folder, dir) && !tooWide(dir, home));
+  return below || (under(folder, dir) && !tooWide(dir, home, mounts));
 }
 
 // Where a space is now: the folders its terminals are in, not the one it was made in, which
@@ -38,14 +39,14 @@ export function spaceFolders(space, panes) {
 // ports of 3306 and 5432 and its image, which tells MariaDB from MySQL on the same port.
 // `home`: the home folder, never a project. A folder that holds many projects has none.
 const MANY = 4;
-export function connections(folders, rows, home = "") {
+export function connections(folders, rows, home = "", mounts = null) {
   const at = [].concat(folders).map(slashed).filter(Boolean);
   const h = slashed(home);
   const found = [];
   for (const [root, project, name, mysql, pg, image] of rows) {
-    const ddev = at.some((f) => near(slashed(root), f, h));
+    const ddev = at.some((f) => near(slashed(root), f, h, mounts));
     // A DDEV container's Compose folder is its project's .ddev: only its root counts.
-    if (!ddev && (slashed(root) || !at.some((f) => near(slashed(project), f, h)))) continue;
+    if (!ddev && (slashed(root) || !at.some((f) => near(slashed(project), f, h, mounts)))) continue;
     for (const [port, engine] of [
       [mysql, /mariadb/i.test(image || "") ? "mariadb" : "mysql"],
       [pg, "postgres"],
@@ -70,18 +71,18 @@ export function secretOf(c) {
 }
 
 // The noted keyring entries (`{ space, Secret }`) that no saved connection of their space
-// owns: written for a connection that was never saved. `savedOf(space)` is that space's list.
+// owns after a save, replacement or removal. `savedOf(space)` is that space's list.
 export function unclaimed(notes, savedOf) {
   return notes.filter((n) => !savedOf(n.space).some((c) => secretOf(c) === n.Secret));
 }
 
-// The connection the form describes, from `base` and its fields. A typed password goes to the
-// entry `base` already owns, else to a new one. An empty field keeps what is there.
+// The connection the form describes, from `base` and its fields. A typed password goes to a
+// new entry so a discarded edit cannot overwrite the saved password. An empty field keeps what is there.
 export function connection(base, [Database, User, port, password], mint) {
   const Port = Number(port);
   if (!Database || !User || !Number.isInteger(Port) || Port < 1 || Port > 65535)
     throw Error("Enter database, user and port");
-  return { ...base, Database, User, Port, Secret: password ? secretOf(base) || mint() : base.Secret || "" };
+  return { ...base, Database, User, Port, Secret: password ? mint() : base.Secret || "" };
 }
 
 // The engines as they are called. The values stay sqlite, mysql, mariadb and postgres.
@@ -188,12 +189,14 @@ function grouped(n) {
 // Where a page of a table is: "101–200 of 2,340". `total` is the count once it has come,
 // else null. The last page says the total itself, and a count that the page contradicts
 // (rows were added since) is left out.
-export function rangeText(page, rows, more, total = null) {
+export function rangeText(page, rows, more, total = null, cached = false) {
   const first = page * 100;
   if (!rows) return page ? "No more rows" : "No rows";
   const last = first + rows;
   const known = more ? (total > last ? total : null) : last;
-  return grouped(first + 1) + "–" + grouped(last) + (known == null ? "" : " of " + grouped(known));
+  const range = grouped(first + 1) + "–" + grouped(last);
+  if (known == null) return range;
+  return range + (more && cached ? " · last count " : " of ") + grouped(known);
 }
 
 export function exportPage(grid, json) {
@@ -270,9 +273,10 @@ export function inspect(value) {
 }
 
 // The way to this mod's panel in a layout: every node from the root down to the block that
-// shows the mod with no props. The pane and the overlays are copies with props.
+// shows the mod with no props or only the optional bare flag.
 export function panelPath(node, mod = "database-explorer") {
-  if (node?.content?.mod === mod && !node.content.props) return [node];
+  if (node?.content?.mod === mod && Object.keys(node.content.props ?? {}).every((key) => key === "bare"))
+    return [node];
   for (const child of node?.children ?? []) {
     const path = panelPath(child, mod);
     if (path) return [node, ...path];

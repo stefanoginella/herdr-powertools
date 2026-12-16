@@ -115,6 +115,9 @@ export class Viewer {
     const version = (tab.version = {});
     this.later(cx);
     cx.notify();
+    // An edit during Execute must leave its outcome visible even if it finishes
+    // before the debounce expires.
+    if (tab.task?.action === "apply") return;
     cx.spawn(async (cx) => {
       await cx.sleep(650);
       if (tab.version !== version) return;
@@ -219,7 +222,7 @@ export class Viewer {
       payload.Confirm = pending.Token;
       payload.Typed = tab.typed.value();
     }
-    const task = (tab.task = {});
+    const task = (tab.task = { action: Action });
     const start = Date.now();
     tab.message = tab.error = "";
     tab.pending = null;
@@ -234,9 +237,12 @@ export class Viewer {
         if (!this.tabs.includes(tab) || (version !== tab.version && Action !== "apply")) return;
         if (r.Write && Action === "run" && !shared("names.hidden") && this.active() && this.current === tab)
           tab.pending = { ...r, sql: SQL };
-        if (r.Columns) grid = answer(r, Action, Page, Sort, Filter);
+        if (r.Columns) {
+          grid = answer(r, Action, Page, Sort, Filter);
+          grid.version = version;
+        }
         // The last page says how many rows there are. Before it, a count does.
-        if (Action === "data" && r.More) this.countRows(tab, cx, Filter);
+        if (Action === "data" && r.More) this.countRows(tab, cx, Filter, version);
         tab.message =
           (r.Message || (r.Rows?.length || 0) + " rows" + (r.More ? " · limited" : "")) +
           " · " +
@@ -254,6 +260,8 @@ export class Viewer {
         // without it Data works again.
         if (first && Action === "data" && e.message !== "Cancelled") tab.Sort = 0;
       } finally {
+        // A write can affect other tables through triggers, even if its reply was lost.
+        if (Action === "apply") for (const other of this.tabs) this.uncount(other);
         this.dirty = true;
         if (grid !== tab.grid) {
           tab.cell?.release();
@@ -280,7 +288,7 @@ export class Viewer {
   // How many rows the table has under a filter, asked apart from the page so that a slow
   // count never holds the rows back. One count a filter: turning pages and sorting keep it,
   // Data and Filter ask again. A count that fails says nothing and is not tried again.
-  countRows(tab, cx, Filter) {
+  countRows(tab, cx, Filter, version) {
     if (tab.total?.Filter === Filter || tab.counting?.Filter === Filter) return;
     this.uncount(tab);
     const counting = (tab.counting = { Filter, task: {} });
@@ -295,7 +303,7 @@ export class Viewer {
       // Another filter, a refresh or a closed tab since: this answer is for rows no longer shown.
       if (tab.counting !== counting) return;
       tab.counting = null;
-      tab.total = { Filter, n };
+      tab.total = { Filter, n, version };
       cx.notify();
     });
   }
@@ -674,7 +682,7 @@ export class Viewer {
           .px(4)
           .text_size(11.5)
           .text_color(t.muted)
-          .child(rangeText(g.page, g.Rows.length, g.More, total)),
+          .child(rangeText(g.page, g.Rows.length, g.More, total, tab.total?.version !== g.version)),
       );
     }
     controls.child(div().flex_1());
