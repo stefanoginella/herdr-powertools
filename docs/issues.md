@@ -6,6 +6,7 @@ The open GitHub issues of the project you are in, in the right panel: what is re
 
 *The Flow view. The issues and names in the pictures are made up.*
 
+- **Open it** with **Issues** (the dot in a circle), after Git on the Power Tools tab bar. The same button closes it. No button? Check that **Issues** is on in [Power Tools Settings → Features](powertools-settings.md).
 - **The project.** The panel follows the active tab's terminal to its repository, on this computer or another machine. With the editor or a diff focused, it keeps the repository of the tab's terminal.
 - **Group by:**
 
@@ -26,7 +27,7 @@ The open GitHub issues of the project you are in, in the right panel: what is re
 
 ## Keys
 
-Cmd+Alt+Right goes to the panel as to a pane (Herdr's `pane.go`), and so does a click on an issue or a group. A border marks the row the keys act on. They act only while the list has the keyboard.
+With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), and so does a click on an issue or a group. A border marks the row the keys act on. They act only while the list has the keyboard.
 
 | Key | |
 |---|---|

@@ -8,9 +8,10 @@ The open GitHub issues of the focused repository, in the right panel. It is not 
 
 - `main.js`: the panel. `location()` is the focused terminal's folder and machine, kept while a mod pane has the focus; `shown()` says whether it may work at all; `due()` decides what to read, on a 20 s timer and from `render()` when the panel comes back or the folder changed; `refresh()` finds the repository and reads it; `checkRefs()` sees branches move. `rows()` is what the list shows, `at()` the row the keyboard is on, `listKey()` its keys, `framed()` the element that holds the keyboard.
 - `data.js`: the two `gh` calls (`repoOf()`, `fetchIssues()`, one GraphQL query per 100 issues, at most 5), what labels say (`priorityOf()`, `typeOf()`, `areaOf()`, `isBlockedLabel()`), the groups and their order (`grouped()`, `sorted()`), `search()` and `forAgent()`. It touches nothing of the app but `exec`.
-- `issues.svg`: the panel's icon, for a tab bar button.
+- `issues.svg`: the panel's icon, on its tab bar button.
 - State, in the mod's `localStorage`: `views` (repository → chosen view), `places` (folder and machine → git root and repository, the last 60), `cache` (the last 6 repositories' issues) and `collapsed` (folded groups).
 - The switch: `issues` in shared `powertools.features`, on unless it is `false`. `hide-names` shows and hides the layout's `issues` block by it (`feature-blocks.js`).
+- The button: `tabs-names/panels.js` draws **Issues** after Git while the block is shown, and restores the panel per space (see [Hide names](hide-names.md)). It gives the panel no keyboard, as Files and Git.
 - Keys: none in `keys.json`. `pane.go` reaches the panel (`"focusable": true`), and the rest is `on_key_down`.
 
 ## Behavior to preserve
