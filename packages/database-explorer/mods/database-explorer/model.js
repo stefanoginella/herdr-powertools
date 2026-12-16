@@ -36,6 +36,42 @@ export function connection(base, [Database, User, port, password], mint) {
   return { ...base, Database, User, Port, Secret: password ? secretOf(base) || mint() : base.Secret || "" };
 }
 
+// The engines as they are called. The values stay sqlite, mysql, mariadb and postgres.
+export const ENGINE = { sqlite: "SQLite", mysql: "MySQL", mariadb: "MariaDB", postgres: "PostgreSQL" };
+
+// How a connection reads: `name` is what it is called in a list (the database, a SQLite
+// file's name, or where a service without a database yet came from), `engine` its engine as
+// it is called, `where` the port or the file's folder, `from` who found it (DDEV, a Compose
+// service) and `full` all of it in one line, for a tooltip and a write's review.
+export function describe(c) {
+  const engine = ENGINE[c.Engine] ?? c.Engine;
+  if (c.Engine === "sqlite") {
+    const cut = Math.max(c.Database.lastIndexOf("/"), c.Database.lastIndexOf("\\"));
+    return { name: c.Database.slice(cut + 1), engine, where: "", from: "", full: engine + " · " + c.Database };
+  }
+  // Docker names a container with a slash before it.
+  const from = c.Source && c.Source !== "Host" ? c.Source.replace(/^\//, "") : "";
+  const where = ":" + c.Port;
+  return {
+    name: c.Database || from || engine,
+    engine,
+    where,
+    from: c.Database ? from : "",
+    full: [engine, c.Database || "no database yet", "127.0.0.1" + where, c.User && "user " + c.User, from]
+      .filter(Boolean)
+      .join(" · "),
+  };
+}
+
+// The table the Database pane of the focused Herdr tab shows, as [schema, table], when it is
+// one of `conn`: what the panel marks in its list. `shown` is what that pane left in shared
+// `database.shown`: { space, tab, Conn, Schema, Table }, a connection descriptor and a
+// table's name, never SQL or a password. `pane`: whether that tab still has a Database pane.
+export function shownTable(shown, { space, tab, conn, pane }) {
+  if (!shown?.Table || !conn || !pane || shown.space !== space || shown.tab !== tab) return null;
+  return JSON.stringify(shown.Conn) === JSON.stringify(conn) ? [shown.Schema ?? "", shown.Table] : null;
+}
+
 export function selection(editor) {
   const { start, end } = editor.selected_range();
   return (start === end ? editor.value() : editor.value().slice(start, end)).trim();

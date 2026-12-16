@@ -17,11 +17,15 @@ On Windows, run `go build -o herdr-db.exe .` inside the helper folder and put th
 
 Open **Databases** beside Git, press **Ctrl+Cmd+D**, or choose **Databases** in the command palette. The button and the key close the panel again. Turn the feature off in Power Tools Settings → Features. Only local spaces are supported. Each space keeps its own connections.
 
-- **+ SQLite** opens an existing database file.
-- **+ Server** connects to 127.0.0.1. Choose MySQL, MariaDB or PostgreSQL and enter the database, user, local port and optional password. Press Enter in a field to connect. Use this for standalone Docker containers too.
-- Refresh to discover running containers whose DDEV root or Compose working directory matches the space folder. Publish port 3306 or 5432 to the host. DDEV uses its default database and login. MariaDB uses the MySQL protocol. For custom credentials or ports use **+ Server**. Stopped or unpublished services stay unavailable.
+The panel's header has three buttons. Hover one to read what it does.
 
-Right-click a saved connection for its menu. **Edit…** opens the server form with its values. Saving replaces the connection. Leave the password empty to keep the saved one. **Forget…** asks first, then removes the saved connection and deletes its password from the system store. A SQLite file has only Forget. Discovered connections have no menu.
+- **Open a SQLite file…** opens an existing database file.
+- **Add a server…** connects to 127.0.0.1. Choose MySQL, MariaDB or PostgreSQL and enter the database, user, local port and optional password. Press Enter in a field to connect. Use this for standalone Docker containers too.
+- **Look for this space's databases again** discovers running containers whose DDEV root or Compose working directory matches the space folder. Publish port 3306 or 5432 to the host. DDEV uses its default database and login. MariaDB uses the MySQL protocol. For custom credentials or ports use **Add a server…**. Stopped or unpublished services stay unavailable.
+
+The connections you added are listed under **Saved**, and the ones found running under **Found**. A row shows the database (or a SQLite file's name), then its engine and port in dimmer text. A found service that has no database yet is called by its container. Hover a row for the whole of it. Click a row to open or fold it.
+
+Click **⋯** on a saved connection, or right-click it, for its menu. **Edit…** opens the server form with its values. Saving replaces the connection. Leave the password empty to keep the saved one. **Forget…** asks first, then removes the saved connection and deletes its password from the system store. A SQLite file has only Forget. Found connections have no menu.
 
 Passwords use the system credential store under `herdr-db`. If a password cannot be deleted, the panel says so. Remove it in the system store then. The panel and pane contents remain visible in Hide Names mode.
 
@@ -29,17 +33,19 @@ Passwords use the system credential store under `herdr-db`. If a password cannot
 
 ## Browse and query
 
-Open a table or view to browse 100 rows at a time. The paging shows which rows are on screen and how many the table has, as in `101–200 of 2,340`. The total is counted apart from the page and appears when it is ready. It is left out if the count fails or takes too long. Click a heading to sort. Filter matches text across columns with SQL LIKE patterns, and the total follows the filter. Press Enter in the filter field to apply it. Use Structure, Indexes and Relations to inspect metadata.
+Click a table or view to browse 100 rows at a time. A view has an eye for its icon. The table that the pane is showing is highlighted in the panel's list. The paging shows which rows are on screen and how many the table has, as in `101–200 of 2,340`. The total is counted apart from the page and appears when it is ready. It is left out if the count fails or takes too long. Click a heading to sort. Filter matches text across columns with SQL LIKE patterns, and the total follows the filter. Press Enter in the filter field to apply it. Use Structure, Indexes and Relations to inspect metadata.
 
 The headings stay in place while the rows scroll. Each shows the column's type, and **PK** on a primary key column of a table. A column is as wide as its heading and the values of the page need, up to a limit, so long text is cut in the grid. Numbers are right-aligned.
 
-Select a cell to inspect text, JSON or serialized PHP arrays and scalar values in a strip under the grid. The cell stays highlighted. Click it again, or **×**, to close the strip. Copy the original value or copy a page as CSV or JSON. Results use text and null. CSV prefixes possible spreadsheet formulas with an apostrophe.
+Select a cell to inspect text, JSON or serialized PHP arrays and scalar values in a strip under the grid. The cell stays highlighted. Click it again, or the strip's close button, to close the strip. Copy the original value or copy a page as CSV or JSON. Results use text and null. CSV prefixes possible spreadsheet formulas with an apostrophe.
 
 After a click on a cell the grid takes keys. The arrows move the highlight and scroll it into view. **Enter** or **Space** opens or closes the value, **Escape** closes it, and **Cmd+C** copies the original value. Click a cell again after a menu or dialog has been open.
 
-Zoom the pane from its header. Open **SQL** and use a selection or the whole editor. **Cmd+Enter** in the editor does what **Run** does. Results are limited to 100 rows and 512 KiB of values. Use LIMIT and OFFSET for more. Requests time out after 15 seconds. While one runs, the previous result stays dimmed and a spinner with **Cancel** shows under the editor or the table toolbar. Errors appear there in red. Cancellation is best effort. Check the database before retrying an interrupted write.
+Zoom the pane from its header. Click **New SQL query** under a connection, or **+** after the pane's tabs, and use a selection or the whole editor. **Cmd+Enter** in the editor does what **Run** does. Results are limited to 100 rows and 512 KiB of values. Use LIMIT and OFFSET for more. Requests time out after 15 seconds. While one runs, the previous result stays dimmed and a spinner with **Cancel** shows under the editor or the table toolbar. Errors appear there in red. Cancellation is best effort. Check the database before retrying an interrupted write.
 
 ## Tabs and history
+
+Each tab of the pane shows whether it is a table or a query, and its close button when it is the shown tab or the pointer is on it. The line under the tabs says where the tab is: the engine, the database and the schema.
 
 The pane keeps its tabs while you switch spaces, and brings them back after Herdr restarts: each table tab with its view, sort and filter, each SQL tab with its text, and the last 20 successful queries under **History**. Closing a tab forgets it. A pane you closed and open again in the same Herdr tab shows its tabs again.
 
@@ -53,7 +59,7 @@ Nothing runs by itself when the tabs come back. A table tab loads its first page
 
 The editor checks the statement after a pause. **Validate** asks the engine to compile it and reports errors below the editor. Checks depend on the engine. **Explain** requests a plan without ANALYZE. For MySQL and MariaDB writes it can only explain a supported preview.
 
-**Run** checks again. Reads use read-only transactions or a read-only SQLite file. The grid never edits data. INSERT, UPDATE, DELETE, DROP TABLE and TRUNCATE require separate confirmation for each execution. Check the connection and SQL. For DROP TABLE and TRUNCATE also type the table name. The engine must support the statement.
+**Run** checks again. Reads use read-only transactions or a read-only SQLite file. The grid never edits data. INSERT, UPDATE, DELETE, DROP TABLE and TRUNCATE require separate confirmation for each execution. The confirmation shows the engine's warning, the connection in full (a SQLite file with its whole path) and the exact statement, with the red **Execute** button at the end. Check the connection and SQL. For DROP TABLE and TRUNCATE also type the table name. The engine must support the statement.
 
 For simple single-table updates and deletes with literal values, **Preview rows** runs a separate SELECT for up to 100 matching rows. Run the original again to review and confirm. Data can change between requests. A preview cannot predict triggers or cascading changes.
 

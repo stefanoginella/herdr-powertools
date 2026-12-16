@@ -1,10 +1,11 @@
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { EditorState, Editor, InputState, h_flex, v_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { focused, shared, setShared, theme, window as app } from "herdr";
 import { cancel, request } from "./client.js";
 import {
   cellText,
   columnWidths,
+  describe,
   exportPage,
   inspect,
   numeric,
@@ -13,7 +14,7 @@ import {
   sessionFrom,
   sessionOf,
 } from "./model.js";
-import { bar, button, field, working } from "./ui.js";
+import { CHROME, ICON, bar, button, code, empty, field, icon, mono, segmented, tint, working } from "./ui.js";
 
 const ROW = 27;
 const BAR = 12;
@@ -23,8 +24,10 @@ const STORE = "session";
 // How long after a key the SQL being typed is written. A quit does not wait for a write
 // made while it closes the pane (main.js, close()), so this is what a quit can lose.
 const KEEP_AFTER = 500;
-// A theme color, see-through: the open cell and its row are lit over the row's own stripe.
-const tint = (color, alpha) => (color.length === 7 ? color + alpha : color);
+// A table tab's views, as the helper calls them and as they are written.
+const MODES = ["Data", "Structure", "Indexes", "Relations"].map((name) => [name.toLowerCase(), name]);
+// The most of a query a tooltip of the history holds.
+const TIP = 600;
 
 // A grid, as the request it answers asked for it: the mode, page, sort and filter it is
 // drawn by until the next answer, each column's width, type and whether it holds numbers.
@@ -95,7 +98,7 @@ export class Viewer {
     });
     this.tabs.push(tab);
     if (Table) return tab;
-    tab.editor = EditorState.new({ language: "sql", value: SQL, soft_wrap: true });
+    tab.editor = EditorState.new({ language: "sql", value: SQL, soft_wrap: true, ...code() });
     // Whether the SQL has the keyboard: the Run key acts only then (run()).
     tab.editor.on("focus", () => void (tab.typing = true));
     tab.editor.on("blur", () => void (tab.typing = false));
@@ -285,6 +288,225 @@ export class Viewer {
     tab.counting = tab.total = null;
   }
 
+  // Says which table this pane shows, for the panel to mark it in its list: shared
+  // `database.shown` holds { space, tab, Conn, Schema, Table } of the pane in the Herdr tab
+  // looked at, a connection descriptor and a table's name as in `database.open`, never SQL
+  // or a password. Written after sleep(0) when the shown tab changed, or when the value is
+  // another Herdr tab's pane's. The panel also checks that the pane is still there.
+  show(cx) {
+    const tab = this.current;
+    const { space, tab: id } = this.props;
+    const mine = JSON.stringify(tab?.Table ? [tab.Conn, tab.Schema, tab.Table] : null);
+    const said = shared("database.shown");
+    if (this.showing || (said?.tab === id && said.space === space && this.shown === mine)) return;
+    this.showing = true;
+    cx.spawn(async (cx) => {
+      await cx.sleep(0);
+      this.showing = false;
+      if (!this.active()) return;
+      const now = this.current;
+      this.shown = JSON.stringify(now?.Table ? [now.Conn, now.Schema, now.Table] : null);
+      setShared(
+        "database.shown",
+        now?.Table ? { space, tab: id, Conn: now.Conn, Schema: now.Schema, Table: now.Table } : { space, tab: id },
+      );
+    });
+  }
+
+  // The pane is going: the panel marks nothing of it.
+  unshow() {
+    const said = shared("database.shown");
+    if (said?.tab === this.props.tab && said.space === this.props.space) setShared("database.shown", null);
+  }
+
+  // Closes a tab of the pane, unless it waits for an answer.
+  shut(item) {
+    if (item.task) return;
+    item.version = {};
+    this.uncount(item);
+    for (const state of [item.editor, item.filter, item.typed, item.cell, item.scroll, item.across]) state?.release();
+    this.tabs.splice(this.tabs.indexOf(item), 1);
+    if (this.current === item) this.current = this.tabs.at(-1);
+    this.dirty = true;
+  }
+
+  // The pane's tabs, as the editor's: each one unit with what it is (a table or a query),
+  // its title and, on the shown one and under the pointer, its close button. Then New query.
+  tabStrip(t, tab) {
+    const list = h_flex().id("tab-list").flex_shrink(1).min_w(0).h_full().gap(2).items_center().overflow_x_scroll();
+    this.tabs.forEach((item, i) => {
+      const on = item === tab;
+      const close = h_flex().id("close" + i).size(18).flex_none().items_center().justify_center().rounded(5);
+      if (on || this.hot === item.n) {
+        close.text_color(t.dim).child(svg(CHROME("x")).size(11).flex_none());
+        if (item.task) close.opacity(0.4);
+        else
+          close
+            .cursor_pointer()
+            .tooltip("Close")
+            .hover((s) => s.bg(t.raised).text_color(t.foreground))
+            .active((s) => s.bg(t.hover))
+            .on_click((_, cx) => {
+              cx.stop_propagation();
+              this.shut(item);
+              cx.notify();
+            });
+      }
+      list.child(
+        h_flex()
+          .id("tab" + i)
+          .h(26)
+          .flex_none()
+          .max_w(220)
+          .pl(9)
+          .pr(4)
+          .gap(6)
+          .items_center()
+          .rounded(7)
+          .cursor_pointer()
+          .text_color(on ? t.foreground : t.muted)
+          .when(on, (el) => el.bg(t.selected))
+          .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+          .tooltip((item.Table ? item.title : item.title + " · SQL") + " · " + describe(item.Conn).full)
+          .on_hover((over, cx) => {
+            if (over) this.hot = item.n;
+            else if (this.hot === item.n) this.hot = null;
+            cx.notify();
+          })
+          .on_click((_, cx) => {
+            tab.pending = null;
+            this.current = item;
+            this.dirty = true;
+            cx.notify();
+          })
+          .child(
+            svg(item.Table ? ICON("table") : CHROME("terminal"))
+              .size(12)
+              .flex_none()
+              .text_color(on ? t.accent : t.dim),
+          )
+          .child(div().min_w(0).truncate().child(item.title))
+          .child(close),
+      );
+    });
+    return h_flex()
+      .id("tabs")
+      .h(36)
+      .flex_none()
+      .pl(6)
+      .pr(8)
+      .gap(2)
+      .items_center()
+      .border_b(1)
+      .border_color(t.border)
+      .child(list)
+      .child(
+        icon("new", CHROME("plus"), "New SQL query on this connection", (cx) => this.open({ Conn: tab.Conn }, cx)),
+      );
+  }
+
+  // Where the shown tab is: the engine, the database, the schema, and the rest in a dimmer
+  // hand at the end. All of it is in the tooltip.
+  where(t, tab) {
+    const c = tab.Conn;
+    const d = describe(c);
+    const next = () => svg(CHROME("chevron-right")).size(10).flex_none().text_color(t.dim);
+    const el = h_flex()
+      .id("where")
+      .h(28)
+      .flex_none()
+      .px(12)
+      .gap(5)
+      .items_center()
+      .text_size(11.5)
+      .text_color(t.muted)
+      .tooltip(d.full + (tab.Schema ? " · " + tab.Schema : ""))
+      .child(svg(ICON("database")).size(12).flex_none().text_color(t.dim))
+      .child(div().flex_none().child(d.engine))
+      .child(next())
+      .child(div().flex_shrink(1).min_w(0).truncate().text_color(t.foreground).child(d.name));
+    if (tab.Schema) el.child(next()).child(div().flex_shrink(1).min_w(0).truncate().child(tab.Schema));
+    const rest = [d.where && "127.0.0.1" + d.where, c.User && "user " + c.User, d.from].filter(Boolean).join(" · ");
+    return el.child(div().flex_1().min_w(20).truncate().text_right().text_color(t.dim).child(rest));
+  }
+
+  // A write waits for its review: what it is and the engine's warning, the connection in
+  // full, the exact statement in the terminals' font, and the buttons at the end. Nothing
+  // here runs on Enter.
+  review(t, tab) {
+    const p = tab.pending;
+    // The statement's box is as tall as its lines, up to six: a scroll area has no height of
+    // its own. A long line is counted as the lines it wraps into, about.
+    const lines = p.sql.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 90)), 0);
+    const el = v_flex()
+      .id("review")
+      .flex_none()
+      .mx(12)
+      .mb(10)
+      .p(12)
+      .gap(8)
+      .rounded(8)
+      .border_1()
+      .border_color(tint(t.blocked, "66"))
+      .bg(tint(t.blocked, "12"))
+      .child(
+        v_flex()
+          .gap(2)
+          .child(div().text_size(13).font_semibold().text_color(t.blocked).child("Confirm " + p.Write))
+          .child(div().text_color(t.foreground).child(p.Warning)),
+      )
+      .child(
+        h_flex()
+          .gap(6)
+          .items_start()
+          .text_size(11.5)
+          .child(div().flex_none().text_color(t.dim).child("On"))
+          .child(div().flex_1().min_w(0).text_color(t.muted).child(describe(tab.Conn).full)),
+      )
+      .child(
+        div()
+          .id("sql")
+          .flex_none()
+          .h(18 + 18 * Math.min(lines, 6))
+          .px(10)
+          .py(8)
+          .line_height("18px")
+          .rounded(6)
+          .border_1()
+          .border_color(t.border)
+          .bg(t.background)
+          .font_family(mono())
+          .text_size(12)
+          .text_color(t.foreground)
+          .overflow_y_scrollbar()
+          .child(p.sql),
+      );
+    if (p.Target)
+      el.child(
+        v_flex()
+          .gap(3)
+          .child(div().text_size(11.5).text_color(t.muted).child("Type " + p.Target + " to continue"))
+          .child(field(tab.typed).w(260)),
+      );
+    const actions = h_flex().id("confirm").h(28).flex_none().gap(6).items_center().overflow_x_scrollbar();
+    actions.child(button("back", "Cancel", () => (tab.pending = null)));
+    if (p.Preview)
+      actions.child(
+        button("preview", "Preview rows", (cx) => this.load(tab, cx, "run", p.Preview), {
+          tip: "Read the rows this would change. The statement is not run.",
+        }),
+      );
+    actions.child(div().flex_1());
+    return el.child(
+      actions.child(
+        button("apply", "Execute " + p.Write, (cx) => this.load(tab, cx, "apply", p.sql), {
+          kind: "danger",
+          tip: "Run this statement on the database",
+        }),
+      ),
+    );
+  }
+
   draw(root, cx) {
     if (!this.active()) {
       if (this.current) this.current.pending = null;
@@ -301,8 +523,10 @@ export class Viewer {
         cx.notify();
       });
     }
+    this.show(cx);
     const tab = this.current;
-    if (!tab) return root.child("Select a table or SQL query in Databases.");
+    if (!tab)
+      return root.child(empty("No table or query open", "Choose a table or New SQL query in the Databases panel."));
     // A table tab that came back with the pane asks for its rows the first time it is
     // shown. A refused request (the pane left meanwhile) leaves it for the next time.
     if (tab.resumed && !tab.task && !tab.asking) {
@@ -316,195 +540,170 @@ export class Viewer {
     const t = theme();
     // While a request runs, every control stays in its place, dimmed and doing nothing.
     const busy = Boolean(tab.task);
-    const idle = (fn) => (cx) => tab.task || fn(cx);
+    const still = { still: busy };
     // A grid is drawn as what it answered (its mode and page), so a click that asks for
     // another view moves nothing until that view is there.
     const rest = (el) => el.opacity(busy ? 0.5 : 1);
-    const tabs = bar("tabs");
-    this.tabs.forEach((item, i) => {
-      tabs.child(
-        button(
-          "tab" + i,
-          item.title,
-          () => {
-            tab.pending = null;
-            this.current = item;
-            this.dirty = true;
-          },
-          item === tab,
-        ),
-      );
-      tabs.child(
-        button("close" + i, "×", () => {
-          if (item.task) return;
-          item.version = {};
-          this.uncount(item);
-          for (const state of [item.editor, item.filter, item.typed, item.cell, item.scroll, item.across])
-            state?.release();
-          this.tabs.splice(i, 1);
-          if (tab === item) this.current = this.tabs.at(-1);
-          this.dirty = true;
-        }).opacity(item.task ? 0.4 : 1),
-      );
-    });
-    root.child(tabs.child(button("new", "＋ SQL", (cx) => this.open({ Conn: tab.Conn }, cx))));
-    const { Conn: c, pending, grid: g } = tab;
-    root.child(
-      div()
-        .text_color(t.muted)
-        .child(
-          [
-            c.Source,
-            c.Engine,
-            c.User,
-            c.Port,
-            c.Engine === "sqlite" && !pending ? c.Database.split(/[\\/]/).pop() : c.Database,
-            tab.Schema,
-          ]
-            .filter(Boolean)
-            .join("  /  "),
-        ),
-    );
+    const { pending, grid: g } = tab;
+    root.child(this.tabStrip(t, tab)).child(this.where(t, tab));
     // One spot, always there: the running request and its Cancel, else what went wrong, else
     // what the last request said. Under the editor, or under a table's toolbars.
-    const status = h_flex().id("status").min_h(30).flex_none().items_center().px(7);
+    const status = h_flex().id("status").min_h(28).flex_none().items_center().px(12).text_size(11.5);
+    const say = (text, color) => status.child(div().flex_1().min_w(0).py(4).text_color(color).child(text));
     if (busy) status.child(working("Working…", () => cancel(tab.task)));
-    else if (tab.error) status.child(div().flex_1().min_w(0).text_color(t.blocked).child(tab.error));
-    else if (tab.message) status.child(div().flex_1().min_w(0).text_color(t.muted).child(tab.message));
+    else if (tab.error) say(tab.error, t.blocked);
+    else if (tab.message) say(tab.message, t.muted);
     if (tab.editor) {
-      root.child(Editor.new(tab.editor).h(145)).child(status);
+      root
+        .child(div().flex_none().border_t(1).border_b(1).border_color(t.border).child(Editor.new(tab.editor).h(145)))
+        .child(status);
       if (!pending) {
-        const tools = rest(bar("actions"));
-        for (const action of ["Validate", "Explain", "Run"])
-          tools.child(
-            button(
-              action,
-              action,
-              idle((cx) => this.load(tab, cx, action.toLowerCase(), selection(tab.editor))),
-              action === "Run",
-            ),
+        const run = (action) => (cx) => this.load(tab, cx, action, selection(tab.editor));
+        const tools = rest(bar("actions"))
+          .child(
+            button("Run", "Run", run("run"), {
+              ...still,
+              kind: "primary",
+              tip: "Run the selection, or the whole text. A write is reviewed first.",
+            }),
+          )
+          .child(button("Validate", "Validate", run("validate"), { ...still, tip: "Ask the engine to compile it" }))
+          .child(
+            button("Explain", "Explain", run("explain"), { ...still, tip: "Ask for the plan, without running it" }),
+          )
+          .child(div().flex_1())
+          .child(
+            button("history", "History", () => (tab.history = !tab.history), {
+              ...still,
+              icon: CHROME("clock"),
+              on: Boolean(tab.history),
+              tip: "The last queries that ran on this connection",
+            }),
           );
-        tools.child(button("history", "History", idle(() => (tab.history = !tab.history))));
         root.child(tools);
-        if (tab.history) {
-          const history = rest(v_flex().id("recent").h(100).overflow_y_scrollbar());
-          this.history
-            .filter((h) => JSON.stringify(h.Conn) === JSON.stringify(c))
-            .forEach(({ SQL }, i) => {
-              history.child(
-                button(
-                  "history" + i,
-                  SQL.slice(0, 80),
-                  idle(() => {
-                    tab.editor.set_value(SQL);
-                    tab.history = false;
-                  }),
-                ),
-              );
-            });
-          root.child(history);
-        }
+        if (tab.history) root.child(rest(this.recent(t, tab, busy)));
       }
     } else {
-      const modes = rest(bar("modes"));
-      for (const name of ["Data", "Structure", "Indexes", "Relations"])
-        modes.child(
-          button(
-            name,
-            name,
-            idle((cx) => {
-              tab.mode = name.toLowerCase();
+      root.child(
+        rest(bar("modes")).child(
+          segmented(
+            "mode",
+            MODES,
+            tab.mode,
+            (mode, cx) => {
+              tab.mode = mode;
               this.uncount(tab);
               this.load(tab, cx);
-            }),
-            tab.mode === name.toLowerCase(),
+            },
+            busy,
           ),
-        );
-      root.child(modes);
+        ),
+      );
       if ((busy && g ? g.mode : tab.mode) === "data")
         root.child(
           rest(bar("filter"))
-            .child(field(tab.filter).w(185))
+            .child(field(tab.filter).w(220))
             .child(
-              button(
-                "apply-filter",
-                "Filter",
-                idle((cx) => this.refilter(tab, cx)),
-              ),
+              button("apply-filter", "Filter", (cx) => this.refilter(tab, cx), {
+                ...still,
+                tip: "Show the rows that match, as SQL LIKE",
+              }),
             ),
         );
       root.child(status);
     }
-    if (pending) {
-      root
-        .child(
-          div()
-            .text_color(t.blocked)
-            .font_semibold()
-            .child("Confirm " + pending.Write + " · " + pending.Warning),
-        )
-        .child(div().id("sql").max_h(120).overflow_y_scrollbar().child(pending.sql));
-      if (pending.Target) root.child("Type " + pending.Target + " to continue").child(field(tab.typed));
-      const actions = bar("confirm").child(button("back", "Cancel", () => (tab.pending = null)));
-      if (pending.Preview)
-        actions.child(button("preview", "Preview rows", (cx) => this.load(tab, cx, "run", pending.Preview)));
-      return root.child(
-        actions.child(button("apply", "Execute " + pending.Write, (cx) => this.load(tab, cx, "apply", pending.sql))),
-      );
-    }
+    if (pending) return root.child(this.review(t, tab));
     if (!g) return root;
     const data = g.mode === "data";
     const controls = rest(bar("results"));
     if (data) {
       // Both arrows are always there, so the range between them and the page never moves.
-      const turn = (id, label, by, on) =>
+      const turn = (id, glyph, tip, by, on) =>
         controls.child(
-          button(
+          icon(
             id,
-            label,
-            idle((cx) => {
-              if (!on) return;
+            CHROME(glyph),
+            tip,
+            (cx) => {
               tab.Page = g.page + by;
               this.load(tab, cx);
-            }),
-          ).opacity(on ? 1 : 0.3),
+            },
+            { ...still, off: !on },
+          ),
         );
-      turn("prev", "‹", -1, g.page > 0);
-      turn("next", "›", 1, g.More);
+      turn("prev", "chevron-left", "Previous 100 rows", -1, g.page > 0);
+      turn("next", "chevron-right", "Next 100 rows", 1, g.More);
       const total = tab.total?.Filter === g.filter ? tab.total.n : null;
       controls.child(
-        div().flex_none().px(4).text_color(t.muted).child(rangeText(g.page, g.Rows.length, g.More, total)),
+        div()
+          .flex_none()
+          .px(4)
+          .text_size(11.5)
+          .text_color(t.muted)
+          .child(rangeText(g.page, g.Rows.length, g.More, total)),
       );
     }
     controls.child(div().flex_1());
     for (const format of ["CSV", "JSON"])
       controls.child(
-        button(
-          format,
-          "Copy " + format,
-          idle((cx) => cx.write_to_clipboard(exportPage(g, format === "JSON"))),
-        ),
+        button(format, "Copy " + format, (cx) => cx.write_to_clipboard(exportPage(g, format === "JSON")), {
+          ...still,
+          tip: "Copy this page as " + format,
+        }),
       );
     root.child(controls).child(rest(this.grid(tab, g, t)));
     // The open value, in a strip under the grid: the grid's top stays where it is.
     const at = tab.cell && tab.at;
     if (!at) return root;
-    const shut = () => this.strip(tab, false);
     const where = g.Columns[at.col] + " · row " + ((data ? g.page * 100 : 0) + at.row + 1);
     return root
       .child(
         rest(bar("inspect"))
-          .child(div().flex_1().min_w(0).truncate().px(4).text_color(t.muted).child(where))
+          .border_t(1)
+          .border_color(t.border)
+          .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(where))
           .child(
-            button(
-              "raw",
-              "Copy original",
-              idle((cx) => cx.write_to_clipboard(this.raw(tab))),
-            ),
+            button("raw", "Copy original", (cx) => cx.write_to_clipboard(this.raw(tab)), {
+              ...still,
+              tip: "Copy the value as the database gave it",
+            }),
           )
-          .child(button("dismiss", "×", idle(shut)).tooltip("Close value")),
+          .child(icon("dismiss", CHROME("x"), "Close value", () => this.strip(tab, false), still)),
       )
       .child(rest(div().flex_none().child(Editor.new(tab.cell).h(135))));
+  }
+
+  // The last queries that ran on the shown tab's connection, newest first: one line each in
+  // the terminals' font, the whole text in the tooltip. A click puts one back in the editor.
+  recent(t, tab, busy) {
+    const list = v_flex().id("recent").h(100).flex_none().mx(12).mb(6).p(3).rounded(6).border_1();
+    list.border_color(t.border).overflow_y_scrollbar();
+    const mine = this.history.filter((h) => JSON.stringify(h.Conn) === JSON.stringify(tab.Conn));
+    if (!mine.length)
+      return list.child(
+        div().px(7).py(5).text_size(12).text_color(t.dim).child("No query has run on this connection yet."),
+      );
+    mine.forEach(({ SQL }, i) => {
+      const row = h_flex().id("history" + i).h(22).flex_none().w_full().min_w(0).px(7).items_center().rounded(5);
+      row
+        .font_family(mono())
+        .text_size(12)
+        .text_color(t.muted)
+        .tooltip(SQL.length > TIP ? SQL.slice(0, TIP) + "…" : SQL)
+        .child(div().flex_1().min_w(0).truncate().child(SQL.replace(/\s+/g, " ").slice(0, 300)));
+      if (!busy)
+        row
+          .cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .active((s) => s.bg(t.selected))
+          .on_click((_, cx) => {
+            tab.editor.set_value(SQL);
+            tab.history = false;
+            cx.notify();
+          });
+      list.child(row);
+    });
+    return list;
   }
 
   // Enter in the filter field, and the Filter button.
@@ -554,7 +753,7 @@ export class Viewer {
     }
     if (tab.cell || !tab.at) return;
     const value = tab.grid.Rows[tab.at.row][tab.at.col];
-    tab.cell = EditorState.new({ readonly: true, soft_wrap: true, value: inspect(value) });
+    tab.cell = EditorState.new({ readonly: true, soft_wrap: true, value: inspect(value), ...code() });
     // The strip takes the grid's last rows: keep the open one in sight.
     tab.scroll.scroll_to_item(tab.at.row);
   }
@@ -617,10 +816,10 @@ export class Viewer {
       const title = h_flex().gap(4).child(div().min_w(0).truncate().font_medium().child(name));
       if (data && Math.abs(g.sort) === n)
         title.child(
-          div()
+          svg(ICON(g.sort > 0 ? "sort-up" : "sort-down"))
+            .size(10)
             .flex_none()
-            .text_color(t.accent)
-            .child(g.sort > 0 ? "↑" : "↓"),
+            .text_color(t.accent),
         );
       const type = h_flex().gap(4).text_size(10.5).text_color(t.dim);
       if (key) type.child(div().flex_none().font_semibold().text_color(t.accent).child("PK"));
@@ -636,10 +835,12 @@ export class Viewer {
         .tooltip([name, g.types[j], key && "primary key"].filter(Boolean).join(" · "))
         .child(g.right[j] ? title.justify_end() : title);
       if (head > 30) cell.child(g.right[j] ? type.justify_end() : type);
-      if (data)
+      // A heading sorts by its column, and takes the pointer only while it can.
+      if (data && !tab.task)
         cell
           .cursor_pointer()
           .hover((s) => s.bg(t.hover))
+          .active((s) => s.bg(t.selected))
           .on_click((_, cx) => {
             if (tab.task) return;
             tab.Sort = g.sort === n ? -n : n;
@@ -688,6 +889,9 @@ export class Viewer {
       .relative()
       .flex_1()
       .min_h(0)
+      .border_t(1)
+      .border_color(t.border)
+      .text_size(13)
       .track_focus(this.keys)
       .on_key_down((e, cx) => this.key(e, cx))
       .child(

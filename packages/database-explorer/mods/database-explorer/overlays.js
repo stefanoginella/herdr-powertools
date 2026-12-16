@@ -8,10 +8,11 @@
 //
 // A third copy has only { overlay }: `mod.open`, which the command palette's Databases entry
 // runs (mod.json). It draws nothing: it shows the panel and closes itself (Launch).
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { closeOverlay, layout, notify, openOverlay, run, setShared, shared, theme } from "herdr";
 import { panelPath, secretOf } from "./model.js";
+import { CHROME, ICON } from "./ui.js";
 
 const MOD = "database-explorer";
 const ROW = 31;
@@ -21,9 +22,11 @@ const ask = (op, { space, conn }) => setShared("database.connection", { op, spac
 function rows(m) {
   const forget = {
     label: "Forget…",
+    icon: ICON("forget"),
     act: () => openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 188, props: { confirm: m } }),
   };
-  return m.conn?.Engine === "sqlite" ? [forget] : [{ label: "Edit…", act: () => ask("edit", m) }, { ...forget, rule: true }];
+  if (m.conn?.Engine === "sqlite") return [forget];
+  return [{ label: "Edit…", icon: CHROME("square-pen"), act: () => ask("edit", m) }, { ...forget, rule: true }];
 }
 export const menuHeight = (m) => rows(m).reduce((h, r) => h + ROW + (r.rule ? 9 : 0), 36);
 
@@ -70,13 +73,15 @@ export class Menu {
                 .id("mi-" + i)
                 .h(ROW)
                 .px(8)
+                .gap(9)
                 .rounded(7)
                 .items_center()
                 .text_color(t.foreground)
                 .when(this.at === i, (el) => el.bg(t.selected))
                 .hover((s) => s.bg(t.hover))
                 .on_click(() => choose(r))
-                .child(r.label),
+                .child(svg(r.icon).size(14).flex_none().text_color(t.muted))
+                .child(div().flex_1().min_w(0).truncate().child(r.label)),
             ),
         ),
       );

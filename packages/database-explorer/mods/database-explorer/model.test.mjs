@@ -6,6 +6,7 @@ import {
   columnWidths,
   connection,
   connections,
+  describe,
   exportPage,
   inspect,
   numeric,
@@ -16,6 +17,7 @@ import {
   SESSION,
   sessionFrom,
   sessionOf,
+  shownTable,
 } from "./model.js";
 
 test("discovery is limited to this project's published database ports", () => {
@@ -340,4 +342,51 @@ test("clipboard export preserves null and escapes quotes", () => {
   const grid = { Columns: ["x", "y"], Rows: [[null, 'a"b']] };
   assert.deepEqual(JSON.parse(exportPage(grid, true)).rows, grid.Rows);
   assert.equal(exportPage(grid, false), '"x","y"\r\n,"a""b"');
+});
+
+test("a connection reads as its database, its engine by name and its port or file", () => {
+  assert.deepEqual(describe({ Engine: "sqlite", Database: "/work/data/catalog.sqlite", Source: "File" }), {
+    name: "catalog.sqlite",
+    engine: "SQLite",
+    where: "",
+    from: "",
+    full: "SQLite · /work/data/catalog.sqlite",
+  });
+  assert.equal(describe({ Engine: "sqlite", Database: "C:\\work\\catalog.db", Source: "File" }).name, "catalog.db");
+  const saved = describe({ Engine: "mariadb", Source: "Host", Port: 3306, Database: "shop", User: "app", Secret: "s-1" });
+  assert.deepEqual(saved, {
+    name: "shop",
+    engine: "MariaDB",
+    where: ":3306",
+    from: "",
+    full: "MariaDB · shop · 127.0.0.1:3306 · user app",
+  });
+  const ddev = describe({ Engine: "mysql", Source: "DDEV", Port: 32768, Database: "db", User: "db", Secret: "ddev" });
+  assert.deepEqual([ddev.name, ddev.engine, ddev.where, ddev.from], ["db", "MySQL", ":32768", "DDEV"]);
+  assert.equal(ddev.full, "MySQL · db · 127.0.0.1:32768 · user db · DDEV");
+  // A Compose service has no database until the form names one: it is called by its service.
+  const compose = describe({ Engine: "postgres", Source: "/api-db-1", Port: 5400, Database: "", User: "", Secret: "" });
+  assert.deepEqual([compose.name, compose.engine, compose.where, compose.from], ["api-db-1", "PostgreSQL", ":5400", ""]);
+  assert.equal(compose.full, "PostgreSQL · no database yet · 127.0.0.1:5400 · api-db-1");
+  // Never a password or a keyring entry's name.
+  assert.ok(!saved.full.includes("s-1"));
+});
+
+test("the panel marks the table the pane of the Herdr tab looked at shows, on that connection", () => {
+  const conn = { Engine: "sqlite", Database: "/work/catalog.sqlite", Source: "File" };
+  const shown = { space: "s1", tab: "t1", Conn: { ...conn }, Schema: "main", Table: "books" };
+  const at = { space: "s1", tab: "t1", conn, pane: true };
+  assert.deepEqual(shownTable(shown, at), ["main", "books"]);
+  assert.deepEqual(shownTable({ ...shown, Schema: undefined }, at), ["", "books"]);
+  // A query tab, an empty pane, or nothing said at all.
+  assert.equal(shownTable({ space: "s1", tab: "t1", Conn: conn }, at), null);
+  assert.equal(shownTable({ space: "s1", tab: "t1" }, at), null);
+  assert.equal(shownTable(null, at), null);
+  // Another Herdr tab or space is looked at, the pane is gone, or no connection is open.
+  assert.equal(shownTable(shown, { ...at, tab: "t2" }), null);
+  assert.equal(shownTable(shown, { ...at, space: "s2" }), null);
+  assert.equal(shownTable(shown, { ...at, pane: false }), null);
+  assert.equal(shownTable(shown, { ...at, conn: null }), null);
+  // Another connection, though its table has the same name.
+  assert.equal(shownTable(shown, { ...at, conn: { ...conn, Database: "/work/other.sqlite" } }), null);
 });
