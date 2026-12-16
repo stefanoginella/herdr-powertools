@@ -184,3 +184,118 @@ export function inspect(value) {
   } catch {}
   return value;
 }
+
+// The way to this mod's panel in a layout: every node from the root down to the block that
+// shows the mod with no props. The pane and the overlays are copies with props.
+export function panelPath(node, mod = "database-explorer") {
+  if (node?.content?.mod === mod && !node.content.props) return [node];
+  for (const child of node?.children ?? []) {
+    const path = panelPath(child, mod);
+    if (path) return [node, ...path];
+  }
+  return null;
+}
+
+// What a pane keeps between restarts, in its own localStorage: which tabs are open, a table
+// tab's view, sort and filter, a query tab's text, and the last successful queries. Never a
+// result, a cell's value, a pending write or a password: a connection names only its keyring
+// entry. `sql` is the longest text kept, in UTF-16 units: a longer one is left out, its tab
+// is kept. `total` is all the SQL kept together, counted as it is written (cost()): Herdr
+// refuses a stored value over 1 MiB, and at three bytes a unit the session stays well under
+// it. `tabs` is how many come back.
+export const SESSION = {
+  version: 1,
+  tabs: 12,
+  sql: 64 * 1024,
+  total: 200 * 1024,
+  history: 20,
+  filter: 1024,
+  name: 512,
+};
+const ENGINES = ["sqlite", "mysql", "mariadb", "postgres"];
+const MODES = ["data", "structure", "indexes", "relations"];
+const TEXTS = { Engine: 16, Database: 1024, Source: 256, User: 256, Secret: 256 };
+
+const text = (v, max) => (typeof v === "string" && v.length <= max ? v : null);
+// What a text takes of the total: its length escaped twice, in the session and in the store.
+const cost = (sql) => JSON.stringify(JSON.stringify(sql)).length;
+
+// A connection descriptor with only its own fields, in the order it had them: the pane tells
+// connections apart by their JSON. One with a field of another kind is no connection.
+function descriptor(c) {
+  if (!c || typeof c !== "object" || Array.isArray(c)) return null;
+  const out = {};
+  for (const [k, v] of Object.entries(c)) {
+    if (k === "Port") {
+      if (!Number.isInteger(v) || v < 0 || v > 65535) return null;
+    } else if (!Object.hasOwn(TEXTS, k)) continue;
+    else if (text(v, TEXTS[k]) == null) return null;
+    out[k] = v;
+  }
+  return ENGINES.includes(out.Engine) && out.Database ? out : null;
+}
+
+// One tab as it is kept, or null: a table with its view, or a query with its text.
+function keptTab(t) {
+  const Conn = descriptor(t?.Conn);
+  if (!Conn) return null;
+  if (t.Table == null) {
+    return { Conn, title: text(t.title, 40) || "Query", SQL: text(t.SQL, SESSION.sql) ?? "" };
+  }
+  if (!text(t.Table, SESSION.name) || (t.Schema != null && text(t.Schema, SESSION.name) == null)) return null;
+  return {
+    Conn,
+    ...(t.Schema == null ? {} : { Schema: t.Schema }),
+    Table: t.Table,
+    mode: MODES.includes(t.mode) ? t.mode : "data",
+    Sort: Number.isInteger(t.Sort) && Math.abs(t.Sort) <= 4096 ? t.Sort : 0,
+    Filter: text(t.Filter, SESSION.filter) ?? "",
+  };
+}
+
+// The session of a pane, from its tabs ({ Conn, Schema, Table, mode, Sort, Filter } or
+// { Conn, title, SQL }), the index of the shown one, the query counter and the history
+// ({ Conn, SQL }, newest first). Over the cap, the oldest tabs go, never the shown one.
+// SQL takes of the total in this order: the shown tab's, the other tabs', then the history's.
+// A tab whose text no longer fits is kept without it, a query of the history is left out.
+export function sessionOf(tabs, current, count, history) {
+  const list = [];
+  (Array.isArray(tabs) ? tabs : []).forEach((t, i) => {
+    const tab = keptTab(t);
+    if (tab) list.push({ tab, shown: i === current });
+  });
+  while (list.length > SESSION.tabs) list.splice(list.findIndex((x) => !x.shown), 1);
+  let room = SESSION.total;
+  const fits = (sql) => {
+    const takes = cost(sql);
+    if (takes > room) return false;
+    room -= takes;
+    return true;
+  };
+  for (const { tab } of [...list.filter((x) => x.shown), ...list.filter((x) => !x.shown)])
+    if (tab.SQL && !fits(tab.SQL)) tab.SQL = "";
+  const queries = [];
+  for (const h of Array.isArray(history) ? history : []) {
+    if (queries.length === SESSION.history) break;
+    const Conn = descriptor(h?.Conn);
+    if (Conn && h.SQL && text(h.SQL, SESSION.sql) && fits(h.SQL)) queries.push({ Conn, SQL: h.SQL });
+  }
+  return {
+    v: SESSION.version,
+    tabs: list.map((x) => x.tab),
+    current: list.findIndex((x) => x.shown),
+    count: Number.isInteger(count) && count >= 0 && count < 1e6 ? count : 0,
+    history: queries,
+  };
+}
+
+// The session a stored text holds, through the same checks as one being kept. Text that is
+// not a session of this version (damaged, or written by another one) is an empty pane.
+export function sessionFrom(stored) {
+  try {
+    const s = JSON.parse(stored ?? "null");
+    if (s && typeof s === "object" && s.v === SESSION.version && Array.isArray(s.tabs))
+      return sessionOf(s.tabs, s.current, s.count, s.history);
+  } catch {}
+  return sessionOf([], -1, 0, []);
+}

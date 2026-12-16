@@ -15,7 +15,7 @@ USAGE_PANEL = (
 COPIES = {
     **{file: {"agent-usage", "powertools-settings"} for file in USAGE_PANEL},
     "alias.js": {"powertools-settings", "hide-names", "tabs-names", "pane-names", "toast-names", "spaces-sidebar", "mark-agents-unread", "agent-usage", "back-and-forward", "side-names", "machine-stats", "go-to"},
-    "fieldkeys.js": {"file-editor", "project-search", "go-to-file", "go-to"},
+    "fieldkeys.js": {"file-editor", "project-search", "go-to-file", "go-to", "database-explorer"},
     "attention.js": {"mark-agents-unread", "go-to"},
     "remote.js": {"file-editor", "project-search"},
     "external-apps.js": {"file-explorer", "project-search", "spaces-sidebar"},

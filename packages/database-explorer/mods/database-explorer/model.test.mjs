@@ -9,9 +9,13 @@ import {
   exportPage,
   inspect,
   numeric,
+  panelPath,
   rangeText,
   secretOf,
   selection,
+  SESSION,
+  sessionFrom,
+  sessionOf,
 } from "./model.js";
 
 test("discovery is limited to this project's published database ports", () => {
@@ -139,6 +143,197 @@ test("the paging says which rows are shown and how many there are", () => {
   assert.equal(rangeText(1, 100, true, 201), "101–200 of 201");
   assert.equal(rangeText(0, 0, false), "No rows");
   assert.equal(rangeText(2, 0, false, 250), "No more rows");
+});
+
+test("the panel is found in a layout, and the pane's copies are not taken for it", () => {
+  const panel = { id: "database", hidden: true, content: { mod: "database-explorer" } };
+  const stack = { id: "panel-body", type: "stack", children: [{ id: "files", content: { mod: "file-explorer" } }, panel] };
+  const root = { id: "root", children: [{ id: "work" }, { id: "panel", hidden: true, children: [stack] }] };
+  assert.deepEqual(
+    panelPath(root).map((n) => n.id),
+    ["root", "panel", "panel-body", "database"],
+  );
+  assert.equal(panelPath({ id: "root", children: [{ content: { mod: "database-explorer", props: { tab: "t" } } }] }), null);
+  assert.equal(panelPath({ id: "root", children: [{ content: { tab: "active" } }] }), null);
+  assert.equal(panelPath(null), null);
+});
+
+const sqlite = { Engine: "sqlite", Database: "/data/catalog.sqlite", Source: "File" };
+const server = { Source: "Host", Port: 3306, Engine: "mysql", Database: "shop", User: "app", Secret: "space-1" };
+
+test("a session keeps the tabs and their SQL, and nothing a request answered", () => {
+  const live = [
+    {
+      Conn: sqlite,
+      Schema: "main",
+      Table: "books",
+      mode: "structure",
+      Sort: -2,
+      Filter: "moon",
+      title: "books",
+      // What a live tab also holds, and must never be written.
+      Page: 4,
+      grid: { Columns: ["id"], Rows: [["1"]] },
+      at: { row: 0, col: 0 },
+      total: { Filter: "", n: 20 },
+      error: "no such table",
+      message: "20 rows",
+    },
+    {
+      Conn: server,
+      title: "Query 2",
+      SQL: "DELETE FROM books WHERE id = 1",
+      mode: "run",
+      pending: { Write: "DELETE", Token: "secret-token", sql: "DELETE FROM books WHERE id = 1" },
+      grid: { Columns: ["title"], Rows: [["Paper Moon"]] },
+    },
+  ];
+  const history = [{ Conn: server, SQL: "SELECT 1", Rows: [["1"]] }];
+  const kept = sessionOf(live, 1, 2, history);
+  assert.deepEqual(kept, {
+    v: 1,
+    tabs: [
+      { Conn: sqlite, Schema: "main", Table: "books", mode: "structure", Sort: -2, Filter: "moon" },
+      { Conn: server, title: "Query 2", SQL: "DELETE FROM books WHERE id = 1" },
+    ],
+    current: 1,
+    count: 2,
+    history: [{ Conn: server, SQL: "SELECT 1" }],
+  });
+  const stored = JSON.stringify(kept);
+  for (const leak of ["Paper Moon", "secret-token", "pending", "grid", "Rows", "no such table", "Page"])
+    assert.ok(!stored.includes(leak), leak);
+  // What comes back is what was kept, and a connection reads the same as the panel's own.
+  assert.deepEqual(sessionFrom(stored), kept);
+  assert.equal(JSON.stringify(sessionFrom(stored).tabs[1].Conn), JSON.stringify(server));
+});
+
+test("a connection keeps only its own fields, and never a password", () => {
+  const typed = { ...server, Password: "hunter2", password: "hunter2", extra: { deep: true } };
+  const [tab] = sessionOf([{ Conn: typed, title: "Query 1", SQL: "" }], 0, 1, []).tabs;
+  assert.deepEqual(tab.Conn, server);
+  for (const bad of [
+    null,
+    "mysql",
+    [],
+    { ...server, Engine: "oracle" },
+    { ...server, Port: "3306" },
+    { ...server, Port: 70000 },
+    { ...server, Database: "" },
+    { ...server, Secret: 7 },
+    { Engine: "sqlite" },
+  ])
+    assert.deepEqual(sessionOf([{ Conn: bad, title: "Query 1", SQL: "SELECT 1" }], 0, 1, []).tabs, [], JSON.stringify(bad));
+});
+
+test("SQL over the cap is left out and its tab is kept, and the history is capped", () => {
+  const long = "x".repeat(SESSION.sql + 1);
+  const most = "y".repeat(SESSION.sql);
+  const kept = sessionOf(
+    [
+      { Conn: sqlite, title: "Query 1", SQL: long },
+      { Conn: sqlite, title: "Query 2", SQL: most },
+      { Conn: sqlite, Table: "books", Filter: "f".repeat(SESSION.filter + 1), Sort: 1.5, mode: "run" },
+    ],
+    2,
+    2,
+    [{ Conn: sqlite, SQL: long }, ...Array.from({ length: 30 }, (_, i) => ({ Conn: sqlite, SQL: "SELECT " + i }))],
+  );
+  assert.deepEqual(
+    kept.tabs.map((t) => t.SQL?.length),
+    [0, SESSION.sql, undefined],
+  );
+  assert.deepEqual(kept.tabs[2], { Conn: sqlite, Table: "books", mode: "data", Sort: 0, Filter: "" });
+  assert.equal(kept.history.length, SESSION.history);
+  assert.equal(kept.history[0].SQL, "SELECT 0");
+  assert.equal(kept.history.at(-1).SQL, "SELECT 19");
+});
+
+test("all the SQL together has a cap: the shown tab's goes first, the history's last", () => {
+  const big = (c) => c.repeat(60 * 1024);
+  const tabs = ["a", "b", "c", "d", "e"].map((c, i) => ({ Conn: sqlite, title: "Query " + (i + 1), SQL: big(c) }));
+  const kept = sessionOf(tabs, 4, 5, [{ Conn: sqlite, SQL: big("h") }, { Conn: sqlite, SQL: "SELECT 1" }]);
+  assert.deepEqual(
+    kept.tabs.map((t) => t.SQL[0] ?? ""),
+    ["a", "b", "", "", "e"],
+  );
+  assert.equal(kept.tabs.length, 5);
+  // What is left of the room goes to the queries that fit.
+  assert.deepEqual(
+    kept.history.map((h) => h.SQL),
+    ["SELECT 1"],
+  );
+  assert.deepEqual(sessionFrom(JSON.stringify(kept)), kept);
+});
+
+test("the stored session stays under Herdr's 1 MiB a value, whatever the text", () => {
+  // As Herdr measures it: the value, a string, encoded as JSON.
+  const stored = (kept) => Buffer.byteLength(JSON.stringify(JSON.stringify(kept)));
+  for (const c of ['"', "\\", "\n", "\u0001", "é", "漢", "😀", "x"]) {
+    const sql = c.repeat(Math.floor(SESSION.sql / c.length));
+    const conn = { Engine: "sqlite", Database: "/" + "漢".repeat(1023), Source: "é".repeat(256) };
+    const tabs = [
+      ...Array.from({ length: 6 }, (_, i) => ({ Conn: conn, title: "Query " + i, SQL: sql })),
+      ...Array.from({ length: 6 }, () => ({ Conn: conn, Schema: "漢".repeat(512), Table: "漢".repeat(512), Filter: "漢".repeat(1024) })),
+    ];
+    const history = Array.from({ length: 30 }, () => ({ Conn: conn, SQL: sql }));
+    const kept = sessionOf(tabs, 0, 6, history);
+    assert.equal(kept.tabs.length, SESSION.tabs);
+    assert.ok(stored(kept) < 1024 * 1024, JSON.stringify(c) + " " + stored(kept));
+  }
+});
+
+test("over the tab cap the oldest tabs go, never the shown one", () => {
+  const tabs = Array.from({ length: SESSION.tabs + 3 }, (_, i) => ({ Conn: sqlite, title: "Query " + (i + 1), SQL: "" }));
+  const kept = sessionOf(tabs, 1, tabs.length, []);
+  assert.equal(kept.tabs.length, SESSION.tabs);
+  assert.equal(kept.tabs[kept.current].title, "Query 2");
+  assert.equal(kept.tabs[0].title, "Query 2");
+  assert.equal(kept.tabs.at(-1).title, "Query " + tabs.length);
+  // No tab shown: the newest stay.
+  assert.equal(sessionOf(tabs, -1, 0, []).tabs[0].title, "Query 4");
+});
+
+test("stored text that is not a session of this version is an empty pane", () => {
+  const empty = { v: 1, tabs: [], current: -1, count: 0, history: [] };
+  const good = JSON.stringify(sessionOf([{ Conn: sqlite, title: "Query 1", SQL: "SELECT 1" }], 0, 1, []));
+  for (const stored of [
+    null,
+    undefined,
+    "",
+    "{",
+    "null",
+    "7",
+    '"tabs"',
+    "[]",
+    "{}",
+    good.replace('"v":1', '"v":2'),
+    good.replace('"v":1', '"v":"1"'),
+    '{"v":1,"tabs":{"0":{}}}',
+    '{"v":1,"tabs":"all"}',
+  ])
+    assert.deepEqual(sessionFrom(stored), empty, String(stored));
+  // What is damaged inside a session is dropped by itself.
+  const mixed = sessionFrom(
+    JSON.stringify({
+      v: 1,
+      tabs: [null, 7, "x", [], {}, { Conn: sqlite }, { Conn: sqlite, Table: 9 }, { Conn: sqlite, Table: "books", Schema: 3 }, { Conn: sqlite, Table: "books" }],
+      current: "last",
+      count: -4,
+      history: [null, { Conn: sqlite }, { Conn: sqlite, SQL: 5 }, { Conn: sqlite, SQL: "" }, { SQL: "SELECT 1" }, { Conn: sqlite, SQL: "SELECT 2" }],
+    }),
+  );
+  assert.deepEqual(mixed, {
+    v: 1,
+    tabs: [
+      { Conn: sqlite, title: "Query", SQL: "" },
+      { Conn: sqlite, Table: "books", mode: "data", Sort: 0, Filter: "" },
+    ],
+    current: -1,
+    count: 0,
+    history: [{ Conn: sqlite, SQL: "SELECT 2" }],
+  });
+  assert.deepEqual(sessionFrom('{"v":1,"tabs":[],"history":"none","current":{}}'), empty);
 });
 
 test("clipboard export preserves null and escapes quotes", () => {

@@ -15,10 +15,10 @@ On Windows, run `go build -o herdr-db.exe .` inside the helper folder and put th
 
 ## Connect
 
-Open **Databases** beside Git. Turn the button off in Power Tools Settings → Features. Only local spaces are supported. Each space keeps its own connections.
+Open **Databases** beside Git, press **Ctrl+Cmd+D**, or choose **Databases** in the command palette. The button and the key close the panel again. Turn the feature off in Power Tools Settings → Features. Only local spaces are supported. Each space keeps its own connections.
 
 - **+ SQLite** opens an existing database file.
-- **+ Server** connects to 127.0.0.1. Choose MySQL, MariaDB or PostgreSQL and enter the database, user, local port and optional password. Use this for standalone Docker containers too.
+- **+ Server** connects to 127.0.0.1. Choose MySQL, MariaDB or PostgreSQL and enter the database, user, local port and optional password. Press Enter in a field to connect. Use this for standalone Docker containers too.
 - Refresh to discover running containers whose DDEV root or Compose working directory matches the space folder. Publish port 3306 or 5432 to the host. DDEV uses its default database and login. MariaDB uses the MySQL protocol. For custom credentials or ports use **+ Server**. Stopped or unpublished services stay unavailable.
 
 Right-click a saved connection for its menu. **Edit…** opens the server form with its values. Saving replaces the connection. Leave the password empty to keep the saved one. **Forget…** asks first, then removes the saved connection and deletes its password from the system store. A SQLite file has only Forget. Discovered connections have no menu.
@@ -29,15 +29,27 @@ Passwords use the system credential store under `herdr-db`. If a password cannot
 
 ## Browse and query
 
-Open a table or view to browse 100 rows at a time. The paging shows which rows are on screen and how many the table has, as in `101–200 of 2,340`. The total is counted apart from the page and appears when it is ready. It is left out if the count fails or takes too long. Click a heading to sort. Filter matches text across columns with SQL LIKE patterns, and the total follows the filter. Use Structure, Indexes and Relations to inspect metadata.
+Open a table or view to browse 100 rows at a time. The paging shows which rows are on screen and how many the table has, as in `101–200 of 2,340`. The total is counted apart from the page and appears when it is ready. It is left out if the count fails or takes too long. Click a heading to sort. Filter matches text across columns with SQL LIKE patterns, and the total follows the filter. Press Enter in the filter field to apply it. Use Structure, Indexes and Relations to inspect metadata.
 
 The headings stay in place while the rows scroll. Each shows the column's type, and **PK** on a primary key column of a table. A column is as wide as its heading and the values of the page need, up to a limit, so long text is cut in the grid. Numbers are right-aligned.
 
-Select a cell to inspect text, JSON or serialized PHP arrays and scalar values in a strip under the grid. The open cell stays highlighted. Click it again, or **×**, to close it. Copy the original value or copy a page as CSV or JSON. Results use text and null. CSV prefixes possible spreadsheet formulas with an apostrophe.
+Select a cell to inspect text, JSON or serialized PHP arrays and scalar values in a strip under the grid. The cell stays highlighted. Click it again, or **×**, to close the strip. Copy the original value or copy a page as CSV or JSON. Results use text and null. CSV prefixes possible spreadsheet formulas with an apostrophe.
 
-The pane keeps its tabs while switching spaces. Zoom it from its header. Open **SQL** and use a selection or the whole editor. The last 20 successful queries are kept in memory per pane. Results are limited to 100 rows and 512 KiB of values. Use LIMIT and OFFSET for more. Requests time out after 15 seconds. While one runs, the previous result stays dimmed and a spinner with **Cancel** shows under the editor or the table toolbar. Errors appear there in red. Cancellation is best effort. Check the database before retrying an interrupted write.
+After a click on a cell the grid takes keys. The arrows move the highlight and scroll it into view. **Enter** or **Space** opens or closes the value, **Escape** closes it, and **Cmd+C** copies the original value. Click a cell again after a menu or dialog has been open.
+
+Zoom the pane from its header. Open **SQL** and use a selection or the whole editor. **Cmd+Enter** in the editor does what **Run** does. Results are limited to 100 rows and 512 KiB of values. Use LIMIT and OFFSET for more. Requests time out after 15 seconds. While one runs, the previous result stays dimmed and a spinner with **Cancel** shows under the editor or the table toolbar. Errors appear there in red. Cancellation is best effort. Check the database before retrying an interrupted write.
+
+## Tabs and history
+
+The pane keeps its tabs while you switch spaces, and brings them back after Herdr restarts: each table tab with its view, sort and filter, each SQL tab with its text, and the last 20 successful queries under **History**. Closing a tab forgets it. A pane you closed and open again in the same Herdr tab shows its tabs again.
+
+Nothing runs by itself when the tabs come back. A table tab loads its first page when you show it. An SQL tab waits until you edit it or press a button. Results, cell values and a write waiting for confirmation are never saved.
+
+**The SQL text is written to disk**, as plain text in the Herdr home under `data/database-explorer/`, together with each tab's connection (never a password). Do not leave secrets in an SQL tab. Up to 12 tabs come back. SQL longer than 64 KiB, or beyond about 200 KiB in all, is not saved, though its tab is. If Herdr quits within half a second of your last key, that last bit of typing can be missing. The saved tabs of a Herdr tab you closed stay in that folder: delete its files to remove them.
 
 ## Validation and writes
+
+**Cmd+Enter** never executes a write. For a write it opens the same confirmation as **Run**, and while the confirmation is open it does nothing. Enter does not confirm either: click **Execute**.
 
 The editor checks the statement after a pause. **Validate** asks the engine to compile it and reports errors below the editor. Checks depend on the engine. **Explain** requests a plan without ANALYZE. For MySQL and MariaDB writes it can only explain a supported preview.
 
@@ -46,3 +58,18 @@ The editor checks the statement after a pause. **Validate** asks the engine to c
 For simple single-table updates and deletes with literal values, **Preview rows** runs a separate SELECT for up to 100 matching rows. Run the original again to review and confirm. Data can change between requests. A preview cannot predict triggers or cascading changes.
 
 Use trusted local databases and SQL. Read-only transactions cannot isolate external side effects of server functions. Prefer restricted accounts. The explorer rejects unsupported statements, comments, batches and some ambiguous input, including embedded semicolons and some keywords inside strings. It cannot guarantee that a prepared statement will succeed.
+
+## Keys
+
+| Key | What it does |
+|---|---|
+| Ctrl+Cmd+D | Show or hide the Databases panel. `ctrl-cmd-d` in `global`, run by the Power Tools tab bar |
+| Cmd+Enter in the SQL editor | Run, as the button. `cmd-enter` in the section `mod:database-explorer > Input` |
+| Enter in the filter field | Apply the filter |
+| Enter in the server form | Connect or Save |
+| Arrows on the grid | Move the highlighted cell |
+| Enter or Space on the grid | Open or close the cell's value |
+| Escape on the grid | Close the value |
+| Cmd+C on the grid | Copy the cell's original value |
+
+On Windows the panel is Alt+Shift+D and Run is Ctrl+Enter (`keys.windows.json`). Copy on the grid is Ctrl+C on Windows and Linux.

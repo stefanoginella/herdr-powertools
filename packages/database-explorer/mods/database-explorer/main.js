@@ -1,9 +1,10 @@
 import { View, div } from "gpui-kit";
-import { v_flex, InputState } from "gpui-base";
+import { v_flex, h_flex, InputState } from "gpui-base";
 import {
   checking,
   props,
   focused,
+  nextCommand,
   openOverlay,
   panes,
   pickFiles,
@@ -14,10 +15,20 @@ import {
   theme,
 } from "herdr";
 import { cancel, discover, request } from "./client.js";
+import * as fieldKeys from "./fieldkeys.js";
 import { connection, secretOf } from "./model.js";
-import { Confirm, Menu, menuHeight } from "./overlays.js";
+import { Confirm, Launch, Menu, menuHeight } from "./overlays.js";
 import { bar, button, field, working } from "./ui.js";
 import { Viewer } from "./viewer.js";
+
+const MOD = "database-explorer";
+// The server form: its fields, each under its name, and the engines as they are called.
+const FIELDS = ["Database", "User", "Port", "Password"];
+const ENGINES = [
+  ["mysql", "MySQL"],
+  ["mariadb", "MariaDB"],
+  ["postgres", "PostgreSQL"],
+];
 
 function label(c) {
   return c.Engine === "sqlite"
@@ -27,15 +38,40 @@ function label(c) {
 
 export default class Explorer extends View {
   init(_props, cx) {
-    // Opened by itself as a popup or a dialog: a connection's menu, the question before forgetting.
+    // Opened by itself: a connection's menu (a popup), the question before forgetting (a
+    // dialog), or by the command palette's Databases entry, to show the panel and go.
     const p = props();
-    const Other = p?.menu ? Menu : p?.confirm ? Confirm : null;
+    const Other = p?.menu ? Menu : p?.confirm ? Confirm : p?.overlay && !p.tab ? Launch : null;
     if (Other) return void (this.other = new Other(p, cx));
-    if (p?.tab) this.viewer = new Viewer(p);
+    if (p?.tab) this.viewer = new Viewer(p, cx);
     this.search = InputState.new({ placeholder: "Filter tables" });
     this.search.on("change", (_, cx) => this.refilter(cx));
-    this.fields = ["Database", "User", "Port", "Password"].map((placeholder) => InputState.new({ placeholder }));
+    this.fields = FIELDS.map((name) => InputState.new({ placeholder: name === "Password" ? "Optional" : "" }));
     this.fields[3].set_masked(true);
+    // Enter in a field of the server form is its Connect or Save button.
+    for (const f of this.fields)
+      f.on("submit", (_, cx) => {
+        if (this.form) this.submit(this.form, this.editing, cx);
+        cx.notify();
+      });
+    if (!this.viewer || checking()) return;
+    // The Run key in the SQL's own text (keys.json, `mod:database-explorer > Input`): the
+    // text takes Cmd+Enter for a new line and passes nothing on, so the key is bound as deep
+    // as the text (fieldkeys.js) and comes back as a command.
+    fieldKeys.bind(MOD, cx);
+    cx.spawn(async (cx) => {
+      for (;;) if ((await nextCommand()) === "run") this.viewer.run(cx);
+    });
+  }
+
+  // The pane is going, or the app: what is open is written for the next time. A write goes
+  // to the disk in the background. A closed pane's lands. A quitting app's does not, flush()
+  // or not (0.1.21, seen in a sandbox): that is why the tabs are written as they change.
+  close() {
+    this.stop();
+    if (!this.viewer) return;
+    this.viewer.save();
+    return localStorage.flush();
   }
 
   // The helper filters, over every table: ask for the first page again once typing pauses.
@@ -56,7 +92,7 @@ export default class Explorer extends View {
     this.saved = JSON.parse(localStorage.getItem(this.key) || "[]");
     this.found = [];
     this.fields[3].set_value("");
-    this.close();
+    this.shut();
     this.error = this.form = this.editing = null;
     this.search.set_value("");
     const current = (this.discovery = {});
@@ -90,7 +126,7 @@ export default class Explorer extends View {
     else this.saved[i] = c;
     this.store = [this.key, JSON.stringify(this.saved)];
     this.found = this.found.filter((x) => x.Port !== c.Port);
-    if (old && this.active === old) this.close();
+    if (old && this.active === old) this.shut();
     this.form = this.editing = null;
   }
 
@@ -120,7 +156,8 @@ export default class Explorer extends View {
     this.task = null;
   }
 
-  close() {
+  // Folds the open connection. Not called close(): that name is Herdr's, for a copy that goes.
+  shut() {
     this.stop();
     this.active = this.tables = null;
   }
@@ -129,7 +166,7 @@ export default class Explorer extends View {
   // until the answer comes. A newer request drops this one's answer and its error.
   connect(c, cx, page = 0) {
     if (!c.Database) return this.edit(c);
-    if (this.active !== c) this.close();
+    if (this.active !== c) this.shut();
     this.active = c;
     this.stop();
     const task = (this.task = {});
@@ -158,7 +195,10 @@ export default class Explorer extends View {
     const { tab, space } = focused();
     if (space !== this.space) return;
     const existing = panes().find((p) => p.tab === tab && p.mod === "database-explorer");
-    const props = { tab, space };
+    // In this order: a pane's localStorage is found by its props as text. Herdr gives a new
+    // pane the props as written here, and after a restart with their names in alphabetical
+    // order. Written any other way, a restart would leave the pane's kept tabs behind.
+    const props = { space, tab };
     setShared("database.open", {
       ...props,
       Conn: this.active,
@@ -183,7 +223,7 @@ export default class Explorer extends View {
     if (op !== "forget") return;
     this.saved = this.saved.filter((x) => x !== c);
     this.store = [this.key, JSON.stringify(this.saved)];
-    if (this.active === c) this.close();
+    if (this.active === c) this.shut();
     if (this.editing === c) this.form = this.editing = null;
     if (this.error?.conn === c) this.error = null;
     const Secret = secretOf(c);
@@ -199,6 +239,12 @@ export default class Explorer extends View {
     if (this.other) return this.other.render();
     if (this.store) localStorage.setItem(...this.store);
     this.store = null;
+    if (this.viewer) {
+      // The pane's open tabs, written here and not where they change (viewer.js, save()).
+      if (this.viewer.dirty) this.viewer.save();
+      // The Run key again, when keys.json changed: Herdr then dropped it with every binding.
+      if (!checking()) fieldKeys.watch(MOD, cx);
+    }
     const t = theme();
     const root = v_flex().size_full().p(8).gap(5).text_size(13).text_color(t.foreground).bg(t.surface);
     if (shared("powertools.features")?.database_explorer === false) return root.child("Database Explorer disabled");
@@ -251,13 +297,20 @@ export default class Explorer extends View {
     if (this.form) {
       const c = this.form;
       const old = this.editing;
+      // Each field under its name: a placeholder is gone once something is typed.
+      const named = (i) =>
+        v_flex()
+          .min_w(0)
+          .gap(2)
+          .child(div().text_size(11).text_color(t.muted).child(FIELDS[i]))
+          .child(field(this.fields[i]));
       return root
         .child(
           bar("engines").children(
-            ["mysql", "mariadb", "postgres"].map((e) =>
+            ENGINES.map(([e, name]) =>
               button(
                 e,
-                e,
+                name,
                 () => {
                   c.Engine = e;
                   this.fields[2].set_value(e === "postgres" ? "5432" : "3306");
@@ -268,7 +321,9 @@ export default class Explorer extends View {
           ),
         )
         .child("127.0.0.1 · " + c.Source)
-        .children(this.fields.map(field))
+        .child(named(0))
+        .child(h_flex().gap(6).child(named(1).flex_1()).child(named(2).flex_none().w(84)))
+        .child(named(3))
         .child(
           old && secretOf(old)
             ? "Leave the password empty to keep the saved one."
@@ -300,7 +355,7 @@ export default class Explorer extends View {
         "toggle" + i,
         (active ? "▾ " : "▸ ") + label(c),
         (cx) => {
-          if (active) this.close();
+          if (active) this.shut();
           else this.connect(c, cx);
         },
         active,

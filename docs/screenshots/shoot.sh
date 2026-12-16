@@ -437,7 +437,7 @@ PY
     this.saved = [{Engine:'sqlite',Database:'$db',Source:'File'}]; cx.spawn(async cx => { await cx.sleep(100); this.connect(this.saved[0],cx); });
 " "$DEMO/panel-original" > "$panel"
   nap 2; draw 5
-  pane=$(herdr-app do pane.split "{\"direction\":\"right\",\"mod\":\"database-explorer\",\"props\":{\"tab\":\"$T1\",\"space\":\"$S1\"}}" | py -c 'import json,sys; print(json.load(sys.stdin)["pane"])')
+  pane=$(herdr-app do pane.split "{\"direction\":\"right\",\"mod\":\"database-explorer\",\"props\":{\"space\":\"$S1\",\"tab\":\"$T1\"}}" | py -c 'import json,sys; print(json.load(sys.stdin)["pane"])')
   h pane.zoom "{\"pane\":\"$pane\"}"
   req "[{\"shared\":[\"database.open\",{\"space\":\"$S1\",\"tab\":\"$T1\",\"Conn\":{\"Engine\":\"sqlite\",\"Database\":\"$db\",\"Source\":\"File\"},\"Schema\":\"main\",\"Table\":\"books\",\"time\":$(date +%s)000}]}]" 6
   shot database

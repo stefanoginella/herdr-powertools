@@ -5,6 +5,7 @@
     "alt-o": "mod.open:go-to-file",
     "alt-e": "tabs-names.toggle-editor",
     "alt-g": "tabs-names.toggle-git",
+    "alt-shift-d": "tabs-names.toggle-database",
     "alt-shift-f": "project-search.toggle",
     "f4": "project-search.next",
     "shift-f4": "project-search.prev",
@@ -82,5 +83,8 @@
   "mod:go-to-file > Input": {
     "up": "go-to-file.up",
     "down": "go-to-file.down"
+  },
+  "mod:database-explorer > Input": {
+    "ctrl-enter": "database-explorer.run"
   }
 }

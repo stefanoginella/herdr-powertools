@@ -5,10 +5,13 @@
 // Neither changes anything: the saved list is the panel's. A choice leaves
 // { op: "edit" | "forget", space, conn, time } in shared "database.connection" for it.
 // `conn` is the descriptor, as in "database.open": never a password.
+//
+// A third copy has only { overlay }: `mod.open`, which the command palette's Databases entry
+// runs (mod.json). It draws nothing: it shows the panel and closes itself (Launch).
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { closeOverlay, openOverlay, setShared, theme } from "herdr";
-import { secretOf } from "./model.js";
+import { closeOverlay, layout, notify, openOverlay, run, setShared, shared, theme } from "herdr";
+import { panelPath, secretOf } from "./model.js";
 
 const MOD = "database-explorer";
 const ROW = 31;
@@ -77,6 +80,30 @@ export class Menu {
             ),
         ),
       );
+  }
+}
+
+// The command palette's Databases entry. A palette entry runs one app command, or a command
+// of its own mod that only a copy on screen hears, and the panel is a hidden child of the
+// side panel's stack until it is opened. So the entry opens this mod (`mod.open`), and the
+// copy shows the panel, as the tab bar's button does, and goes. It always shows, never hides:
+// the key toggles (the tab bar's `toggle-database`).
+export class Launch {
+  constructor(p) {
+    closeOverlay(p.overlay);
+    if (shared("powertools.features")?.database_explorer === false)
+      return void notify({ title: "Database Explorer is off", body: "Turn it on in Power Tools Settings → Features." });
+    const path = panelPath(layout());
+    if (!path) return void notify({ title: "This layout has no Databases panel" });
+    // From the root down: every stack on the way shows the child that leads to the panel.
+    path.forEach((node, i) => {
+      if (node.type === "stack") run("layout.select", { stack: node.id, child: path[i + 1].id });
+      if (node.hidden) run("layout.show", { id: node.id });
+    });
+  }
+
+  render() {
+    return div();
   }
 }
 
