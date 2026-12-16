@@ -1,7 +1,7 @@
 #!/bin/bash
 # shoot.sh [step ...]: the raw shots the pictures are made from, each the whole window as the app
 # drew it, into the sandbox's raw/. After scene.sh. With no step named, all of them, in this order:
-#   diff images editor guides split files search goto switcher git sidebar stats agents window usage review history ci tools spotify settings panes providers
+#   diff images editor guides split files search goto switcher git sidebar stats agents window usage review history ci tools spotify settings panes database providers
 # A step sets the zoom and the panels it needs. The crop boxes in pictures.json are in these shots'
 # pixels: a step that changes a zoom, a panel's width or a pane's place moves them.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -411,7 +411,42 @@ s_providers() {
   req '[{"shared":["agent-usage.simpleMode",false]}]' 2
 }
 
-steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto switcher git sidebar stats agents window usage review history ci tools spotify settings panes providers)
+s_database() {
+  zoom 1.4
+  h space.select "{\"id\":\"$S1\"}"; h tab.select "{\"id\":\"$T1\"}"
+  h layout.hide '{"id":"sidebar"}'; h layout.show '{"id":"panel"}'
+  h layout.select '{"stack":"panel-body","child":"database"}'
+  h layout.resize '{"id":"panel","px":315}'
+  local db="$D/catalog.sqlite" pane
+  py - "$db" <<'PY'
+import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("drop table if exists books")
+    db.execute("create table books (id integer primary key, title text, genre text, format text, copies integer, price real)")
+    for name in ['authors','categories','orders','publishers','reviews','stores']:
+        db.execute(f"create table if not exists {name} (id integer primary key)")
+    for i,title in enumerate(["Paper Moon","Still Water","Far from Home","The Last Station","Small Worlds","North Wind","Winter Sun","Quiet Hours","Trails","New Leaves","Wood and Stone","Tidal Pools","Stargazing","Seasons","Field Notes","Glass Houses","Coastlines","Orbits","Wildflowers","Contours"]):
+        db.execute("insert into books values(?,?,?,?,?,?)",(i+1,title,['Fiction','Travel','Poetry','Science'][i%4],['Paperback','Hardcover'][i%2],i*7%25,10+i%6+.95))
+PY
+  if [ ! -x "$DEMO/bin/herdr-db" ]; then
+    (cd "$REPO/packages/database-explorer/helper" && env HOME="$REAL_HOME" PATH="$REAL_PATH" go build -o "$DEMO/bin/herdr-db" .) || return 1
+  fi
+  local panel="$A/mods/database-explorer/main.js"
+  cp "$panel" "$DEMO/panel-original"
+  sed "/this.saved = JSON.parse/a\\
+    this.saved = [{Engine:'sqlite',Database:'$db',Source:'File'}]; cx.spawn(async cx => { await cx.sleep(100); this.connect(this.saved[0],cx); });
+" "$DEMO/panel-original" > "$panel"
+  nap 2; draw 5
+  pane=$(herdr-app do pane.split "{\"direction\":\"right\",\"mod\":\"database-explorer\",\"props\":{\"tab\":\"$T1\",\"space\":\"$S1\"}}" | py -c 'import json,sys; print(json.load(sys.stdin)["pane"])')
+  h pane.zoom "{\"pane\":\"$pane\"}"
+  req "[{\"shared\":[\"database.open\",{\"space\":\"$S1\",\"tab\":\"$T1\",\"Conn\":{\"Engine\":\"sqlite\",\"Database\":\"$db\",\"Source\":\"File\"},\"Schema\":\"main\",\"Table\":\"books\",\"time\":$(date +%s)000}]}]" 6
+  shot database
+  h pane.close "{\"pane\":\"$pane\"}"
+  cp "$DEMO/panel-original" "$panel"
+  h layout.show '{"id":"sidebar"}'; h layout.select '{"stack":"panel-body","child":"files"}'
+}
+
+steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto switcher git sidebar stats agents window usage review history ci tools spotify settings panes database providers)
 for s in "${steps[@]}"; do
   declare -F "s_$s" >/dev/null || { echo "shoot: no step $s"; exit 1; }
   echo "== $s"; "s_$s"

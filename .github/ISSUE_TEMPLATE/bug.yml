@@ -16,6 +16,7 @@ body:
         - Spaces Sidebar
         - Machine Stats
         - Agents Sidebar
+        - Database Explorer
         - Git Panel
         - Git Diff
         - File Editor

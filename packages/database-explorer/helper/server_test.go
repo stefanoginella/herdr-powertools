@@ -1,0 +1,76 @@
+package main
+
+import (
+	"context"
+	"os"
+	"strconv"
+	"testing"
+)
+
+// Use only disposable local fixtures with an empty database named books.
+func TestServers(t *testing.T) {
+	for _, engine := range []string{"postgres", "mysql", "mariadb"} {
+		t.Run(engine, func(t *testing.T) {
+			port, _ := strconv.Atoi(os.Getenv("HERDR_DB_TEST_" + engine))
+			if port == 0 {
+				t.Skip("no disposable server")
+			}
+			c := Connection{Engine: engine, Database: "books", User: "root", Port: port}
+			schema := "books"
+			if engine == "postgres" {
+				schema = "public"
+				c.User = "postgres"
+			}
+			db, err := c.open(true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			_, err = db.Exec("CREATE TABLE sample_books (id INTEGER PRIMARY KEY, title VARCHAR(50))")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Exec("DROP TABLE IF EXISTS sample_books")
+			q := Request{Conn: c, Schema: schema, Table: "sample_books"}
+			check := func(action string) Result {
+				q.Action = action
+				r, err := execute(context.Background(), q)
+				if err != nil {
+					t.Fatalf("%s: %v", action, err)
+				}
+				return r
+			}
+			for _, action := range []string{"tables", "structure", "relations", "indexes"} {
+				check(action)
+			}
+			q.SQL = "INSERT INTO sample_books VALUES(1,'Moon')"
+			q.Confirm = check("run").Token
+			if len(check("data").Rows) != 0 {
+				t.Fatal("unconfirmed insert")
+			}
+			check("apply")
+			q.Filter = "Moo"
+			if len(check("data").Rows) != 1 {
+				t.Fatal("filter")
+			}
+			q.SQL = "UPDATE sample_books SET title='Sun' WHERE id=1"
+			check("validate")
+			check("explain")
+			r := check("run")
+			q.Confirm = r.Token
+			if r.Preview == "" {
+				t.Fatal("missing preview")
+			}
+			check("apply")
+			q.SQL = "SELECT title FROM sample_books"
+			if check("run").Rows[0][0] != "Sun" {
+				t.Fatal("update")
+			}
+			q.SQL = "SELECT nonexistent FROM sample_books"
+			q.Action = "validate"
+			if _, err := execute(context.Background(), q); err == nil {
+				t.Fatal("invalid column accepted")
+			}
+		})
+	}
+}

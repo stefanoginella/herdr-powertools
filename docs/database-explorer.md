@@ -1,0 +1,40 @@
+# Database Explorer
+
+![A table of books and the Databases panel](images/database-explorer.webp)
+
+## Setup
+
+Install the Power Tools layout, Hide Names, Power Tools Settings and Database Explorer together. The helper is a separate executable. This version requires Go 1.24 or newer to build it from the checkout. On macOS or Linux, from the repository root, run
+
+```sh
+mkdir -p "$HOME/.local/bin"
+(cd packages/database-explorer/helper && go build -o "$HOME/.local/bin/herdr-db" .)
+```
+
+On Windows, run `go build -o herdr-db.exe .` inside the helper folder and put the executable in a folder on PATH. Ensure Herdr can find it on PATH and rebuild when updating. No database client or background server is needed for the explorer itself.
+
+## Connect
+
+Open **Databases** beside Git. Turn the button off in Power Tools Settings → Features. Only local spaces are supported. Each space keeps its own connections.
+
+- **+ SQLite** opens an existing database file.
+- **+ Server** connects to 127.0.0.1. Choose MySQL, MariaDB or PostgreSQL and enter the database, user, local port and optional password. Use this for standalone Docker containers too.
+- Refresh to discover running containers whose DDEV root or Compose working directory matches the space folder. Publish port 3306 or 5432 to the host. DDEV uses its default database and login. MariaDB uses the MySQL protocol. For custom credentials or ports use **+ Server**. Stopped or unpublished services stay unavailable.
+
+Passwords use the system credential store under `herdr-db`. Forget removes the saved connection. Remove any remaining password in the system store. The panel and pane contents remain visible in Hide Names mode.
+
+## Browse and query
+
+Open a table or view to browse 100 rows at a time. Click a heading to sort. Filter matches text across columns with SQL LIKE patterns. Use Structure, Indexes and Relations to inspect metadata. Select a cell to inspect text, JSON or serialized PHP arrays and scalar values. Copy the original value or copy a page as CSV or JSON. Results use text and null. CSV prefixes possible spreadsheet formulas with an apostrophe.
+
+The pane keeps its tabs while switching spaces. Zoom it from its header. Open **SQL** and use a selection or the whole editor. The last 20 successful queries are kept in memory per pane. Results are limited to 100 rows and 512 KiB of values. Use LIMIT and OFFSET for more. Requests time out after 15 seconds. Cancellation is best effort. Check the database before retrying an interrupted write.
+
+## Validation and writes
+
+The editor checks the statement after a pause. **Validate** asks the engine to compile it and reports errors below the editor. Checks depend on the engine. **Explain** requests a plan without ANALYZE. For MySQL and MariaDB writes it can only explain a supported preview.
+
+**Run** checks again. Reads use read-only transactions or a read-only SQLite file. The grid never edits data. INSERT, UPDATE, DELETE, DROP TABLE and TRUNCATE require separate confirmation for each execution. Check the connection and SQL. For DROP TABLE and TRUNCATE also type the table name. The engine must support the statement.
+
+For simple single-table updates and deletes with literal values, **Preview rows** runs a separate SELECT for up to 100 matching rows. Run the original again to review and confirm. Data can change between requests. A preview cannot predict triggers or cascading changes.
+
+Use trusted local databases and SQL. Read-only transactions cannot isolate external side effects of server functions. Prefer restricted accounts. The explorer rejects unsupported statements, comments, batches and some ambiguous input, including embedded semicolons and some keywords inside strings. It cannot guarantee that a prepared statement will succeed.

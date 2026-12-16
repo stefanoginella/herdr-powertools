@@ -3,6 +3,12 @@
   "mat": {"from": "#b7c3d3", "to": "#8d9bb0", "angle": 90, "radius": 24},
   "card": {"radius": 14, "border": "#ffffff24", "shadow": [{"blur": 60, "y": 40, "alpha": 0.38}, {"blur": 10, "y": 6, "alpha": 0.3}]},
   "pictures": {
+    "database-explorer": {
+      "cards": [
+        {"src": "raw/database.png", "crop": [12, 64, 1350, 1000], "at": [60, 68], "scale": 0.87},
+        {"src": "raw/database.png", "crop": [1768, 64, 440, 640], "at": [1198, 147], "scale": 0.94}
+      ]
+    },
     "pane-menu": {
       "canvas": [1200, 820],
       "cards": [

@@ -10,6 +10,13 @@
       {"picture": "git-panel", "crop": [121, 71, 686, 615], "at": [920, 466], "width": 344}
     ]
   },
+  "database-explorer": {
+    "caption": "Browse local tables, check SQL and review each write.",
+    "shots": [
+      {"crop": [64, 73, 1138, 798], "at": [537, 140], "width": 695},
+      {"crop": [1200, 150, 405, 578], "at": [983, 357], "width": 242}
+    ]
+  },
   "agent-usage": {
     "caption": "Track usage and limits across coding agents.",
     "shots": [

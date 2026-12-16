@@ -24,6 +24,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 | [Spaces Sidebar](docs/spaces-sidebar.md) | Group spaces, see agent activity and open local DDEV services | `spaces-sidebar` |
 | [Machine Stats](docs/machine-stats.md) | CPU, GPU, RAM, disk, power and temperature of every machine, under its name in the sidebar | `machine-stats` |
 | [Agents Sidebar](docs/unread-agents.md) | Track tasks, pin agents and mark idle agents unread | `mark-agents-unread` |
+| [Database Explorer](docs/database-explorer.md) | Browse local tables and review SQL writes. Requires the Go helper | `database-explorer` |
 | [Git Panel](docs/git-panel.md) | Commit history, refs, branch review and everyday Git actions | `git-panel` |
 | [Git Diff](docs/git-diff.md) | A diff pane, side by side, with the changed words marked | `git-diff` |
 | [File Editor](docs/file-editor.md) | Edit and preview files in a pane, also from a path Cmd-clicked in a terminal | `file-editor`, `editor-links` |
@@ -86,6 +87,12 @@ See who needs you and what each agent is working on. Group agents by priority or
 - **Come back to an answer.** Click the ring on an idle agent to mark it unread. The dot stays until you return, clear it or the agent starts working again.
 
 <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>9</kbd> jump to the first nine agents in list order. [Everything about the Agents Sidebar](docs/unread-agents.md)
+
+### Database Explorer
+
+![Local database pane](docs/images/database-explorer.webp)
+
+Browse SQLite, MySQL, MariaDB and PostgreSQL in the current space. Check SQL and preview supported writes before confirming. [Build the helper and connect](docs/database-explorer.md).
 
 ### Git Panel
 

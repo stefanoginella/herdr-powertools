@@ -457,6 +457,14 @@
                           }
                         },
                         {
+                          "id": "database",
+                          "hidden": true,
+                          "type": "block",
+                          "content": {
+                            "mod": "database-explorer"
+                          }
+                        },
+                        {
                           "id": "search",
                           "type": "block",
                           "content": {

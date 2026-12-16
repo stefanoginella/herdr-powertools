@@ -239,12 +239,12 @@ export default class PowerToolsSettings extends View {
   findUsage(cx) {
     const present = (file, mod = "agent-usage") => readTextFile(`${appHome()}/mods/${mod}/${file}`).then(text => text != null, () => false);
     cx.spawn(async cx => {
-      const [installed, claude, pi, spotify, stats, spaces, simple, forecast] = await Promise.all([
+      const [installed, claude, pi, spotify, stats, spaces, simple, forecast, database] = await Promise.all([
         present("mod.json"), present("claude-statusline.mjs"), present("pi-quotas.js"),
         present("mod.json", "spotify-mini"), present("mod.json", "machine-stats"), present("mod.json", "spaces-sidebar"), present("compact.js"),
-        present("forecast-schedule.js"),
+        present("forecast-schedule.js"), present("mod.json", "database-explorer"),
       ]);
-      this.available = { agent_usage: installed, spotify_mini: spotify, machine_stats: stats, container_discovery: spaces };
+      this.available = { agent_usage: installed, spotify_mini: spotify, machine_stats: stats, container_discovery: spaces, database_explorer: database };
       this.hasUsage = installed;
       this.usage.helpers = { claude, pi, simple, forecast };
       if (!installed && this.section === "usage") this.section = "apps";
@@ -279,6 +279,7 @@ export default class PowerToolsSettings extends View {
       .child(v_flex().w_full().child(heading(t, "Sidebar")).child(card(t, [
         feature("agent_usage", "Agent Usage", "Show the widget and check usage limits."),
         ...stats,
+        feature("database_explorer", "Database Explorer", "Browse local databases and run SQL in the current space."),
         feature("container_discovery", "Docker and DDEV in Spaces", "Find and control containers. Agent Usage has its own devcontainer setting."),
       ])))
       .child(v_flex().w_full().child(heading(t, "Status bar")).child(card(t, [
