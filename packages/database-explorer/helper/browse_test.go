@@ -187,7 +187,7 @@ func TestSecretGuardsKeyring(t *testing.T) {
 	}
 	for _, action := range []string{"save", "forget"} {
 		for _, name := range []string{"", "ddev"} {
-			if secret(Request{Action: action, SQL: "new", Conn: Connection{Secret: name}}) == nil {
+			if _, err := secret(Request{Action: action, SQL: "new", Conn: Connection{Secret: name}}); err == nil {
 				t.Fatalf("%s accepted %q", action, name)
 			}
 		}
@@ -196,7 +196,7 @@ func TestSecretGuardsKeyring(t *testing.T) {
 		t.Fatal("ddev entry touched")
 	}
 	q := Request{Action: "save", SQL: "next", Conn: Connection{Secret: "saved"}}
-	if e := secret(q); e != nil {
+	if _, e := secret(q); e != nil {
 		t.Fatal(e)
 	}
 	if pw, _ := keyring.Get("herdr-db", "saved"); pw != "next" {
@@ -204,9 +204,10 @@ func TestSecretGuardsKeyring(t *testing.T) {
 	}
 	q.Action = "forget"
 	// A second delete finds nothing, which is what forgetting wants.
-	for range 2 {
-		if e := secret(q); e != nil {
-			t.Fatal(e)
+	for _, want := range []bool{true, false} {
+		got, err := secret(q)
+		if err != nil || got.Deleted != want {
+			t.Fatalf("forget: deleted=%v, want %v, error=%v", got.Deleted, want, err)
 		}
 	}
 	if _, e := keyring.Get("herdr-db", "saved"); e != keyring.ErrNotFound {

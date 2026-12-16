@@ -35,7 +35,7 @@ type Request struct {
 type Result struct {
 	Columns, Types, Keys                                   []string
 	Rows                                                   [][]any
-	More                                                   bool
+	More, Deleted                                          bool
 	Total                                                  *int64
 	Message, Error, Write, Token, Target, Warning, Preview string
 }
@@ -153,17 +153,20 @@ func grid(rows *sql.Rows, err error) (Result, error) {
 
 // Saves or deletes one password in the OS keyring. DDEV's fixed login and
 // connections without a password have no entry, so both are refused.
-func secret(q Request) error {
+// A missing entry is fine for Forget. For an interrupted save, only an actual
+// deletion proves that the keyring write has already landed.
+func secret(q Request) (Result, error) {
 	if q.Conn.Secret == "" || q.Conn.Secret == "ddev" {
-		return errors.New("invalid keyring entry")
+		return Result{}, errors.New("invalid keyring entry")
 	}
 	if q.Action == "save" {
-		return keyring.Set("herdr-db", q.Conn.Secret, q.SQL)
+		return Result{}, keyring.Set("herdr-db", q.Conn.Secret, q.SQL)
 	}
-	if err := keyring.Delete("herdr-db", q.Conn.Secret); err != nil && !errors.Is(err, keyring.ErrNotFound) {
-		return err
+	err := keyring.Delete("herdr-db", q.Conn.Secret)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return Result{}, nil
 	}
-	return nil
+	return Result{Deleted: err == nil}, err
 }
 
 func main() {
@@ -213,7 +216,7 @@ func main() {
 	var r Result
 	if err = json.Unmarshal(b, &q); err == nil {
 		if q.Action == "save" || q.Action == "forget" {
-			err = secret(q)
+			r, err = secret(q)
 		} else {
 			r, err = execute(ctx, q)
 		}

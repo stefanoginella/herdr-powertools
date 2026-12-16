@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -207,6 +208,7 @@ function panelFixture(request) {
   };
   const { Explorer } = load("main", "Explorer", {
     View: class {},
+    randomUUID,
     focused: () => ({ space: "s" }),
     shared: () => false,
     request,
@@ -223,6 +225,7 @@ function panelFixture(request) {
     found: [],
     deleting: new Set(),
     cleared: new Set(),
+    settled: new Set(),
     fields: ["db", "user", "5433", "replacement"].map((value) => ({ value: () => value, set_value() {} })),
     form: { ...saved },
     connect() {},
@@ -248,7 +251,7 @@ test("replacing a password only retires the old entry after the new connection i
     panel.submit(panel.form, saved, cx);
     await settle();
     const fresh = calls[0][1];
-    assert.notEqual(fresh, "old");
+    assert.match(fresh, /^[a-f0-9-]{36}$/);
     if (panel.store) panel.persist(cx);
     await settle();
     assert.equal(panel.saved[0].Secret, discard ? "old" : fresh);
@@ -271,7 +274,7 @@ test("Forget retries a failed deletion after reload and respects shared entries"
   panel.persist(cx);
   await settle();
   assert.match(panel.error.text, /locked/);
-  assert.equal(JSON.parse(storage.get("keyring:new"))[0].Secret, "old");
+  assert.equal(JSON.parse(storage.get("keyring:new"))[0].entry, "old");
   panel.sweep(cx);
   await settle();
   assert.equal(attempts, 2);
@@ -328,6 +331,87 @@ test("edits during Execute preserve its result and discard old counts even on an
   }
 });
 
+function dockerRow(project, bindings, root = "") {
+  return [root, project, "db", bindings, "mysql"].map((field) => JSON.stringify(field)).join("\t");
+}
+
+const binding = (HostPort, HostIp = "127.0.0.1") => ({ HostIp, HostPort });
+
+test("discovery skips ambiguous ports and never joins digits from different bindings", async () => {
+  const { discover } = load("client", "discover", {
+    async exec(_, [op, , format]) {
+      if (op === "ps") return { stdout: "abc" };
+      assert.match(format, /json .NetworkSettings.Ports/);
+      return {
+        stdout: [
+          dockerRow("", { "3306/tcp": [binding("33"), binding("06", "0.0.0.0")] }, "/srv/shop"),
+          dockerRow("", { "3306/tcp": [binding("5"), binding("432", "0.0.0.0")] }, "/srv/shop"),
+          dockerRow("/srv/shop", { "5432/tcp": [binding("5433"), binding("5434")] }),
+          dockerRow("/srv/shop", { "3306/tcp": [binding("99999")] }),
+          dockerRow("/srv/shop", { "3306/tcp": null, "5432/tcp": [binding("4444", "::"), binding("5555")] }),
+          dockerRow("", { "3306/tcp": [binding("3310"), binding("3310", "0.0.0.0")] }, "/srv/shop"),
+        ].join("\n"),
+      };
+    },
+  });
+  const result = await discover(["/srv/shop"]);
+  assert.deepEqual(
+    result.map((c) => c.Port),
+    [5555, 3310],
+  );
+});
+
+test("cleanup tracks a timed-out save across missing entries until a late write is deleted", async () => {
+  let landed = false;
+  const { request } = load("client", "request", {
+    async exec(_, [arg]) {
+      if (arg === "new") return { stdout: "request" };
+      throw Error("timeout");
+    },
+    async writeTextFile() {},
+    async readTextFile() {
+      return null;
+    },
+  });
+  const { panel, cx, saved, storage, settle } = panelFixture(async (payload, task) => {
+    if (payload.Action === "save") return request(payload, task);
+    return { Deleted: landed };
+  });
+  panel.submit(panel.form, saved, cx);
+  await settle();
+  assert.match(panel.error.text, /timeout/);
+  assert.equal(panel.saved[0].Secret, "old");
+  assert.equal(panel.settled.size, 0);
+  const [note] = JSON.parse(storage.get("keyring:new"));
+  assert.equal(note.pending, true);
+  assert.doesNotMatch(storage.get("keyring:new"), /replacement/);
+  for (const deleted of [false, false, true]) {
+    landed = deleted;
+    panel.sweep(cx);
+    await settle();
+    assert.equal(panel.cleared.has(note.entry), deleted);
+  }
+});
+
+test("old timestamps never expire uncertain saves and legacy retired entries still clear", async () => {
+  const { panel, cx, storage, settle } = panelFixture(async () => ({ Deleted: false }));
+  storage.set(
+    "keyring:new",
+    JSON.stringify([
+      { space: "s", Secret: "late", at: 1 },
+      { space: "s", Secret: "retired" },
+      { space: "s", Secret: "old", at: 1 },
+    ]),
+  );
+  panel.sweep(cx);
+  await settle();
+  assert.deepEqual([...panel.cleared], ["retired"]);
+  assert.deepEqual(
+    JSON.parse(storage.get("keyring:new")).map((n) => n.entry),
+    ["late", "retired"],
+  );
+});
+
 test("discovery distinguishes a Linux mount with a space in its name from an ordinary project", async () => {
   const { discover } = load("client", "discover", {
     readTextFile: async () => "1 2 0:3 / /mnt/real\\040disk rw - ext4 /dev/example rw\n",
@@ -336,7 +420,10 @@ test("discovery distinguishes a Linux mount with a space in its name from an ord
         stdout:
           op === "ps"
             ? "abc"
-            : "<no value>\t/mnt/real disk\tdisk\t3306\t\tmysql\n<no value>\t/mnt/shop\tshop\t3307\t\tmysql",
+            : [
+                dockerRow("/mnt/real disk", { "3306/tcp": [binding("3306")] }),
+                dockerRow("/mnt/shop", { "3306/tcp": [binding("3307")] }),
+              ].join("\n"),
       };
     },
   });

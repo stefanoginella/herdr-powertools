@@ -70,10 +70,10 @@ export function secretOf(c) {
   return c?.Secret && c.Secret !== "ddev" ? c.Secret : "";
 }
 
-// The noted keyring entries (`{ space, Secret }`) that no saved connection of their space
+// The noted keyring entries (`{ space, entry, pending }`) that no saved connection of their space
 // owns after a save, replacement or removal. `savedOf(space)` is that space's list.
 export function unclaimed(notes, savedOf) {
-  return notes.filter((n) => !savedOf(n.space).some((c) => secretOf(c) === n.Secret));
+  return notes.filter((n) => !savedOf(n.space).some((c) => secretOf(c) === n.entry));
 }
 
 // The connection the form describes, from `base` and its fields. A typed password goes to a

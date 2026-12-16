@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import {
@@ -29,12 +30,16 @@ const MOD = "database-explorer";
 const ROW = 26;
 // The server form: its fields, each under its name, and the engines as they are called.
 const FIELDS = ["Database", "User", "Port", "Password"];
-// New and retired keyring entries awaiting cleanup: [{ space, Secret, at? }]. Never passwords.
+// These are keyring entry IDs only. Older versions used "Secret" for the ID
+// and timestamped new saves. Their age cannot establish completion.
 const NOTES = "keyring:new";
-// How long after its note a keyring write may still land. A delete before that may find
-// nothing, the write landing after it, so the note stays for a later sweep. The helper's
-// request is given up after 20 s (client.js).
-const SETTLE = 60000;
+function cleanupNotes() {
+  return JSON.parse(localStorage.getItem(NOTES) || "[]").map((n) => ({
+    space: n.space,
+    entry: n.entry ?? n.Secret,
+    pending: n.pending === true || n.at != null,
+  }));
+}
 const ENGINES = ["mysql", "mariadb", "postgres"].map((e) => [e, ENGINE[e]]);
 
 // A connection in a few words, for its menu and the question before forgetting it.
@@ -57,6 +62,7 @@ export default class Explorer extends View {
     // notes the next render drops: after an await, localStorage may answer for another copy.
     this.deleting = new Set();
     this.cleared = new Set();
+    this.settled = new Set();
     this.search = InputState.new({ placeholder: "Filter tables" });
     this.search.on("change", (_, cx) => this.refilter(cx));
     this.fields = FIELDS.map((name) => InputState.new({ placeholder: name === "Password" ? "Optional" : "" }));
@@ -171,15 +177,15 @@ export default class Explorer extends View {
   // A shared entry is kept as long as another saved connection owns it.
   queueSave(old) {
     const retired = this.store?.retired ?? [];
-    const Secret = secretOf(old);
-    if (Secret && !this.saved.some((c) => c.Secret === Secret)) retired.push({ space: this.space, Secret });
+    const entry = secretOf(old);
+    if (entry && !this.saved.some((c) => c.Secret === entry)) retired.push({ space: this.space, entry });
     this.store = { key: this.key, text: JSON.stringify(this.saved), retired };
   }
 
   persist(cx) {
     const { key, text, retired } = this.store;
     if (retired.length) {
-      const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
+      const notes = cleanupNotes();
       localStorage.setItem(NOTES, JSON.stringify([...notes, ...retired]));
     }
     localStorage.setItem(key, text);
@@ -189,7 +195,7 @@ export default class Explorer extends View {
 
   // Retry unclaimed entries on load and after removing or replacing a password.
   sweep(cx) {
-    const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
+    const notes = cleanupNotes();
     if (!notes.length) return;
     const savedOf = (space) =>
       space === this.space ? this.saved : JSON.parse(localStorage.getItem("connections:" + space) || "[]");
@@ -197,9 +203,9 @@ export default class Explorer extends View {
     // (render() drops them then), so a failed or cut-off delete is tried again next time.
     const left = unclaimed(notes, savedOf);
     localStorage.setItem(NOTES, JSON.stringify(left));
-    const todo = left.filter((n) => n.Secret !== this.saving && !this.deleting.has(n.Secret));
+    const todo = left.filter((n) => n.entry !== this.saving && !this.deleting.has(n.entry));
     if (!todo.length) return;
-    for (const n of todo) this.deleting.add(n.Secret);
+    for (const n of todo) this.deleting.add(n.entry);
     this.work(cx, async (_, cx) => {
       // persist() runs during render. Wait for the updated list and cleanup notes
       // to reach disk before deleting any password the old list referenced.
@@ -207,18 +213,21 @@ export default class Explorer extends View {
       try {
         await localStorage.flush();
       } catch (error) {
-        for (const n of todo) this.deleting.delete(n.Secret);
+        for (const n of todo) this.deleting.delete(n.entry);
         throw error;
       }
       let failed = null;
-      for (const { Secret, at = 0 } of todo) {
-        // A note younger than SETTLE may belong to a save still running, of a copy that
-        // reloaded: its entry is deleted now and again next time.
-        await request({ Action: "forget", Conn: { Secret } }).then(
-          () => Date.now() - at > SETTLE && this.cleared.add(Secret),
-          (e) => (failed = e),
-        );
-        this.deleting.delete(Secret);
+      for (const { entry, pending } of todo) {
+        try {
+          const result = await request({ Action: "forget", Conn: { Secret: entry } });
+          // A Keychain prompt can outlive the helper. Missing is inconclusive
+          // until a save has returned or we have actually deleted its entry.
+          if (!pending || result.Deleted === true) this.cleared.add(entry);
+        } catch (e) {
+          failed = e;
+        } finally {
+          this.deleting.delete(entry);
+        }
       }
       if (failed)
         throw Error("An unused password is still in the system keyring. Cleanup will retry on reload. " + failed.message);
@@ -234,19 +243,24 @@ export default class Explorer extends View {
     this.work(cx, async (live, cx) => {
       try {
         const values = this.fields.map((f) => f.value());
-        const mint = () => this.space + "-" + Date.now() + "-" + Math.random().toString(36).slice(2);
-        const conn = connection(c, values, mint);
+        const conn = connection(c, values, randomUUID);
         const current = () => live() && this.form === c && (!old || this.saved.includes(old)) && !shared("names.hidden");
         // A new entry is noted before it is written, here before the first await, in this
         // copy's store. One the panel does not save is deleted below or by the next sweep().
         const fresh = values[3] ? conn.Secret : "";
         if (fresh) {
           this.saving = fresh;
-          const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
-          localStorage.setItem(NOTES, JSON.stringify([...notes, { space: this.space, Secret: fresh, at: Date.now() }]));
+          const notes = cleanupNotes();
+          localStorage.setItem(NOTES, JSON.stringify([...notes, { space: this.space, entry: fresh, pending: true }]));
           await localStorage.flush();
           if (!current()) return void this.cleared.add(fresh);
-          await request({ Action: "save", Conn: conn, SQL: values[3] });
+          const task = {};
+          try {
+            await request({ Action: "save", Conn: conn, SQL: values[3] }, task);
+          } finally {
+            // A normal reply or a failure before dispatch rules out a late write.
+            if (!task.inFlight) this.settled.add(fresh);
+          }
         }
         // The save has settled, so a delete now finds what it wrote. One that fails is not
         // reported, since the panel shows something else now: its note stays for sweep().
@@ -576,10 +590,12 @@ export default class Explorer extends View {
   render(cx) {
     if (this.other) return this.other.render();
     if (this.store) this.persist(cx);
-    if (this.cleared.size) {
-      const notes = JSON.parse(localStorage.getItem(NOTES) || "[]");
-      localStorage.setItem(NOTES, JSON.stringify(notes.filter((n) => !this.cleared.has(n.Secret))));
+    if (this.cleared.size || this.settled.size) {
+      const notes = cleanupNotes().filter((n) => !this.cleared.has(n.entry));
+      for (const n of notes) if (this.settled.has(n.entry)) n.pending = false;
+      localStorage.setItem(NOTES, JSON.stringify(notes));
       this.cleared.clear();
+      this.settled.clear();
     }
     const t = theme();
     const off = shared("powertools.features")?.database_explorer === false;

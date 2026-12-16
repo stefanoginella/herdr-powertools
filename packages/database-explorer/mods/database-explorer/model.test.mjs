@@ -105,13 +105,13 @@ test("only a saved password has a keyring entry to delete", () => {
 test("a noted keyring entry no saved connection of its space owns is left to delete", () => {
   const saved = { s1: [{ Secret: "s1-a" }, { Secret: "ddev" }], s2: [{ Secret: "s2-a" }] };
   const notes = [
-    { space: "s1", Secret: "s1-a" },
-    { space: "s1", Secret: "s1-lost" },
-    { space: "s2", Secret: "s1-a" },
-    { space: "gone", Secret: "gone-a" },
+    { space: "s1", entry: "s1-a" },
+    { space: "s1", entry: "s1-lost" },
+    { space: "s2", entry: "s1-a" },
+    { space: "gone", entry: "gone-a" },
   ];
   assert.deepEqual(
-    unclaimed(notes, (space) => saved[space] ?? []).map((n) => n.Secret),
+    unclaimed(notes, (space) => saved[space] ?? []).map((n) => n.entry),
     ["s1-lost", "s1-a", "gone-a"],
   );
   assert.deepEqual(unclaimed([], () => []), []);
