@@ -1,6 +1,6 @@
 import test from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, unlinkSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -599,22 +599,21 @@ test("Files supplies the current base and a newer Files copy wins over a pending
   const ops = functionsFrom(explorer("ops.js"), host, ["copyPaths"]);
   const { cx, settle } = events();
   cx.write_to_clipboard = text => copied.push(text);
-  const publish = async root => {
+  const publish = root => {
     Object.assign(panel, { context: {}, root, on: null });
-    panel.publishFolder(cx);
-    await settle();
+    panel.publishFolder();
   };
-  await publish("/project/sub");
+  publish("/project/sub");
   let menu;
   const { editor, open } = editorTabs({ ...host, sh: async () => ({ code: 0 }),
     openOverlay: overlay => { menu = overlay.props.tabMenu; },
   });
   editor.tab = "t";
   const file = open("/project/sub/docs/../a"); // Search supplies no Files folder.
-  assert.equal(editor.relativePath(file), "a");
+  assert.equal(editor.relativePath(file), "docs/../a");
   editor.filesRoot = "/project/sub";
-  await publish("/project"); // Files reloaded while the editor stayed open.
-  assert.equal(editor.relativePath(file), "sub/a");
+  publish("/project"); // Files reloaded while the editor stayed open.
+  assert.equal(editor.relativePath(file), "sub/docs/../a");
   editor.openTabMenu(file);
   editor.menu = menu;
   editor.prepareCopy(cx);
@@ -624,11 +623,11 @@ test("Files supplies the current base and a newer Files copy wins over a pending
   assert.deepEqual(copied, ["b\nc"]);
   assert.equal(editor.canCopy(true), true);
   editor.copyPath(true, cx);
-  await publish("/elsewhere");
+  publish("/elsewhere");
   assert.equal(editor.canCopy(true), false);
   board.set("file-editor.moved", { at: 1 });
   assert.equal(editor.canCopy(false), false);
-  assert.deepEqual(copied, ["b\nc", "sub/a"]);
+  assert.deepEqual(copied, ["b\nc", "sub/docs/../a"]);
 });
 
 test("relative paths resolve dot segments before checking the Files folder", () => {
@@ -636,11 +635,11 @@ test("relative paths resolve dot segments before checking the Files folder", () 
   editor.filesRoot = "/project";
   const relative = path => editor.relativePath(open(path));
   assert.equal(relative("/project/../outside/a"), null);
-  assert.equal(relative("/project/src/.././docs/a"), "docs/a");
+  assert.equal(relative("/project/src/.././docs/a"), "src/../docs/a");
   editor.filesRoot = "/other/../project/./";
-  assert.equal(relative("/project/docs/a"), "docs/a");
+  assert.equal(relative("/project/docs/a"), null);
   editor.filesRoot = "/";
-  assert.equal(relative("/project/../a"), "a");
+  assert.equal(relative("/project/../a"), "project/../a");
   assert.equal(relative("//project/a"), "project/a");
   assert.equal(relative("///project/a"), "project/a");
   assert.equal(relative("/project/a\\b"), "project/a\\b");
@@ -686,7 +685,20 @@ test("copying through a parent directory checks the actual file on its machine",
     assert.equal(editor.canCopy(true), dir === "docs");
     editor.copyPath(true, cx);
   }
-  assert.deepEqual(copied, ["a"]);
+  assert.deepEqual(copied, ["docs/../a"]);
+  // A link that passed verification can change before the click.
+  symlinkSync(root + "/docs", root + "/changing");
+  const path = root + "/changing/../a";
+  editor.openTabMenu(open(path, false, "remote"));
+  editor.menu = menu;
+  editor.prepareCopy(cx);
+  await settle();
+  assert.equal(editor.canCopy(true), true);
+  unlinkSync(root + "/changing");
+  symlinkSync(root + "/outside/sub", root + "/changing");
+  editor.copyPath(true, cx);
+  assert.equal(copied.at(-1), "changing/../a");
+  assert.equal(readFileSync(root + "/" + copied.at(-1), "utf8"), readFileSync(path, "utf8"));
 });
 
 test("a tab's menu opens the file's history in the diff pane, named as git has the file", async () => {

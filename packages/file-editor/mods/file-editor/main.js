@@ -138,14 +138,14 @@ const SPLIT_SAYS = { left: "Split left", right: "Split right", up: "Split up", d
 
 // Resolve dot segments without walking above a filesystem root, drive or network share.
 // Only Windows paths treat a backslash as a separator.
-function normalizedPath(path, windows) {
+function normalizedPath(path, windows, keepParents = false) {
   if (windows) path = path.replaceAll("\\", "/");
   const anchor = windows ? path.match(/^(?:[a-z]:\/|\/\/[^/]+\/[^/]+(?:\/|$))/i)?.[0]
     : path.startsWith("/") ? "/" : null;
   if (!anchor) return null;
   const parts = [];
   for (const part of path.slice(anchor.length).split("/")) {
-    if (part === "..") parts.pop();
+    if (part === ".." && !keepParents) parts.pop();
     else if (part && part !== ".") parts.push(part);
   }
   return anchor + parts.join("/");
@@ -1571,21 +1571,33 @@ export default class FileEditor extends View {
 
   relativePath(d, root = this.filesFolder(d)) {
     const windows = nativeWindows(d.on);
-    const folder = root && normalizedPath(root, windows), path = normalizedPath(d.path, windows);
+    // Keep the actual Unix traversal in the clipboard. If a link is retargeted
+    // while the menu is open, the full and relative paths still follow it together.
+    const folder = root && normalizedPath(root, windows, !windows);
+    const path = normalizedPath(d.path, windows, !windows);
     if (!folder || !path) return null;
     const prefix = folder.endsWith("/") ? folder : folder + "/";
-    return path.startsWith(prefix) ? path.slice(prefix.length) : null;
+    if (!path.startsWith(prefix)) return null;
+    const relative = path.slice(prefix.length);
+    if (!relative) return null;
+    let depth = 0;
+    for (const part of relative.split("/")) {
+      depth += part === ".." ? -1 : 1;
+      if (depth < 0) return null;
+    }
+    return depth > 0 ? relative : null;
   }
 
   // Check link/.. while the menu is open. An async completion can only enable
   // a row, never write over a later copy from another panel or application.
   prepareCopy(cx) {
     const file = this.menu.file;
-    if (!file?.relative || nativeWindows(file.on) || ![file.root, file.path].some(p => p.split("/").includes(".."))) return;
+    if (!file?.relative || nativeWindows(file.on) || !file.relative.split("/").includes("..")) return;
     this.verified = false;
     cx.spawn(async cx => {
       const { root, path, relative, on } = file;
-      const candidate = (root.endsWith("/") ? root : root + "/") + relative;
+      const simplified = normalizedPath("/" + relative, false);
+      const candidate = root.replace(/\/+$/, "") + simplified;
       const result = await sh(["-c", 'test "$1" -ef "$2"', "sh", path, candidate], { on, timeout: 5000 }).catch(() => null);
       this.verified = result?.code === 0;
       cx.notify();
