@@ -15,7 +15,7 @@ USAGE_PANEL = (
 COPIES = {
     **{file: {"agent-usage", "powertools-settings"} for file in USAGE_PANEL},
     "alias.js": {"powertools-settings", "hide-names", "tabs-names", "pane-names", "toast-names", "spaces-sidebar", "mark-agents-unread", "agent-usage", "back-and-forward", "side-names", "machine-stats", "go-to"},
-    "fieldkeys.js": {"file-editor", "project-search", "go-to-file", "go-to"},
+    "fieldkeys.js": {"file-editor", "project-search", "go-to-file", "go-to", "database-explorer"},
     "attention.js": {"mark-agents-unread", "go-to"},
     "remote.js": {"file-editor", "project-search"},
     "external-apps.js": {"file-explorer", "project-search", "spaces-sidebar"},
@@ -28,7 +28,7 @@ COPIES = {
     "shortcut.js": {"spaces-sidebar", "mark-agents-unread", "file-editor", "file-explorer", "pane-menu", "spotify-mini"},
     # The agent rows, their menu, unread marks and instant pins: drawn by the agents list, and by the
     # spaces sidebar under each space while the layout's Agents option is "spaces".
-    **{name: {"mark-agents-unread", "spaces-sidebar"} for name in ("agent-row.js", "agent-menu.js", "agent-pins.js", "unread.js", "read.svg", "unread.svg")},
+    **{name: {"mark-agents-unread", "spaces-sidebar"} for name in ("agent-row.js", "agent-menu.js", "agent-pins.js", "unread.js", "read.svg", "unread.svg", "tasks.js", "task-data.js", "task-processes.mjs")},
 }
 
 

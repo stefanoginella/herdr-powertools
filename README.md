@@ -24,6 +24,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 | [Spaces Sidebar](docs/spaces-sidebar.md) | Group spaces, see agent activity and open local DDEV services | `spaces-sidebar` |
 | [Machine Stats](docs/machine-stats.md) | CPU, GPU, RAM, disk, power and temperature of every machine, under its name in the sidebar | `machine-stats` |
 | [Agents Sidebar](docs/unread-agents.md) | Track tasks, pin agents and mark idle agents unread | `mark-agents-unread` |
+| [Database Explorer](docs/database-explorer.md) | Browse local tables and review SQL writes. Requires the Go helper | `database-explorer` |
 | [Git Panel](docs/git-panel.md) | Commit history, refs, branch review and everyday Git actions | `git-panel` |
 | [Git Diff](docs/git-diff.md) | A diff pane, side by side, with the changed words marked | `git-diff` |
 | [File Editor](docs/file-editor.md) | Edit and preview files in a pane, also from a path Cmd-clicked in a terminal | `file-editor`, `editor-links` |
@@ -83,10 +84,16 @@ See who needs you and what each agent is working on. Group agents by priority or
 
 ![The Agents list before and after an idle agent moves from Idle to Done when marked unread](docs/images/unread-agents.webp)
 
-- **Follow tasks.** The separate Agents list shows [task progress for Claude Code, Codex and OMP](docs/unread-agents.md#set-up-task-lists). It expands the checklist for the agent you're looking at and any agent that needs you. Other working agents show their current task.
+- **Follow tasks.** The Agents list, or the Spaces sidebar with agents under their spaces, shows [task progress for Claude Code, Codex and OMP](docs/unread-agents.md#set-up-task-lists). It expands the checklist for the agent you're looking at and any agent that needs you. Other working agents show their current task.
 - **Come back to an answer.** Click the ring on an idle agent to mark it unread. The dot stays until you return, clear it or the agent starts working again.
 
 <kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>9</kbd> jump to the first nine agents in list order. [Everything about the Agents Sidebar](docs/unread-agents.md)
+
+### Database Explorer
+
+![Local database pane](docs/images/database-explorer.webp)
+
+Browse SQLite, MySQL, MariaDB and PostgreSQL in the current space. Check SQL and preview supported writes before confirming. [Build the helper and connect](docs/database-explorer.md).
 
 ### Git Panel
 
@@ -175,7 +182,7 @@ Search in any view, unfold an issue to read it, and **Copy for agent** puts it o
 
 ### Hide Names
 
-**A screenshot without your project names.** <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> gives every space, folder, tab, branch and machine around the content a plausible made-up name, the same one every time. What the panes show stays real: that is the content you chose to show.
+**A screenshot without your project names.** <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> gives every space, folder, tab, branch and machine around the content a plausible made-up name, the same one every time. Database Explorer also masks names, cell values and SQL. Terminals, files and diffs stay visible.
 
 ![The same window twice: with its real names, and with made-up names](docs/images/hide-names.webp)
 
@@ -215,6 +222,7 @@ All in `keys.json`. A feature's page says what each key does; this is what to co
 | Copy Path, Copy Relative Path and Move to Trash in the Files panel | the section `mod:file-explorer` |
 | The editor | the sections `mod:file-editor` and `mod:file-editor > Input`, plus `cmd-shift-e` from `global` to toggle its pane with the Power Tools tab bar |
 | Git Panel | `ctrl-cmd-g` from `global` to toggle Git with the Power Tools tab bar |
+| Database Explorer | `ctrl-cmd-d` from `global` to toggle Databases with the Power Tools tab bar, and the section `mod:database-explorer > Input` |
 | Project Search | the sections `mod:project-search` and `mod:project-search > Input`, and `cmd-shift-f`, `f4`, `shift-f4` from `global` |
 | Go To | the section `mod:go-to > Input` and `cmd-p` from `global`, replacing `mod.open:picker` |
 | Go to File | the section `mod:go-to-file > Input`, and `cmd-o` from `global` |
@@ -277,7 +285,7 @@ The feature recipes explain where to place the mods and which companion tools th
 
 - The mods run their file and Git scripts with Git for Windows' `sh.exe`: Herdr's own `exec` finds no `sh` on the Windows PATH (`sh.js`).
 - Move to Recycle Bin, its undo, and Copy and Paste of files go through File Explorer's Recycle Bin and clipboard. On a drive with no Recycle Bin (a network drive, a USB stick) Move to Recycle Bin refuses, rather than have Windows delete the file for good, and a file too big for the bin gets Windows' own question, as in File Explorer.
-- The shortcuts are `keys.windows.json`: Alt+P Go To, Alt+Shift+P next agent needing attention, Alt+O Go to File, Alt+E Editor, Alt+G Git, Alt+Shift+F Search (F4 and Shift+F4 step through matches), Alt+Shift+U Usage, Ctrl+Shift+H hide names, Alt+Shift+Left and Right Back and Forward, Alt+Shift+Z undo in Files, Alt+Shift+C and Alt+Shift+R Copy Path and Copy Relative Path in Files, Delete to move the selected entries to the Recycle Bin in Files, Alt+Shift+1 to 9 an agent, Alt+Q Quick Actions; in the editor Ctrl+S, Ctrl+F, Ctrl+H, F3, Ctrl+D and the rest as in VS Code. Ctrl+Enter commits in the Git panel. Herdr's own Windows keys are left as they are.
+- The shortcuts are `keys.windows.json`: Alt+P Go To, Alt+Shift+P next agent needing attention, Alt+O Go to File, Alt+E Editor, Alt+G Git, Alt+Shift+D Databases, Alt+Shift+F Search (F4 and Shift+F4 step through matches), Alt+Shift+U Usage, Ctrl+Shift+H hide names, Alt+Shift+Left and Right Back and Forward, Alt+Shift+Z undo in Files, Alt+Shift+C and Alt+Shift+R Copy Path and Copy Relative Path in Files, Delete to move the selected entries to the Recycle Bin in Files, Alt+Shift+1 to 9 an agent, Alt+Q Quick Actions; in the editor Ctrl+S, Ctrl+F, Ctrl+H, F3, Ctrl+D and the rest as in VS Code. Ctrl+Enter commits in the Git panel and runs the SQL in Database Explorer. Herdr's own Windows keys are left as they are.
 - Not on Windows yet: the pictures in Markdown previews, and Hide Names showing names again when Herdr starts (its check uses `ps`): names hidden when Herdr closed stay hidden until you switch them back.
 
 ### Upgrading an earlier install

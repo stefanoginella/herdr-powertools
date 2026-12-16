@@ -3,6 +3,12 @@
   "mat": {"from": "#b7c3d3", "to": "#8d9bb0", "angle": 90, "radius": 24},
   "card": {"radius": 14, "border": "#ffffff24", "shadow": [{"blur": 60, "y": 40, "alpha": 0.38}, {"blur": 10, "y": 6, "alpha": 0.3}]},
   "pictures": {
+    "database-explorer": {
+      "cards": [
+        {"src": "raw/database.png", "crop": [12, 64, 1350, 1000], "at": [60, 68], "scale": 0.87},
+        {"src": "raw/database.png", "crop": [1768, 64, 440, 640], "at": [1198, 147], "scale": 0.94}
+      ]
+    },
     "pane-menu": {
       "canvas": [1200, 820],
       "cards": [
@@ -98,10 +104,16 @@
         {"src": "raw/side-folded.png", "crop": [0, 325, 725, 520], "at": [875, 265]}
       ]
     },
+    "space-appearance": {
+      "cards": [
+        {"src": "raw/side-spaces.png", "crop": [0, 325, 725, 820], "at": [80, 115]},
+        {"src": "raw/side-appearance.png", "crop": [750, 269, 720, 871], "at": [880, 89]}
+      ]
+    },
     "agents-under-spaces": {
       "canvas": [1680, 1120],
       "cards": [
-        {"src": "raw/agents-under-spaces.png", "crop": [0, 260, 580, 1012], "at": [52, 54]},
+        {"src": "raw/agents-under-spaces.png", "crop": [0, 234, 580, 1012], "at": [52, 54]},
         {"src": "raw/agents-option.png", "crop": [778, 317, 949, 749], "at": [679, 185]}
       ]
     },

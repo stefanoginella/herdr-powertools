@@ -303,7 +303,12 @@ export default class Files extends View {
     this.refresh(cx);
     // Background work: not in a check, which would leave the timer and the loop stranded.
     if (checking()) return;
-    cx.timer.every(500, cx => this.refreshIfDue(cx));
+    cx.timer.every(500, cx => {
+      const requested = !p?.overlay && shared("file-explorer.folder")?.request;
+      if (requested && key() !== this.context?.key) this.refresh(cx);
+      else this.refreshIfDue(cx);
+      if (requested) this.publishFolder();
+    });
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
@@ -1112,10 +1117,20 @@ export default class Files extends View {
     if (!d.moving && Math.hypot(e.position.x - d.x, e.position.y - d.y) > DRAG_FROM) { d.moving = true; cx.notify(); }
   }
 
+  // Answer only a live tab menu. Publish in the same draw as the folder
+  // header, or from the panel's normal timer while another panel is shown.
+  publishFolder() {
+    const folder = shared("file-explorer.folder");
+    if (!folder?.request || folder.tab !== focused()?.tab) return;
+    const root = this.root ?? null, on = this.on ?? null;
+    if (folder.root !== root || folder.on !== on) setShared("file-explorer.folder", { ...folder, root, on });
+  }
+
   render(cx) {
     if (this.other) return this.other.render(cx);
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
+    if (!props()?.overlay && !checking()) this.publishFolder();
     // A menu or a dialog left something to do. Taken in a task: only one copy gets it.
     // Waits one step first, in its own scope and outside the draw: act() notifies. A second render
     // meanwhile finds nothing to take.

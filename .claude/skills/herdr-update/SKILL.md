@@ -156,7 +156,7 @@ Done when: every open labeled issue and pull request has a verdict and the state
 
 ### Watchlists
 
-Check both lists on every run, even with no labeled items. Use the issue and pull request lookups above, including draft status and reviews for pull requests. Follow linked replacements. Compare each list with its latest entry in `checks.md`, using the 2026-12-15 baselines below until then.
+Check both lists on every run, even with no labeled items. Use the issue and pull request lookups above, including draft status and reviews for pull requests. Follow linked replacements. Compare each thread with its latest entry in `checks.md`. Until then use the baselines below, dated 2026-12-15 unless stated otherwise.
 
 Look for maintainer decisions, substantive reviews, changes in scope or status, and newly available features. Verify merged changes against the installed app or running core tag as above. For core features, check whether a mod can actually use them through Herdr or `hc`.
 
@@ -171,16 +171,19 @@ Check separately whether Power Tools can embed a page, whether an agent can driv
 
 #### Power Tools watch
 
-At baseline, all eight issues were open and all seven pull requests were ready for review with no formal reviews.
+At the 2026-12-15 baseline, the original eight issues were open and all seven pull requests were ready for review with no formal reviews. Both Spaces Sidebar issues were open when added on 2026-12-16.
 
 | Area | Issues and pull requests |
 |---|---|
+| Spaces Sidebar | [#1183](https://github.com/herdrdev/herdr-app/issues/1183) icons chosen by mods, [#266](https://github.com/herdrdev/herdr-app/issues/266) theme colors and contrast for space marks |
 | File Editor | [PR #1411](https://github.com/herdrdev/herdr-app/pull/1411) completion and diagnostics, [PR #1239](https://github.com/herdrdev/herdr-app/pull/1239) scrolling and line markers, [#1669](https://github.com/herdrdev/herdr-app/issues/1669) multiple cursors, [#1671](https://github.com/herdrdev/herdr-app/issues/1671) shared documents and floating editors |
 | Agents | [#1501](https://github.com/herdrdev/herdr-app/issues/1501) tools agents can call, [PR #1395](https://github.com/herdrdev/herdr-app/pull/1395) clear Done only on focus |
 | Settings and shortcuts | [#987](https://github.com/herdrdev/herdr-app/issues/987) mod sections in Settings, [#1806](https://github.com/herdrdev/herdr-app/issues/1806) default keys for mods |
 | Files and Search | [#1831](https://github.com/herdrdev/herdr-app/issues/1831) save dialog, command cancellation and binary output, [core PR #486](https://github.com/herdrdev/herdr-core/pull/486) file search by name, [core PR #489](https://github.com/herdrdev/herdr-core/pull/489) folder change notifications |
 | Git | [core PR #485](https://github.com/herdrdev/herdr-core/pull/485) Git operations through the core API |
 | Reliability and testing | [PR #1954](https://github.com/herdrdev/herdr-app/pull/1954) keep pending callbacks with their own mod, [#1953](https://github.com/herdrdev/herdr-app/issues/1953) reported memory growth from command output, [#941](https://github.com/herdrdev/herdr-app/issues/941) automated clicks, typing and key presses |
+
+For Spaces Sidebar, compare any proposed or shipped `space.icons` format with `marks.js` and `appearance.js`. Flag incompatible reads, writes or pruning that could lose saved choices when switching layouts. For theme changes, check whether explicit hex colors still win and whether marks stay readable in both themes. [PR #911](https://github.com/herdrdev/herdr-app/pull/911) is background only. It closed without merging after the maintainer recommended shipping icons as a mod.
 
 ## 7. The report
 

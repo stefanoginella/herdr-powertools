@@ -22,6 +22,7 @@ function editorTabs(host = {}) {
     ScrollHandle: { new: () => ({ offset: () => ({ x: 0, y: 0 }), viewport_size: () => ({ width: 0, height: 0 }), release() {} }) },
     edit: { markdownLinks: () => null, tabGap, tabEdge, tabSlot, moveTab },
     settings: () => ({ zoom: 1 }),
+    shared: () => null,
     notify: note => notes.push(note.title),
     ...host,
   });
@@ -533,6 +534,83 @@ test("a close that waits goes back to a file that is still there, and Escape can
   editor.command("escape", cx);
   assert.equal(editor.closing, null);
   assert.deepEqual(strips(), ["[note.md]", "[y]"]);
+});
+
+function pathMenu(path, on = null, windows = false) {
+  const board = new Map(), copied = [];
+  let props;
+  const host = {
+    shared: key => board.get(key), setShared: (key, value) => board.set(key, value),
+    focused: () => ({ tab: "t" }), nativeWindows: () => windows,
+    openOverlay: overlay => { props = JSON.parse(JSON.stringify(overlay.props)); },
+    props: () => props,
+  };
+  const panel = view(new URL("../../../file-explorer/mods/file-explorer/main.js", import.meta.url), host);
+  const { editor, open } = editorTabs(host);
+  editor.tab = "t";
+  const clicked = open(path, false, on);
+  const active = open("/other");
+  editor.openTabMenu(clicked);
+  assert.equal(editor.doc(), active);
+  const { editor: popup, cx } = editorTabs(host);
+  popup.init({}, { focus_handle: () => ({ focus() {} }) });
+  cx.write_to_clipboard = text => copied.push(text);
+  const publish = (root, machine = on) => {
+    Object.assign(panel, { root, on: machine });
+    panel.publishFolder();
+    return popup.copyText(true);
+  };
+  return { popup, cx, copied, publish, board };
+}
+
+test("the clicked tab copies immediately and requires a fresh Files answer for relative paths", async () => {
+  const { popup, cx, copied, publish, board } = pathMenu("/project/sub/docs/my note.md", "remote");
+  assert.deepEqual(popup.menu.items.filter(([name]) => name.startsWith("copy-")).map(item => item[1]),
+    ["Copy Path", "Copy Relative Path"]);
+  popup.copyPath(false, cx);
+  popup.copyPath(true, cx);
+  assert.deepEqual(copied, ["/project/sub/docs/my note.md"]);
+  assert.equal(publish("/project/sub"), "docs/my note.md");
+  assert.equal(publish("/project"), "sub/docs/my note.md");
+  popup.copyPath(true, cx);
+  assert.deepEqual(copied, ["/project/sub/docs/my note.md", "sub/docs/my note.md"]);
+  assert.equal(publish("/project", null), null);
+  assert.equal(publish("/project/s"), null);
+  assert.equal(publish("/project/sub"), "docs/my note.md");
+  board.set("file-editor.moved", { at: 1 });
+  assert.equal(popup.copyText(false), null);
+  await popup.close();
+  assert.equal(board.get("file-explorer.folder"), null);
+});
+
+test("a previous menu's folder cannot authorize a relative copy", async () => {
+  const { popup, board } = pathMenu("/project/a");
+  const other = { request: "other", tab: "t", root: "/project", on: null };
+  board.set("file-explorer.folder", other);
+  assert.equal(popup.copyText(true), null);
+  await popup.close();
+  assert.equal(board.get("file-explorer.folder"), other);
+});
+
+test("Unix paths preserve case and backslashes and never guess what a parent segment traverses", () => {
+  const relative = path => pathMenu(path, "remote").publish("/project");
+  assert.equal(relative("/project/../outside/a"), null);
+  assert.equal(relative("/project/link/../a"), null);
+  assert.equal(relative("/Project/a"), null);
+  assert.equal(relative("/project/./docs/a"), "docs/a");
+  assert.equal(pathMenu("//project/a", "remote").publish("/"), "project/a");
+  assert.equal(relative("///project/a\\b"), "a\\b");
+});
+
+test("Windows compares drive letters without changing the suffix and keeps network shares separate", () => {
+  const relative = path => pathMenu(path, null, true).publish("C:\\project");
+  assert.equal(relative("c:\\project\\Dir\\Test.js"), "Dir/Test.js");
+  assert.equal(relative("D:\\project\\a"), null);
+  assert.equal(relative("C:\\project/src/../a"), "a");
+  assert.equal(relative("C:\\project/../outside/a"), null);
+  const share = path => pathMenu(path, null, true).publish("\\\\server\\share");
+  assert.equal(share("//server/share/src/a"), "src/a");
+  assert.equal(share("//server/other/a"), null);
 });
 
 test("a tab's menu opens the file's history in the diff pane, named as git has the file", async () => {

@@ -12,7 +12,7 @@ docs/screenshots/retake.sh
 
 It takes about ten minutes. It builds the sandbox from nothing (deleting the last one), starts it, sets the scene, takes the shots, closes it, and frames the shots into `docs/images/`. The sandbox's window opens in a corner of the screen and is minimized at once: your own Herdr is not touched, and can stay open.
 
-It needs macOS, Herdr installed with `herdr-app` and `hc` on the `PATH`, `python3` with [Pillow](https://python-pillow.org), `node`, `rg`, `git`, `rsync` and `cwebp` (`brew install webp`). The shots are 2220×1410, taken on a display of one pixel a point: on a Retina display a shot has twice the pixels, and the boxes in `pictures.json` no longer fit.
+It needs macOS, Herdr installed with `herdr-app` and `hc` on the `PATH`, `python3` with [Pillow](https://python-pillow.org), `node`, `rg`, `git`, `rsync`, `cwebp` (`brew install webp`) and Go 1.24 or newer, which the database step uses to build herdr-db. The shots are 2220×1410, taken on a display of one pixel a point: on a Retina display a shot has twice the pixels, and the boxes in `pictures.json` no longer fit.
 
 Then look at what changed (`git status docs/images`) before committing: the times, the figures and the newest commits in the pictures differ from run to run.
 
@@ -42,7 +42,7 @@ quit_sandbox            # close the window and stop its core
 | `build.sh` | The sandbox: stubs for `docker`, `ddev`, `gh`, `macmon` (the machine stats figures) and the programs a mod could start, a fake home with this setup's mods and layout as they are in the working folder, the fake projects, and a copy of this repository as it is committed, with branches, a pull request and uncommitted changes to draw |
 | `launch.sh` | Starts the sandbox's Herdr with a clean environment |
 | `scene.sh` | The scene every picture starts from |
-| `shoot.sh` | The raw shots, in steps: `diff images editor guides split files search goto issues switcher git sidebar stats agents window usage review history ci tools spotify settings panes providers` |
+| `shoot.sh` | The raw shots, in steps: `diff images editor guides split files search goto issues switcher git sidebar stats agents window usage review history ci tools spotify settings panes database providers` |
 | `spotify-osascript.sh` | The sandbox substitute for Spotify's macOS scripting helper. The Spotify step stages [Stargazer by Bird of Prey](https://open.spotify.com/track/1gWKIOySPIvxvV3GwGA5Rf), with its public Spotify cover and two fictional pins. It captures the player and both transport states. Other steps see a closed player. |
 | `pictures.json` | Every picture: its canvas, and which parts of which shots go where |
 | `frame.py` | Draws them: the backdrop, each part as a card with rounded corners, a hairline and a shadow |
@@ -82,7 +82,8 @@ A change to a zoom, to a panel's width or to how a pane is split moves the boxes
 - **A pointer over the window leaves hover marks** in the shots, and they stay once the window is minimized. If a shot shows one, take the pointer away from the screen's bottom right corner and run the step again in a fresh sandbox.
 - **The usage widget sits above the sidebar's lists**, so the crop boxes of the `sidebar`, `stats` and `agents` shots start under it. Its block grows from 62 px to 84 px for three agents only after the widget's own poll. All three steps set it to 84 px first (`widget_grown`). A box that starts higher has the widget's last row ("tight: heading for …") as the top of its card. When the widget gets another row or height, measure those boxes again.
 - **The Usage dialog keeps its layout through a zoom change:** close it and open it again.
-- The `agents` step selects **Under their spaces** in the demo settings, captures the Power Tools options under Look and starts a working helper for the first agent and a waiting helper inside the folded Lab folder. It ends both helpers and restores the settings on exit. Run `./make.sh agents-under-spaces` to frame both shots.
+- The `agents` step selects **Under their spaces** and captures the Power Tools options under Look. It gives the first demo agent a two-task Claude checklist and a working helper. A second helper waits inside the folded Lab folder. On exit the script removes the demo session record, ends both helpers and restores the settings. Run `./make.sh agents-under-spaces` to frame both shots.
+- **The database step** builds herdr-db with Go 1.24 or newer and seeds the sandbox panel with a temporary SQLite catalog.
 - **The diff step selects Split explicitly.** It produces the same layout if the step is run again in the same sandbox.
 - **An overlay's `at` is in window pixels**, not in the app's own.
 - The `providers` step opens Power Tools Settings → Agent Usage from the dashboard and closes both dialogs. It then enables Simple mode for the compact limits picture and switches it back off. It runs last. It writes one fictional Claude reading from Pi into the sandbox’s local quota directory. Run it after the Usage shots so their widget still has three rows. The `settings` step captures External Apps, Features and Quick Actions and opens section `usage` directly, shows Forecast with a split weekday schedule and Sunday off, restores the default schedule, then shows the Custom statusline guide using `setup: "statusline"` and the Pi extension paths using `setup: "pi"`. Those paths must be from the demo home.

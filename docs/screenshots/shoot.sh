@@ -1,7 +1,7 @@
 #!/bin/bash
 # shoot.sh [step ...]: the raw shots the pictures are made from, each the whole window as the app
 # drew it, into the sandbox's raw/. After scene.sh. With no step named, all of them, in this order:
-#   diff images editor guides split files search goto issues switcher git sidebar stats agents window usage review history ci tools spotify settings panes providers
+#   diff images editor guides split files search goto issues switcher git sidebar stats agents window usage review history ci tools spotify settings panes database providers
 # A step sets the zoom and the panels it needs. The crop boxes in pictures.json are in these shots'
 # pixels: a step that changes a zoom, a panel's width or a pane's place moves them.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -190,9 +190,16 @@ widget_grown() { h layout.resize '{"id":"usage-side","px":84}'; }
 s_sidebar() {
   h layout.show '{"id":"sidebar"}'; h layout.hide '{"id":"panel"}'; zoom 2.5; widget_grown
   req "$(folders_json)" 3
+  req '[{"shared":["space.folders.styles",{"f1":{"color":"#2dd4bf","icon":"layers"},"f2":{"color":"#ffbe38"},"f3":{"icon":"stat-cpu","color":"#e879f9"}}]},{"shared":["space.icons",{"'"$S1"'":"terminal","'"$S3"'":"layers"}]}]' 3
   h layout.hide '{"id":"agents"}'; nap 1.5; draw 4; shot side-spaces
   h spaces-sidebar.fold-all; nap 1; draw 4; shot side-folded
   h spaces-sidebar.unfold-all; req "$(folders_json)" 3
+  zoom 1.8
+  req '[{"overlay":{"mod":"spaces-sidebar","kind":"dialog","width":400,"height":484,"props":{"appearance":{"id":"f1","folder":true}}}}]' 3
+  shot side-appearance
+  h overlay.close
+  req '[{"shared":["space.folders.styles",{}]},{"shared":["space.icons",{}]}]' 2
+  zoom 2.5
   h layout.show '{"id":"agents"}'; h layout.hide '{"id":"spaces"}'; nap 1.5; draw 4; shot side-agents-before
   # The mark is made while looking at the agent, and counts once you have left.
   h agent.focus "{\"terminal\":\"$(terminal_of nimbus-web 'theme header')\"}"; nap 1.5; draw 2
@@ -217,11 +224,12 @@ s_stats() {
 # A visible helper and one waiting inside the folded Lab folder. Restore the demo's settings
 # and end both helpers before taking the pictures that use the separate Agents list.
 s_agents() (
-  local helper="" waiting=""
+  local helper="" waiting="" session=""
   cp "$A/settings.json" "$DEMO/before-agents.json" || exit 1
   trap '
     if [ -n "$helper" ]; then hc kill "$helper" >/dev/null; fi
     if [ -n "$waiting" ]; then hc kill "$waiting" >/dev/null; fi
+    if [ -n "$session" ]; then rm -f "$session"; fi
     cp "$DEMO/before-agents.json" "$A/settings.json"
     nap 1
   ' EXIT
@@ -229,6 +237,14 @@ s_agents() (
   h layout.resize '{"id":"sidebar","px":290}'; widget_grown
   h pane.focus "{\"terminal\":\"$TERM1\"}"
   req "$(folders_json)" 3
+  # Bind a sample Claude checklist to the focused stand-in for this shot only.
+  local pid tasks="$HOME/.claude/tasks/initials"
+  pid=$(hc get "$TERM1" --json | py -c 'import json, sys; print(int(json.load(sys.stdin)["foreground"]["pid"]))') || exit 1
+  mkdir -p "$HOME/.claude/sessions" "$tasks" || exit 1
+  echo '{"subject":"Update author initials","status":"completed"}' > "$tasks/1.json"
+  echo '{"subject":"Run Git panel tests","status":"in_progress"}' > "$tasks/2.json"
+  session="$HOME/.claude/sessions/$pid.json"
+  echo '{"sessionId":"initials"}' > "$session"
   py - "$A/settings.json" <<'PY'
 import json, sys
 p = sys.argv[1]
@@ -246,7 +262,9 @@ PY
   waiting=$(hc run --bg --json --no-notify --parent "$(terminal_of quarry parquet)" --cwd "$D/quarry" --name schema-check -- \
     "$DEMO/agents/run.sh" codex blocked:kind=permission "Check schema" "$DEMO/agents/quarry-codex.txt" |
     py -c 'import json, sys; print(json.load(sys.stdin)["address"])') || exit 1
-  zoom 2
+  # Fit the checklist and the folded Lab warning in the same card.
+  h layout.resize '{"id":"sidebar","px":322}'
+  zoom 1.8
   shot agents-under-spaces
 )
 
@@ -413,7 +431,42 @@ s_providers() {
   req '[{"shared":["agent-usage.simpleMode",false]}]' 2
 }
 
-steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto issues switcher git sidebar stats agents window usage review history ci tools spotify settings panes providers)
+s_database() {
+  zoom 1.4
+  h space.select "{\"id\":\"$S1\"}"; h tab.select "{\"id\":\"$T1\"}"
+  h layout.hide '{"id":"sidebar"}'; h layout.show '{"id":"panel"}'
+  h layout.select '{"stack":"panel-body","child":"database"}'
+  h layout.resize '{"id":"panel","px":315}'
+  local db="$D/catalog.sqlite" pane
+  py - "$db" <<'PY'
+import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("drop table if exists books")
+    db.execute("create table books (id integer primary key, title text, genre text, format text, copies integer, price real)")
+    for name in ['authors','categories','orders','publishers','reviews','stores']:
+        db.execute(f"create table if not exists {name} (id integer primary key)")
+    for i,title in enumerate(["Paper Moon","Still Water","Far from Home","The Last Station","Small Worlds","North Wind","Winter Sun","Quiet Hours","Trails","New Leaves","Wood and Stone","Tidal Pools","Stargazing","Seasons","Field Notes","Glass Houses","Coastlines","Orbits","Wildflowers","Contours"]):
+        db.execute("insert into books values(?,?,?,?,?,?)",(i+1,title,['Fiction','Travel','Poetry','Science'][i%4],['Paperback','Hardcover'][i%2],i*7%25,10+i%6+.95))
+PY
+  if [ ! -x "$DEMO/bin/herdr-db" ]; then
+    (cd "$REPO/packages/database-explorer/helper" && env HOME="$REAL_HOME" PATH="$REAL_PATH" go build -o "$DEMO/bin/herdr-db" .) || return 1
+  fi
+  local panel="$A/mods/database-explorer/main.js"
+  cp "$panel" "$DEMO/panel-original"
+  sed "/this.saved = JSON.parse/a\\
+    this.saved = [{Engine:'sqlite',Database:'$db',Source:'File'}]; cx.spawn(async cx => { await cx.sleep(100); this.connect(this.saved[0],cx); });
+" "$DEMO/panel-original" > "$panel"
+  nap 2; draw 5
+  pane=$(herdr-app do pane.split "{\"direction\":\"right\",\"mod\":\"database-explorer\",\"props\":{\"space\":\"$S1\",\"tab\":\"$T1\"}}" | py -c 'import json,sys; print(json.load(sys.stdin)["pane"])')
+  h pane.zoom "{\"pane\":\"$pane\"}"
+  req "[{\"shared\":[\"database.open\",{\"space\":\"$S1\",\"tab\":\"$T1\",\"Conn\":{\"Engine\":\"sqlite\",\"Database\":\"$db\",\"Source\":\"File\"},\"Schema\":\"main\",\"Table\":\"books\",\"time\":$(date +%s)000}]}]" 6
+  shot database
+  h pane.close "{\"pane\":\"$pane\"}"
+  cp "$DEMO/panel-original" "$panel"
+  h layout.show '{"id":"sidebar"}'; h layout.select '{"stack":"panel-body","child":"files"}'
+}
+
+steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto issues switcher git sidebar stats agents window usage review history ci tools spotify settings panes database providers)
 for s in "${steps[@]}"; do
   declare -F "s_$s" >/dev/null || { echo "shoot: no step $s"; exit 1; }
   echo "== $s"; "s_$s"

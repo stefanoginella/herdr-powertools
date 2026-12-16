@@ -1,0 +1,5 @@
+{
+  "mod:database-explorer > Input": {
+    "cmd-enter": "database-explorer.run"
+  }
+}

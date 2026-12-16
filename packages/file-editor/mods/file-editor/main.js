@@ -39,6 +39,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextareaState, Textarea, TextView, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Scrollbar } from "gpui-base";
 import { props, shared, setShared, readTextFile, writeTextFile, exec, theme, settings, nextCommand, notify, keys, checking, panes, focused, layout, run, openOverlay, closeOverlay, appHome, window as app } from "herdr";
+import { needsGit as nativeWindows } from "./sh.js";
 import * as edit from "./edit.js";
 import * as diff from "./diff.js";
 import * as remote from "./remote.js";
@@ -135,6 +136,25 @@ const share = n => Math.max(SHARE_MIN, Math.min(SHARE_MAX, Number(n) || 0.5));
 const DRAG_FROM = 6, EDGE = 0.3, STRIP = 36, STRIP_PAD = 6, TAB_SPACE = 2, TAB_HEIGHT = 26;
 const SPLIT_SAYS = { left: "Split left", right: "Split right", up: "Split up", down: "Split down" };
 
+// Resolve dot segments without walking above a filesystem root, drive or network share.
+// Only Windows paths treat a backslash as a separator.
+function normalizedPath(path, windows) {
+  if (windows) path = path.replaceAll("\\", "/");
+  const anchor = windows ? path.match(/^(?:[a-z]:\/|\/\/[^/]+\/[^/]+(?:\/|$))/i)?.[0]
+    : path.startsWith("/") ? "/" : null;
+  if (!anchor) return null;
+  const parts = [];
+  for (const part of path.slice(anchor.length).split("/")) {
+    if (part === "..") {
+      // Unix resolves links before .., so removing a segment can change the file.
+      if (!windows) return null;
+      parts.pop();
+    }
+    else if (part && part !== ".") parts.push(part);
+  }
+  return (/^[a-z]:/i.test(anchor) ? anchor.toUpperCase() : anchor) + parts.join("/");
+}
+
 const base = path => path.slice(path.lastIndexOf("/") + 1);
 const same = (a, b) => Boolean(a && b) && a.start === b.start && a.end === b.end;
 const idOf = (path, on) => `${on ?? ""}\n${path}`;
@@ -161,6 +181,10 @@ export default class FileEditor extends View {
     const menu = props()?.tabMenu;
     if (menu) {
       this.menu = menu;
+      if (menu.file?.tab) {
+        this.request = `${menu.editor}-${Math.random()}`;
+        setShared("file-explorer.folder", { request: this.request, tab: menu.file.tab });
+      }
       this.menuAt = menu.items.findIndex(([, , enabled]) => enabled);
       this.handle = cx.focus_handle();
       this.handle.focus();
@@ -213,7 +237,10 @@ export default class FileEditor extends View {
 
   // The pane is going (or the app): what was typed is kept for the next time.
   async close() {
-    if (this.menu) return;
+    if (this.menu) {
+      if (this.request && shared("file-explorer.folder")?.request === this.request) setShared("file-explorer.folder", null);
+      return;
+    }
     this.store();
     if (this.tab) this.say(null);
     await Promise.all(this.docs.map(d => this.clearMarkdown(d)));
@@ -1539,6 +1566,28 @@ export default class FileEditor extends View {
     });
   }
 
+  // The popup asks Files for its displayed folder. Never borrow another
+  // menu's answer or guess a terminal when Files is absent or out of date.
+  copyText(relative) {
+    const file = this.menu.file;
+    if (!file || focused()?.tab !== file.tab || (shared(MOVED)?.at ?? null) !== file.moved) return null;
+    if (!relative) return file.path;
+    const folder = shared("file-explorer.folder");
+    if (!folder?.root || folder.request !== this.request || folder.tab !== file.tab || folder.on !== file.on) return null;
+    const windows = nativeWindows(file.on);
+    const root = normalizedPath(folder.root, windows), path = normalizedPath(file.path, windows);
+    if (!root || !path) return null;
+    const prefix = root.endsWith("/") ? root : root + "/";
+    return path.startsWith(prefix) ? path.slice(prefix.length) : null;
+  }
+
+  copyPath(relative, cx) {
+    const text = this.copyText(relative);
+    if (!text) return;
+    cx.write_to_clipboard(text);
+    notify({ title: `Copied the ${relative ? "relative path" : "path"} of “${this.menu.file.name}”`, body: text });
+  }
+
   // The tab's menu: what closes, the pin, and the other side. With one side a tab can make a
   // second one (not the only tab: send()); with two it goes across.
   openTabMenu(d) {
@@ -1552,24 +1601,30 @@ export default class FileEditor extends View {
     const src = d.of ?? d;
     if (this.pageBeside(src)) items.push(["preview-aside", "Close Preview to the Side", true]);
     else if (src.markdown && src.state) items.push(["preview-aside", "Preview to the Side", true]);
+    const file = { tab: this.tab, path: src.path, name: src.name, on: src.on, moved: shared(MOVED)?.at ?? null };
+    items.push(["copy-path", "Copy Path", true], ["copy-relative-path", "Copy Relative Path", false]);
     if (this.diffThere && src.path) items.push(["history", "Open History", true]);
     openOverlay({ mod: MOD, kind: "popup", width: 208, height: items.length * 28 + 14,
-      props: { tabMenu: { editor: this.editor, tab: d.n, items } } });
+      props: { tabMenu: { editor: this.editor, tab: d.n, items, file } } });
   }
 
   renderTabMenu() {
     const t = theme();
     const { editor, tab } = this.menu;
     const items = this.menu.items;
-    const available = name => items.some(item => item[0] === name && item[2]);
-    const choose = name => {
+    const available = name => {
+      if (name === "copy-path" || name === "copy-relative-path") return !!this.copyText(name === "copy-relative-path");
+      return items.some(item => item[0] === name && item[2]);
+    };
+    const choose = (name, cx) => {
       if (!available(name)) return;
+      if (name === "copy-path" || name === "copy-relative-path") this.copyPath(name === "copy-relative-path", cx);
+      else setShared(TAB_ACTION, { editor, tab, name });
       closeOverlay(props().overlay);
-      setShared(TAB_ACTION, { editor, tab, name });
     };
     return v_flex().id("fe-tab-menu").w_full().p(5).bg(t.popover).text_size(12.5).track_focus(this.handle)
       .on_key_down((e, cx) => {
-        if (e.key === "enter") choose(items[this.menuAt][0]);
+        if (e.key === "enter") choose(items[this.menuAt][0], cx);
         else if (e.key === "escape") closeOverlay(props().overlay);
         else if (e.key === "up" || e.key === "down") {
           const by = e.key === "up" ? -1 : 1;
@@ -1582,7 +1637,7 @@ export default class FileEditor extends View {
       .children(items.map(([name, label], i) => h_flex().id(`fe-menu-${name}`).h(28).px(9).items_center().rounded(5)
         .text_color(available(name) ? t.foreground : t.dim)
         .when(i === this.menuAt, el => el.bg(t.selected))
-        .when(available(name), el => el.cursor_pointer().hover(s => s.bg(t.hover)).on_click(() => choose(name)))
+        .when(available(name), el => el.cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => choose(name, cx)))
         .child(label)));
   }
 

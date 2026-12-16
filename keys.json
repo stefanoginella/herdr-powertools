@@ -21,6 +21,7 @@
     "cmd-o": "mod.open:go-to-file",
     "cmd-shift-e": "tabs-names.toggle-editor",
     "ctrl-cmd-g": "tabs-names.toggle-git",
+    "ctrl-cmd-d": "tabs-names.toggle-database",
     "alt-q": "mod.open:quick-actions",
     "ctrl-cmd-m": "mod.open:spotify-mini",
     "ctrl-cmd-p": "spotify-mini.toggle",
@@ -163,5 +164,8 @@
   "mod:go-to-file > Input": {
     "up": "go-to-file.up",
     "down": "go-to-file.down"
+  },
+  "mod:database-explorer > Input": {
+    "cmd-enter": "database-explorer.run"
   }
 }
