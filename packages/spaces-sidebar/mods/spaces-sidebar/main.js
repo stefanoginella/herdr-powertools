@@ -28,6 +28,8 @@ import * as opening from "./open.js";
 import * as external from "./external-apps.js";
 import * as stacks from "./stacks.js";
 import Menu, { naming, openMenu } from "./menu.js";
+import Appearance from "./appearance.js";
+import { EMOJI, folderMark, spaceTile, letterMark } from "./marks.js";
 import Naming from "./naming.js";
 import * as names from "./names.js";
 import { PALETTE, DEFAULT_COLOR, lettersOn, markFill } from "./colors.js";
@@ -88,14 +90,6 @@ function spaceLocations(sp, ps) {
   }
   return { spaceByTab, locations };
 }
-// Keep the whole leading emoji in the avatar (same rule in spaces and picker).
-// Newer pictographs such as 🖥 may be drawn as emoji without VS16. A trailing
-// selector, modifier or joiner can signal that we matched only part of a glyph.
-const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
-function spaceAvatar(name) {
-  return EMOJI.exec(name)?.[0] ?? ([...name][0]?.toUpperCase() ?? "?");
-}
-
 const rowHeight = ({ tree }) => (tree ? 28 : 30);
 const RAIL_CELL = 32;
 // A space's name and its git tail never shrink below this, so a short one ("api")
@@ -172,7 +166,7 @@ export default class Spaces extends View {
   init(_props, cx) {
     // Opened by itself as a popup or a dialog: the menu, the naming prompt.
     const p = props();
-    const Other = p?.menu ? Menu : p?.naming ? Naming : p?.agentMenu ? AgentMenu : null;
+    const Other = p?.appearance ? Appearance : p?.menu ? Menu : p?.naming ? Naming : p?.agentMenu ? AgentMenu : null;
     if (Other) {
       this.other = new Other();
       this.other.init(cx);
@@ -1036,6 +1030,7 @@ export default class Spaces extends View {
   // for its spaces and its subfolders': how many, and a warning when one needs you.
   // Hovered (and nothing dragged), a + makes a new space in it. `depth`: 0 at the top.
   folderRow(f, inside, t, collapsed, depth = 0) {
+    const style = this.folderStyles?.[f.id];
     const indent = INDENT * depth;
     const d = this.drag, o = this.over;
     const aimed = o?.on === "folder" && o.id === f.id;
@@ -1060,7 +1055,7 @@ export default class Spaces extends View {
         .when(!active, (el) => el.hover((s) => s.bg(t.hover)))
         .on_click(toggle)
         .on_mouse_down("right", open)
-        .child(svg("mods/workspace-chrome/folder.svg").size(13).flex_none().text_color(f.folded ? t.muted : t.dim))
+        .child(folderMark(t, style, 13, f.folded ? t.muted : t.dim))
         .when(Boolean(urgent), (el) => el.child(div().absolute().right(5).text_color(tone(t, urgent)).when(warning === "!", el => el.font_semibold()).child(warning))));
     return h_flex()
       .relative()
@@ -1102,7 +1097,7 @@ export default class Spaces extends View {
         if (next !== this.hotFolder) { this.hotFolder = next; cx.notify(); }
       })
       .child(h_flex().size(18).flex_none().items_center().justify_center()
-        .child(svg("mods/workspace-chrome/folder.svg").size(14).flex_none().text_color(active ? t.muted : t.dim)))
+        .child(folderMark(t, style, 14, active ? t.muted : t.dim)))
       .child(div().flex_1().min_w(0).truncate().font_medium().child(label))
       .when(Boolean(urgent), (el) => el.child(div().flex_none().text_color(tone(t, urgent)).when(warning === "!", el => el.font_semibold()).child(warning)))
       .when(f.folded && inside.length > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(String(inside.length))))
@@ -1178,6 +1173,7 @@ export default class Spaces extends View {
     const aimed = o?.on === "space" && o.id === at.node;
     const inset = INDENT * (at.depth ?? 0);
     const letters = lettersOn();
+    const icon = this.spaceIcons?.[w.id];
     const fill = markFill(t, (shared("space.colors") ?? {})[w.id], letters);
     const own = this.stackMap[w.id] ?? [];
     const sessions = this.activity.get(w.id)?.count ?? 0;
@@ -1188,7 +1184,7 @@ export default class Spaces extends View {
     const urgent = this.statusOf(w);
     const label = names.space(w.name); // hide names
     // With dots, a leading emoji is the mark and leaves the name (as sheet-side).
-    const emoji = !letters && !tree ? EMOJI.exec(label)?.[0] : null;
+    const emoji = !icon && !letters && !tree ? EMOJI.exec(label)?.[0] : null;
     const text = emoji ? label.slice(emoji.length).trimStart() : label;
     return v_flex()
       .relative()
@@ -1221,11 +1217,12 @@ export default class Spaces extends View {
         h_flex()
           .gap(9)
           .items_center()
-          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
-          .when(!tree && letters, el => el.child(div().relative().size(18).flex_none()
-            .child(this.letterMark(label, fill))
+          .when(Boolean(tree), el => el.pl(icon ? 17 : 22).child(icon ? spaceTile(icon, fill) : svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
+          .when(!tree && (letters || Boolean(icon)), el => el.child(div().relative().size(18).flex_none()
+            .when(!letters, el => el.ml(-1.5).mr(-1.5)) // Keep the 15 px dot slot so names line up.
+            .child(icon ? spaceTile(icon, fill) : letterMark(label, fill))
             .when(sessions > 0, el => el.child(this.sessionBadge(sessions, urgent, on, t)))))
-          .when(!tree && !letters, el => el.child(this.dotMark(emoji, fill, sessions > 0 ? this.sessionBadge(sessions, urgent, on, t, "dot") : null)))
+          .when(!tree && !letters && !icon, el => el.child(this.dotMark(emoji, fill, sessions > 0 ? this.sessionBadge(sessions, urgent, on, t, "dot") : null)))
           .when(Boolean(tree) && sessions > 0, el => el.child(this.sessionBadge(sessions, urgent, on, t, "inline")))
           .child(div().flex_initial().min_w(compact ? 32 : SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(text))
           .child(g ? this.gitTail(g, tree, w.name, t, w.id, compact) : div().flex_1())
@@ -1296,11 +1293,6 @@ export default class Spaces extends View {
         cx.notify();
       })
       .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none());
-  }
-
-  // Space marks "letter": the colored square with the space's first letter, or its leading emoji.
-  letterMark(label, fill) {
-    return h_flex().size_full().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(label));
   }
 
   // Space marks "color": a 12 px dot (sheet-side draws 9; the owner wanted it bigger) in a 15 px slot, or the leading emoji in its place.
@@ -1381,6 +1373,7 @@ export default class Spaces extends View {
   compact({ w }, t) {
     const label = names.space(w.name); // hide names
     const letters = lettersOn();
+    const icon = this.spaceIcons?.[w.id];
     const fill = markFill(t, (shared("space.colors") ?? {})[w.id], letters);
     const emoji = letters ? null : EMOJI.exec(label)?.[0];
     return railCell(h_flex()
@@ -1395,7 +1388,8 @@ export default class Spaces extends View {
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
       .tooltip(label)
-      .child(letters ? div().size(18).flex_none().child(this.letterMark(label, fill))
+      .child(icon ? spaceTile(icon, fill)
+        : letters ? div().size(18).flex_none().child(letterMark(label, fill))
         : emoji ? div().text_size(14).child(emoji)
         : div().size(14).rounded(5).bg(fill).opacity(w.active ? 1 : 0.75))
       .child(div().absolute().right(2).text_size(10).text_color(tone(t, this.statusOf(w))).child(glyph(this.statusOf(w)))));
@@ -1411,6 +1405,10 @@ export default class Spaces extends View {
     if (sp.length && this.machinesLoaded && ms.length && ms.every(m => m.layout === "ready")
       && this.machines.every(m => m.state === "connected" && ms.some(slot => slot.name === m.name))) {
       const ids = new Set(sp.map(p => p.id));
+      const icons = this.spaceIcons ?? {};
+      if (Object.keys(icons).some(id => !ids.has(id))) {
+        setShared("space.icons", Object.fromEntries(Object.entries(icons).filter(([id]) => ids.has(id))));
+      }
       for (const id of Object.keys(colors)) {
         if (ids.has(id)) continue;
         delete colors[id];
@@ -1420,7 +1418,7 @@ export default class Spaces extends View {
     const counts = new Map(PALETTE.map(([token]) => [token, 0]));
     for (const color of Object.values(colors)) if (counts.has(color)) counts.set(color, counts.get(color) + 1);
     for (const p of sp) {
-      // A space with a color keeps it, the one its menu's Color row chose too.
+      // A space with a color keeps it, including a manual choice.
       if (colors[p.id] || p.name === "~") continue;
       let color = DEFAULT_COLOR;
       for (const [token, count] of counts) if (count < counts.get(color)) color = token;
@@ -1437,6 +1435,10 @@ export default class Spaces extends View {
       .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(label)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action)
       .child(svg(`mods/workspace-chrome/${glyph}.svg`).size(15).flex_none());
+  }
+
+  close() {
+    return this.other?.close?.();
   }
 
   render(cx) {
@@ -1480,6 +1482,8 @@ export default class Spaces extends View {
     this.width = sidebarWidth();
     const collapsed = this.width < 160;
     const sp = spaces();
+    this.spaceIcons = shared("space.icons") ?? {};
+    this.folderStyles = shared("space.folders.styles") ?? {};
     this.assignColors(sp);
     const raw = agents();
     const snapshot = agentSnapshot(raw, raw.length ? terminals() : [], marks());

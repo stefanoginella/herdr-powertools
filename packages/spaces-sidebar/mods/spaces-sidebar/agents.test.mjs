@@ -75,6 +75,7 @@ test("a nested helper error outranks unread marks through a folded subfolder, ev
     return el;
   }
   const panel = view(source("./main.js"), {
+    ...functionsFrom(source("./marks.js"), { svg: element }, ["EMOJI", "folderMark"]),
     model: {}, RANK: rows.RANK, h_flex: element, v_flex: element, div: element, svg: element,
     names: { space: s => s }, shared: () => ({}), lettersOn: () => false, markFill: () => "blue",
   });
@@ -128,6 +129,7 @@ test("container buttons reserve the fold arrow's width even without agents, only
     return el;
   }
   const panel = view(source("./main.js"), {
+    ...functionsFrom(source("./marks.js"), { svg: element }, ["EMOJI", "folderMark"]),
     model: {}, RANK: rows.RANK, h_flex: element, v_flex: element, div: element, svg: element,
     names: { space: s => s }, shared: () => ({}), lettersOn: () => false, markFill: () => "blue",
   });

@@ -98,6 +98,12 @@
         {"src": "raw/side-folded.png", "crop": [0, 325, 725, 520], "at": [875, 265]}
       ]
     },
+    "space-appearance": {
+      "cards": [
+        {"src": "raw/side-spaces.png", "crop": [0, 325, 725, 820], "at": [80, 115]},
+        {"src": "raw/side-appearance.png", "crop": [750, 269, 720, 871], "at": [880, 89]}
+      ]
+    },
     "agents-under-spaces": {
       "canvas": [1680, 1120],
       "cards": [

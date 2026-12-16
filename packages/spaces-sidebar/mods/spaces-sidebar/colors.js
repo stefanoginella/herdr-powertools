@@ -1,9 +1,9 @@
 // A space's color, kept in shared `space.colors` (id -> a palette name or "#rrggbb"), as Herdr's
-// sheet-side keeps it: the sidebar gives each space one, and the space menu's Color row changes it.
+// sheet-side keeps it: the sidebar gives each space one, and the menu and picker change it.
 
 import { layoutOptions } from "herdr";
 
-// Sheet-side's palette and its names, in its order: the Color row's swatches, and what a new
+// Sheet-side's palette and its names, in its order: the picker's first swatches, and what a new
 // space is given (the least used first).
 export const PALETTE = [
   ["ansi6", "Cyan"], ["ansi3", "Yellow"], ["ansi4", "Blue"],

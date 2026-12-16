@@ -181,9 +181,16 @@ widget_grown() { h layout.resize '{"id":"usage-side","px":84}'; }
 s_sidebar() {
   h layout.show '{"id":"sidebar"}'; h layout.hide '{"id":"panel"}'; zoom 2.5; widget_grown
   req "$(folders_json)" 3
+  req '[{"shared":["space.folders.styles",{"f1":{"color":"#2dd4bf","icon":"layers"},"f2":{"color":"#ffbe38"},"f3":{"icon":"stat-cpu","color":"#e879f9"}}]},{"shared":["space.icons",{"'"$S1"'":"terminal","'"$S3"'":"layers"}]}]' 3
   h layout.hide '{"id":"agents"}'; nap 1.5; draw 4; shot side-spaces
   h spaces-sidebar.fold-all; nap 1; draw 4; shot side-folded
   h spaces-sidebar.unfold-all; req "$(folders_json)" 3
+  zoom 1.8
+  req '[{"overlay":{"mod":"spaces-sidebar","kind":"dialog","width":400,"height":484,"props":{"appearance":{"id":"f1","folder":true}}}}]' 3
+  shot side-appearance
+  h overlay.close
+  req '[{"shared":["space.folders.styles",{}]},{"shared":["space.icons",{}]}]' 2
+  zoom 2.5
   h layout.show '{"id":"agents"}'; h layout.hide '{"id":"spaces"}'; nap 1.5; draw 4; shot side-agents-before
   # The mark is made while looking at the agent, and counts once you have left.
   h agent.focus "{\"terminal\":\"$(terminal_of nimbus-web 'theme header')\"}"; nap 1.5; draw 2

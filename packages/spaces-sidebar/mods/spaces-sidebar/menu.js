@@ -1,6 +1,5 @@
 // The sidebar's right-click menus, opened as a popup with props { menu, target, keys }:
-//   "space":  Herdr's own space items (its Color row, too: sheet-side's six swatches, through Left,
-//             Right and Enter as well), opening its project in an editor, starting and stopping its
+//   "space":  Herdr's space actions, opening the project in an editor, starting and stopping its
 //             containers, and moving it between folders. target { id, git, nested, kids,
 //             open: { path, dir, on } | null, stacks: [stack + { acting }], on, local }
 //   "folder": new space here, new subfolder, rename, move into another folder or out, remove. target { id }
@@ -12,7 +11,9 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { run, props, closeOverlay, openOverlay, theme, keys, spaces, shared, setShared, window } from "herdr";
 import { formatShortcut } from "./shortcut.js";
-import { PALETTE, DEFAULT_COLOR, lettersOn, markFill } from "./colors.js";
+import { applyStyle, quickChoices, removeImport, styleFor } from "./appearance.js";
+import { customMark, ink, spaceTile } from "./marks.js";
+import { PALETTE, lettersOn, markFill } from "./colors.js";
 import * as model from "./model.js";
 import * as opening from "./open.js";
 import * as external from "./external-apps.js";
@@ -24,8 +25,6 @@ const MOD = "spaces-sidebar";
 const OWN = new Set(["open", "play", "stop", "globe"]);
 const icon = (name) => (OWN.has(name) ? `mods/${MOD}/${name}.svg` : `mods/workspace-chrome/${name}.svg`);
 const ROW = 31;
-// The Color row's swatches, under it while open (as sheet-side's).
-const SWATCHES = 33;
 const MAX_HEIGHT = 560;
 // More folders than this to move to, and their list scrolls.
 const MANY = 7;
@@ -59,12 +58,21 @@ function change(fn) {
 }
 
 // Rows: { label, icon, act, hint?, rule? (a line above), many? (one of a list that may be long),
-// colors? (the Color row: it opens its swatches, and the menu stays) }
+// quick? (a row of recent colors or icons) }
 // and { section } (a heading, not a choice).
 function rows(p, apps, adminer) {
   const tg = p.target ?? {};
   const m = model.load();
   const worktree = (action, size) => () => openOverlay({ mod: "worktree", kind: "dialog", ...size, props: { space: tg.id, action } });
+  const target = { id: tg.id, folder: p.menu === "folder", nested: Boolean(tg.nested) };
+  const appearance = () => [
+    { label: "Color & Icon…", icon: "layers",
+      act: () => openOverlay({ mod: MOD, kind: "dialog", width: 400, height: 484, props: { appearance: target } }) },
+    ...["color", "icon"].map(field => ({
+      key: "quick-" + field, quick: field, items: quickChoices(field), target,
+      act: value => applyStyle(target, { [field]: value }),
+    })),
+  ];
   const small = { width: 440, height: 260 };
   // Hide names: what the rows say; their acts use the real ones.
   const fake = names.hidden() ? names.folderNames(model.folders(m)) : null;
@@ -82,8 +90,7 @@ function rows(p, apps, adminer) {
         { label: "Open worktree", icon: "git-branch", act: worktree("open", { width: 560, height: 480 }) },
       ] : []),
       ...(tg.git === "linked" ? [{ label: "Remove worktree", icon: "git-branch", act: worktree("remove", small) }] : []),
-      // Opens the swatches under it (the menu's own state); the menu stays open.
-      { key: "color", label: "Color", icon: "circle-check", colors: true, act: () => {} },
+      ...appearance(),
       ...actions.map(({ id, label }, i) => ({
         label, icon: "open", rule: i === 0, act: () => opening.request({ app: id, ...tg.open }),
       })),
@@ -132,10 +139,18 @@ function rows(p, apps, adminer) {
       { label: "New space here", icon: "plus", act: () => setShared(model.CREATE, { folder: f.id, at: Date.now() }) },
       { label: "New subfolder…", icon: "folder-plus", act: () => naming({ title: "New subfolder", parent: f.id, on: f.on }) },
       { label: "Rename", icon: "square-pen", act: () => naming({ title: "Rename folder", folder: f.id, value: f.name }) },
+      ...appearance(),
       ...(targets.length || up ? [{ section: "Move to", rule: true }] : []),
       ...targets.map((g) => ({ key: g.id, label: shown(g.id), icon: "folder", many: true, act: moveTo({ into: g.id }) })),
       ...(up ? [{ label: "Top level", icon: "minus", act: moveTo({ after: outer }) }] : []),
-      { label: "Remove folder", icon: "x", rule: true, hint: holds ? "contents stay" : "", act: () => change((m) => model.removeFolder(m, f.id)) },
+      { label: "Remove folder", icon: "x", rule: true, hint: holds ? "contents stay" : "", act: () => {
+        change((m) => model.removeFolder(m, f.id));
+        const styles = { ...shared("space.folders.styles") };
+        if (styles[f.id]) {
+          delete styles[f.id];
+          setShared("space.folders.styles", styles);
+        }
+      } },
     ];
   }
   const on = tg.machine !== undefined ? tg.machine : spaces().find((s) => s.active)?.machine ?? null;
@@ -151,9 +166,6 @@ export default class Menu {
     this.handle.focus();
     this.scroll = ScrollHandle.new();
     const p = props();
-    // Kept from here: a later props() may answer for another copy.
-    this.space = p?.target?.id;
-    this.overlay = p?.overlay;
     const lookup = p?.menuId === lastMenu && adminerLookup;
     if (lookup) cx.spawn(async cx => {
       const urls = await lookup;
@@ -167,12 +179,8 @@ export default class Menu {
     });
   }
 
-  // The space's new color, in shared `space.colors` (the key sheet-side reads too); the sidebar
-  // draws it at once, and keeps it when it hands out colors.
-  chooseColor(token) {
-    const id = this.space;
-    if (spaces().some((s) => s.id === id)) setShared("space.colors", { ...(shared("space.colors") ?? {}), [id]: token });
-    closeOverlay(this.overlay);
+  close() {
+    return removeImport(this.replaced);
   }
 
   render() {
@@ -181,32 +189,36 @@ export default class Menu {
     const list = rows(p, this.apps, this.adminer);
     const choices = list.filter((r) => r.act);
     const at = Math.max(0, choices.findIndex(r => (r.key ?? r.label) === this.selected));
-    const open = this.colors === true && list.some((r) => r.colors);
-    const swatch = open ? this.swatch ?? -1 : -1; // the swatch chosen with Left and Right, -1: none
-    const choose = (r) => {
-      if (r.colors) {
-        // Opens or closes the swatches, and keeps the menu.
-        this.selected = r.key;
-        this.colors = !open;
-        this.swatch = -1;
-        return;
+    const active = choices[at];
+    const column = this.column ?? 0;
+    const choose = (row, index = column) => {
+      if (row.quick) {
+        const old = styleFor(row.target).icon;
+        if (row.act(row.items[index]) && row.quick === "icon") this.replaced = old?.tint ?? old;
       }
       closeOverlay(p.overlay);
-      r.act();
+      if (!row.quick) row.act();
     };
-    // Sheet-side's swatches: a 16 px square of each color, the space's own checked.
-    const swatches = () => {
-      const current = (shared("space.colors") ?? {})[p.target?.id] ?? DEFAULT_COLOR;
-      const letters = lettersOn();
-      return h_flex().h(SWATCHES).flex_none().px(6).gap(3).items_center().children(PALETTE.map(([token, name], j) =>
-        h_flex().id(`swatch-${token}`).size(28).flex_none().items_center().justify_center().rounded(5)
-          .tooltip(name).cursor_pointer().hover((s) => s.bg(t.hover))
-          .when(j === swatch, (el) => el.bg(t.selected))
-          .on_click(() => this.chooseColor(token))
-          .child(h_flex().size(16).items_center().justify_center().rounded(4).bg(markFill(t, token, letters))
-            .when(token === current, (el) => el.child(svg(icon("check")).size(11).text_color(t.chrome))))));
+    const quickRow = row => {
+      const { color, icon: symbol } = styleFor(row.target);
+      const folder = row.target.folder;
+      const fill = folder && !color ? t.muted : markFill(t, color, !folder && lettersOn());
+      const colors = row.quick === "color";
+      return h_flex().h(ROW).flex_none().items_center().justify_between().px(5)
+        .children(row.items.map((item, j) => {
+          const selected = (colors ? color : symbol) === item;
+          const bg = colors ? markFill(t, item, !folder && lettersOn()) : fill;
+          return h_flex().id(row.key + j).size(28).rounded(6).items_center().justify_center()
+            .border_1().border_color(active === row && column === j ? t.accent : "#00000000")
+            .when(selected && !colors, el => el.bg(t.selected))
+            .cursor_pointer().hover(s => s.bg(t.hover)).tooltip(colors ? PALETTE.find(([key]) => key === item)?.[1] ?? item : item)
+            .on_click(() => choose(row, j))
+            .child(colors ? h_flex().size(17).rounded(5).bg(bg).items_center().justify_center()
+              .when(selected, el => el.child(svg(icon("check")).size(12).text_color(ink(bg))))
+              : folder ? customMark(item, fill, 16) : spaceTile(item, fill));
+        }));
     };
-    const draw = (r, i) =>
+    const draw = (r, i) => r.quick ? quickRow(r) :
       v_flex()
         .flex_none()
         .when(Boolean(r.rule), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border)))
@@ -223,17 +235,15 @@ export default class Menu {
             .text_color(t.foreground)
             .when(choices[at] === r, (el) => el.bg(t.selected))
             .hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => { choose(r); if (r.colors) cx.notify(); })
+            .on_click(() => choose(r))
             .child(svg(icon(r.icon)).size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().min_w(0).truncate().child(r.label))
-            .when(!r.colors, (el) => el.child(div().max_w(112).truncate().text_size(11).text_color(t.dim).child(r.hint ?? "")))
-            .when(Boolean(r.colors), (el) => el.child(svg(icon(`chevron-${open ? "down" : "right"}`)).size(11).flex_none().text_color(t.dim))))
-        .when(Boolean(r.colors) && open, (el) => el.child(swatches()));
+            .child(div().max_w(112).truncate().text_size(11).text_color(t.dim).child(r.hint ?? "")));
     // Keep the root content-sized. Usually only the folder list needs to scroll. Several
     // projects with services can fill the menu on their own, so scroll all rows together then.
     const first = list.findIndex((r) => r.many);
     const many = list.filter((r) => r.many);
-    const tall = list.reduce((h, r) => h + (r.rule ? 9 : 0) + (r.section ? 24 : ROW) + (r.colors && open ? SWATCHES : 0), 10);
+    const tall = list.reduce((h, r) => h + (r.rule ? 9 : 0) + (r.section ? 24 : ROW), 10);
     const long = tall - Math.max(0, many.length - MANY) * ROW > MAX_HEIGHT;
     let parts;
     if (long) {
@@ -259,20 +269,16 @@ export default class Menu {
         if (e.key === "down" || e.key === "up") {
           const next = choices[(at + (e.key === "down" ? 1 : -1) + choices.length) % choices.length];
           this.selected = next?.key ?? next?.label;
-          this.swatch = -1;
+          if (!next?.quick) this.column = 0;
           if (long) this.scroll.scroll_to_item(list.indexOf(next));
           else if (next?.many && many.length > MANY) this.scroll.scroll_to_item(many.indexOf(next));
-        } else if (open && (e.key === "left" || e.key === "right")) {
-          // Through the swatches, from either end (as sheet-side).
-          const n = PALETTE.length, right = e.key === "right";
-          this.swatch = swatch < 0 ? (right ? 0 : n - 1) : (swatch + (right ? 1 : n - 1)) % n;
+        } else if (active?.quick && (e.key === "left" || e.key === "right")) {
+          const n = active.items.length;
+          this.column = (column + (e.key === "right" ? 1 : n - 1)) % n;
         } else if (e.key === "enter") {
-          if (swatch >= 0) this.chooseColor(PALETTE[swatch][0]);
-          else if (choices[at]) choose(choices[at]);
+          if (active) choose(active);
         } else if (e.key === "escape") {
-          // The swatches close first, then the menu.
-          if (open) { this.colors = false; this.swatch = -1; }
-          else closeOverlay(p.overlay);
+          closeOverlay(p.overlay);
         } else return;
         cx.stop_propagation();
         cx.notify();
