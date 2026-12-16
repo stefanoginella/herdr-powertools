@@ -1,8 +1,22 @@
 import { View, div } from "gpui-kit";
 import { v_flex, InputState } from "gpui-base";
-import { checking, props, focused, panes, pickFiles, run, shared, setShared, spaces, theme } from "herdr";
-import { discover, request } from "./client.js";
-import { bar, button, field } from "./ui.js";
+import {
+  checking,
+  props,
+  focused,
+  openOverlay,
+  panes,
+  pickFiles,
+  run,
+  shared,
+  setShared,
+  spaces,
+  theme,
+} from "herdr";
+import { cancel, discover, request } from "./client.js";
+import { connection, secretOf } from "./model.js";
+import { Confirm, Menu, menuHeight } from "./overlays.js";
+import { bar, button, field, working } from "./ui.js";
 import { Viewer } from "./viewer.js";
 
 function label(c) {
@@ -12,12 +26,28 @@ function label(c) {
 }
 
 export default class Explorer extends View {
-  init() {
-    if (props()?.tab) this.viewer = new Viewer(props());
+  init(_props, cx) {
+    // Opened by itself as a popup or a dialog: a connection's menu, the question before forgetting.
+    const p = props();
+    const Other = p?.menu ? Menu : p?.confirm ? Confirm : null;
+    if (Other) return void (this.other = new Other(p, cx));
+    if (p?.tab) this.viewer = new Viewer(p);
     this.search = InputState.new({ placeholder: "Filter tables" });
-    this.search.on("change", (_, cx) => cx.notify());
+    this.search.on("change", (_, cx) => this.refilter(cx));
     this.fields = ["Database", "User", "Port", "Password"].map((placeholder) => InputState.new({ placeholder }));
     this.fields[3].set_masked(true);
+  }
+
+  // The helper filters, over every table: ask for the first page again once typing pauses.
+  refilter(cx) {
+    const typing = (this.typing = {});
+    cx.notify();
+    cx.spawn(async (cx) => {
+      await cx.sleep(250);
+      const live = this.typing === typing && this.active && focused()?.space === this.space;
+      if (live && this.search.value().trim() !== this.wanted) this.connect(this.active, cx);
+      cx.notify();
+    });
   }
 
   load(space, cx) {
@@ -26,7 +56,8 @@ export default class Explorer extends View {
     this.saved = JSON.parse(localStorage.getItem(this.key) || "[]");
     this.found = [];
     this.fields[3].set_value("");
-    this.active = this.error = this.form = null;
+    this.close();
+    this.error = this.form = this.editing = null;
     this.search.set_value("");
     const current = (this.discovery = {});
     cx.spawn(async (cx) => {
@@ -37,45 +68,90 @@ export default class Explorer extends View {
     });
   }
 
-  work(cx, fn) {
+  // `conn`: the connection an error belongs to, drawn under its row. None: at the top.
+  work(cx, fn, conn = null) {
     const ticket = this.discovery;
-    this.error = "";
+    this.error = null;
     cx.spawn(async (cx) => {
       try {
         await fn(() => ticket === this.discovery && focused()?.space === this.space, cx);
       } catch (e) {
-        if (ticket === this.discovery) this.error = e.message;
+        if (ticket === this.discovery) this.error = { text: e.message, conn };
       }
       cx.notify();
     });
   }
 
-  save(c) {
-    this.saved.push(c);
-    localStorage.setItem(this.key, JSON.stringify(this.saved));
+  // `old`: the saved connection the form edited, replaced in place. The list is written by
+  // the next render: after an await, localStorage may answer for another copy.
+  save(c, old) {
+    const i = this.saved.indexOf(old);
+    if (i < 0) this.saved.push(c);
+    else this.saved[i] = c;
+    this.store = [this.key, JSON.stringify(this.saved)];
     this.found = this.found.filter((x) => x.Port !== c.Port);
-    this.form = null;
+    if (old && this.active === old) this.close();
+    this.form = this.editing = null;
   }
 
-  edit(c = { Engine: "mysql", Source: "Host", Port: 3306 }) {
+  edit(c = { Engine: "mysql", Source: "Host", Port: 3306 }, saved = null) {
     this.form = { ...c };
+    this.editing = saved;
+    this.error = null;
     this.fields.forEach((f, i) => f.set_value(String([c.Database, c.User, c.Port, ""][i] ?? "")));
   }
 
+  // The form's connection, saved and opened. A typed password goes to the keyring first.
+  submit(c, old, cx) {
+    this.work(cx, async (live, cx) => {
+      const values = this.fields.map((f) => f.value());
+      const conn = connection(c, values, () => this.space + "-" + Date.now());
+      if (values[3]) await request({ Action: "save", Conn: conn, SQL: values[3] });
+      if (!live()) return;
+      this.fields[3].set_value("");
+      this.save(conn, old);
+      this.connect(conn, cx);
+    });
+  }
+
+  // Stops waiting for tables. What is listed stays.
+  stop() {
+    cancel(this.task);
+    this.task = null;
+  }
+
+  close() {
+    this.stop();
+    this.active = this.tables = null;
+  }
+
+  // One page of the tables whose name contains the filter. What is listed stays, dimmed,
+  // until the answer comes. A newer request drops this one's answer and its error.
   connect(c, cx, page = 0) {
     if (!c.Database) return this.edit(c);
+    if (this.active !== c) this.close();
     this.active = c;
-    this.tables = [];
-    this.more = false;
-    this.page = page;
-    const pending = (this.pending = {});
-    this.work(cx, async (live) => {
-      const r = await request({ Action: "tables", Conn: c, Page: page });
-      if (live() && this.pending === pending) {
-        this.tables = r.Rows || [];
-        this.more = r.More;
-      }
-    });
+    this.stop();
+    const task = (this.task = {});
+    const Filter = (this.wanted = this.search.value().trim());
+    this.work(
+      cx,
+      async (live) => {
+        try {
+          const r = await request({ Action: "tables", Conn: c, Page: page, Filter }, task);
+          if (!live() || this.task !== task) return;
+          this.tables = r.Rows || [];
+          this.more = r.More;
+          this.page = page;
+          this.filter = Filter;
+        } catch (e) {
+          if (this.task === task && !task.cancelled) throw e;
+        } finally {
+          if (this.task === task) this.task = null;
+        }
+      },
+      c,
+    );
   }
 
   open(table) {
@@ -94,7 +170,35 @@ export default class Explorer extends View {
     else run("pane.split", { direction: "right", mod: "database-explorer", props });
   }
 
+  menu(c) {
+    const menu = { space: this.space, conn: c, label: label(c) };
+    openOverlay({ mod: "database-explorer", kind: "popup", width: 220, height: menuHeight(menu), props: { menu } });
+  }
+
+  // What the menu or its dialog asked for, on the saved connection it was opened on.
+  act({ op, conn }, cx) {
+    const c = this.saved.find((s) => JSON.stringify(s) === JSON.stringify(conn));
+    if (!c) return;
+    if (op === "edit") return this.edit(c, c);
+    if (op !== "forget") return;
+    this.saved = this.saved.filter((x) => x !== c);
+    this.store = [this.key, JSON.stringify(this.saved)];
+    if (this.active === c) this.close();
+    if (this.editing === c) this.form = this.editing = null;
+    if (this.error?.conn === c) this.error = null;
+    const Secret = secretOf(c);
+    if (!Secret || this.saved.some((s) => s.Secret === Secret)) return;
+    this.work(cx, async () => {
+      await request({ Action: "forget", Conn: c }).catch((e) => {
+        throw Error("Connection forgotten, but its password is still in the system keyring. " + e.message);
+      });
+    });
+  }
+
   render(cx) {
+    if (this.other) return this.other.render();
+    if (this.store) localStorage.setItem(...this.store);
+    this.store = null;
     const t = theme();
     const root = v_flex().size_full().p(8).gap(5).text_size(13).text_color(t.foreground).bg(t.surface);
     if (shared("powertools.features")?.database_explorer === false) return root.child("Database Explorer disabled");
@@ -113,6 +217,17 @@ export default class Explorer extends View {
       }
       return root.child("Looking for databases…");
     }
+    const ask = shared("database.connection");
+    if (ask && ask.time !== this.asked) {
+      this.asked = ask.time;
+      cx.spawn(async (cx) => {
+        await cx.sleep(0);
+        if (shared("database.connection")?.time !== ask.time) return;
+        setShared("database.connection", null);
+        if (Date.now() - ask.time < 10000 && ask.space === this.space) this.act(ask, cx);
+        cx.notify();
+      });
+    }
     const header = bar("head")
       .child(div().font_semibold().child("Databases"))
       .child(button("reload", "↻", (cx) => this.load(space, cx)))
@@ -130,9 +245,12 @@ export default class Explorer extends View {
         ),
       );
     root.child(header);
-    if (this.error) root.child(div().text_color(t.blocked).child(this.error));
+    const all = [...(this.saved || []), ...(this.found || [])];
+    if (this.error && (this.form || !all.includes(this.error.conn)))
+      root.child(div().text_color(t.blocked).child(this.error.text));
     if (this.form) {
       const c = this.form;
+      const old = this.editing;
       return root
         .child(
           bar("engines").children(
@@ -151,75 +269,66 @@ export default class Explorer extends View {
         )
         .child("127.0.0.1 · " + c.Source)
         .children(this.fields.map(field))
-        .child("Passwords are saved in the system keyring.")
+        .child(
+          old && secretOf(old)
+            ? "Leave the password empty to keep the saved one."
+            : "Passwords are saved in the system keyring.",
+        )
         .child(
           bar("save")
             .child(
               button("cancel", "Cancel", () => {
-                this.form = null;
+                this.form = this.editing = null;
                 this.fields[3].set_value("");
               }),
             )
             .child(
               button(
                 "save-server",
-                "Connect",
-                (cx) =>
-                  this.work(cx, async (live, cx) => {
-                    const [Database, User, port, password] = this.fields.map((f) => f.value());
-                    const Port = Number(port);
-                    if (!Database || !User || !Number.isInteger(Port) || Port < 1 || Port > 65535)
-                      throw Error("Enter database, user and port");
-                    const conn = { ...c, Database, User, Port, Secret: password ? this.space + "-" + Date.now() : "" };
-                    if (password) await request({ Action: "save", Conn: conn, SQL: password });
-                    if (!live()) return;
-                    this.fields[3].set_value("");
-                    this.save(conn);
-                    this.connect(conn, cx);
-                  }),
+                old ? "Save" : "Connect",
+                (cx) => this.submit(c, old, cx),
                 true,
               ),
             ),
         );
     }
-    if (!this.saved?.length && !this.found?.length) return root.child("Add a local server or open a SQLite file.");
+    if (!all.length) return root.child("Add a local server or open a SQLite file.");
     const list = v_flex().id("connections").flex_1().overflow_y_scrollbar();
-    for (const [i, c] of [...(this.saved || []), ...(this.found || [])].entries()) {
+    for (const [i, c] of all.entries()) {
       const active = this.active === c;
-      const row = bar("conn" + i).child(
-        button(
-          "toggle" + i,
-          (active ? "▾ " : "▸ ") + label(c),
-          (cx) => {
-            if (active) this.active = null;
-            else this.connect(c, cx);
-          },
-          active,
-        ),
+      const toggle = button(
+        "toggle" + i,
+        (active ? "▾ " : "▸ ") + label(c),
+        (cx) => {
+          if (active) this.close();
+          else this.connect(c, cx);
+        },
+        active,
       );
+      const row = bar("conn" + i);
       if (this.saved.includes(c))
-        row.child(
-          button("remove" + i, "Forget", () => {
-            this.saved = this.saved.filter((x) => x !== c);
-            localStorage.setItem(this.key, JSON.stringify(this.saved));
-            if (active) this.active = null;
-          }),
-        );
+        row.child(toggle.tooltip("Right-click for more")).on_mouse_down("right", () => this.menu(c));
+      else row.child(toggle);
       list.child(row);
+      if (this.error?.conn === c) list.child(div().px(7).pb(4).text_color(t.blocked).child(this.error.text));
       if (!active) continue;
-      list.child(button("query", "+ SQL query", () => this.open()));
-      const filter = this.search.value().toLowerCase();
-      this.tables.forEach((table, j) => {
+      const tools = bar("query").child(button("new-query", "+ SQL query", () => this.open()));
+      if (this.task) tools.child(working("Loading tables…", () => this.stop()));
+      list.child(tools);
+      const tables = v_flex().opacity(this.task ? 0.5 : 1);
+      (this.tables || []).forEach((table, j) => {
         const title = (c.Engine === "postgres" ? table[0] + "." : "") + table[1];
-        if (title.toLowerCase().includes(filter))
-          list.child(
-            button("table" + j, "   " + (table[2].toLowerCase() === "view" ? "◇ " : "▦ ") + title, () =>
-              this.open(table),
-            ),
-          );
+        tables.child(
+          button("table" + j, "   " + (table[2].toLowerCase() === "view" ? "◇ " : "▦ ") + title, () => this.open(table)),
+        );
       });
-      if (this.page) list.child(button("prev", "Previous tables", (cx) => this.connect(c, cx, this.page - 1)));
-      if (this.more) list.child(button("more", "More tables", (cx) => this.connect(c, cx, this.page + 1)));
+      if (this.tables && !this.tables.length)
+        tables.child(div().px(7).py(4).text_color(t.muted).child(this.filter ? "No tables match" : "No tables"));
+      if (this.tables && this.page)
+        tables.child(button("prev", "Previous tables", (cx) => this.connect(c, cx, this.page - 1)));
+      if (this.tables && this.more)
+        tables.child(button("more", "More tables", (cx) => this.connect(c, cx, this.page + 1)));
+      list.child(tables);
     }
     return root.child(field(this.search)).child(list);
   }

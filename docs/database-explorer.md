@@ -21,13 +21,17 @@ Open **Databases** beside Git. Turn the button off in Power Tools Settings → F
 - **+ Server** connects to 127.0.0.1. Choose MySQL, MariaDB or PostgreSQL and enter the database, user, local port and optional password. Use this for standalone Docker containers too.
 - Refresh to discover running containers whose DDEV root or Compose working directory matches the space folder. Publish port 3306 or 5432 to the host. DDEV uses its default database and login. MariaDB uses the MySQL protocol. For custom credentials or ports use **+ Server**. Stopped or unpublished services stay unavailable.
 
-Passwords use the system credential store under `herdr-db`. Forget removes the saved connection. Remove any remaining password in the system store. The panel and pane contents remain visible in Hide Names mode.
+Right-click a saved connection for its menu. **Edit…** opens the server form with its values. Saving replaces the connection. Leave the password empty to keep the saved one. **Forget…** asks first, then removes the saved connection and deletes its password from the system store. A SQLite file has only Forget. Discovered connections have no menu.
+
+Passwords use the system credential store under `herdr-db`. If a password cannot be deleted, the panel says so. Remove it in the system store then. The panel and pane contents remain visible in Hide Names mode.
+
+**Filter tables** searches every table of the open connection by name, not only the 100 listed. It ignores case. On PostgreSQL it matches `schema.table`. An error in a connection shows under that connection.
 
 ## Browse and query
 
 Open a table or view to browse 100 rows at a time. Click a heading to sort. Filter matches text across columns with SQL LIKE patterns. Use Structure, Indexes and Relations to inspect metadata. Select a cell to inspect text, JSON or serialized PHP arrays and scalar values. Copy the original value or copy a page as CSV or JSON. Results use text and null. CSV prefixes possible spreadsheet formulas with an apostrophe.
 
-The pane keeps its tabs while switching spaces. Zoom it from its header. Open **SQL** and use a selection or the whole editor. The last 20 successful queries are kept in memory per pane. Results are limited to 100 rows and 512 KiB of values. Use LIMIT and OFFSET for more. Requests time out after 15 seconds. Cancellation is best effort. Check the database before retrying an interrupted write.
+The pane keeps its tabs while switching spaces. Zoom it from its header. Open **SQL** and use a selection or the whole editor. The last 20 successful queries are kept in memory per pane. Results are limited to 100 rows and 512 KiB of values. Use LIMIT and OFFSET for more. Requests time out after 15 seconds. While one runs, the previous result stays dimmed and a spinner with **Cancel** shows under the editor or the table toolbar. Errors appear there in red. Cancellation is best effort. Check the database before retrying an interrupted write.
 
 ## Validation and writes
 

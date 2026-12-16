@@ -20,6 +20,13 @@ export async function request(payload, task = {}) {
   return result;
 }
 
+// Best effort: the helper stops when it sees the file beside its request.
+export function cancel(task) {
+  if (!task) return;
+  task.cancelled = true;
+  if (task.path) writeTextFile(task.path + ".cancel", "", null).catch(() => {});
+}
+
 export async function discover(folder) {
   if (!folder) return [];
   const labels = ["com.ddev.approot", "com.docker.compose.project.working_dir"];

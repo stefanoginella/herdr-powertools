@@ -43,6 +43,14 @@ func TestServers(t *testing.T) {
 			for _, action := range []string{"tables", "structure", "relations", "indexes"} {
 				check(action)
 			}
+			// As the panel shows it: schema.table on PostgreSQL, any case, wildcards literal.
+			for filter, n := range map[string]int{"SAMPLE_b": 1, schema + ".sample": map[bool]int{true: 1}[engine == "postgres"], "sample%": 0, "' OR 1=1 --": 0} {
+				q.Filter = filter
+				if len(check("tables").Rows) != n {
+					t.Fatalf("tables filter %q", filter)
+				}
+			}
+			q.Filter = ""
 			q.SQL = "INSERT INTO sample_books VALUES(1,'Moon')"
 			q.Confirm = check("run").Token
 			if len(check("data").Rows) != 0 {

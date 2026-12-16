@@ -1,9 +1,9 @@
 import { div } from "gpui-kit";
 import { EditorState, Editor, InputState, h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { focused, shared, setShared, theme, writeTextFile } from "herdr";
-import { request } from "./client.js";
+import { focused, shared, setShared, theme } from "herdr";
+import { cancel, request } from "./client.js";
 import { exportPage, inspect, selection } from "./model.js";
-import { bar, button, field } from "./ui.js";
+import { bar, button, field, working } from "./ui.js";
 
 export class Viewer {
   constructor(props) {
@@ -42,7 +42,7 @@ export class Viewer {
     tab.editor = EditorState.new({ language: "sql", value: "", soft_wrap: true });
     tab.editor.on("change", (_, cx) => {
       tab.pending = null;
-      tab.message = "";
+      tab.message = tab.error = "";
       const version = (tab.version = {});
       cx.notify();
       cx.spawn(async (cx) => {
@@ -77,7 +77,8 @@ export class Viewer {
     if (Action === "apply") {
       if (!pending || pending.sql !== selection(tab.editor)) {
         tab.pending = null;
-        tab.message = "Selection changed. Run again to review.";
+        tab.message = "";
+        tab.error = "Selection changed. Run again to review.";
         return;
       }
       payload.Confirm = pending.Token;
@@ -85,19 +86,19 @@ export class Viewer {
     }
     const task = (tab.task = {});
     const start = Date.now();
-    tab.message = "";
+    tab.message = tab.error = "";
     tab.pending = null;
     tab.typed.set_value("");
-    tab.cell?.release();
-    tab.cell = null;
-    if (Action !== "validate") tab.grid = null;
+    // The grid on screen stays, dimmed, while the request runs. When it ends the grid is the
+    // answer's, or gone: only a validation leaves the one before it.
+    let grid = Action === "validate" ? tab.grid : null;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
         const r = await request(payload, task);
         if (!this.tabs.includes(tab) || (version !== tab.version && Action !== "apply")) return;
         if (r.Write && Action === "run" && this.active() && this.current === tab) tab.pending = { ...r, sql: SQL };
-        if (r.Columns) tab.grid = { ...r, Rows: r.Rows || [] };
+        if (r.Columns) grid = { ...r, Rows: r.Rows || [], mode: Action, page: Page };
         tab.message =
           (r.Message || (r.Rows?.length || 0) + " rows" + (r.More ? " · limited" : "")) +
           " · " +
@@ -108,8 +109,13 @@ export class Viewer {
           this.history = [{ Conn, SQL }, ...this.history].slice(0, 20);
         }
       } catch (e) {
-        if (!automatic || version === tab.version) tab.message = e.message;
+        if (!automatic || version === tab.version) tab[e.message === "Cancelled" ? "message" : "error"] = e.message;
       } finally {
+        if (grid !== tab.grid) {
+          tab.cell?.release();
+          tab.cell = null;
+        }
+        tab.grid = grid;
         tab.task = null;
         cx.notify();
       }
@@ -135,6 +141,12 @@ export class Viewer {
     const tab = this.current;
     if (!tab) return root.child("Select a table or SQL query in Databases.");
     const t = theme();
+    // While a request runs, every control stays in its place, dimmed and doing nothing.
+    const busy = Boolean(tab.task);
+    const idle = (fn) => (cx) => tab.task || fn(cx);
+    // A grid is drawn as what it answered (its mode and page), so a click that asks for
+    // another view moves nothing until that view is there.
+    const rest = (el) => el.opacity(busy ? 0.5 : 1);
     const tabs = bar("tabs");
     this.tabs.forEach((item, i) => {
       tabs.child(
@@ -148,15 +160,15 @@ export class Viewer {
           item === tab,
         ),
       );
-      if (!item.task)
-        tabs.child(
-          button("close" + i, "×", () => {
-            item.version = {};
-            for (const state of [item.editor, item.filter, item.typed, item.cell]) state?.release();
-            this.tabs.splice(i, 1);
-            if (tab === item) this.current = this.tabs.at(-1);
-          }),
-        );
+      tabs.child(
+        button("close" + i, "×", () => {
+          if (item.task) return;
+          item.version = {};
+          for (const state of [item.editor, item.filter, item.typed, item.cell]) state?.release();
+          this.tabs.splice(i, 1);
+          if (tab === item) this.current = this.tabs.at(-1);
+        }).opacity(item.task ? 0.4 : 1),
+      );
     });
     root.child(tabs.child(button("new", "＋ SQL", (cx) => this.open({ Conn: tab.Conn }, cx))));
     const { Conn: c, pending, grid: g } = tab;
@@ -176,71 +188,79 @@ export class Viewer {
             .join("  /  "),
         ),
     );
+    // One spot, always there: the running request and its Cancel, else what went wrong, else
+    // what the last request said. Under the editor, or under a table's toolbars.
+    const status = h_flex().id("status").min_h(30).flex_none().items_center().px(7);
+    if (busy) status.child(working("Working…", () => cancel(tab.task)));
+    else if (tab.error) status.child(div().flex_1().min_w(0).text_color(t.blocked).child(tab.error));
+    else if (tab.message) status.child(div().flex_1().min_w(0).text_color(t.muted).child(tab.message));
     if (tab.editor) {
-      root.child(Editor.new(tab.editor).h(145));
-      if (!tab.task && !pending) {
-        const tools = bar("actions");
+      root.child(Editor.new(tab.editor).h(145)).child(status);
+      if (!pending) {
+        const tools = rest(bar("actions"));
         for (const action of ["Validate", "Explain", "Run"])
           tools.child(
             button(
               action,
               action,
-              (cx) => this.load(tab, cx, action.toLowerCase(), selection(tab.editor)),
+              idle((cx) => this.load(tab, cx, action.toLowerCase(), selection(tab.editor))),
               action === "Run",
             ),
           );
-        tools.child(button("history", "History", () => (tab.history = !tab.history)));
+        tools.child(button("history", "History", idle(() => (tab.history = !tab.history))));
         root.child(tools);
         if (tab.history) {
-          const history = v_flex().id("recent").h(100).overflow_y_scrollbar();
+          const history = rest(v_flex().id("recent").h(100).overflow_y_scrollbar());
           this.history
             .filter((h) => JSON.stringify(h.Conn) === JSON.stringify(c))
             .forEach(({ SQL }, i) => {
               history.child(
-                button("history" + i, SQL.slice(0, 80), () => {
-                  tab.editor.set_value(SQL);
-                  tab.history = false;
-                }),
+                button(
+                  "history" + i,
+                  SQL.slice(0, 80),
+                  idle(() => {
+                    tab.editor.set_value(SQL);
+                    tab.history = false;
+                  }),
+                ),
               );
             });
           root.child(history);
         }
       }
-    } else if (!tab.task) {
-      const modes = bar("modes");
+    } else {
+      const modes = rest(bar("modes"));
       for (const name of ["Data", "Structure", "Indexes", "Relations"])
         modes.child(
           button(
             name,
             name,
-            (cx) => {
+            idle((cx) => {
               tab.mode = name.toLowerCase();
               this.load(tab, cx);
-            },
+            }),
             tab.mode === name.toLowerCase(),
           ),
         );
       root.child(modes);
-      if (tab.mode === "data")
+      if ((busy && g ? g.mode : tab.mode) === "data")
         root.child(
-          bar("filter")
+          rest(bar("filter"))
             .child(field(tab.filter).w(185))
             .child(
-              button("apply-filter", "Filter", (cx) => {
-                tab.Filter = tab.filter.value();
-                tab.Page = 0;
-                this.load(tab, cx);
-              }),
+              button(
+                "apply-filter",
+                "Filter",
+                idle((cx) => {
+                  tab.Filter = tab.filter.value();
+                  tab.Page = 0;
+                  this.load(tab, cx);
+                }),
+              ),
             ),
         );
+      root.child(status);
     }
-    if (tab.task)
-      return root.child(
-        button("cancel", "Working…  Cancel", () => {
-          tab.task.cancelled = true;
-          if (tab.task?.path) writeTextFile(tab.task.path + ".cancel", "", null).catch(() => {});
-        }),
-      );
     if (pending) {
       root
         .child(
@@ -258,43 +278,66 @@ export class Viewer {
         actions.child(button("apply", "Execute " + pending.Write, (cx) => this.load(tab, cx, "apply", pending.sql))),
       );
     }
-    if (tab.message && !g) root.child(div().child(tab.message));
     if (!g) return root;
-    const controls = bar("results");
-    if (tab.mode === "data") {
-      if (tab.Page)
+    const controls = rest(bar("results"));
+    if (g.mode === "data") {
+      if (g.page)
         controls.child(
-          button("prev", "‹", (cx) => {
-            tab.Page--;
-            this.load(tab, cx);
-          }),
+          button(
+            "prev",
+            "‹",
+            idle((cx) => {
+              tab.Page--;
+              this.load(tab, cx);
+            }),
+          ),
         );
-      controls.child(div().child("Page " + (tab.Page + 1)));
+      controls.child(div().child("Page " + (g.page + 1)));
       if (g.More)
         controls.child(
-          button("next", "›", (cx) => {
-            tab.Page++;
-            this.load(tab, cx);
-          }),
+          button(
+            "next",
+            "›",
+            idle((cx) => {
+              tab.Page++;
+              this.load(tab, cx);
+            }),
+          ),
         );
     }
     for (const format of ["CSV", "JSON"])
-      controls.child(button(format, "Copy " + format, (cx) => cx.write_to_clipboard(exportPage(g, format === "JSON"))));
-    root.child(controls.child(div().text_color(t.muted).child(tab.message)));
+      controls.child(
+        button(
+          format,
+          "Copy " + format,
+          idle((cx) => cx.write_to_clipboard(exportPage(g, format === "JSON"))),
+        ),
+      );
+    root.child(controls);
     if (tab.cell)
       root
         .child(
-          bar("inspect")
-            .child(button("raw", "Copy original", (cx) => cx.write_to_clipboard(tab.raw)))
+          rest(bar("inspect"))
             .child(
-              button("dismiss", "Close value", () => {
-                tab.cell.release();
-                tab.cell = null;
-              }),
+              button(
+                "raw",
+                "Copy original",
+                idle((cx) => cx.write_to_clipboard(tab.raw)),
+              ),
+            )
+            .child(
+              button(
+                "dismiss",
+                "Close value",
+                idle(() => {
+                  tab.cell.release();
+                  tab.cell = null;
+                }),
+              ),
             ),
         )
         .child(Editor.new(tab.cell).h(135));
-    const area = v_flex().id("grid").flex_1().overflow_scrollbar().track_scroll(tab.scroll);
+    const area = rest(v_flex().id("grid").flex_1().overflow_scrollbar().track_scroll(tab.scroll));
     const width = Math.max(1, g.Columns.length) * 155;
     const header = h_flex().w(width).h(30).flex_none().bg(t.raised);
     g.Columns.forEach((name, j) => {
@@ -306,13 +349,13 @@ export class Viewer {
           .child(
             button(
               "sort" + j,
-              name + (tab.mode === "data" && Math.abs(tab.Sort) === n ? (tab.Sort > 0 ? " ↑" : " ↓") : ""),
-              (cx) => {
-                if (tab.mode !== "data") return;
+              name + (g.mode === "data" && Math.abs(tab.Sort) === n ? (tab.Sort > 0 ? " ↑" : " ↓") : ""),
+              idle((cx) => {
+                if (g.mode !== "data") return;
                 tab.Sort = tab.Sort === n ? -n : n;
                 tab.Page = 0;
                 this.load(tab, cx);
-              },
+              }),
             ),
           ),
       );
@@ -336,6 +379,7 @@ export class Viewer {
             .hover((s) => s.bg(t.hover))
             .child(v ?? "NULL")
             .on_click((_, cx) => {
+              if (tab.task) return;
               tab.raw = v ?? "NULL";
               tab.cell?.release();
               tab.cell = EditorState.new({ readonly: true, soft_wrap: true, value: inspect(v) });

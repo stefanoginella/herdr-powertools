@@ -22,6 +22,20 @@ export function connections(folder, rows) {
   return found;
 }
 
+// The keyring entry a connection owns. DDEV's fixed login and a connection without a password have none.
+export function secretOf(c) {
+  return c?.Secret && c.Secret !== "ddev" ? c.Secret : "";
+}
+
+// The connection the form describes, from `base` and its fields. A typed password goes to the
+// entry `base` already owns, else to a new one. An empty field keeps what is there.
+export function connection(base, [Database, User, port, password], mint) {
+  const Port = Number(port);
+  if (!Database || !User || !Number.isInteger(Port) || Port < 1 || Port > 65535)
+    throw Error("Enter database, user and port");
+  return { ...base, Database, User, Port, Secret: password ? secretOf(base) || mint() : base.Secret || "" };
+}
+
 export function selection(editor) {
   const { start, end } = editor.selected_range();
   return (start === end ? editor.value() : editor.value().slice(start, end)).trim();

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { connections, exportPage, inspect, selection } from "./model.js";
+import { connection, connections, exportPage, inspect, secretOf, selection } from "./model.js";
 
 test("discovery is limited to this project's published database ports", () => {
   const result = connections("/work", [
@@ -16,6 +16,33 @@ test("discovery is limited to this project's published database ports", () => {
       ["api", 5400],
     ],
   );
+});
+
+test("only a saved password has a keyring entry to delete", () => {
+  assert.equal(secretOf({ Secret: "space-1" }), "space-1");
+  for (const c of [{ Secret: "ddev" }, { Secret: "" }, {}, null]) assert.equal(secretOf(c), "");
+});
+
+test("an edited connection keeps its keyring entry unless it had none", () => {
+  const mint = () => "new";
+  const saved = { Engine: "mysql", Source: "Host", Database: "old", User: "u", Port: 3306, Secret: "kept" };
+  assert.deepEqual(connection(saved, ["shop", "app", "3307", ""], mint), {
+    ...saved,
+    Database: "shop",
+    User: "app",
+    Port: 3307,
+  });
+  assert.equal(connection(saved, ["shop", "app", "3307", "typed"], mint).Secret, "kept");
+  assert.equal(connection({ ...saved, Secret: "" }, ["shop", "app", "3307", "typed"], mint).Secret, "new");
+  assert.equal(connection({ ...saved, Secret: "ddev" }, ["db", "db", "3307", "typed"], mint).Secret, "new");
+  assert.equal(connection({ Engine: "postgres", Source: "Host" }, ["shop", "app", "5432", ""], mint).Secret, "");
+  for (const bad of [
+    ["", "app", "3306", ""],
+    ["shop", "", "3306", ""],
+    ["shop", "app", "0", ""],
+    ["shop", "app", "x", ""],
+  ])
+    assert.throws(() => connection(saved, bad, mint), /Enter database, user and port/);
 });
 
 test("only the selected SQL runs", () => {

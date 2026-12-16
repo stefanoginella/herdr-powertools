@@ -7,19 +7,34 @@ import (
 	"strings"
 )
 
+var likeEscape = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+
+// One page of tables whose name, as the panel shows it, contains the filter.
+// The filter is a bound value with its LIKE wildcards escaped, never SQL.
+func tablesQuery(engine, filter string, page int) (string, []any) {
+	s, name, mark := "SELECT table_schema,table_name,table_type FROM information_schema.tables WHERE table_schema=DATABASE()", "table_name", "?"
+	switch engine {
+	case "postgres":
+		s = "SELECT table_schema,table_name,table_type FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')"
+		name, mark = "table_schema || '.' || table_name", "$1"
+	case "sqlite":
+		s, name = "SELECT 'main',name,type FROM sqlite_schema WHERE type IN ('table','view')", "name"
+	}
+	var args []any
+	if filter != "" {
+		s += " AND LOWER(" + name + ") LIKE LOWER(" + mark + ") ESCAPE '!'"
+		args = append(args, "%"+likeEscape.Replace(filter)+"%")
+	}
+	return s + fmt.Sprintf(" ORDER BY 1,2 LIMIT 101 OFFSET %d", 100*max(page, 0)), args
+}
+
 func browse(ctx context.Context, tx *sql.Tx, q Request) (Result, error) {
 	pg := q.Conn.Engine == "postgres"
 	lite := q.Conn.Engine == "sqlite"
 	run := func(s string, args ...any) (Result, error) { return grid(tx.QueryContext(ctx, s, args...)) }
 	if q.Action == "tables" {
-		s := "SELECT table_schema,table_name,table_type FROM information_schema.tables WHERE table_schema=DATABASE()"
-		if pg {
-			s = "SELECT table_schema,table_name,table_type FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')"
-		}
-		if lite {
-			s = "SELECT 'main',name,type FROM sqlite_schema WHERE type IN ('table','view')"
-		}
-		return run(s + fmt.Sprintf(" ORDER BY 1,2 LIMIT 101 OFFSET %d", 100*q.Page))
+		s, args := tablesQuery(q.Conn.Engine, q.Filter, q.Page)
+		return run(s, args...)
 	}
 	delim := "\x60"
 	if pg || lite {

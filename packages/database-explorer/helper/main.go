@@ -127,6 +127,21 @@ func grid(rows *sql.Rows, err error) (Result, error) {
 	return r, rows.Err()
 }
 
+// Saves or deletes one password in the OS keyring. DDEV's fixed login and
+// connections without a password have no entry, so both are refused.
+func secret(q Request) error {
+	if q.Conn.Secret == "" || q.Conn.Secret == "ddev" {
+		return errors.New("invalid keyring entry")
+	}
+	if q.Action == "save" {
+		return keyring.Set("herdr-db", q.Conn.Secret, q.SQL)
+	}
+	if err := keyring.Delete("herdr-db", q.Conn.Secret); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "new" {
 		d, err := os.MkdirTemp("", "herdr-db-")
@@ -173,12 +188,8 @@ func main() {
 	var q Request
 	var r Result
 	if err = json.Unmarshal(b, &q); err == nil {
-		if q.Action == "save" {
-			if q.Conn.Secret == "" || q.Conn.Secret == "ddev" {
-				err = errors.New("invalid keyring entry")
-			} else {
-				err = keyring.Set("herdr-db", q.Conn.Secret, q.SQL)
-			}
+		if q.Action == "save" || q.Action == "forget" {
+			err = secret(q)
 		} else {
 			r, err = execute(ctx, q)
 		}
