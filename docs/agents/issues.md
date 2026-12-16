@@ -15,7 +15,7 @@ The open GitHub issues of the focused repository, in the right panel. It is not 
 
 ## Behavior to preserve
 
-- **Nothing runs out of sight.** No `git` or `gh` while the panel or Herdr's window is hidden, another app is in front, or the feature is off, not even for a new folder. `wasShown` is how a draw tells that the panel came back. A branch seen moving just before the panel was hidden is forgotten again (`checkRefs()`), so that it is found when the panel shows. An explicit refresh still runs.
+- **Nothing runs out of sight.** No `git` or `gh` while the panel or Herdr's window is hidden, another app is in front, or the feature is off, not even for a new folder. `wasShown` is how a draw tells that the panel came back. A branch seen moving just before the panel was hidden is forgotten again (`checkRefs()`), so that it is found when the panel shows. A read that has begun asks again before each program and each page (`go()` in `refresh()`), and one given up is `owed` for when the panel shows. An explicit refresh is finished.
 - **The frame holds the keyboard, not the row.** Herdr counts Enter and Space on the element that holds the keyboard as a click on it: with the handle on the row, the key unfolded an issue and the click folded it again. `panel.test.mjs` fails if what tracks the handle ever takes clicks.
 - The frame's border is a `focus()` style, which the app draws. Drawn from `is_focused()`, it stayed after the keyboard had left: the panel is not drawn again then.
 - `rows()` gives one entry for each child of the list, since `scroll_to_item()` takes a child's index. Keep them one to one.
@@ -25,6 +25,8 @@ The open GitHub issues of the focused repository, in the right panel. It is not 
 - `forAgent()` leaves out control characters. An escape sequence in an issue could end a terminal's bracketed paste and have the rest taken as typed.
 - The store refuses a value over 1 MiB and the write throws. `keep()` drops the oldest repositories until the issues fit in 900 KiB, counted in UTF-8 bytes, and `store()` never throws.
 - The query asks for as many labels, assignees and related issues as GitHub lets an issue have. With less, an open blocker past the limit was left out without a word and the issue stood under Ready to start.
+- Reads are numbered as they begin (`turn`, `newest`): one that ends after a later one is neither shown nor kept.
+- `gh api` gets `owner`, `name` and `cursor` with `-f`. `-F` sends a repository called `2048` as a number, which GitHub refuses.
 - A priority, type, area or blocked label is recognized by the spellings many repositories use, never by one repository's own. `data.test.mjs` lists what counts and what only looks like it.
 - Links open with `cx.open_url()`, which takes http(s) addresses only, on this computer whichever machine the project is on.
 - The letters in `HANGUL` are the list's keys as a Korean keyboard types them.

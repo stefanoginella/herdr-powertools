@@ -44,7 +44,7 @@ Cmd+Alt+Right goes to the panel as to a pane (Herdr's `pane.go`), and so does a 
 
 While it is on screen and Herdr is the active app: every five minutes, when you go to another project, a few seconds after a commit, merge, pull or push moves a branch, and on the refresh button or **Issues: Refresh** in the command palette. Otherwise it runs nothing, and catches up when you come back. Going back to a project seen before shows its issues at once.
 
-Up to 500 open issues are read, the last changed first.
+Up to 500 open issues are read, the last changed first. With more, the line above the list says so ("500 of 812 open"), and the views and the search cover those 500.
 
 To do without it, turn **Issues** off in [Power Tools Settings → Features](powertools-settings.md).
 

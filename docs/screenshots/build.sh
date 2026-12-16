@@ -499,7 +499,7 @@ nodes = [{"number": n, "title": title, "url": f"https://github.com/example/herdr
           "subIssuesSummary": {"completed": sub[0], "total": sub[1]} if sub else {"completed": 0, "total": 0}}
          for n, title, labels, hours, comments, who, waits, sub in rows]
 json.dump({"data": {"repository": {"labels": {"nodes": [{"name": l} for l in colors]},
-           "issues": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}, open(out, "w"))
+           "issues": {"totalCount": len(nodes), "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}, open(out, "w"))
 P
 mkdir -p "$A/data/issues"
 printf '{\n  "views": "{\\"example/herdr-app\\":\\"flow\\"}"\n}\n' > "$A/data/issues/store.json"

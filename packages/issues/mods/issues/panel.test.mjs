@@ -72,6 +72,60 @@ test("with the editor focused, the panel keeps the folder of the tab's terminal"
   assert.deepEqual([p.panel.repo, p.ran()], ["me/a/src", []]);
 });
 
+test("a digits-only repository name is sent as text", async () => {
+  const p = await open({ folder: "/2048" });
+  const args = app.calls.find(a => a[1] === "graphql");
+  assert.equal(p.panel.repo, "me/2048");
+  assert.equal(args[args.indexOf("name=2048") - 1], "-f");
+  assert.ok(!args.includes("-F"));
+});
+
+test("more open issues than are read are counted in the summary", async () => {
+  const p = await open({ issues: [node(1), node(2)], labels: ["bug"], total: 812, more: true });
+  assert.equal(p.ran().filter(r => r === "gh api").length, 5, "five pages at most");
+  const says = async () => { app.texts = []; await p.draw(); const t = app.texts; app.texts = null; return t; };
+  assert.ok((await says()).some(t => t.startsWith("10 of 812 open")));
+  p.panel.query.set_value("zzz");
+  assert.ok((await says()).includes("0 of 10 read match (812 open)"));
+});
+
+test("out of sight once a read has begun, no other program starts, and it is read when it shows", async () => {
+  for (const [at, state] of [["git rev-parse", {}], ["gh repo", {}], ["gh api", { more: true }]]) {
+    const p = await open({ layout: tree({ hidden: true }), ...state });
+    const run = app.exec;
+    app.exec = async (cmd, args, o) => { const r = await run(cmd, args, o); if (`${cmd} ${args[0]}` === at) app.layout = tree({ hidden: true }); return r; };
+    app.layout = tree();
+    await p.draw();
+    const ran = p.ran();
+    assert.equal(ran.at(-1), at, `nothing runs after ${at}`);
+    assert.equal(p.panel.loading, false);
+    app.exec = run; app.layout = tree();
+    await p.draw();
+    assert.ok(p.ran().includes("gh api"), `read once shown, after ${at}`);
+    assert.equal(p.panel.repo, "me/a");
+  }
+});
+
+test("a refresh asked for by hand is finished out of sight", async () => {
+  const p = await open({ more: true });
+  p.ran();
+  app.layout = tree({ hidden: true });
+  p.panel.refresh(p.cx, true);
+  await settle();
+  assert.equal(p.ran().filter(r => r === "gh api").length, 5);
+});
+
+test("a slow read that ends after a later one doesn't take its place", async () => {
+  const p = await open({ issues: [node(1)] });
+  const run = app.exec, waiting = [];
+  app.exec = (cmd, args, o) => args[1] === "graphql" ? new Promise(done => waiting.push(issues => { app.issues = issues; done(run(cmd, args, o)); })) : run(cmd, args, o);
+  p.panel.refresh(p.cx, true); await settle();
+  p.panel.refresh(p.cx, true); await settle();
+  waiting[1]([node(1), node(2)]); await settle();
+  waiting[0]([node(1)]); await settle();
+  assert.deepEqual([p.panel.issues.length, p.panel.cache.get("me/a").issues.length], [2, 2]);
+});
+
 test("the view is remembered per repository, and starts on Type without priority labels", async () => {
   const { panel, cx, draw } = await open({ labels: ["bug", "blocked: upstream"] });
   const go = async (folder, labels) => { Object.assign(app, { folder, labels }); await draw(); await draw(); return panel.shownView; };

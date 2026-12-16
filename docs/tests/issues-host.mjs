@@ -16,6 +16,7 @@ const element = globalThis.issuesElement = () => {
   const el = new Proxy(function () {}, {
     get: (_t, k) => k === Symbol.toPrimitive ? () => "" : (...a) => {
       calls.add(k);
+      if (k === "child" && typeof a[0] === "string") app.texts?.push(a[0]);
       if (k === "when" && a[0]) a[1](el);
       return el;
     },
@@ -71,11 +72,11 @@ export async function open({ kept = {}, ...state } = {}) {
   stored.data.clear();
   for (const [k, v] of Object.entries(kept)) stored.setItem(k, JSON.stringify(v));
   Object.assign(app, { folder: "/a", visible: true, active: true, layout: tree(), refs: "1", issues: [], labels: ["P1"], shared: {},
-    commands: [], bars: 0, panes: [], pane: null, copied: undefined, focus: null, programs: [], urls: [], sleeping: null, drawn: null }, state);
+    commands: [], calls: [], texts: null, total: null, more: false, bars: 0, panes: [], pane: null, copied: undefined, focus: null, programs: [], urls: [], sleeping: null, drawn: null }, state);
   app.exec = async (cmd, args, { cwd } = {}) => {
-    app.programs.push(`${cmd} ${args[0]}`);
+    app.programs.push(`${cmd} ${args[0]}`); app.calls.push(args);
     const out = args[0] === "rev-parse" ? cwd : args[0] === "for-each-ref" ? app.refs : args[0] === "repo" ? `me${cwd}`
-      : JSON.stringify({ data: { repository: { labels: { nodes: app.labels.map(name => ({ name })) }, issues: { pageInfo: { hasNextPage: false }, nodes: app.issues } } } });
+      : JSON.stringify({ data: { repository: { labels: { nodes: app.labels.map(name => ({ name })) }, issues: { totalCount: app.total ?? app.issues.length, pageInfo: { hasNextPage: app.more, endCursor: "next" }, nodes: app.issues } } } });
     return { code: 0, stdout: out, stderr: "" };
   };
   const cx = { notify() {}, open_url(url) { app.urls.push(url); }, write_to_clipboard(text) { app.copied = text; }, stop_propagation() {},
