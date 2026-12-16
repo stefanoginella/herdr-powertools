@@ -13,6 +13,12 @@ mkdir -p "$HOME/.local/bin"
 
 On Windows, run `go build -o herdr-db.exe .` inside the helper folder and put the executable in a folder on PATH. Ensure Herdr can find it on PATH and rebuild when updating. No database client or background server is needed for the explorer itself.
 
+## Hide Names
+
+With [Hide Names](hide-names.md) on, the panel and pane use matching made-up names for connections, schemas, tables and columns. Every data value, including NULL, appears as `••••••` even when you open it. Row counts, common data types and primary key marks stay visible. The explorer hides connection details, filter text, SQL, history and error details.
+
+You can browse, sort and page through tables. **Copy still puts real values on your clipboard**, including the original column names in CSV and JSON. Show names again to change filters, add, edit or forget connections, or run SQL. Hiding names clears an open write confirmation. Requests already sent can still finish.
+
 ## Connect
 
 Open **Databases** beside Git, press **Ctrl+Cmd+D**, or choose **Databases** in the command palette. The button and the key close the panel again. The feature must be on in Power Tools Settings → Features to connect: turn it off there only to hide it. Only local spaces are supported. Each space keeps its own connections.

@@ -1,6 +1,6 @@
 # Hide Names
 
-For a screenshot or a screen share: Cmd+Shift+H (or "Hide Names / Show Names" in the command palette) gives every space, folder, tab, branch and machine around the content a plausible made-up name, in the sidebar (its machine menu too), the agents list, the tab bar, the pane headers, the status bar and its recent workspaces menu, the Usage dialog and the notifications. The same real name always gets the same made-up one. What the panes and the right panel show stays real: that is the content you chose to show. Press it again to show the names; the app also shows them again when it starts.
+For a screenshot or a screen share: Cmd+Shift+H (or "Hide Names / Show Names" in the command palette) gives every space, folder, tab, branch and machine around the content a plausible made-up name, in the sidebar (its machine menu too), the agents list, the tab bar, the pane headers, the status bar and its recent workspaces menu, the Usage dialog and the notifications. The same real name always gets the same made-up one. Press it again to show the names; the app also shows them again when it starts.
 
 ![The sidebar, tab bar and pane header with real names, and the same window with made-up names](images/hide-names.webp)
 
@@ -17,7 +17,9 @@ In [Go To](go-to.md), Hide Names disguises the results and disables message prev
 
 In [Agent Usage](usage.md#subscriptions), Hide Names disguises account labels and remote machine names in the dashboard, sidebar and settings. The Claude and Pi setup guides hide private folders while keeping filenames visible. Copy buttons still put the full paths and commands on the clipboard.
 
-Only what is drawn changes. A rename dialog still holds the real name, and copying a machine’s login command copies the real one.
+In [Database Explorer](database-explorer.md#hide-names), the panel and pane mask names, values and SQL. You can browse and copy the original data. SQL and connection changes are disabled.
+
+A rename dialog still holds the real name, and copying a machine’s login command copies the real one.
 
 Notifications show in a card of one size, names shown or hidden: a title or a text too long for it is cut to its first line, and resting the pointer on the card shows all of it. Herdr's own notification card grows with its text, but Herdr gives that card only to its own notifications mod.
 

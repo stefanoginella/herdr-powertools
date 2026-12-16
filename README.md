@@ -173,7 +173,7 @@ Browse SQLite, MySQL, MariaDB and PostgreSQL in the current space. Check SQL and
 
 ### Hide Names
 
-**A screenshot without your project names.** <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> gives every space, folder, tab, branch and machine around the content a plausible made-up name, the same one every time. What the panes show stays real: that is the content you chose to show.
+**A screenshot without your project names.** <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> gives every space, folder, tab, branch and machine around the content a plausible made-up name, the same one every time. Database Explorer also masks names, cell values and SQL. Terminals, files and diffs stay visible.
 
 ![The same window twice: with its real names, and with made-up names](docs/images/hide-names.webp)
 

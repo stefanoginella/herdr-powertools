@@ -40,6 +40,7 @@ export class Menu {
 
   render() {
     const t = theme();
+    if (shared("names.hidden")) return div().p(10).text_color(t.muted).child("Names hidden · Esc to close");
     const { menu, overlay } = this.p;
     const list = rows(menu);
     const choose = (r) => {
@@ -121,6 +122,7 @@ export class Confirm {
 
   render() {
     const t = theme();
+    if (shared("names.hidden")) return div().p(10).text_color(t.muted).child("Names hidden · Esc to close");
     const { confirm: c, overlay } = this.p;
     const yes = () => {
       closeOverlay(overlay);

@@ -1,6 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { EditorState, Editor, InputState, h_flex, v_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { focused, shared, setShared, theme, window as app } from "herdr";
+import { alias, MASK, privateCell, privateConnection, privateType } from "./privacy.js";
 import { cancel, request } from "./client.js";
 import {
   cellText,
@@ -124,6 +125,7 @@ export class Viewer {
   }
 
   open({ Conn, Schema, Table }, cx) {
+    if (!Table && shared("names.hidden")) return;
     const key = JSON.stringify([Conn, Schema, Table]);
     const old = Table && this.tabs.find((x) => x.key === key);
     if (this.current) this.current.pending = null;
@@ -198,6 +200,8 @@ export class Viewer {
 
   load(tab, cx, Action = tab.mode, SQL = "", automatic = false) {
     if (!this.active() || tab.task) return;
+    // Includes keyboard Run, delayed validation, preview and write confirmation.
+    if (shared("names.hidden") && !MODES.some(([mode]) => mode === Action)) return;
     // The first request of a table tab that came back with the pane.
     const first = tab.resumed;
     tab.resumed = false;
@@ -228,7 +232,8 @@ export class Viewer {
       try {
         const r = await request(payload, task);
         if (!this.tabs.includes(tab) || (version !== tab.version && Action !== "apply")) return;
-        if (r.Write && Action === "run" && this.active() && this.current === tab) tab.pending = { ...r, sql: SQL };
+        if (r.Write && Action === "run" && !shared("names.hidden") && this.active() && this.current === tab)
+          tab.pending = { ...r, sql: SQL };
         if (r.Columns) grid = answer(r, Action, Page, Sort, Filter);
         // The last page says how many rows there are. Before it, a count does.
         if (Action === "data" && r.More) this.countRows(tab, cx, Filter);
@@ -345,11 +350,19 @@ export class Viewer {
 
   // The pane's tabs, as the editor's: each one unit with what it is (a table or a query),
   // its title and, on the shown one and under the pointer, its close button. Then New query.
-  tabStrip(t, tab) {
+  tabStrip(t, tab, hidden) {
     const list = h_flex().id("tab-list").flex_shrink(1).min_w(0).h_full().gap(2).items_center().overflow_x_scroll();
     this.tabs.forEach((item, i) => {
       const on = item === tab;
-      const close = h_flex().id("close" + i).size(18).flex_none().items_center().justify_center().rounded(5);
+      const title = hidden ? (item.Table ? alias("table", item.Table) : "Query " + item.n) : item.title;
+      const connection = hidden ? privateConnection(item.Conn) : describe(item.Conn);
+      const close = h_flex()
+        .id("close" + i)
+        .size(18)
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(5);
       if (on || this.hot === item.n) {
         close.text_color(t.dim).child(svg(CHROME("x")).size(11).flex_none());
         if (item.task) close.opacity(0.4);
@@ -380,7 +393,7 @@ export class Viewer {
           .text_color(on ? t.foreground : t.muted)
           .when(on, (el) => el.bg(t.selected))
           .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-          .tooltip((item.Table ? item.title : item.title + " · SQL") + " · " + describe(item.Conn).full)
+          .tooltip((item.Table ? title : title + " · SQL") + " · " + connection.full)
           .on_hover((over, cx) => {
             if (over) this.hot = item.n;
             else if (this.hot === item.n) this.hot = null;
@@ -398,7 +411,7 @@ export class Viewer {
               .flex_none()
               .text_color(on ? t.accent : t.dim),
           )
-          .child(div().min_w(0).truncate().child(item.title))
+          .child(div().min_w(0).truncate().child(title))
           .child(close),
       );
     });
@@ -414,15 +427,18 @@ export class Viewer {
       .border_color(t.border)
       .child(list)
       .child(
-        icon("new", CHROME("plus"), "New SQL query on this connection", (cx) => this.open({ Conn: tab.Conn }, cx)),
+        icon("new", CHROME("plus"), "New SQL query on this connection", (cx) => this.open({ Conn: tab.Conn }, cx), {
+          off: hidden,
+        }),
       );
   }
 
   // Where the shown tab is: the engine, the database, the schema, and the rest in a dimmer
   // hand at the end. All of it is in the tooltip.
-  where(t, tab) {
+  where(t, tab, hidden) {
     const c = tab.Conn;
-    const d = describe(c);
+    const d = hidden ? privateConnection(c) : describe(c);
+    const schema = hidden && tab.Schema ? alias("schema", tab.Schema) : tab.Schema;
     const next = () => svg(CHROME("chevron-right")).size(10).flex_none().text_color(t.dim);
     const el = h_flex()
       .id("where")
@@ -433,12 +449,13 @@ export class Viewer {
       .items_center()
       .text_size(11.5)
       .text_color(t.muted)
-      .tooltip(d.full + (tab.Schema ? " · " + tab.Schema : ""))
+      .tooltip(d.full + (schema ? " · " + schema : ""))
       .child(svg(ICON("database")).size(12).flex_none().text_color(t.dim))
       .child(div().flex_none().child(d.engine))
       .child(next())
       .child(div().flex_shrink(1).min_w(0).truncate().text_color(t.foreground).child(d.name));
-    if (tab.Schema) el.child(next()).child(div().flex_shrink(1).min_w(0).truncate().child(tab.Schema));
+    if (schema) el.child(next()).child(div().flex_shrink(1).min_w(0).truncate().child(schema));
+    if (hidden) return el;
     const rest = [d.where && "127.0.0.1" + d.where, c.User && "user " + c.User, d.from].filter(Boolean).join(" · ");
     return el.child(div().flex_1().min_w(20).truncate().text_right().text_color(t.dim).child(rest));
   }
@@ -557,16 +574,20 @@ export class Viewer {
     // A grid is drawn as what it answered (its mode and page), so a click that asks for
     // another view moves nothing until that view is there.
     const rest = (el) => el.opacity(busy ? 0.5 : 1);
+    const hidden = Boolean(shared("names.hidden"));
+    if (hidden) tab.pending = null;
     const { pending, grid: g } = tab;
-    root.child(this.tabStrip(t, tab)).child(this.where(t, tab));
+    root.child(this.tabStrip(t, tab, hidden)).child(this.where(t, tab, hidden));
     // One spot, always there: the running request and its Cancel, else what went wrong, else
     // what the last request said. Under the editor, or under a table's toolbars.
     const status = h_flex().id("status").min_h(28).flex_none().items_center().px(12).text_size(11.5);
     const say = (text, color) => status.child(div().flex_1().min_w(0).py(4).text_color(color).child(text));
     if (busy) status.child(working("Working…", () => cancel(tab.task)));
-    else if (tab.error) say(tab.error, t.blocked);
+    else if (tab.error) say(hidden ? "Database request failed" : tab.error, t.blocked);
+    else if (hidden) say(tab.editor ? "SQL and history hidden · Run disabled" : "Names hidden · Browse only", t.muted);
     else if (tab.message) say(tab.message, t.muted);
-    if (tab.editor) {
+    if (tab.editor && hidden) root.child(status);
+    else if (tab.editor) {
       root
         .child(div().flex_none().border_t(1).border_b(1).border_color(t.border).child(Editor.new(tab.editor).h(145)))
         .child(status);
@@ -612,7 +633,7 @@ export class Viewer {
           ),
         ),
       );
-      if ((busy && g ? g.mode : tab.mode) === "data")
+      if (!hidden && (busy && g ? g.mode : tab.mode) === "data")
         root.child(
           rest(bar("filter"))
             .child(field(tab.filter).w(220))
@@ -664,11 +685,12 @@ export class Viewer {
           tip: "Copy this page as " + format,
         }),
       );
-    root.child(controls).child(rest(this.grid(tab, g, t)));
+    const columns = hidden ? g.Columns.map((name) => alias("column", name)) : g.Columns;
+    root.child(controls).child(rest(this.grid(tab, g, t, columns, hidden)));
     // The open value, in a strip under the grid: the grid's top stays where it is.
     const at = tab.cell && tab.at;
     if (!at) return root;
-    const where = g.Columns[at.col] + " · row " + ((data ? g.page * 100 : 0) + at.row + 1);
+    const where = columns[at.col] + " · row " + ((data ? g.page * 100 : 0) + at.row + 1);
     return root
       .child(
         rest(bar("inspect"))
@@ -683,7 +705,7 @@ export class Viewer {
           )
           .child(icon("dismiss", CHROME("x"), "Close value", () => this.strip(tab, false), still)),
       )
-      .child(rest(div().flex_none().child(Editor.new(tab.cell).h(135))));
+      .child(hidden ? div().px(12).py(8).child(MASK) : rest(div().flex_none().child(Editor.new(tab.cell).h(135))));
   }
 
   // The last queries that ran on the shown tab's connection, newest first: one line each in
@@ -815,17 +837,20 @@ export class Viewer {
   // owns one axis takes a movement along the other for its own: rows that own only "down"
   // would go down on a sideways swipe, and the outer area sideways on a plain wheel. An
   // area that owns both keeps the larger movement and drops the other, as one area would.
-  grid(tab, g, t) {
+  grid(tab, g, t, columns, hidden) {
+    // Don't reveal the longest value in each column through its width.
+    const widths = hidden ? columns.map(() => 132) : g.widths;
+    const types = hidden ? g.types.map(privateType) : g.types;
     const data = g.mode === "data";
     const rows = "rows" + tab.n;
     const across = "across" + tab.n;
-    const head = g.types.some(Boolean) ? 40 : 30;
+    const head = types.some(Boolean) || g.keys.length ? 40 : 30;
     // The highlighted cell, where the keys are. Its row is lit too while its value is open.
     const at = tab.at;
     const header = h_flex().h(head).flex_none().bg(t.raised).border_b(1).border_color(t.border);
-    g.Columns.forEach((name, j) => {
+    columns.forEach((name, j) => {
       const n = j + 1;
-      const key = g.keys.includes(name);
+      const key = g.keys.includes(g.Columns[j]);
       const title = h_flex().gap(4).child(div().min_w(0).truncate().font_medium().child(name));
       if (data && Math.abs(g.sort) === n)
         title.child(
@@ -836,16 +861,16 @@ export class Viewer {
         );
       const type = h_flex().gap(4).text_size(10.5).text_color(t.dim);
       if (key) type.child(div().flex_none().font_semibold().text_color(t.accent).child("PK"));
-      type.child(div().min_w(0).truncate().child(g.types[j]));
+      type.child(div().min_w(0).truncate().child(types[j]));
       const cell = v_flex()
         .id("sort" + j)
-        .w(g.widths[j])
+        .w(widths[j])
         .h_full()
         .flex_none()
         .px(7)
         .justify_center()
         .overflow_hidden()
-        .tooltip([name, g.types[j], key && "primary key"].filter(Boolean).join(" · "))
+        .tooltip([name, types[j], key && "primary key"].filter(Boolean).join(" · "))
         .child(g.right[j] ? title.justify_end() : title);
       if (head > 30) cell.child(g.right[j] ? type.justify_end() : type);
       // A heading sorts by its column, and takes the pointer only while it can.
@@ -873,15 +898,15 @@ export class Viewer {
         const lit = here && at.col === j;
         const cell = div()
           .id("cell-" + i + "-" + j)
-          .w(g.widths[j])
+          .w(widths[j])
           .h_full()
           .flex_none()
           .px(7)
           .line_height(ROW + "px")
           .truncate()
-          .text_color(v == null ? t.dim : t.foreground)
+          .text_color(!hidden && v == null ? t.dim : t.foreground)
           .hover((s) => s.bg(lit ? tint(t.accent, "59") : t.hover))
-          .child(g.texts[i][j])
+          .child(hidden ? privateCell(g.mode, g.Columns[j], v) : g.texts[i][j])
           .on_click((_, cx) => {
             this.pick(tab, i, j);
             cx.notify();
@@ -892,11 +917,11 @@ export class Viewer {
       body.child(line);
     });
     // Room past the last column and the last row, where the bars are drawn over the grid.
-    const width = g.widths.reduce((sum, w) => sum + w, BAR);
+    const width = widths.reduce((sum, w) => sum + w, BAR);
     body.child(div().h(BAR).flex_none());
     // Where the highlighted column is, for the keys: an area is scrolled from code only to
     // one of its own children, and the columns are not the outer area's.
-    const left = at ? g.widths.slice(0, at.col).reduce((sum, w) => sum + w, 0) : 0;
+    const left = at ? widths.slice(0, at.col).reduce((sum, w) => sum + w, 0) : 0;
     return div()
       .id("grid" + tab.n)
       .relative()
@@ -922,7 +947,7 @@ export class Viewer {
               .absolute()
               .top(0)
               .left(left)
-              .w(at ? g.widths[at.col] : 0)
+              .w(at ? widths[at.col] : 0)
               .h(1),
           ),
       )

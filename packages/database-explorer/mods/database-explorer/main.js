@@ -21,6 +21,7 @@ import * as fieldKeys from "./fieldkeys.js";
 import { ENGINE, connection, describe, panelPath, secretOf, shownTable, spaceFolders, unclaimed } from "./model.js";
 import { Confirm, Launch, Menu, menuHeight } from "./overlays.js";
 import { CHROME, ICON, button, empty, field, finder, heading, icon, segmented, working } from "./ui.js";
+import { alias, privateConnection } from "./privacy.js";
 import { Viewer } from "./viewer.js";
 
 const MOD = "database-explorer";
@@ -160,6 +161,7 @@ export default class Explorer extends View {
   }
 
   edit(c = { Engine: "mysql", Source: "Host", Port: 3306 }, saved = null) {
+    if (shared("names.hidden")) return;
     this.form = { ...c };
     this.editing = saved;
     this.error = null;
@@ -201,7 +203,7 @@ export default class Explorer extends View {
   // One at a time: until it settles the form's buttons and Enter do nothing, since the
   // keyring's answer cannot be called back.
   submit(c, old, cx) {
-    if (this.submitting) return;
+    if (this.submitting || shared("names.hidden")) return;
     this.submitting = true;
     this.work(cx, async (live, cx) => {
       try {
@@ -292,12 +294,14 @@ export default class Explorer extends View {
   }
 
   menu(c) {
+    if (shared("names.hidden")) return;
     const menu = { space: this.space, conn: c, label: label(c) };
     openOverlay({ mod: "database-explorer", kind: "popup", width: 220, height: menuHeight(menu), props: { menu } });
   }
 
   // What the menu or its dialog asked for, on the saved connection it was opened on.
   act({ op, conn }, cx) {
+    if (shared("names.hidden")) return;
     const c = this.saved.find((s) => JSON.stringify(s) === JSON.stringify(conn));
     if (!c) return;
     if (op === "edit") return this.edit(c, c);
@@ -318,9 +322,10 @@ export default class Explorer extends View {
 
   // Opens a SQLite file the person picks, saved and connected.
   pick(cx) {
+    if (shared("names.hidden")) return;
     this.work(cx, async (live, cx) => {
       const paths = await pickFiles({ prompt: "Open database", multiple: false });
-      if (paths?.length && live()) {
+      if (paths?.length && live() && !shared("names.hidden")) {
         const c = { Engine: "sqlite", Database: paths[0], Source: "File" };
         this.save(c);
         this.connect(c, cx);
@@ -413,7 +418,7 @@ export default class Explorer extends View {
   // port in a dimmer hand, all of it in the tooltip. A saved one has its menu on a button
   // too, for who never right-clicks.
   row(t, c, i) {
-    const d = describe(c);
+    const d = this.hidden ? privateConnection(c) : describe(c);
     const active = this.active === c;
     const el = h_flex()
       .id("conn" + i)
@@ -447,7 +452,7 @@ export default class Explorer extends View {
           .text_color(t.dim)
           .child([d.engine, d.where, d.from].filter(Boolean).join(" · ")),
       );
-    if (!this.saved.includes(c)) return el;
+    if (this.hidden || !this.saved.includes(c)) return el;
     const tip = c.Engine === "sqlite" ? "Forget this connection…" : "Edit or forget this connection…";
     return el
       .pr(2)
@@ -470,6 +475,7 @@ export default class Explorer extends View {
       .items_center()
       .child(
         button("new-query", "New SQL query", () => this.open(), {
+          off: this.hidden,
           icon: CHROME("terminal"),
           tip: "Write SQL on this connection, beside the terminals",
         }),
@@ -484,7 +490,9 @@ export default class Explorer extends View {
     const tables = v_flex().opacity(this.task ? 0.5 : 1);
     (this.tables || []).forEach((table, j) => {
       const view = table[2].toLowerCase() === "view";
-      const title = (c.Engine === "postgres" ? table[0] + "." : "") + table[1];
+      const schema = this.hidden ? alias("schema", table[0] ?? "") : table[0];
+      const name = this.hidden ? alias("table", table[1]) : table[1];
+      const title = (c.Engine === "postgres" ? schema + "." : "") + name;
       const on = Boolean(shown) && shown[0] === (table[0] ?? "") && shown[1] === table[1];
       tables.child(
         h_flex()
@@ -610,19 +618,35 @@ export default class Explorer extends View {
         cx.notify();
       });
     }
+    this.hidden = Boolean(shared("names.hidden"));
     root.child(
-      this.head(t, bare, [
-        icon("reload", ICON("refresh"), "Look for this space's databases again", (cx) => this.load(space, cx)),
-        icon("host", ICON("add-server"), "Add a server…", () => this.edit()),
-        icon("file", ICON("add-file"), "Open a SQLite file…", (cx) => this.pick(cx)),
-      ]),
+      this.head(
+        t,
+        bare,
+        this.hidden
+          ? []
+          : [
+              icon("reload", ICON("refresh"), "Look for this space's databases again", (cx) => this.load(space, cx)),
+              icon("host", ICON("add-server"), "Add a server…", () => this.edit()),
+              icon("file", ICON("add-file"), "Open a SQLite file…", (cx) => this.pick(cx)),
+            ],
+      ),
     );
     const saved = this.saved || [];
     const found = this.found || [];
     const all = [...saved, ...found];
     if (this.error && (this.form || !all.includes(this.error.conn)))
-      root.child(div().px(14).py(5).text_size(11.5).text_color(t.blocked).child(this.error.text));
-    if (this.form) return root.child(this.server(t, this.form, this.editing));
+      root.child(
+        div()
+          .px(14)
+          .py(5)
+          .text_size(11.5)
+          .text_color(t.blocked)
+          .child(this.hidden ? "Database request failed" : this.error.text),
+      );
+    if (this.hidden) root.child(say("Names hidden · Browse only"));
+    if (this.form && !this.hidden) return root.child(this.server(t, this.form, this.editing));
+    if (!all.length && this.hidden) return root.child(say("No databases yet"));
     if (!all.length)
       return root.child(
         empty(
@@ -648,12 +672,21 @@ export default class Explorer extends View {
       items.forEach((c, n) => {
         list.child(this.row(t, c, from + n));
         if (this.error?.conn === c)
-          list.child(div().pl(27).pr(8).pb(4).text_size(11.5).text_color(t.blocked).child(this.error.text));
+          list.child(
+            div()
+              .pl(27)
+              .pr(8)
+              .pb(4)
+              .text_size(11.5)
+              .text_color(t.blocked)
+              .child(this.hidden ? "Database request failed" : this.error.text),
+          );
         if (this.active === c) list.children(this.inside(t, c));
       });
     };
     part("Saved", "Connections you added in this space", saved, 0);
     part("Found", "Running DDEV and Docker Compose databases of this space's folder", found, saved.length);
-    return root.child(h_flex().flex_none().px(12).pb(6).child(finder("find", this.search))).child(list);
+    if (!this.hidden) root.child(h_flex().flex_none().px(12).pb(6).child(finder("find", this.search)));
+    return root.child(list);
   }
 }
