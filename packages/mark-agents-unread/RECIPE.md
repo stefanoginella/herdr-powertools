@@ -1,22 +1,26 @@
-# Mark Agents Unread
+# Agents Sidebar
 
-Mark an idle agent unread when you want to return to its answer later. It moves to Done in the agents list, where it stays until you revisit it or it starts working again.
+See which agents need you and follow their tasks as they work. Group agents by priority or space, pin the ones you want to keep in view and mark idle agents unread to revisit their answers.
 
-![An idle agent marked unread in the sidebar](preview.png)
+![Agents Sidebar with six agents grouped under Needs you, Done, Working and Idle](preview.png)
 
 ## What you see
 
-Keep the familiar Agents sidebar and its priority groups for agents that need attention, are done, are working or are idle. At the end of an idle row, use the existing status-dot space for a clickable ring. An unread agent takes the Done color. Show Pin or Unpin on hover. Offer Close on hover and in the row's menu for unpinned idle agents with a pane and no unread mark.
+Show the agent count and sort button beside **Agents**. Keep pinned agents first, then group the rest by priority (Needs you, Done, Working, Idle) or by space. Show each agent's tasks and helpers below its row. At the end of an idle row, use the existing status-dot space for a clickable ring. An unread agent takes the Done color. Show Pin or Unpin on hover. Offer Close on hover and in the row's menu for unpinned idle agents with a pane and no unread mark.
 
 ## How it behaves
 
-Click the ring or right-click a row to mark it unread or read. Marking the currently focused agent leaves it marked until the user visits another pane and returns. New work clears the mark. Cmd+Alt+1 through 9 select the corresponding visible agents in list order. Keep Herdr's space grouping, priority sorting, pinning and sub-agent navigation. A pin or unpin shows at once for up to four seconds while `hc label <address> herdr.pinned=1|` is written, and reverts if the write fails.
+Click a row to focus its agent. Cmd+Alt+1 through 9 select agents in list order. Click a group heading to fold it or an agent's icon to fold its helpers. A helper that needs attention forces its list open. A pin or unpin shows at once for up to four seconds while `hc label <address> herdr.pinned=1|` is written, and reverts if the write fails.
 
-Under an agent's row, its task list (OMP's todos, Claude Code's tasks or TodoWrite list, Codex's plan): whole for the focused agent and a blocked one, done tasks ticked and struck through, folded past 8 lines into "N earlier" (saying how many of those aren't done) and "N more"; one line with the current task for another working agent; a count chip ("2/5", "✓ 3/3") on the row that folds and unfolds it.
+Cmd+Alt+P steps through agents needing attention, longest wait first, then finished and marked unread replies, newest first.
+
+Click the ring or choose **Mark as unread** from an idle agent's menu. In the priority view, an unpinned idle agent moves to Done. Click the dot or choose **Mark as read** to clear the mark. It also clears when the user returns from another pane or the agent starts working again.
+
+Show OMP's todos, Claude Code's tasks or TodoWrite list, and Codex's plan. Expand the list for the focused agent and any agent that needs attention. Tick and strike through completed tasks. Fold lists longer than eight lines into "N earlier" (including the unfinished count) and "N more". For other working agents, show only the current task. Click the count ("2/5", "✓ 3/3") to fold or expand the list.
 
 ## Built from
 
-Install `mods/mark-agents-unread/`, merge the package keys, and point the personal layout's existing `agents` block at `mark-agents-unread`. Read `agents()` and `focused()`, keep marks by terminal address in shared `agents.unread`, and publish the drawn order with `setAgentOrder()`. Reopen the mod with menu props for its row menu. The palette command `mark-agents-unread.toggle` acts on the focused agent.
+Install `mods/mark-agents-unread/`, merge the package keys, and point the personal layout's existing `agents` block at `mark-agents-unread`. Read `agents()` and `focused()`, keep marks by terminal address in shared `agents.unread`, and publish the drawn order with `setAgentOrder()`. Reopen the mod with `agentMenu` props for its row menu. Keep the row, the menu, the marks and the pins in files the Spaces sidebar ships too (`agent-row.js`, `agent-menu.js`, `unread.js`, `agent-pins.js`), so both draw the same rows. When the layout's `agents` option is `spaces`, the layout gives this block 0 px: draw nothing, set no agent order and read no tasks, but keep settling marks, writing pin requests and taking the toggle command. The palette command `mark-agents-unread.toggle` acts on the focused agent.
 
 ## Watch out
 

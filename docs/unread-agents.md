@@ -1,25 +1,38 @@
-# Mark Agents Unread
+# Agents Sidebar
 
-Marks an idle agent as unread: it goes back under Done, with the done dot, as a reminder to look at it later.
+<a id="mark-agents-unread"></a>
 
-![The Agents list grouped by Needs you, Done, Working and Idle, before and after an idle agent is marked unread](images/unread-agents.webp)
+See which agents need you, follow their [tasks](#agent-tasks) and jump to their terminals. Pin an agent to keep it at the top or mark it unread to come back to its answer.
 
-*The Agents list before and after: the idle agent marked unread goes under Done. The names in the pictures are made up.*
+The package folder and mod ID are still `mark-agents-unread`. Existing layouts, shortcuts and task hooks keep working without changes.
 
-- **Mark as unread:** click the empty ring at the end of an idle agent's row, or right-click the row.
-- **Mark as read:** click the same spot again, or right-click the row. It also happens by itself: when you open the agent again after having been somewhere else, and when the agent starts working.
+## Find an agent
 
-- Hover over a row or right-click it to pin or unpin an agent. The row moves at once; if the pin can't be saved, it goes back. Close is available in both places for unpinned idle agents with no unread mark. Closing the pane ends its terminal.
+Use the sort button beside **Agents** to switch between **Priority** and **Grouped by space**. Priority groups agents under **Needs you**, **Done**, **Working** and **Idle**. Pinned agents come first in either view. Click a group heading to fold or expand it.
 
-Marking the agent you are looking at keeps it marked until you leave and come back. The mark lives in the list only: the tab bar and the spaces sidebar still show the agent as idle.
+- **Jump to an agent.** Click its row. Cmd+Alt+1 through Cmd+Alt+9 select the first nine agents in list order. The Windows shortcuts are Alt+Shift+1 through Alt+Shift+9.
+- **Jump to the next agent needing attention.** Cmd+Alt+P (Windows Alt+Shift+P) runs `mark-agents-unread.next-attention`. It steps through waiting agents, then finished and manually unread replies, in the same order as [Go To](go-to.md). Returning from another pane clears the unread mark and keeps your place for the next jump. If the only unread agent is already focused, selecting it again leaves the mark in place. This works with either sidebar arrangement. The command palette calls it **Go to Next Agent Needing Attention**.
+- **Show helpers.** Click the agent's icon or the arrow on its row to fold or expand its helpers. A helper that needs you always shows. Click a helper to open its pane or peek at its terminal.
+- **Pin or unpin.** Click the pin that appears when you hover over a row, or right-click the row and choose **Pin to the top** or **Unpin**. The row moves at once. If the pin can't be saved, the row moves back.
+- **Close an agent.** Hover over the row or right-click it and choose **Close**. This ends its terminal. Close is available for idle agents with a pane, no pin and no unread mark.
 
-One command can be bound in `keys.json`: `mark-agents-unread.toggle` marks the agent you are looking at, or clears its mark. It is also in the command palette.
+In the Power Tools layout, **Settings → Look → Agents → Under their spaces** moves agent rows into the [Spaces Sidebar](spaces-sidebar.md#agents-under-their-spaces). Pins, unread marks, Close and the row menu work there too. The numbered shortcuts follow the new order. Choose **Separate list** to see task lists.
 
-**Jump to an agent:** Cmd+Alt+1 to Cmd+Alt+9 go to the first to ninth agent, in the order the list draws them.
+## Mark an agent unread
+
+Click the empty ring on an idle agent's row or right-click the row and choose **Mark as unread**. The ring becomes a solid dot. In the priority view, an unpinned agent moves from **Idle** to **Done**.
+
+![An idle agent in the Agents list before and after it is marked unread and moves to Done](images/unread-agents.webp)
+
+Click the dot or choose **Mark as read** to clear the mark. It also clears when you return to the agent after visiting another pane or when the agent starts working again.
+
+The Spaces Sidebar counts a marked agent as done on its space and any folded folder above it. Herdr still treats it as idle for the tab bar and sounds.
+
+For the focused agent, use **Mark Agent Unread / Read** in the command palette or bind `mark-agents-unread.toggle` in `keys.json`.
 
 ## Agent tasks
 
-The task list an agent keeps while it works shows under its row: OMP's todos (also when you edit them with `/todo`), Claude Code's tasks (TaskCreate, or the older TodoWrite list; a finished list stays, though Claude Code deletes its task files then, as it is rebuilt from the session's transcript) and Codex's plan.
+The separate Agents list shows Claude Code's tasks, Codex's plan and OMP's todos under each agent's row. Edits you make with OMP's `/todo` appear here too. For Claude Code, the sidebar supports both TaskCreate and the older TodoWrite lists. It rebuilds completed lists from the session transcript when Claude Code deletes the task files.
 
 - **The agent you are looking at, and one that needs you,** show the whole list: done tasks ticked and struck through, the one in progress with a spinner, the rest still to do. Past 8 lines the earliest tasks fold into "N earlier", which says how many of them aren't done (hover it to read them, click it for the whole list), and the end into "N more".
 - **Any other agent** shows one line under its row while it works, the task it is on, and only its count on its row ("2/5", "✓ 3/3") once it is done.

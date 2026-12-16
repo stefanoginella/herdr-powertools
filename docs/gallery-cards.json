@@ -31,7 +31,7 @@
     ]
   },
   "mark-agents-unread": {
-    "caption": "Put idle agents back under Done so you can revisit them.",
+    "caption": "See who needs you, track tasks and pin agents.",
     "shots": [
       {"crop": [876, 123, 722, 863], "at": [659, 81], "width": 537}
     ]
@@ -74,6 +74,12 @@
     "caption": "Choose features, external apps and usage settings.",
     "shots": [
       {"crop": [180, 60, 1318, 600], "at": [578, 193], "width": 786}
+    ]
+  },
+  "go-to": {
+    "caption": "See who needs you and jump straight to their pane.",
+    "shots": [
+      {"crop": [347, 55, 986, 940], "at": [580, 81], "width": 668}
     ]
   },
   "go-to-file": {

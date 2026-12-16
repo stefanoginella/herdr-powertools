@@ -13,18 +13,36 @@ Each machine has folders of its own, drawn under its header, and a folder holds 
 - **Move a folder:** drag its header. Drop it on another folder's header to put it inside, or on that header's top edge to place it before. Or right-click it: **Move to** lists the folders it can go into, and **Top level** takes it out of every folder. A folder never goes into itself or a folder inside it.
 - **New space in a folder:** the `+` on a folder's header, shown while the pointer is on it, makes a space in that machine's home folder and files it there. The folder menu’s **New space here** uses the same action. Both file the specific space they create.
 - **Rename or remove a folder:** right-click it. Removing a folder hands its spaces and folders to the folder that held it, or leaves them at the root. Nothing is closed.
-- **Fold:** click the header. A folded folder shows how many spaces it holds, its folders' included, and a dot when one of them needs you.
+- **Fold:** click the header. A folded folder shows how many spaces it holds, its folders' included, and a warning when an agent needs you or has [unread work](unread-agents.md).
 
 A space's row also says what runs in it:
 
 - **Color:** each space gets a color of its own. To choose another, right-click the space and open **Color**: six swatches, by pointer or with Left, Right and Enter.
 - **Branch:** the repo and branch after the name, when they say something the name doesn't, with how far it is ahead and behind. Hover them for all of it.
-- **Agents:** a number on the space's avatar counts its agents, in the color of the most urgent one (a ring when all are idle). An idle agent [marked unread](unread-agents.md) counts as done.
+- **Agents.** The number on the space's avatar counts its agents. Its color shows the most urgent status, with a ring for idle. An idle agent [marked unread](unread-agents.md) counts as done. When a helper needs you, the warning shows on the space, the rail and any folded folder above it. A helper without a pane leaves the count unchanged.
 - **Containers.** The DDEV projects and Docker Compose stacks of the space’s project show as buttons at the row’s end, with a site icon for DDEV and a whale for Docker. Green means running. A Compose stack can be green after its required setup services finish successfully. Amber marks a partly running or unhealthy stack. Click a button to start or stop its stacks, or use the space menu for one stack at a time. A Compose-based dev container has its own button. Existing containers start with `start`, a stack that has never been started uses `up -d`, and stopping uses `stop`. Discovery uses `sh`, `find` and Unix-style paths, which limits native Windows support.
 
 Turn off **Docker and DDEV in Spaces** in **[Power Tools Settings](powertools-settings.md) → Features** to stop scanning project folders and checking containers on every machine. The buttons and menu items disappear. Running containers keep running. To also skip Docker when the usage dashboard opens, turn off [Collect devcontainer usage](usage.md#collection) or disable Agent Usage.
 
 Right-click a running local DDEV project for **Open site** and **Open Mailpit**. **Open Adminer** appears when DDEV reports a running Adminer service with a web address. Each link opens in your default browser at the URL DDEV reports for that project, including custom ports. Mailpit uses the project’s DDEV router.
+
+## Agents under their spaces
+
+In the Power Tools layout, **Settings → Look → Agents** chooses where agents are listed. **Separate list**, the default, keeps the [Agents Sidebar](unread-agents.md) below the spaces. **Under their spaces** shows each space's agents directly beneath it, each followed by its helpers.
+
+Waiting agents and helpers show **Needs you**, or `!` when space is tight. A folded folder shows `!` when someone inside needs you. Finished and unread agents have a solid dot and a heavier name. A spinner means working and a ring means idle.
+
+![The rate limits agent shows Needs you. The folded Lab folder shows an exclamation mark for a waiting helper.](images/agents-under-spaces.webp)
+
+An agent's row works as it does in the Agents list. Click it to go to the agent, and click its ring or dot to mark it unread or read. Hover it to pin it or, for an idle agent, close it. Right-click it for the same actions, with the key that marks the agent you're looking at. A pinned agent goes first among its space's agents. Click the agent's icon or the chevron on its row to fold its helpers. The **Helpers** option sets how they start, and your own folds are kept in both modes.
+
+Click the arrow at the end of a space’s row to hide or show its agents. The arrow stays visible whenever the space has agent rows. Docker and DDEV buttons line up whether or not a space has agents. The space's number still counts them, in the color of the most urgent one. The sidebar remembers which spaces are folded. `agent.next`, `agent.prev` and `agent.select:N` follow the order drawn: spaces from top to bottom, folded ones included, and pinned agents first within each space. On the rail, each space keeps its mark and its status glyph, and there are no agent rows.
+
+[Agent tasks](unread-agents.md#agent-tasks) show in the Agents list only, for now.
+
+In a layout of your own, add the same `agents` option with its `set`, and keep a block of `mark-agents-unread` in it: in **Under their spaces**, that block is 0 px tall and draws nothing, but it still takes the unread key, settles the marks and writes the pins.
+
+## Placement and order
 
 Placement survives restarts. It is also remembered by project (the repo, else the folder), so the next space opened on a filed project lands in the same folder.
 

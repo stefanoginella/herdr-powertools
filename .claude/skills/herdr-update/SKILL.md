@@ -1,6 +1,9 @@
 ---
 name: herdr-update
-description: Herdr update check. Compares this setup's clones and custom mods with what changed in Herdr and in herdr-core since they were last checked, and reports what breaks, what to port and what's new. It also checks whether the issues and pull requests labeled `blocked: upstream` can move. Use after Herdr or herdr-core updates itself, when the owner asks what a new Herdr or core version means for this setup, whether a blocked issue is unblocked yet, or before porting the clones.
+description: >-
+  Herdr update check. Compares this setup's clones and custom mods with what changed in Herdr and in herdr-core since they were last checked, and reports what breaks, what to port and what's new.
+  Tracks browser support and other upstream changes relevant to Power Tools. Checks whether issues and pull requests labeled `blocked: upstream` can move.
+  Use after Herdr or herdr-core updates itself, when the owner asks what a new Herdr or core version means for this setup, whether a blocked issue is unblocked yet, or before porting the clones.
 ---
 
 # Check a Herdr update
@@ -22,7 +25,7 @@ Use the scratchpad (outside Claude Code: `$TMPDIR/herdr-update`) for upstream so
 - **Core start:** the `core` `to` version of the newest entry in `checks.md` that names one. An older entry without one: the newest herdr-core release dated on or before that entry's date (`gh api "repos/herdrdev/herdr-core/tags"`, and the dates in its changelog), and say in the report that it was inferred.
 - **Core installed:** `version` in `hc server status --json`, the core that is running. `hc --version` is the installed binary; if the two differ, the core has not restarted into the update yet: check up to the running version and say so in **Health**.
 
-If start is the installed version and core start is core installed, run step 6 anyway, since a Herdr issue can move between releases. Report both checked versions, any open items and step 6's results, then stop before fetching or writing a log entry. Otherwise fetch what moved, once, into the scratchpad. The app:
+If neither version moved, run all of step 6 anyway. Report both checked versions, any open items, **Blocked upstream**, **Browser watch** and any **Power Tools watch** changes, then stop without fetching release ranges or writing a log entry. Otherwise fetch what moved, once, into the scratchpad. The app:
 
 ```sh
 gh api "repos/herdrdev/herdr-app/contents/CHANGELOG.md?ref=v<installed>" -H "Accept: application/vnd.github.raw" > <scratch>/CHANGELOG.md
@@ -124,7 +127,9 @@ Done when: every change in those files is matched to an item from step 4 or repo
 
 When the app compare lists more than about 20 files, give steps 3, 4 and 5 each to its own subagent, in parallel. Give each its step number, the start and installed versions, the scratchpad path and `AGENTS.md`. The step-5 agent also gets the changelog and matches against it itself. Each returns items as `{ kind, version, item or file, mods touched, proposal }`, and no report. Merge them into the report.
 
-## 6. Issues blocked upstream
+## 6. Upstream checks
+
+### Issues blocked upstream
 
 An issue or pull request here that needs a change in Herdr first has the label `blocked: upstream`. It links the Herdr issue it waits on, in its body or in a comment (`CONTRIBUTING.md`). List the open ones:
 
@@ -149,6 +154,34 @@ Give each labeled issue or pull request one of these verdicts:
 
 Done when: every open labeled issue and pull request has a verdict and the state of each of its upstream references.
 
+### Watchlists
+
+Check both lists on every run, even with no labeled items. Use the issue and pull request lookups above, including draft status and reviews for pull requests. Follow linked replacements. Compare each list with its latest entry in `checks.md`, using the 2026-12-15 baselines below until then.
+
+Look for maintainer decisions, substantive reviews, changes in scope or status, and newly available features. Verify merged changes against the installed app or running core tag as above. For core features, check whether a mod can actually use them through Herdr or `hc`.
+
+#### Browser watch
+
+- Issues [#218](https://github.com/herdrdev/herdr-app/issues/218) (roadmap discussion, check even when closed) and [#1082](https://github.com/herdrdev/herdr-app/issues/1082) (web views for mods).
+- Pull requests [#235](https://github.com/herdrdev/herdr-app/pull/235) and [#1891](https://github.com/herdrdev/herdr-app/pull/1891) (native browser panes), [#1787](https://github.com/herdrdev/herdr-app/pull/1787) (a web view mods can embed) and [#992](https://github.com/herdrdev/herdr-app/pull/992) (agent control through a Chromium companion).
+
+At baseline, #218 was closed as not planned with a browser on the roadmap, #1082 was open, #235 and #992 were open for review, and #1787 and #1891 were drafts. None had a formal review. Herdr 0.1.21 gave mods no native web view.
+
+Check separately whether Power Tools can embed a page, whether an agent can drive that same page and whether a user can send selected text or an element to agent chat. Note platform limits and distinguish a separate browser process from a native web view.
+
+#### Power Tools watch
+
+At baseline, all eight issues were open and all seven pull requests were ready for review with no formal reviews.
+
+| Area | Issues and pull requests |
+|---|---|
+| File Editor | [PR #1411](https://github.com/herdrdev/herdr-app/pull/1411) completion and diagnostics, [PR #1239](https://github.com/herdrdev/herdr-app/pull/1239) scrolling and line markers, [#1669](https://github.com/herdrdev/herdr-app/issues/1669) multiple cursors, [#1671](https://github.com/herdrdev/herdr-app/issues/1671) shared documents and floating editors |
+| Agents | [#1501](https://github.com/herdrdev/herdr-app/issues/1501) tools agents can call, [PR #1395](https://github.com/herdrdev/herdr-app/pull/1395) clear Done only on focus |
+| Settings and shortcuts | [#987](https://github.com/herdrdev/herdr-app/issues/987) mod sections in Settings, [#1806](https://github.com/herdrdev/herdr-app/issues/1806) default keys for mods |
+| Files and Search | [#1831](https://github.com/herdrdev/herdr-app/issues/1831) save dialog, command cancellation and binary output, [core PR #486](https://github.com/herdrdev/herdr-core/pull/486) file search by name, [core PR #489](https://github.com/herdrdev/herdr-core/pull/489) folder change notifications |
+| Git | [core PR #485](https://github.com/herdrdev/herdr-core/pull/485) Git operations through the core API |
+| Reliability and testing | [PR #1954](https://github.com/herdrdev/herdr-app/pull/1954) keep pending callbacks with their own mod, [#1953](https://github.com/herdrdev/herdr-app/issues/1953) reported memory growth from command output, [#941](https://github.com/herdrdev/herdr-app/issues/941) automated clicks, typing and key presses |
+
 ## 7. The report
 
 In the chat, in this order. An empty section keeps its heading and says "None."
@@ -157,7 +190,9 @@ In the chat, in this order. An empty section keeps its heading and says "None."
 2. **Open from earlier checks:** the open items from `checks.md`, with their entry's date.
 3. **Health:** the results of step 2.
 4. **Moves what a workaround stands on**, 5. **Replaces a mod**, 6. **Lifts a limit:** one item each. Give the version and the item, the mods it touches, what it means for them and what is proposed. Mark silent changes from step 5.
-7. **Blocked upstream:** the results of step 6, one line per issue or pull request (`#7`, its title, its verdict, each upstream reference with its state). List the unblocked ones first.
+7. **Blocked upstream:** one line per labeled issue or pull request (`#7`, its title, its verdict, each upstream reference with its state). List the unblocked ones first.
+   - **Browser watch** gets its own paragraph even if the list is empty. Link meaningful changes and say what they enable in the installed version. If nothing changed, say so in one line. Flag any thread you could not verify.
+   - **Power Tools watch** appears only for meaningful changes or unverified threads. Group by area, link the change and explain its impact. Cross-reference findings already covered elsewhere.
 8. **The originals:** for each clone, the hunks to port, then each hunk set aside with its reason, one line each. Then what the stand-ins have that the custom mods lack.
 9. **Everything else:** grouped by version, one line per item: what it is, why it matters, how it could be used.
 10. **Source files set aside:** one line per file.
@@ -169,6 +204,9 @@ Add an entry at the top of `checks.md`, under its title:
 
 ```markdown
 ## <date>: <start> → <installed>, core <core start> → <core installed>
+
+Browser watch: <group thread numbers by state, note decisions and available capabilities>
+Power Tools watch: <group app and core numbers separately by state, note decisions and available capabilities>
 
 Open:
 - 1. <proposed change, as numbered in the report>

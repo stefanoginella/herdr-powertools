@@ -1,6 +1,6 @@
 # Go to File
 
-Go to a file of the project by typing some of its name: what Cmd+P is in VS Code. Here it is Cmd+O, since Cmd+P is Herdr's own "Go to…" for tabs. The listing is [ripgrep](https://github.com/BurntSushi/ripgrep)'s, which must be installed.
+Go to a file of the project by typing some of its name: what Cmd+P is in VS Code. Here it is Cmd+O. Cmd+P opens [Go To](go-to.md) for agents, spaces, tabs and terminals. The listing is [ripgrep](https://github.com/BurntSushi/ripgrep)'s, which must be installed.
 
 ![The Go to File popup listing the files that match](images/go-to-file.webp)
 

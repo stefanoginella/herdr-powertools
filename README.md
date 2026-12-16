@@ -8,7 +8,7 @@ It is not an IDE. It covers what a session with an agent needs: reading the code
 
 ![Herdr Power Tools showing a weekly usage forecast, project folders and a Git graph](docs/images/power-tools.webp)
 
-**Agent support.** Agent Usage reads Claude Code, Codex, GitHub Copilot CLI, OpenCode and Antigravity CLI. Pi can supply quota readings. The optional Git commit-message writer can use Claude, Codex or Copilot. The file editor, search, Git tools and the Spaces sidebar work with ordinary terminals. You can mark agents unread when Herdr recognizes their status.
+**Agent support.** Agent Usage reads Claude Code, Codex, GitHub Copilot CLI, OpenCode and Antigravity CLI. Pi can supply quota readings. The optional Git commit-message writer can use Claude, Codex or Copilot. The file editor, search, Git tools and the Spaces sidebar work with ordinary terminals. Agents appear in the [Agents Sidebar](docs/unread-agents.md) once they report their status to Herdr.
 
 [See the whole window](docs/images/overview.webp) · [Install and update](#install) · [Upgrading an earlier install](#upgrading-an-earlier-install)
 
@@ -23,7 +23,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 | [Agent Usage](docs/usage.md) | Track subscription limits, token use and costs across machines | `agent-usage` |
 | [Spaces Sidebar](docs/spaces-sidebar.md) | Group spaces, see agent activity and open local DDEV services | `spaces-sidebar` |
 | [Machine Stats](docs/machine-stats.md) | CPU, GPU, RAM, disk, power and temperature of every machine, under its name in the sidebar | `machine-stats` |
-| [Mark Agents Unread](docs/unread-agents.md) | Flag idle agents to come back to later | `mark-agents-unread` |
+| [Agents Sidebar](docs/unread-agents.md) | Track tasks, pin agents and mark idle agents unread | `mark-agents-unread` |
 | [Git Panel](docs/git-panel.md) | Commit history, refs, branch review and everyday Git actions | `git-panel` |
 | [Git Diff](docs/git-diff.md) | A diff pane, side by side, with the changed words marked | `git-diff` |
 | [File Editor](docs/file-editor.md) | Edit and preview files in a pane, also from a path Cmd-clicked in a terminal | `file-editor`, `editor-links` |
@@ -33,6 +33,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 | [Quick Actions](docs/quick-actions.md) | Run saved commands for the current project | `quick-actions` |
 | [Spotify Mini](docs/spotify-mini.md) | Control the Mac's Spotify player, open a song to save it and open pinned playlists | `spotify-mini` |
 | [Issues](docs/issues.md) | The project's open GitHub issues: what is ready, what waits, and one copied for an agent | `issues` |
+| [Go To](docs/go-to.md) | Preview waiting agents and jump to a specific pane | `go-to` |
 | [Go to File](docs/go-to-file.md) | Any file of the project, by some of its name | `go-to-file` |
 | [File Explorer](docs/file-actions.md) | The Files panel with icons, change marks, drag and drop and search shortcuts | `file-explorer` |
 | [Hide Names](docs/hide-names.md) | Made-up names around the content, for a screenshot or a screen share | `hide-names`, `tabs-names`, `pane-names`, `side-names`, `toast-names` |
@@ -40,7 +41,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 
 The `herdr-powertools` layout puts Editor, Files, Search and Git together on the tab bar and shows all of the above, with the panes you're not in faded and the dividers lit on hover. The repository also includes my key bindings and settings, notes for coding agents, and the [scripts that take these pictures](docs/screenshots/README.md).
 
-Open **[Power Tools Settings](docs/powertools-settings.md) → Features** from the command palette to turn Spotify Mini, Machine stats, Agent Usage or Docker and DDEV in Spaces on or off. You can also choose how often to refresh stats. These preferences apply across layouts. **Settings → Look** keeps pane gaps, the sidebar button, space marks and helper display.
+Open **[Power Tools Settings](docs/powertools-settings.md) → Features** from the command palette to turn Spotify Mini, Machine stats, Agent Usage or Docker and DDEV in Spaces on or off. You can also choose how often to refresh stats. These preferences apply across layouts. **Settings → Look** controls pane gaps, the sidebar button, space marks and how agents and helpers appear.
 
 ## The tour
 
@@ -62,7 +63,7 @@ See each space’s branch, agents and containers. Drag a space into a folder and
 
 ![The Spaces sidebar with its folders open, and the same folders folded to their counts](docs/images/spaces-sidebar.webp)
 
-- **Agents on the avatar:** a number counts a space's agents, in the color of the most urgent one.
+- **Agents.** The number on each space counts its agents. Its color shows when an agent or helper needs you. Choose **Settings → Look → Agents** to [show agents under their spaces](docs/spaces-sidebar.md#agents-under-their-spaces) or keep the separate list.
 - **Containers on the row:** a button starts and stops the project's DDEV or Docker Compose containers. Right-click a running local DDEV project to open its site, Mailpit or Adminer when available.
 - **The order is real:** `space.next` and `space.prev` follow what is drawn.
 
@@ -74,15 +75,18 @@ Under each machine in the sidebar, how busy it is: CPU, GPU, RAM and disk, with 
 
 ![The Spaces sidebar with CPU, GPU, RAM and SSD figures, power and temperature under This computer](docs/images/machine-stats.webp)
 
-### Mark Agents Unread
+<a id="mark-agents-unread"></a>
 
-**Mark an agent as unread.** Click the ring on an idle agent's row and it goes back under Done, until you come back to it or it starts working again.
+### Agents Sidebar
 
-![The Agents list before and after an idle agent is marked unread: it moves from Idle to Done](docs/images/unread-agents.webp)
+See who needs you and what each agent is working on. Group agents by priority or space, pin an agent to the top and expand its helpers.
 
-**What each agent is doing.** OMP, Claude Code and Codex show their task lists for the agent you're looking at and any agent that needs your attention. Lists longer than eight lines start folded. Other working agents show just their current task.
+![The Agents list before and after an idle agent moves from Idle to Done when marked unread](docs/images/unread-agents.webp)
 
-<kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>9</kbd> jump to the first nine agents, in the order drawn. [Everything about unread agents](docs/unread-agents.md)
+- **Follow tasks.** The separate Agents list shows [task progress for Claude Code, Codex and OMP](docs/unread-agents.md#set-up-task-lists). It expands the checklist for the agent you're looking at and any agent that needs you. Other working agents show their current task.
+- **Come back to an answer.** Click the ring on an idle agent to mark it unread. The dot stays until you return, clear it or the agent starts working again.
+
+<kbd>Cmd</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>9</kbd> jump to the first nine agents in list order. [Everything about the Agents Sidebar](docs/unread-agents.md)
 
 ### Git Panel
 
@@ -139,6 +143,14 @@ See what to start next without leaving the window. The panel groups the project'
 ![The Issues panel grouped by what is ready to start and what waits, beside an agent at work](docs/images/issues.webp)
 
 Search in any view, unfold an issue to read it, and **Copy for agent** puts it on the clipboard for the prompt. It only reads, through `gh`. [Everything about issues](docs/issues.md)
+
+### Go To
+
+**See who needs you.** Press <kbd>Cmd</kbd>+<kbd>P</kbd> to preview the longest waiting agent’s question. Press Enter to open its pane, or type to find another agent, space, tab or terminal.
+
+![Go To showing the command an agent needs approval to run](docs/images/go-to.webp)
+
+[Everything about Go To](docs/go-to.md)
 
 ### Go to File
 
@@ -204,13 +216,14 @@ All in `keys.json`. A feature's page says what each key does; this is what to co
 | The editor | the sections `mod:file-editor` and `mod:file-editor > Input`, plus `cmd-shift-e` from `global` to toggle its pane with the Power Tools tab bar |
 | Git Panel | `ctrl-cmd-g` from `global` to toggle Git with the Power Tools tab bar |
 | Project Search | the sections `mod:project-search` and `mod:project-search > Input`, and `cmd-shift-f`, `f4`, `shift-f4` from `global` |
+| Go To | the section `mod:go-to > Input` and `cmd-p` from `global`, replacing `mod.open:picker` |
 | Go to File | the section `mod:go-to-file > Input`, and `cmd-o` from `global` |
 | Back and Forward | `cmd-shift-left` and `cmd-shift-right` from `global` |
 | Quick Actions | `alt-q` from `global` |
 | Spotify Mini | The `spotify-mini` actions in `global` (Ctrl+Cmd with M, P, arrows or L) |
 | Hide Names | `cmd-shift-h` from `global` |
 | Usage | `cmd-shift-u` from `global` |
-| Jumping to an agent | `cmd-alt-1` to `cmd-alt-9` from `global` |
+| Jumping to an agent | `cmd-alt-p` for the next one needing attention and `cmd-alt-1` to `cmd-alt-9` from `global` |
 
 Commands without a key (folders, the Git panel's, the diff's, more of the editor's) are in the command palette, Cmd+Shift+P, and listed on each page.
 
@@ -264,7 +277,7 @@ The feature recipes explain where to place the mods and which companion tools th
 
 - The mods run their file and Git scripts with Git for Windows' `sh.exe`: Herdr's own `exec` finds no `sh` on the Windows PATH (`sh.js`).
 - Move to Recycle Bin, its undo, and Copy and Paste of files go through File Explorer's Recycle Bin and clipboard. On a drive with no Recycle Bin (a network drive, a USB stick) Move to Recycle Bin refuses, rather than have Windows delete the file for good, and a file too big for the bin gets Windows' own question, as in File Explorer.
-- The shortcuts are `keys.windows.json`: Alt+O Go to File, Alt+E Editor, Alt+G Git, Alt+Shift+F Search (F4 and Shift+F4 step through matches), Alt+Shift+U Usage, Ctrl+Shift+H hide names, Alt+Shift+Left and Right Back and Forward, Alt+Shift+Z undo in Files, Alt+Shift+C and Alt+Shift+R Copy Path and Copy Relative Path in Files, Delete to move the selected entries to the Recycle Bin in Files, Alt+Shift+1 to 9 an agent, Alt+Q Quick Actions; in the editor Ctrl+S, Ctrl+F, Ctrl+H, F3, Ctrl+D and the rest as in VS Code. Ctrl+Enter commits in the Git panel. Herdr's own Windows keys are left as they are.
+- The shortcuts are `keys.windows.json`: Alt+P Go To, Alt+Shift+P next agent needing attention, Alt+O Go to File, Alt+E Editor, Alt+G Git, Alt+Shift+F Search (F4 and Shift+F4 step through matches), Alt+Shift+U Usage, Ctrl+Shift+H hide names, Alt+Shift+Left and Right Back and Forward, Alt+Shift+Z undo in Files, Alt+Shift+C and Alt+Shift+R Copy Path and Copy Relative Path in Files, Delete to move the selected entries to the Recycle Bin in Files, Alt+Shift+1 to 9 an agent, Alt+Q Quick Actions; in the editor Ctrl+S, Ctrl+F, Ctrl+H, F3, Ctrl+D and the rest as in VS Code. Ctrl+Enter commits in the Git panel. Herdr's own Windows keys are left as they are.
 - Not on Windows yet: the pictures in Markdown previews, and Hide Names showing names again when Herdr starts (its check uses `ps`): names hidden when Herdr closed stay hidden until you switch them back.
 
 ### Upgrading an earlier install
@@ -282,7 +295,7 @@ If you use both Agent Usage and Power Tools Settings, update both packages for t
 - `project-search` and `go-to-file` need [ripgrep](https://github.com/BurntSushi/ripgrep) (`brew install ripgrep`), also on another machine whose project is searched. The Issues panel and the Git panel's GitHub marks need [`gh`](https://cli.github.com), and its message writer a logged-in `claude`, `codex` or `copilot` CLI.
 - The layout can load without `agent-usage`. When installed, it needs Node.js 18 or later on each machine it reads. [OpenCode](docs/usage.md#where-the-figures-come-from) needs either Node’s read-only SQLite support or the `sqlite3` command.
 - `editor-links` is turned on by the layout's `"link_handlers": ["editor-links"]` (Herdr adds it to a layout of your own the first time it sees the mod).
-- `go-to-file` and the `agent-usage` dialog are in no layout: their keys open them.
+- `go-to`, `go-to-file` and the `agent-usage` dialog are in no layout: their keys open them.
 - `machine-stats` draws nothing itself in the layout: `spaces-sidebar` draws its rows. The layout does without it, as with Spotify Mini: its **Machine stats** switch hides the collector's block. On a Mac, temperature and power need [macmon](https://github.com/vladkens/macmon); GPU figures on Linux and Windows need `nvidia-smi`.
 - `spotify-mini` works on macOS only. Without it, the layout leaves its space free.
 - The layout can load without `issues`. Its **Issues** switch shows and hides the panel's block.
