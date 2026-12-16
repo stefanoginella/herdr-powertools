@@ -263,3 +263,20 @@ test("SVG comments remain intact and cannot split a tag or hide an incomplete dr
   assert.equal(pastedSvg(drawing.replace("<g>", "<g><!-- outer <!-- inner --> -->")), null);
   assert.equal(pastedSvg("<svg><!-- <circle/> --></svg>"), null);
 });
+
+test("unreadable SVG attributes and empty paths leave the existing icon in place", () => {
+  const { picker, state } = dialog();
+  picker.setIcon("book");
+  for (const bad of [
+    '<svg><path/></svg>',
+    '<svg><path d="M1 1" d="M2 2"/></svg>',
+    '<svg xmlns="wrong"><rect height="13" width="13"/></svg>',
+    '<svg><title>demo & example</title><path d="M1 1"/></svg>',
+  ]) {
+    picker.emoji.edit(bad);
+    assert.ok(picker.problem());
+    assert.equal(state["space.icons"].a, "book");
+  }
+  const valid = '<svg xmlns="http://www.w3.org/2000/svg"><title>A &amp; B</title><path d="M1 1H3V4Z"/></svg>';
+  assert.equal(pastedSvg(valid), valid);
+});
