@@ -2,7 +2,13 @@
 // tags and external resources before handing the file to Herdr's renderer.
 export function pastedSvg(input) {
   if (input.length > 512 * 1024) return null;
-  let source = input.trim().replace(/^<\?xml\s[^?]*\?>/i, "").replace(/<!--[\s\S]*?-->/g, "").trim();
+  let source = input.trim();
+  let previous;
+  do {
+    previous = source;
+    source = source.replace(/^<\?xml\s[^?]*\?>/i, "").replace(/<!--[\s\S]*?-->/g, "");
+  } while (source !== previous);
+  source = source.trim();
   if (!/^<svg[\s>]/.test(source) || !source.endsWith("</svg>")) return null;
   if (/<(?:script|foreignObject|iframe|image|object|embed)\b|\son\w+\s*=|@import|url\(\s*(?!#)/i.test(source)) return null;
   if (/\b(?:href|src)\s*=\s*["'](?!#)/i.test(source)) return null;
