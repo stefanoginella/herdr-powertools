@@ -21,7 +21,7 @@ The panel's header has three buttons. Hover one to read what it does.
 
 - **Open a SQLite file…** opens an existing database file.
 - **Add a server…** connects to 127.0.0.1. Choose MySQL, MariaDB or PostgreSQL and enter the database, user, local port and optional password. Press Enter in a field to connect. Use this for standalone Docker containers too.
-- **Look for this space's databases again** discovers running containers whose DDEV root or Compose working directory matches the space folder. Publish port 3306 or 5432 to the host. DDEV uses its default database and login. MariaDB uses the MySQL protocol. For custom credentials or ports use **Add a server…**. Stopped or unpublished services stay unavailable.
+- **Look for this space's databases again** discovers the running containers of the project the space is in. The space is where its terminals are now, not the folder it was made in. A DDEV project or a Compose folder is found from any folder inside it, and from up to three levels above it. A home folder, and a folder holding more than four database services, finds nothing. The panel looks again by itself when a terminal moves to another folder. Publish port 3306 or 5432 to the host. DDEV uses its default database and login. MariaDB uses the MySQL protocol. For custom credentials or ports use **Add a server…**. Stopped or unpublished services stay unavailable.
 
 The connections you added are listed under **Saved**, and the ones found running under **Found**. A row shows the database (or a SQLite file's name), then its engine and port in dimmer text. A found service that has no database yet is called by its container. Hover a row for the whole of it. Click a row to open or fold it.
 

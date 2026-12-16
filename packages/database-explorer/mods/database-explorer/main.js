@@ -4,6 +4,7 @@ import {
   checking,
   props,
   focused,
+  home,
   layout,
   nextCommand,
   openOverlay,
@@ -17,7 +18,7 @@ import {
 } from "herdr";
 import { cancel, discover, request } from "./client.js";
 import * as fieldKeys from "./fieldkeys.js";
-import { ENGINE, connection, describe, panelPath, secretOf, shownTable } from "./model.js";
+import { ENGINE, connection, describe, panelPath, secretOf, shownTable, spaceFolders } from "./model.js";
 import { Confirm, Launch, Menu, menuHeight } from "./overlays.js";
 import { CHROME, ICON, button, empty, field, finder, heading, icon, segmented, working } from "./ui.js";
 import { Viewer } from "./viewer.js";
@@ -97,11 +98,25 @@ export default class Explorer extends View {
     this.shut();
     this.error = this.form = this.editing = null;
     this.search.set_value("");
-    const current = (this.discovery = {});
+    this.discovery = {};
+    this.find(space, cx);
+  }
+
+  // Looks for the databases of the project the space is in now: where its terminals are,
+  // not the folder it was made in. Asked again when a terminal moves (render()).
+  find(space, cx) {
+    const folders = spaceFolders(space, panes());
+    this.at = folders.join("\n");
+    const current = this.discovery;
+    const looking = (this.looking = {});
     cx.spawn(async (cx) => {
-      const found = await discover(space.folder).catch(() => []);
-      if (current !== this.discovery) return;
-      this.found = found.filter((c) => !this.saved.some((s) => s.Port === c.Port));
+      const found = await discover(folders, home()).catch(() => []);
+      if (current !== this.discovery || looking !== this.looking) return;
+      // The open connection stays the same object, so it stays open.
+      const kept = (c) => this.found.find((x) => JSON.stringify(x) === JSON.stringify(c)) ?? c;
+      this.found = found.filter((c) => !this.saved.some((s) => s.Port === c.Port)).map(kept);
+      // A found connection that is gone with its project is no longer open.
+      if (this.active && !this.saved.includes(this.active) && !this.found.includes(this.active)) this.shut();
       cx.notify();
     });
   }
@@ -494,6 +509,15 @@ export default class Explorer extends View {
         });
       }
       return root.child(this.head(t, bare)).child(say("Looking for databases…"));
+    }
+    // A terminal of the space moved to another folder: the project may be another one.
+    if (!checking() && spaceFolders(space, panes()).join("\n") !== this.at && !this.moving) {
+      this.moving = true;
+      cx.spawn(async (cx) => {
+        await cx.sleep(0);
+        this.moving = false;
+        if (focused()?.space === this.space) this.find(space, cx);
+      });
     }
     const ask = shared("database.connection");
     if (ask && ask.time !== this.asked) {

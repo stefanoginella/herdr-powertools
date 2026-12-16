@@ -18,14 +18,15 @@ import {
   sessionFrom,
   sessionOf,
   shownTable,
+  spaceFolders,
 } from "./model.js";
 
 test("discovery is limited to this project's published database ports", () => {
-  const result = connections("/work", [
-    ["/work/", "", "db", "3310", ""],
-    ["", "/work", "api", "", "5400"],
-    ["/other", "", "other", "3306", ""],
-    ["", "/work", "web", "", ""],
+  const result = connections("/srv/sites/work", [
+    ["/srv/sites/work/", "/srv/sites/work/.ddev", "db", "3310", ""],
+    ["<no value>", "/srv/sites/work", "api", "", "5400"],
+    ["/srv/sites/other", "/srv/sites/other/.ddev", "other", "3306", ""],
+    ["", "/srv/sites/work", "web", "", ""],
   ]);
   assert.deepEqual(
     result.map((c) => [c.Source, c.Port]),
@@ -34,6 +35,54 @@ test("discovery is limited to this project's published database ports", () => {
       ["api", 5400],
     ],
   );
+});
+
+test("a project is found from a folder inside it, or a few levels above it", () => {
+  const home = "/home/me";
+  const rows = [
+    ["/home/me/sites/shop/wordpress", "/home/me/sites/shop/wordpress/.ddev", "db", "3310", ""],
+    ["<no value>", "/home/me/sites/mail/deploy", "pg", "", "5433"],
+  ];
+  const ports = (folders) => connections(folders, rows, home).map((c) => c.Port);
+  // The space is at the project's top, with the DDEV root or the Compose folder under it.
+  assert.deepEqual(ports("/home/me/sites/shop"), [3310]);
+  assert.deepEqual(ports("/home/me/sites/mail"), [5433]);
+  // A terminal deep inside the project.
+  assert.deepEqual(ports("/home/me/sites/shop/wordpress/wp-content/themes"), [3310]);
+  // Several terminals: every project one of them is in.
+  assert.deepEqual(ports(["/home/me/sites/shop", "/home/me/sites/mail/"]), [3310, 5433]);
+  // Home, a folder holding it, a disk and another project find nothing.
+  for (const wide of ["/home/me", "/home", "/", "/Volumes/Disk", "/home/me/sites/blog", ""])
+    assert.deepEqual(ports(wide), [], wide);
+  // A folder that holds many projects is none of them.
+  const many = [1, 2, 3, 4, 5].map((n) => ["/srv/sites/p" + n, "", "db", String(3300 + n), ""]);
+  assert.equal(connections("/srv/sites/all", many.map(([r, ...rest]) => [r.replace("sites", "sites/all"), ...rest])).length, 0);
+  // The image tells MariaDB from MySQL.
+  assert.deepEqual(
+    connections("/srv/sites/a", [
+      ["/srv/sites/a", "", "db", "3306", "", "ddev/ddev-dbserver-mariadb-11.8:v1"],
+      ["/srv/sites/a", "", "db2", "3307", "", "ddev/ddev-dbserver-mysql-8.4:v1"],
+    ]).map((c) => c.Engine),
+    ["mariadb", "mysql"],
+  );
+  // Too far below the folder.
+  assert.deepEqual(connections("/srv/a/b", [["/srv/a/b/1/2/3/4", "", "db", "3306", ""]]), []);
+  // Windows paths.
+  assert.equal(connections("C:\\Users\\me\\sites\\shop\\", [["C:\\Users\\me\\sites\\shop", "", "db", "3306", ""]], "C:\\Users\\me").length, 1);
+});
+
+test("a space is where its terminals are, not where it was made", () => {
+  const space = { folder: "/home/me", tabs: [{ id: "t1" }, { id: "t2" }] };
+  const panes = [
+    { tab: "t1", terminal: "a", cwd: "/home/me/sites/shop/" },
+    { tab: "t2", terminal: "b", cwd: "/home/me/sites/shop" },
+    { tab: "t2", terminal: "c", cwd: "/home/me/sites/mail" },
+    { tab: "t2", mod: "file-editor" },
+    { tab: "other", terminal: "d", cwd: "/home/me/elsewhere" },
+  ];
+  assert.deepEqual(spaceFolders(space, panes), ["/home/me/sites/shop", "/home/me/sites/mail"]);
+  assert.deepEqual(spaceFolders(space, []), ["/home/me"]);
+  assert.deepEqual(spaceFolders({ tabs: [] }, []), []);
 });
 
 test("only a saved password has a keyring entry to delete", () => {

@@ -27,8 +27,9 @@ export function cancel(task) {
   if (task.path) writeTextFile(task.path + ".cancel", "", null).catch(() => {});
 }
 
-export async function discover(folder) {
-  if (!folder) return [];
+// `folders`: where the space's terminals are (spaceFolders() in model.js).
+export async function discover(folders, home) {
+  if (!folders.length) return [];
   const labels = ["com.ddev.approot", "com.docker.compose.project.working_dir"];
   const port = (n) =>
     '{{range (index .NetworkSettings.Ports "' +
@@ -39,6 +40,7 @@ export async function discover(folder) {
     "{{.Name}}",
     port(3306),
     port(5432),
+    "{{.Config.Image}}",
   ].join("\t");
   const list = await exec("docker", ["ps", "-q"], { timeout: 4000 });
   const ids = list.stdout
@@ -48,10 +50,11 @@ export async function discover(folder) {
   if (!ids.length) return [];
   const result = await exec("docker", ["inspect", "--format", format, ...ids], { timeout: 5000 });
   return connections(
-    folder,
+    folders,
     result.stdout
       .trimEnd()
       .split("\n")
       .map((line) => line.split("\t")),
+    home,
   );
 }

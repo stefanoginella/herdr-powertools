@@ -1,11 +1,48 @@
-export function connections(folder, rows) {
-  const clean = (s) => s?.replace(/[\\/]+$/, "");
+// A path as it is compared: forward slashes, none at the end. Docker prints "<no value>"
+// for a label a container does not have.
+const slashed = (s) => (s && s !== "<no value>" ? s.replace(/\\/g, "/").replace(/\/+$/, "") : "");
+const under = (p, dir) => p === dir || p.startsWith(dir + "/");
+// How far below a space's folder a project may be, as the sidebar looks for its containers.
+const DEPTH = 3;
+
+// A folder too wide to stand for one project: the root, a home folder or one holding it, or
+// one just under the root (a disk). A space at home has no project.
+function tooWide(folder, home) {
+  return folder.split("/").filter(Boolean).length < 3 || (Boolean(home) && under(home, folder));
+}
+
+// Whether a project in `dir` is the one a space in `folder` works on: the project is the
+// folder or a few levels under it, or the folder is somewhere inside the project.
+function near(dir, folder, home) {
+  if (!dir || !folder || tooWide(folder, home)) return false;
+  const below = under(dir, folder) && dir.slice(folder.length).split("/").filter(Boolean).length <= DEPTH;
+  return below || (under(folder, dir) && !tooWide(dir, home));
+}
+
+// Where a space is now: the folders its terminals are in, not the one it was made in, which
+// stays behind when its terminals move. `panes` is Herdr's panes(). Only a space without a
+// terminal's folder falls back to its own.
+export function spaceFolders(space, panes) {
+  const tabs = new Set((space?.tabs ?? []).map((t) => t.id));
+  const at = panes.filter((p) => p.terminal && p.cwd && tabs.has(p.tab)).map((p) => slashed(p.cwd));
+  return [...new Set(at.length ? at : [slashed(space?.folder)])].filter(Boolean);
+}
+
+// The published database ports of the containers that belong to the project in one of
+// `folders`. `rows`: a container's DDEV root, Compose working directory, name, the host
+// ports of 3306 and 5432 and its image, which tells MariaDB from MySQL on the same port.
+// `home`: the home folder, never a project. A folder that holds many projects has none.
+const MANY = 4;
+export function connections(folders, rows, home = "") {
+  const at = [].concat(folders).map(slashed).filter(Boolean);
+  const h = slashed(home);
   const found = [];
-  for (const [root, project, name, mysql, pg] of rows) {
-    const ddev = clean(root) === clean(folder);
-    if (!ddev && clean(project) !== clean(folder)) continue;
+  for (const [root, project, name, mysql, pg, image] of rows) {
+    const ddev = at.some((f) => near(slashed(root), f, h));
+    // A DDEV container's Compose folder is its project's .ddev: only its root counts.
+    if (!ddev && (slashed(root) || !at.some((f) => near(slashed(project), f, h)))) continue;
     for (const [port, engine] of [
-      [mysql, "mysql"],
+      [mysql, /mariadb/i.test(image || "") ? "mariadb" : "mysql"],
       [pg, "postgres"],
     ]) {
       if (!Number(port)) continue;
@@ -19,7 +56,7 @@ export function connections(folder, rows) {
       });
     }
   }
-  return found;
+  return found.length > MANY ? [] : found;
 }
 
 // The keyring entry a connection owns. DDEV's fixed login and a connection without a password have none.
