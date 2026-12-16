@@ -48,6 +48,10 @@ const here = () => spaces().find((s) => s.active)?.machine ?? null;
 const QUIET = 5000;
 // Indent of a folder's rows, and the top of a folder's header that means "before it" to a dragged space.
 const INDENT = 14;
+const MARK_SIZE = 18, MARK_GAP = 9;
+const WORKTREE_INSET = 17;
+// Every mark at one depth shares both its center and the start of its label.
+const markSlot = () => h_flex().relative().size(MARK_SIZE).flex_none().items_center().justify_center();
 const BEFORE_ZONE = 8;
 
 function find(node, id) {
@@ -777,7 +781,7 @@ export default class Spaces extends View {
       rows.forEach((r, j) => {
         const last = j === rows.length - 1;
         // Its agents (agents.js): lined up with the name, after the mark (or a worktree's branch icon).
-        const below = this.showAgents && !collapsed ? this.agentsUnder.rows(t, r.w.id, 8 + INDENT * depth + (r.tree ? 44 : lettersOn() ? 27 : 24)) : [];
+        const below = this.showAgents && !collapsed ? this.agentsUnder.rows(t, r.w.id, 8 + INDENT * depth + (r.tree ? WORKTREE_INSET : 0) + MARK_SIZE + MARK_GAP) : [];
         const ends = last && !below.length;
         const at = { node: n.r.w.id, kids: n.kids.map((k) => k.w.id), folder: f?.id ?? null, depth, first: j === 0, last: ends, closes: ends ? closes : [] };
         out.push({ el: collapsed ? this.compact(r, t) : this.row(r, t, at), reveal: r.w.active });
@@ -1064,7 +1068,7 @@ export default class Spaces extends View {
       .flex_none()
       .pl(8 + indent)
       .pr(8)
-      .gap(9)
+      .gap(MARK_GAP)
       .items_center()
       .rounded(7)
       .text_color(active ? t.foreground : t.muted)
@@ -1096,7 +1100,7 @@ export default class Spaces extends View {
         const next = hovered ? f.id : this.hotFolder === f.id ? null : this.hotFolder;
         if (next !== this.hotFolder) { this.hotFolder = next; cx.notify(); }
       })
-      .child(h_flex().size(18).flex_none().items_center().justify_center()
+      .child(markSlot()
         .child(folderMark(t, style, 14, active ? t.muted : t.dim)))
       .child(div().flex_1().min_w(0).truncate().font_medium().child(label))
       .when(Boolean(urgent), (el) => el.child(div().flex_none().text_color(tone(t, urgent)).when(warning === "!", el => el.font_semibold()).child(warning)))
@@ -1128,7 +1132,7 @@ export default class Spaces extends View {
       .id(`folder-empty-${f.id}`)
       .h(24)
       .flex_none()
-      .pl(8 + INDENT * (depth + 1) + 27)
+      .pl(8 + INDENT * (depth + 1) + MARK_SIZE + MARK_GAP)
       .pr(8)
       .items_center()
       .rounded(7)
@@ -1215,11 +1219,11 @@ export default class Spaces extends View {
       .on_mouse_down("right", () => this.menu("space", { id: w.id, git: g ? (g.linked ? "linked" : "main") : null, nested: Boolean(tree), kids: tree ? [] : at.kids, open: this.project(w, g), stacks: own.map((s) => ({ ...s, acting: this.acting[s.id] ?? null })), on: w.machine ?? null, local: !w.machine }))
       .child(
         h_flex()
-          .gap(9)
+          .gap(MARK_GAP)
           .items_center()
-          .when(Boolean(tree), el => el.pl(icon ? 17 : 22).child(icon ? spaceTile(icon, fill) : svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
-          .when(!tree && (letters || Boolean(icon)), el => el.child(div().relative().size(18).flex_none()
-            .when(!letters, el => el.ml(-1.5).mr(-1.5)) // Keep the 15 px dot slot so names line up.
+          .when(Boolean(tree), el => el.pl(WORKTREE_INSET).child(markSlot()
+            .child(icon ? spaceTile(icon, fill) : svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim))))
+          .when(!tree && (letters || Boolean(icon)), el => el.child(markSlot()
             .child(icon ? spaceTile(icon, fill) : letterMark(label, fill))
             .when(sessions > 0, el => el.child(this.sessionBadge(sessions, urgent, on, t)))))
           .when(!tree && !letters && !icon, el => el.child(this.dotMark(emoji, fill, sessions > 0 ? this.sessionBadge(sessions, urgent, on, t, "dot") : null)))
@@ -1295,10 +1299,10 @@ export default class Spaces extends View {
       .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none());
   }
 
-  // Space marks "color": a 12 px dot (sheet-side draws 9; the owner wanted it bigger) in a 15 px slot, or the leading emoji in its place.
+  // Space marks "color": a 12 px dot (sheet-side draws 9; the owner wanted it bigger) in the shared slot, or the leading emoji in its place.
   // `badge`: the agent count, set beside the dot's top right (see sessionBadge).
   dotMark(emoji, fill, badge) {
-    return h_flex().relative().w(15).h(18).flex_none().items_center().justify_center()
+    return markSlot()
       .child(emoji ? div().text_size(13).child(emoji) : div().size(12).rounded(4).bg(fill))
       .when(Boolean(badge), (el) => el.child(badge));
   }
@@ -1319,7 +1323,7 @@ export default class Spaces extends View {
     // On the dot: its ring 2 px over the dot's right edge and raised above its top, so the dot
     // stays whole enough to read and a single digit keeps clear of the name.
     return div().when(!at, (el) => el.absolute().top(-5).right(-6))
-      .when(at === "dot", (el) => el.absolute().top(-4).left(9))
+      .when(at === "dot", (el) => el.absolute().top(-4).left(11))
       .when(at === "inline", (el) => el.ml(-6))
       .flex_none().child(cutout(badge, selected, t, 7));
   }

@@ -115,7 +115,7 @@ test("a helper must still be live and reachable to warn its parent's space", () 
   assert.deepEqual({ ...agentSnapshot(agents, all, {}).activity.get("a") }, { count: 2, status: "idle" });
 });
 
-test("container buttons reserve the fold arrow's width even without agents, only in unified mode", () => {
+function sidebarForRows(letters = false) {
   function element() {
     const el = new Proxy({ children: [], props: {} }, { get: (target, key) => {
       if (key in target) return target[key];
@@ -128,11 +128,41 @@ test("container buttons reserve the fold arrow's width even without agents, only
     } });
     return el;
   }
-  const panel = view(source("./main.js"), {
-    ...functionsFrom(source("./marks.js"), { svg: element }, ["EMOJI", "folderMark"]),
-    model: {}, RANK: rows.RANK, h_flex: element, v_flex: element, div: element, svg: element,
-    names: { space: s => s }, shared: () => ({}), lettersOn: () => false, markFill: () => "blue",
+  const elements = { h_flex: element, v_flex: element, div: element, svg: element };
+  return view(source("./main.js"), {
+    ...elements, ...functionsFrom(source("./marks.js"), elements, ["EMOJI", "folderMark", "spaceTile", "letterMark"]),
+    model: {}, RANK: rows.RANK, names: { space: s => s }, shared: () => ({}),
+    lettersOn: () => letters, markFill: () => "#336699",
   });
+}
+
+test("folders, dots, letters and custom icons share a center and label column at each depth", () => {
+  for (const letters of [false, true]) {
+    const panel = sidebarForRows(letters);
+    panel.activity = new Map();
+    panel.stackMap = {};
+    for (const depth of [0, 1, 2]) {
+      const folder = panel.folderRow({ id: "f", name: "Group" }, [], {}, false, depth);
+      const slot = folder.children[0];
+      assert.equal(slot.props.size, 18);
+      assert.ok("justify_center" in slot.props);
+      for (const icon of [null, "layers"]) {
+        panel.spaceIcons = { s: icon };
+        const space = panel.row({ w: { id: "s", name: "App", status: "idle" } }, {}, { depth });
+        const content = space.children.at(-1), mark = content.children[0];
+        assert.equal(space.props.pl, folder.props.pl);
+        assert.equal(mark.props.size, slot.props.size);
+        assert.ok("justify_center" in mark.props);
+        assert.equal(mark.props.ml ?? 0, 0);
+        assert.equal(mark.props.mr ?? 0, 0);
+        assert.equal(content.props.gap, folder.props.gap);
+      }
+    }
+  }
+});
+
+test("container buttons reserve the fold arrow's width even without agents, only in unified mode", () => {
+  const panel = sidebarForRows();
   const w = { id: "s", name: "App", status: "idle" };
   panel.activity = new Map();
   panel.stackMap = { s: [{ dev: false }] };

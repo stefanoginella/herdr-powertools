@@ -30,7 +30,7 @@ Right-click a running local DDEV project for **Open site** and **Open Mailpit**.
 
 Right-click a space, folder or subfolder. Pick a color or icon directly in the menu to change it immediately. Each row has seven choices, with recent colors and built-in icons first. Use Up and Down to select a row, Left and Right to move across it, and Enter to apply.
 
-For more choices, open **Color & Icon…**. Click a color or icon to apply it immediately. The picker stays open so you can try combinations. **Done** or **Esc** closes it and keeps your changes. Each item keeps its own choices when moved or renamed. Folder colors affect only the icon and never pass to children.
+For more choices, open **Color & Icon…**. Click a color or icon to apply it immediately. The picker stays open so you can try combinations. **Done** or **Esc** closes it and keeps your changes. Each item keeps its own choices when moved or renamed. Icons and names line up at each folder depth. Folder colors affect only the icon and never pass to children.
 
 ![The sidebar and the Color & Icon dialog with a teal layers icon selected](images/space-appearance.webp)
 
