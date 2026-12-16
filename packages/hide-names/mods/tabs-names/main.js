@@ -8,6 +8,8 @@ import { appHome, readTextFile, focused, nextCommand, notify, spaces, panes, che
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 // names: made-up tab names while shared `names.hidden` is on.
 import * as alias from "./alias.js";
+// names: panel buttons in toolbar order.
+import { panelTools } from "./panels.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -55,11 +57,8 @@ function savedPanels() {
   return {};
 }
 
-// names: each toolbar button's width with its label (its padding, icon, gap and text at 12.5 px),
-// and with only its icon (a 28 px square, as the row's other buttons), so the squeeze makes room for
-// Power Tools' extra buttons. The labels show only with Toolbar labels on in Power Tools Settings
-// (shared `tabs-names.toolbarLabels`, off unless true).
-const TOOL_WIDTH = { editor: 71, files: 64, search: 78, git: 54, changes: 86 };
+// names: Editor toggles a pane and sits apart from the panel buttons.
+const EDITOR_WIDTH = 71;
 const TOOL_ICON_WIDTH = 28;
 const TOOLBAR_LABELS = "tabs-names.toolbarLabels";
 const EDITOR_GAP = 4;
@@ -95,7 +94,7 @@ export default class Tabs extends View {
       if (this.hasEditor) cx.notify();
       for (;;) {
         const command = await nextCommand();
-        if (command === "toggle-git") this.togglePanel("git", cx);
+        if (command === "toggle-git") this.togglePanel("changes", cx, "git-panel");
         else if (this.hasEditor && (command === "toggle-editor" || command === "open-editor")) this.editorAction(focused()?.tab, command);
       }
     });
@@ -144,17 +143,13 @@ export default class Tabs extends View {
 
   // names: the toolbar and the Git shortcut use the same panel switch. Search opens
   // through `project-search`, which takes the keyboard; Git is the Changes slot's `git-panel`.
-  togglePanel(id, cx) {
+  togglePanel(id, cx, requiredMod) {
     const root = layout(), panel = findNode(root, "panel"), body = findNode(panel, "panel-body");
-    if (!body) return;
-    if (id === "git") {
-      const enabled = shared("workspace.panels") ?? ["files", "changes"];
-      if (!enabled.includes("changes") || findNode(body, "changes")?.content?.mod !== "git-panel") return;
-      id = "changes";
-    }
+    const button = panelTools(body, shared("workspace.panels")).buttons.find(b => b.id === id);
+    if (!button || (requiredMod && button.mod !== requiredMod)) return;
     const space = spaces().find(p => p.active);
     if (shownPanel(panel, body) === id) this.choosePanel(space, null, cx);
-    else if (id === "search") run("project-search.open");
+    else if (button.open) run(button.open);
     else this.choosePanel(space, id, cx);
   }
 
@@ -311,7 +306,7 @@ export default class Tabs extends View {
       const switching = this.space !== undefined;
       this.space = space.id;
       this.pending = null;
-      const want = enabled.includes(stored) ? stored : null;
+      const want = enabled.has(stored) ? stored : null;
       if (switching && want !== now) {
         this.showPanel(want, cx);
         return;
@@ -320,7 +315,7 @@ export default class Tabs extends View {
     if (this.pending && this.pending.want !== now) return;
     this.pending = null;
     // Keep choices for panels available in a different composition.
-    if (now !== null || typeof stored !== "string" || enabled.includes(stored)) {
+    if (now !== null || typeof stored !== "string" || enabled.has(stored)) {
       this.savePanel(space.id, now);
     }
   }
@@ -384,20 +379,11 @@ export default class Tabs extends View {
       this.selectedIndex = active;
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
-    const enabled = shared("workspace.panels") ?? ["files", "changes"];
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
-    // names: the Power Tools panel has a Search child and Git in the Changes slot,
-    // and Editor (with File Editor installed and a tab selected) toggles a pane left of Files.
-    const search = findNode(body, "search")?.content?.mod === "project-search";
-    const git = findNode(body, "changes")?.content?.mod === "git-panel";
+    // names: measure, restore and draw the same panels, even when only icons fit.
+    const { buttons, enabled } = panelTools(body, shared("workspace.panels"));
     const editor = Boolean(this.hasEditor && selected);
     const editorOpen = editor && allPanes.some(p => p.tab === selected && p.mod === "file-editor");
-    const tools = [
-      editor && "editor",
-      enabled.includes("files") && "files",
-      search && "search",
-      enabled.includes("changes") && (git ? "git" : "changes"),
-    ].filter(Boolean);
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
@@ -408,10 +394,8 @@ export default class Tabs extends View {
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
     // Keep room for the active tab before giving any of it to the panels.
-    // names: the widths are Power Tools' buttons (see TOOL_WIDTH), not only Files and Changes.
-    const gap = editor ? EDITOR_GAP : 0;
-    const panelWidths = tools.reduce((sum, tool) => sum + TOOL_WIDTH[tool], gap);
-    const iconWidths = tools.length * TOOL_ICON_WIDTH + gap;
+    const panelWidths = buttons.reduce((sum, button) => sum + button.width, editor ? EDITOR_WIDTH + EDITOR_GAP : 0);
+    const iconWidths = buttons.length * TOOL_ICON_WIDTH + (editor ? TOOL_ICON_WIDTH + EDITOR_GAP : 0);
     const panelLabels = shared(TOOLBAR_LABELS) === true && tabRoom >= 110 + panelWidths;
     const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
     const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
@@ -515,7 +499,7 @@ export default class Tabs extends View {
       .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
       .on_click(click).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
-    const panelButton = (id, label, icon) => {
+    const panelButton = ({ id, label, icon }) => {
       const on = panel && !panel.hidden && body?.active === id;
       return toolButton(`panel-${id}`, label, icon, on, (_e, cx) => this.togglePanel(id, cx));
     };
@@ -573,9 +557,7 @@ export default class Tabs extends View {
         // names: Editor, then Files, Search and Git (Changes when the slot holds Herdr's own panel).
         .when(panelIcons && editor, el => el.child(toolButton("toggle-editor", "Editor", "mods/workspace-chrome/square-pen.svg", editorOpen,
           () => this.editorAction(selected, "toggle-editor"), editorOpen ? "Close this tab’s file editor" : "Open this tab’s file editor").mr(EDITOR_GAP)))
-        .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
-        .when(panelIcons && search, el => el.child(panelButton("search", "Search", "mods/workspace-chrome/search.svg")))
-        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", git ? "Git" : "Changes", "mods/changes/changes.svg")))
+        .when(panelIcons, el => el.children(buttons.map(panelButton)))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))
           .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, captionSize))
