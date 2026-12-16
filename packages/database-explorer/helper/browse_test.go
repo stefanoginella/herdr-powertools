@@ -75,6 +75,109 @@ func TestTablesFilterFindsEveryTable(t *testing.T) {
 	}
 }
 
+func TestCountMatchesThePages(t *testing.T) {
+	c := Connection{Engine: "sqlite", Database: filepath.Join(t.TempDir(), "count.db")}
+	db, e := sql.Open("sqlite", c.Database)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	if _, e = db.Exec("CREATE TABLE \"odd \"\"name\" (id INTEGER PRIMARY KEY, label TEXT)"); e != nil {
+		t.Fatal(e)
+	}
+	for i := range 250 {
+		if _, e = db.Exec("INSERT INTO \"odd \"\"name\" VALUES(?,?)", i+1, fmt.Sprintf("row %d", i+1)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	q := Request{Conn: c, Schema: "main", Table: "odd \"name"}
+	count := func(filter string) int64 {
+		q.Action, q.Filter = "count", filter
+		r, e := execute(context.Background(), q)
+		if e != nil {
+			t.Fatalf("count %q: %v", filter, e)
+		}
+		if r.Total == nil || r.Columns != nil || r.Rows != nil {
+			t.Fatalf("count %q answered %+v", filter, r)
+		}
+		return *r.Total
+	}
+	// The total is of the rows the pages show, whatever the filter.
+	for _, filter := range []string{"", "row 2", "5", "missing", "' OR 1=1 --"} {
+		pages := 0
+		for q.Page = 0; ; q.Page++ {
+			q.Action, q.Filter = "data", filter
+			r, e := execute(context.Background(), q)
+			if e != nil {
+				t.Fatalf("data %q: %v", filter, e)
+			}
+			pages += len(r.Rows)
+			if !r.More {
+				break
+			}
+		}
+		q.Page = 0
+		if n := count(filter); n != int64(pages) {
+			t.Fatalf("filter %q: counted %d, paged %d", filter, n, pages)
+		}
+	}
+	// row 2, row 20 to 29 and row 200 to 250.
+	if count("") != 250 || count("row 2") != 62 || count("' OR 1=1 --") != 0 {
+		t.Fatal("totals")
+	}
+	q.Action, q.Filter, q.Table = "count", "", "missing"
+	if _, e = execute(context.Background(), q); e == nil {
+		t.Fatal("counted a missing table")
+	}
+}
+
+func TestGridNamesTypesAndKeys(t *testing.T) {
+	c := Connection{Engine: "sqlite", Database: filepath.Join(t.TempDir(), "types.db")}
+	db, e := sql.Open("sqlite", c.Database)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	_, e = db.Exec("CREATE TABLE lines (shop integer, sku varchar(20), qty INT, price decimal(8,2), note, PRIMARY KEY (sku, shop));" +
+		"INSERT INTO lines VALUES(1,'a-1',3,9.5,NULL);CREATE VIEW cheap AS SELECT * FROM lines;CREATE TABLE loose (a, b)")
+	if e != nil {
+		t.Fatal(e)
+	}
+	q := Request{Conn: c, Schema: "main", Table: "lines", Action: "data"}
+	call := func() Result {
+		r, e := execute(context.Background(), q)
+		if e != nil {
+			t.Fatalf("%s %s %q: %v", q.Action, q.Table, q.SQL, e)
+		}
+		if len(r.Types) != len(r.Columns) {
+			t.Fatalf("%d types for %d columns", len(r.Types), len(r.Columns))
+		}
+		return r
+	}
+	r := call()
+	if fmt.Sprint(r.Types) != "[INTEGER VARCHAR(20) INT DECIMAL(8,2) ]" {
+		t.Fatal("declared types", r.Types)
+	}
+	// In the key's own order, not the table's.
+	if fmt.Sprint(r.Keys) != "[sku shop]" {
+		t.Fatal("keys", r.Keys)
+	}
+	for _, q.Table = range []string{"cheap", "loose"} {
+		if r = call(); len(r.Keys) != 0 {
+			t.Fatal(q.Table, "has no primary key", r.Keys)
+		}
+	}
+	// An expression has no declared type: the value's storage class stands in, and text gets none.
+	q.Action, q.SQL = "run", "SELECT count(*) AS n, 1.5 AS f, 'x' AS s, NULL AS z, qty FROM lines"
+	if r = call(); fmt.Sprint(r.Types) != "[INTEGER REAL   INT]" || r.Keys != nil {
+		t.Fatal("expression types", r.Types, r.Keys)
+	}
+	q.SQL = "SELECT qty FROM lines WHERE qty > 100"
+	if r = call(); fmt.Sprint(r.Types) != "[INT]" || len(r.Rows) != 0 {
+		t.Fatal("types without rows", r.Types)
+	}
+}
+
 func TestSecretGuardsKeyring(t *testing.T) {
 	keyring.MockInit()
 	for _, name := range []string{"saved", "ddev"} {

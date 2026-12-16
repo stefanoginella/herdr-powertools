@@ -28,6 +28,37 @@ func tablesQuery(engine, filter string, page int) (string, []any) {
 	return s + fmt.Sprintf(" ORDER BY 1,2 LIMIT 101 OFFSET %d", 100*max(page, 0)), args
 }
 
+// A table's primary key columns, read from the catalog after its page: one lookup
+// per engine. It only marks the grid's headers, so a failure leaves them unmarked.
+func primaryKey(ctx context.Context, tx *sql.Tx, q Request, name string) []string {
+	s := "SELECT column_name FROM information_schema.key_column_usage WHERE constraint_name='PRIMARY' AND table_schema=? AND table_name=? ORDER BY ordinal_position"
+	args := []any{q.Schema, q.Table}
+	switch q.Conn.Engine {
+	case "postgres":
+		s = "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=ANY(i.indkey) WHERE i.indisprimary AND i.indrelid=to_regclass($1)"
+		args = []any{name}
+	case "sqlite":
+		s, args = "SELECT name FROM pragma_table_info(?) WHERE pk>0 ORDER BY pk", []any{q.Table}
+	}
+	rows, err := tx.QueryContext(ctx, s, args...)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var key string
+		if rows.Scan(&key) != nil {
+			return nil
+		}
+		keys = append(keys, key)
+	}
+	if rows.Err() != nil {
+		return nil
+	}
+	return keys
+}
+
 func browse(ctx context.Context, tx *sql.Tx, q Request) (Result, error) {
 	pg := q.Conn.Engine == "postgres"
 	lite := q.Conn.Engine == "sqlite"
@@ -42,31 +73,51 @@ func browse(ctx context.Context, tx *sql.Tx, q Request) (Result, error) {
 	}
 	quote := func(s string) string { return delim + strings.ReplaceAll(s, delim, delim+delim) + delim }
 	name := quote(q.Schema) + "." + quote(q.Table)
-	if q.Action == "data" {
-		s := "SELECT * FROM " + name
-		var args []any
-		if q.Filter != "" {
-			cols, e := tx.QueryContext(ctx, s+" LIMIT 0")
-			if e != nil {
-				return Result{}, e
-			}
-			names, e := cols.Columns()
-			cols.Close()
-			if e != nil {
-				return Result{}, e
-			}
-			var parts []string
-			for i, col := range names {
-				typ, mark := "CHAR", "?"
-				if pg {
-					typ = "TEXT"
-					mark = fmt.Sprintf("$%d", i+1)
-				}
-				parts = append(parts, "CAST("+quote(col)+" AS "+typ+") LIKE "+mark)
-				args = append(args, "%"+q.Filter+"%")
-			}
-			s += " WHERE " + strings.Join(parts, " OR ")
+	// The rows a filter keeps: every column as text, matched against one bound value.
+	// A page and its count share it, so the total is of the rows the pages show.
+	filter := func() (string, []any, error) {
+		if q.Filter == "" {
+			return "", nil, nil
 		}
+		cols, e := tx.QueryContext(ctx, "SELECT * FROM "+name+" LIMIT 0")
+		if e != nil {
+			return "", nil, e
+		}
+		names, e := cols.Columns()
+		cols.Close()
+		if e != nil {
+			return "", nil, e
+		}
+		var parts []string
+		var args []any
+		for i, col := range names {
+			typ, mark := "CHAR", "?"
+			if pg {
+				typ = "TEXT"
+				mark = fmt.Sprintf("$%d", i+1)
+			}
+			parts = append(parts, "CAST("+quote(col)+" AS "+typ+") LIKE "+mark)
+			args = append(args, "%"+q.Filter+"%")
+		}
+		return " WHERE " + strings.Join(parts, " OR "), args, nil
+	}
+	if q.Action == "count" {
+		where, args, e := filter()
+		if e != nil {
+			return Result{}, e
+		}
+		var n int64
+		if e = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+name+where, args...).Scan(&n); e != nil {
+			return Result{}, e
+		}
+		return Result{Total: &n}, nil
+	}
+	if q.Action == "data" {
+		where, args, e := filter()
+		if e != nil {
+			return Result{}, e
+		}
+		s := "SELECT * FROM " + name + where
 		if q.Sort != 0 {
 			dir := " ASC"
 			if q.Sort < 0 {
@@ -75,7 +126,11 @@ func browse(ctx context.Context, tx *sql.Tx, q Request) (Result, error) {
 			}
 			s += fmt.Sprintf(" ORDER BY %d%s", q.Sort, dir)
 		}
-		return run(s+fmt.Sprintf(" LIMIT 101 OFFSET %d", 100*q.Page), args...)
+		r, e := run(s+fmt.Sprintf(" LIMIT 101 OFFSET %d", 100*q.Page), args...)
+		if e == nil {
+			r.Keys = primaryKey(ctx, tx, q, name)
+		}
+		return r, e
 	}
 	if lite {
 		f := map[string]string{"structure": "table_info", "indexes": "index_list", "relations": "foreign_key_list"}[q.Action]

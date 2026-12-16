@@ -29,7 +29,11 @@ Passwords use the system credential store under `herdr-db`. If a password cannot
 
 ## Browse and query
 
-Open a table or view to browse 100 rows at a time. Click a heading to sort. Filter matches text across columns with SQL LIKE patterns. Use Structure, Indexes and Relations to inspect metadata. Select a cell to inspect text, JSON or serialized PHP arrays and scalar values. Copy the original value or copy a page as CSV or JSON. Results use text and null. CSV prefixes possible spreadsheet formulas with an apostrophe.
+Open a table or view to browse 100 rows at a time. The paging shows which rows are on screen and how many the table has, as in `101–200 of 2,340`. The total is counted apart from the page and appears when it is ready. It is left out if the count fails or takes too long. Click a heading to sort. Filter matches text across columns with SQL LIKE patterns, and the total follows the filter. Use Structure, Indexes and Relations to inspect metadata.
+
+The headings stay in place while the rows scroll. Each shows the column's type, and **PK** on a primary key column of a table. A column is as wide as its heading and the values of the page need, up to a limit, so long text is cut in the grid. Numbers are right-aligned.
+
+Select a cell to inspect text, JSON or serialized PHP arrays and scalar values in a strip under the grid. The open cell stays highlighted. Click it again, or **×**, to close it. Copy the original value or copy a page as CSV or JSON. Results use text and null. CSV prefixes possible spreadsheet formulas with an apostrophe.
 
 The pane keeps its tabs while switching spaces. Zoom it from its header. Open **SQL** and use a selection or the whole editor. The last 20 successful queries are kept in memory per pane. Results are limited to 100 rows and 512 KiB of values. Use LIMIT and OFFSET for more. Requests time out after 15 seconds. While one runs, the previous result stays dimmed and a spinner with **Cancel** shows under the editor or the table toolbar. Errors appear there in red. Cancellation is best effort. Check the database before retrying an interrupted write.
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strconv"
 	"testing"
@@ -57,6 +58,17 @@ func TestServers(t *testing.T) {
 				t.Fatal("unconfirmed insert")
 			}
 			check("apply")
+			// The driver's names: the grid right-aligns the first and marks it as the key.
+			id := map[bool]string{true: "INT4", false: "INT"}[engine == "postgres"]
+			if r := check("data"); fmt.Sprint(r.Types) != "["+id+" VARCHAR]" || fmt.Sprint(r.Keys) != "[id]" {
+				t.Fatal("types and keys", r.Types, r.Keys)
+			}
+			for filter, n := range map[string]int{"": 1, "Moo": 1, "moon and more": 0, "' OR 1=1 --": 0} {
+				q.Filter = filter
+				if r := check("count"); r.Total == nil || *r.Total != int64(n) || len(check("data").Rows) != n {
+					t.Fatalf("count with filter %q: %v", filter, r.Total)
+				}
+			}
 			q.Filter = "Moo"
 			if len(check("data").Rows) != 1 {
 				t.Fatal("filter")
@@ -73,6 +85,11 @@ func TestServers(t *testing.T) {
 			q.SQL = "SELECT title FROM sample_books"
 			if check("run").Rows[0][0] != "Sun" {
 				t.Fatal("update")
+			}
+			q.SQL = "SELECT COUNT(*) AS n, 1.5 AS f, title FROM sample_books GROUP BY title"
+			want := map[bool]string{true: "[INT8 NUMERIC VARCHAR]", false: "[BIGINT DECIMAL VARCHAR]"}[engine == "postgres"]
+			if r := check("run"); fmt.Sprint(r.Types) != want || r.Keys != nil {
+				t.Fatal("expression types", r.Types, r.Keys)
 			}
 			q.SQL = "SELECT nonexistent FROM sample_books"
 			q.Action = "validate"

@@ -75,7 +75,7 @@ func execute(ctx context.Context, q Request) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-	case "tables", "data", "structure", "indexes", "relations":
+	case "tables", "data", "count", "structure", "indexes", "relations":
 		q.SQL = ""
 	default:
 		return r, errors.New("unknown action")

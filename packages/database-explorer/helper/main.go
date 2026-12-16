@@ -28,10 +28,15 @@ type Request struct {
 	Action, SQL, Confirm, Typed, Table, Schema, Filter string
 	Page, Sort                                         int
 }
+
+// Types has each column's database type as the driver names it, in upper case,
+// or "" when it names none. Keys are a table's primary key columns, on a page of
+// its rows. Total answers a count and is absent from every other result.
 type Result struct {
-	Columns                                                []string
+	Columns, Types, Keys                                   []string
 	Rows                                                   [][]any
 	More                                                   bool
+	Total                                                  *int64
 	Message, Error, Write, Token, Target, Warning, Preview string
 }
 
@@ -94,6 +99,14 @@ func grid(rows *sql.Rows, err error) (Result, error) {
 	if err != nil {
 		return r, err
 	}
+	r.Types = make([]string, len(r.Columns))
+	if types, e := rows.ColumnTypes(); e == nil {
+		for i, t := range types {
+			if i < len(r.Types) {
+				r.Types[i] = strings.ToUpper(t.DatabaseTypeName())
+			}
+		}
+	}
 	budget := 512 * 1024
 	for rows.Next() {
 		if len(r.Rows) == 100 {
@@ -111,6 +124,15 @@ func grid(rows *sql.Rows, err error) (Result, error) {
 		for i, v := range values {
 			if v == nil {
 				continue
+			}
+			// An expression has no declared type in SQLite: name the value's storage class.
+			if r.Types[i] == "" {
+				switch v.(type) {
+				case int64:
+					r.Types[i] = "INTEGER"
+				case float64:
+					r.Types[i] = "REAL"
+				}
 			}
 			s := fmt.Sprint(v)
 			if b, ok := v.([]byte); ok {
