@@ -28,7 +28,7 @@ import * as opening from "./open.js";
 import * as external from "./external-apps.js";
 import * as stacks from "./stacks.js";
 import Menu, { naming, openMenu } from "./menu.js";
-import Appearance from "./appearance.js";
+import Appearance, { removeImport } from "./appearance.js";
 import { EMOJI, folderMark, spaceTile, letterMark } from "./marks.js";
 import Naming from "./naming.js";
 import * as names from "./names.js";
@@ -1398,7 +1398,7 @@ export default class Spaces extends View {
   // A color for each space that has none, the least used first. A space no longer listed loses its
   // color only once every machine is known and connected and its layout readable: before that, a
   // space may only be unlisted while its layout loads (as sheet-side).
-  assignColors(sp) {
+  assignColors(sp, cx) {
     const ms = machines();
     const colors = { ...(shared("space.colors") ?? {}) };
     let changed = false;
@@ -1406,8 +1406,13 @@ export default class Spaces extends View {
       && this.machines.every(m => m.state === "connected" && ms.some(slot => slot.name === m.name))) {
       const ids = new Set(sp.map(p => p.id));
       const icons = this.spaceIcons ?? {};
-      if (Object.keys(icons).some(id => !ids.has(id))) {
+      const expired = Object.keys(icons).filter(id => !ids.has(id));
+      if (expired.length) {
         setShared("space.icons", Object.fromEntries(Object.entries(icons).filter(([id]) => ids.has(id))));
+        cx.spawn(async cx => {
+          await cx.sleep(0);
+          await Promise.all(expired.map(id => removeImport(icons[id])));
+        });
       }
       for (const id of Object.keys(colors)) {
         if (ids.has(id)) continue;
@@ -1484,7 +1489,7 @@ export default class Spaces extends View {
     const sp = spaces();
     this.spaceIcons = shared("space.icons") ?? {};
     this.folderStyles = shared("space.folders.styles") ?? {};
-    this.assignColors(sp);
+    this.assignColors(sp, cx);
     const raw = agents();
     const snapshot = agentSnapshot(raw, raw.length ? terminals() : [], marks());
     this.activity = snapshot.activity;

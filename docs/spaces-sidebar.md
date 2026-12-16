@@ -36,7 +36,7 @@ For more choices, open **Color & Icon…**. Click a color or icon to apply it im
 
 - Pick one of 36 colors, drag the red, green and blue sliders to preview a color and release to apply it, or enter a six-digit color such as `#FF5733`.
 - Browse 108 icons under **Symbols**, **Development** and **Tools**. Folder icons use the selected color. Space icons sit on a square filled with that color.
-- Paste one emoji or a complete `<svg>…</svg>` into the same field. Use self-contained SVG code without scripts, linked images or external resources. **Choose file…** also accepts local SVG, PNG or JPEG files up to 2 MB. Herdr stores a copy on this computer.
+- Paste one emoji or a complete `<svg>…</svg>` into the same field. Use self-contained SVG code without scripts, linked images or external resources. **Choose file…** also accepts local SVG, PNG or JPEG files up to 2 MB. Herdr stores a copy on this computer and removes it when you replace the icon or remove its space or folder, once no other item uses it.
 - Emoji and pictures keep their colors. For an SVG, click the tint option to match the folder color or contrast with the space’s tile.
 - A chosen icon replaces the space’s dot or letter, including in the collapsed sidebar. **Default icon** restores the usual mark and keeps your color. **Reset to default** also restores automatic space coloring or the standard folder color.
 

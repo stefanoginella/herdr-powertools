@@ -143,7 +143,7 @@ function rows(p, apps, adminer) {
       ...(targets.length || up ? [{ section: "Move to", rule: true }] : []),
       ...targets.map((g) => ({ key: g.id, label: shown(g.id), icon: "folder", many: true, act: moveTo({ into: g.id }) })),
       ...(up ? [{ label: "Top level", icon: "minus", act: moveTo({ after: outer }) }] : []),
-      { label: "Remove folder", icon: "x", rule: true, hint: holds ? "contents stay" : "", act: () => {
+      { label: "Remove folder", icon: "x", rule: true, hint: holds ? "contents stay" : "", remove: true, target, act: () => {
         change((m) => model.removeFolder(m, f.id));
         const styles = { ...shared("space.folders.styles") };
         if (styles[f.id]) {
@@ -192,12 +192,15 @@ export default class Menu {
     const active = choices[at];
     const column = this.column ?? 0;
     const choose = (row, index = column) => {
-      if (row.quick) {
+      if (row.quick || row.remove) {
         const old = styleFor(row.target).icon;
-        if (row.act(row.items[index]) && row.quick === "icon") this.replaced = old?.tint ?? old;
+        if (row.remove || row.quick === "icon") this.replaced = old;
+        row.act(row.items?.[index]);
+        closeOverlay(p.overlay);
+      } else {
+        closeOverlay(p.overlay);
+        row.act();
       }
-      closeOverlay(p.overlay);
-      if (!row.quick) row.act();
     };
     const quickRow = row => {
       const { color, icon: symbol } = styleFor(row.target);

@@ -1,35 +1,45 @@
-// Accept a single, self-contained SVG. Reject incomplete pastes, mismatched
-// tags and external resources before handing the file to Herdr's renderer.
+// Accept a single, self-contained SVG. Check the original markup in order.
+// Keep comments intact so removing one can never join fragments into a tag.
 export function pastedSvg(input) {
   if (input.length > 512 * 1024) return null;
-  let source = input.trim();
-  let previous;
-  do {
-    previous = source;
-    source = source.replace(/^<\?xml\s[^?]*\?>/i, "").replace(/<!--[\s\S]*?-->/g, "");
-  } while (source !== previous);
-  source = source.trim();
-  if (!/^<svg[\s>]/.test(source) || !source.endsWith("</svg>")) return null;
-  if (/<(?:script|foreignObject|iframe|image|object|embed)\b|\son\w+\s*=|@import|url\(\s*(?!#)/i.test(source)) return null;
+  const source = input.trim();
+  if (/<(?:script|foreignObject|iframe|image|object|embed)\b|\son\w+\s*=|@import|url\((?!\s*#)/i.test(source)) return null;
   if (/\b(?:href|src)\s*=\s*["'](?!#)/i.test(source)) return null;
 
   const stack = [];
-  let shape = false;
-  const tags = /<(\/?)([\w:.-]+)((?:[^<>"']|"[^"]*"|'[^']*')*)>/g;
-  let end = 0;
-  for (const match of source.matchAll(tags)) {
-    const [tag, closing, name, attrs] = match;
-    if (source.slice(end, match.index).includes("<") || (end && !stack.length)) return null;
-    end = match.index + tag.length;
+  let shape = false, root = -1, needsNamespace = false;
+  const tag = /<(\/?)([\w:.-]+)((?:[^<>"']|"[^"<]*"|'[^'<]*')*)>/y;
+  let pos = /^<\?xml\s[^?<>]*\?>/.exec(source)?.[0].length ?? 0;
+  while (pos < source.length) {
+    const start = source.indexOf("<", pos);
+    if (start < 0 || (!stack.length && source.slice(pos, start).trim())) return null;
+    if (source.startsWith("<!--", start)) {
+      const end = source.indexOf("--", start + 4);
+      if (end < 0 || source[end + 2] !== ">") return null;
+      pos = end + 3;
+      continue;
+    }
+
+    tag.lastIndex = start;
+    const match = tag.exec(source);
+    if (!match) return null;
+    pos = tag.lastIndex;
+    const [, closing, name, attrs] = match;
     if (closing) {
       if (attrs.trim() || stack.pop() !== name) return null;
-    } else {
-      if (!/^(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*\/?$/.test(attrs)) return null;
-      if (!attrs.endsWith("/")) stack.push(name);
-      if (/^(path|rect|circle|ellipse|line|polyline|polygon|text|use)$/.test(name)) shape = true;
+      continue;
     }
+    if (!stack.length) {
+      if (root !== -1 || name !== "svg") return null;
+      root = start;
+      needsNamespace = !/\sxmlns\s*=/.test(attrs);
+    }
+    if (!/^(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*\/?$/.test(attrs)) return null;
+    if (!attrs.endsWith("/")) stack.push(name);
+    if (/^(path|rect|circle|ellipse|line|polyline|polygon|text|use)$/.test(name)) shape = true;
   }
-  if (end !== source.length || stack.length || !shape) return null;
-  if (!/^<svg\b[^>]*\sxmlns\s*=/.test(source)) source = source.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
-  return source;
+  if (stack.length || !shape) return null;
+  if (!needsNamespace) return source;
+  const at = root + "<svg".length;
+  return source.slice(0, at) + ' xmlns="http://www.w3.org/2000/svg"' + source.slice(at);
 }

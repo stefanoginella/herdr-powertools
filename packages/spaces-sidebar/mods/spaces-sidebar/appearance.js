@@ -69,8 +69,15 @@ export function applyStyle(target, patch) {
   return true;
 }
 
-export async function removeImport(path) {
-  if (isAsset(path)) await unlink(appHome() + "/" + path).catch(() => {});
+// Only remove generated copies that no current mark still uses. A tinted
+// SVG and its full-color version refer to the same file.
+export async function removeImport(icon) {
+  const path = icon?.tint ?? icon;
+  if (!isAsset(path)) return;
+  const uses = value => (value?.tint ?? value) === path;
+  if (Object.values(shared("space.icons") ?? {}).some(uses)) return;
+  if (Object.values(shared("space.folders.styles") ?? {}).some(style => uses(style?.icon))) return;
+  await unlink(appHome() + "/" + path).catch(() => {});
 }
 
 function automatic(id) {
@@ -242,8 +249,6 @@ export default class Appearance {
 
   async close() {
     this.request++;
-    const current = styleFor(this.target).icon;
-    this.imports.delete(current?.tint ?? current);
     await Promise.all([...this.imports].map(removeImport));
   }
 

@@ -228,3 +228,38 @@ test("the emoji field imports SVG immediately and a later click wins over a slow
   await picker.close();
   assert.equal(files.size, 0);
 });
+
+test("pruning waits for ready machines and keeps an image still used by a folder", async () => {
+  const { host, state } = dialog();
+  const removed = [], path = marks.ASSETS + "/sample-2.svg";
+  const { removeImport } = functionsFrom(source("appearance.js"), {
+    ...host, appHome: () => "app", unlink: async file => removed.push(file),
+  }, ["removeImport"]);
+  const { cx, settle } = events();
+  const machine = { name: null, layout: "loading" };
+  const sidebar = view(source("main.js"), { ...host, removeImport, machines: () => [machine] });
+  sidebar.machinesLoaded = true;
+  sidebar.machines = [{ name: null, state: "connected" }];
+  sidebar.spaceIcons = state["space.icons"] = { b: { tint: path } };
+  state["space.folders.styles"].parent.icon = path;
+  sidebar.assignColors(host.spaces(), cx);
+  assert.equal(state["space.icons"].b.tint, path);
+  machine.layout = "ready";
+  sidebar.assignColors(host.spaces(), cx);
+  await settle();
+  assert.equal(state["space.icons"].b, undefined);
+  assert.deepEqual(removed, []);
+  delete state["space.folders.styles"].parent;
+  await removeImport({ tint: path });
+  assert.deepEqual(removed, ["app/" + path]);
+});
+
+test("SVG comments remain intact and cannot split a tag or hide an incomplete drawing", () => {
+  const comment = "<!-- <svg> sample -->";
+  const code = comment + drawing.replace("<g>", "<g><!-- layer -->");
+  assert.equal(pastedSvg(code), code.replace('<svg viewBox', '<svg xmlns="http://www.w3.org/2000/svg" viewBox'));
+  assert.equal(pastedSvg(drawing.replace("<circle", "<cir<!-- layer -->cle")), null);
+  assert.equal(pastedSvg(drawing.replace("<g>", "<g><!-- unfinished")), null);
+  assert.equal(pastedSvg(drawing.replace("<g>", "<g><!-- outer <!-- inner --> -->")), null);
+  assert.equal(pastedSvg("<svg><!-- <circle/> --></svg>"), null);
+});
