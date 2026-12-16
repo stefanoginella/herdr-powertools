@@ -1112,10 +1112,26 @@ export default class Files extends View {
     if (!d.moving && Math.hypot(e.position.x - d.x, e.position.y - d.y) > DRAG_FROM) { d.moving = true; cx.notify(); }
   }
 
+  // The editor can open from Search without ever seeing this tab's last focused terminal.
+  publishFolder(cx) {
+    const tab = focused()?.tab;
+    if (this.publishedTab === tab && this.publishedContext === this.context) return;
+    this.publishedTab = tab;
+    const context = this.publishedContext = this.context;
+    cx.spawn(async cx => {
+      await cx.sleep(0);
+      if (!tab || focused()?.tab !== tab || this.context !== context) return;
+      const folder = { tab, root: this.root ?? null, on: this.on ?? null };
+      const last = shared("file-explorer.folder");
+      if (last?.tab !== tab || last.root !== folder.root || last.on !== folder.on) setShared("file-explorer.folder", folder);
+    });
+  }
+
   render(cx) {
     if (this.other) return this.other.render(cx);
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
+    if (!props()?.overlay && !checking()) this.publishFolder(cx);
     // A menu or a dialog left something to do. Taken in a task: only one copy gets it.
     // Waits one step first, in its own scope and outside the draw: act() notifies. A second render
     // meanwhile finds nothing to take.

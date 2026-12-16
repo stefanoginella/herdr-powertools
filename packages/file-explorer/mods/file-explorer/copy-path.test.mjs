@@ -6,9 +6,9 @@ const source = name => new URL(`./${name}.js`, import.meta.url);
 
 // The menu's rows with ops.js as it is, on a system that has the file clipboard and the Trash
 // (`share`) or not. What a row copies goes to `clipboard`, and its toast to `toasts`.
-function setup({ share = true } = {}) {
+function setup({ share = true, board = new Map() } = {}) {
   const clipboard = [], toasts = [];
-  const host = { notify: toast => toasts.push(toast), window: () => ({ platform: "macos" }), settings: () => ({}) };
+  const host = { shared: key => board.get(key), setShared: (key, value) => board.set(key, value), notify: toast => toasts.push(toast), window: () => ({ platform: "macos" }), settings: () => ({}) };
   const ops = functionsFrom(source("ops"), host, ["copyPath", "copyPaths", "under", "base", "parent", "within", "trashName", "filesApp"]);
   Object.assign(ops, { canShare: () => share, canTrash: () => share, request() {}, openPane() {} });
   const { rows } = functionsFrom(source("menu"), { ops, external: { choices: () => [], isReveal: () => false } }, ["rows"]);
@@ -32,6 +32,14 @@ test("a file's menu copies its path, absolute and under the folder shown, apart 
     { title: "Copied the path of “app.js”", body: "/work/demo/src/app.js" },
     { title: "Copied the relative path of “app.js”", body: "src/app.js" },
   ]);
+});
+
+test("copying one path cancels an editor copy waiting for its pane", () => {
+  const board = new Map([["file-editor.pending-path", "request"]]);
+  const { choose, clipboard } = setup({ board });
+  choose({ root: "/project", path: "a" }, "Copy Path");
+  assert.deepEqual(clipboard, ["/project/a"]);
+  assert.equal(board.get("file-editor.pending-path"), null);
 });
 
 test("a folder on a connected machine copies its path as it is there, with no file clipboard", () => {

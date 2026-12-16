@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { tabLabels, tabGap, tabEdge, tabSlot, moveTab } from "./edit.js";
-import { events, view } from "../../../../docs/tests/mod-view.mjs";
+import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 
 test("tab labels add just enough of each path, including the machine for identical paths", () => {
   const paths = ["/x/a/src/index.js", "/x/b/src/index.js", "/lib/index.js", "/lib/index.js", "/x/unique.md"];
@@ -18,7 +18,10 @@ test("tab labels add just enough of each path, including the machine for identic
 // Hold the disk reads so another open can arrive while the first file is loading.
 function editorTabs(host = {}) {
   const storage = new Map(), notes = [], left = [];
+  const board = new Map();
   const editor = view(new URL("./main.js", import.meta.url), {
+    shared: key => board.get(key),
+    setShared: (key, value) => board.set(key, value),
     localStorage: { setItem: (k, v) => storage.set(k, v), getItem: k => storage.get(k) },
     previews: { format: path => (path.endsWith(".md") ? "markdown" : null), binary: () => false, discard() {} },
     InputState: { new: () => ({ on() {}, release() {}, value: () => "" }) },
@@ -578,6 +581,40 @@ test("copy paths use the clicked tab and the folder Files kept from the last foc
   assert.equal(relative()[2], false);
   editor.openTabMenu(open(file.path));
   assert.equal(relative()[2], false);
+});
+
+test("Files supplies the current base and a newer Files copy wins over a pending editor check", async () => {
+  const board = new Map(), copied = [];
+  const host = {
+    shared: key => board.get(key), setShared: (key, value) => board.set(key, value),
+    focused: () => ({ tab: "t" }), spaces: () => [{ active: true }],
+    panes: () => [{ tab: "t", terminal: "first", cwd: "/project" }], notify() {},
+  };
+  const explorer = file => new URL("../../../file-explorer/mods/file-explorer/" + file, import.meta.url);
+  const panel = view(explorer("main.js"), host);
+  const ops = functionsFrom(explorer("ops.js"), host, ["copyPaths"]);
+  const { cx, settle } = events();
+  cx.write_to_clipboard = text => copied.push(text);
+  const publish = async root => {
+    Object.assign(panel, { context: {}, root, on: null });
+    panel.publishFolder(cx);
+    await settle();
+  };
+  await publish("/project/sub");
+  const { editor, open } = editorTabs({ ...host, sh: async () => ({ code: 0 }) });
+  editor.tab = "t";
+  const file = open("/project/sub/docs/../a"); // Search supplies no Files folder.
+  assert.equal(editor.relativePath(file), "a");
+  editor.filesRoot = "/project/sub";
+  await publish("/project"); // Files reloaded while the editor stayed open.
+  assert.equal(editor.relativePath(file), "sub/a");
+  editor.tabAction("copy-relative-path", file, cx);
+  ops.copyPaths(cx, panel.root, ["b", "c"], true);
+  await settle();
+  assert.deepEqual(copied, ["b\nc"]);
+  editor.tabAction("copy-relative-path", file, cx);
+  await settle();
+  assert.deepEqual(copied, ["b\nc", "sub/a"]);
 });
 
 test("relative paths resolve dot segments before checking the Files folder", () => {

@@ -54,6 +54,7 @@ const MOD = "file-editor";
 // The pane's name while it shows no file.
 const TITLE = "File Editor";
 const OPEN = "file-editor.open", MOVED = "file-editor.moved", SHOWN = "file-editor.shown";
+const PENDING_PATH = "file-editor.pending-path";
 const TAB_ACTION = "file-editor.tab-action";
 const TAB_ACTIONS = {
   "close": "Close",
@@ -1431,6 +1432,10 @@ export default class FileEditor extends View {
         const action = shared(TAB_ACTION);
         if (action?.editor !== this.editor) return;
         setShared(TAB_ACTION, null);
+        if (action.copy) {
+          if (shared(PENDING_PATH) !== action.copy) return;
+          setShared(PENDING_PATH, null);
+        }
         this.tabAction(action.name, this.docs.find(d => d.n === action.tab), cx);
         cx.notify();
       });
@@ -1565,6 +1570,8 @@ export default class FileEditor extends View {
   filesFolder(d) {
     const space = spaces().find(s => s.active);
     if (!space || (space.machine ?? null) !== (d.on ?? null)) return null;
+    const folder = shared("file-explorer.folder");
+    if (folder && folder.tab === this.tab) return folder.on === (d.on ?? null) ? folder.root : null;
     const terminals = panes().filter(p => p.terminal && p.cwd);
     return this.filesRoot ?? terminals.find(p => p.tab === this.tab)?.cwd
       ?? terminals.find(p => space.tabs.some(t => t.id === p.tab))?.cwd ?? space.folder;
@@ -1579,7 +1586,6 @@ export default class FileEditor extends View {
   }
 
   copyPath(d, relative, cx) {
-    const request = this.pathCopy = {};
     const { path, on, name } = d;
     const root = relative && this.filesFolder(d);
     const text = relative ? this.relativePath(d, root) : path;
@@ -1591,10 +1597,14 @@ export default class FileEditor extends View {
     // On Unix, link/.. can be the target's parent. Check the original and the
     // proposed path on the file's machine before dropping any parent segments.
     if (!relative || nativeWindows(on) || ![root, path].some(p => p.split("/").includes(".."))) return copy(cx);
+    const request = `${this.editor}-${Math.random()}`;
+    setShared(PENDING_PATH, request);
     cx.spawn(async cx => {
       const candidate = (root.endsWith("/") ? root : root + "/") + text;
       const result = await sh(["-c", 'test "$1" -ef "$2"', "sh", path, candidate], { on, timeout: 5000 }).catch(() => null);
-      if (request !== this.pathCopy || d.path !== path || !this.docs.includes(d) || this.filesFolder(d) !== root) return;
+      if (shared(PENDING_PATH) !== request) return;
+      setShared(PENDING_PATH, null);
+      if (d.path !== path || !this.docs.includes(d) || this.filesFolder(d) !== root) return;
       if (result?.code === 0) copy(cx);
       else notify({ title: "Couldn’t verify the relative path", body: "Use Copy Path for the full path.", level: "info" });
     });
@@ -1627,7 +1637,13 @@ export default class FileEditor extends View {
     const choose = name => {
       if (!available(name)) return;
       closeOverlay(props().overlay);
-      setShared(TAB_ACTION, { editor, tab, name });
+      const action = { editor, tab, name };
+      // Reserve the copy before the pane waits a frame to take the menu action.
+      if (name === "copy-path" || name === "copy-relative-path") {
+        action.copy = `${editor}-${Math.random()}`;
+        setShared(PENDING_PATH, action.copy);
+      }
+      setShared(TAB_ACTION, action);
     };
     return v_flex().id("fe-tab-menu").w_full().p(5).bg(t.popover).text_size(12.5).track_focus(this.handle)
       .on_key_down((e, cx) => {

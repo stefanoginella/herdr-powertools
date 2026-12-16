@@ -39,6 +39,12 @@ export const parent = (path) => (path.includes("/") ? path.slice(0, path.lastInd
 export const base = (path) => path.slice(path.lastIndexOf("/") + 1);
 export const within = (path, dir) => path === dir || path.startsWith(`${dir}/`);
 
+// A pending editor check must never overwrite this newer choice.
+function writePath(cx, text) {
+  if (shared("file-editor.pending-path")) setShared("file-editor.pending-path", null);
+  cx.write_to_clipboard(text);
+}
+
 // Copy Path and Copy Relative Path, from the menu and from their keys: an entry's path as text on
 // the clipboard, as Search copies a file's. Absolute, as it is on the entry's machine; or
 // `relative`, under the folder shown (`root`), with `/` between its parts. `path` "" is the
@@ -46,7 +52,7 @@ export const within = (path, dir) => path === dir || path.startsWith(`${dir}/`);
 // own `cx`, and on every system: a menu does it before it is gone.
 export function copyPath(cx, root, path, relative = false) {
   const text = relative ? path : path ? under(root, path) : root;
-  cx.write_to_clipboard(text);
+  writePath(cx, text);
   // The folder shown is named as the header names it: on Windows its parts are split by `\`.
   const name = path ? base(path) : root.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || root;
   notify({ title: `Copied the ${relative ? "relative path" : "path"} of “${name}”`, body: text });
@@ -57,7 +63,7 @@ export function copyPath(cx, root, path, relative = false) {
 export function copyPaths(cx, root, paths, relative = false) {
   if (paths.length === 1) return copyPath(cx, root, paths[0], relative);
   const text = paths.map(p => (relative ? p : under(root, p))).join("\n");
-  cx.write_to_clipboard(text);
+  writePath(cx, text);
   notify({ title: `Copied the ${relative ? "relative paths" : "paths"} of ${paths.length} items`, body: text });
   return text;
 }
