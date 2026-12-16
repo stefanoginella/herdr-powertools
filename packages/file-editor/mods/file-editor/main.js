@@ -39,6 +39,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextareaState, Textarea, TextView, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Scrollbar } from "gpui-base";
 import { props, shared, setShared, readTextFile, writeTextFile, exec, theme, settings, nextCommand, notify, keys, checking, spaces, panes, focused, layout, run, openOverlay, closeOverlay, appHome, window as app } from "herdr";
+import { needsGit as nativeWindows, sh } from "./sh.js";
 import * as edit from "./edit.js";
 import * as diff from "./diff.js";
 import * as remote from "./remote.js";
@@ -137,9 +138,10 @@ const SPLIT_SAYS = { left: "Split left", right: "Split right", up: "Split up", d
 
 // Resolve dot segments without walking above a filesystem root, drive or network share.
 // Only Windows paths treat a backslash as a separator.
-function normalizedPath(path) {
-  if (/^(?:[a-z]:|\\\\)/i.test(path)) path = path.replaceAll("\\", "/");
-  const anchor = path.match(/^(?:[a-z]:\/|\/\/[^/]+\/[^/]+(?:\/|$)|\/)/i)?.[0];
+function normalizedPath(path, windows) {
+  if (windows) path = path.replaceAll("\\", "/");
+  const anchor = windows ? path.match(/^(?:[a-z]:\/|\/\/[^/]+\/[^/]+(?:\/|$))/i)?.[0]
+    : path.startsWith("/") ? "/" : null;
   if (!anchor) return null;
   const parts = [];
   for (const part of path.slice(anchor.length).split("/")) {
@@ -1157,11 +1159,7 @@ export default class FileEditor extends View {
     if (!d) return;
     if (action === "copy-path" || action === "copy-relative-path") {
       const src = d.of ?? d, relative = action === "copy-relative-path";
-      const text = relative ? this.relativePath(src) : src.path;
-      if (!text) return;
-      cx.write_to_clipboard(text);
-      notify({ title: `Copied the ${relative ? "relative path" : "path"} of “${src.name}”`, body: text });
-      return;
+      return this.copyPath(src, relative, cx);
     }
     // What it asks, it asks on the tab's side: the keyboard goes there.
     this.enter(d.side);
@@ -1564,16 +1562,42 @@ export default class FileEditor extends View {
   }
 
   // Match Files' location() while a mod pane has focus, including after a reload.
-  relativePath(d) {
+  filesFolder(d) {
     const space = spaces().find(s => s.active);
     if (!space || (space.machine ?? null) !== (d.on ?? null)) return null;
     const terminals = panes().filter(p => p.terminal && p.cwd);
-    const root = this.filesRoot ?? terminals.find(p => p.tab === this.tab)?.cwd
+    return this.filesRoot ?? terminals.find(p => p.tab === this.tab)?.cwd
       ?? terminals.find(p => space.tabs.some(t => t.id === p.tab))?.cwd ?? space.folder;
-    const folder = root && normalizedPath(root), path = normalizedPath(d.path);
+  }
+
+  relativePath(d, root = this.filesFolder(d)) {
+    const windows = nativeWindows(d.on);
+    const folder = root && normalizedPath(root, windows), path = normalizedPath(d.path, windows);
     if (!folder || !path) return null;
     const prefix = folder.endsWith("/") ? folder : folder + "/";
     return path.startsWith(prefix) ? path.slice(prefix.length) : null;
+  }
+
+  copyPath(d, relative, cx) {
+    const request = this.pathCopy = {};
+    const { path, on, name } = d;
+    const root = relative && this.filesFolder(d);
+    const text = relative ? this.relativePath(d, root) : path;
+    if (!text) return;
+    const copy = cx => {
+      cx.write_to_clipboard(text);
+      notify({ title: `Copied the ${relative ? "relative path" : "path"} of “${name}”`, body: text });
+    };
+    // On Unix, link/.. can be the target's parent. Check the original and the
+    // proposed path on the file's machine before dropping any parent segments.
+    if (!relative || nativeWindows(on) || ![root, path].some(p => p.split("/").includes(".."))) return copy(cx);
+    cx.spawn(async cx => {
+      const candidate = (root.endsWith("/") ? root : root + "/") + text;
+      const result = await sh(["-c", 'test "$1" -ef "$2"', "sh", path, candidate], { on, timeout: 5000 }).catch(() => null);
+      if (request !== this.pathCopy || d.path !== path || !this.docs.includes(d) || this.filesFolder(d) !== root) return;
+      if (result?.code === 0) copy(cx);
+      else notify({ title: "Couldn’t verify the relative path", body: "Use Copy Path for the full path.", level: "info" });
+    });
   }
 
   // The tab's menu: what closes, the pin, and the other side. With one side a tab can make a

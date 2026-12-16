@@ -1,4 +1,8 @@
 import test from "node:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { tabLabels, tabGap, tabEdge, tabSlot, moveTab } from "./edit.js";
 import { events, view } from "../../../../docs/tests/mod-view.mjs";
@@ -23,6 +27,7 @@ function editorTabs(host = {}) {
     edit: { markdownLinks: () => null, tabGap, tabEdge, tabSlot, moveTab },
     settings: () => ({ zoom: 1 }),
     spaces: () => [],
+    nativeWindows: () => false,
     notify: note => notes.push(note.title),
     ...host,
   });
@@ -585,9 +590,46 @@ test("relative paths resolve dot segments before checking the Files folder", () 
   assert.equal(relative("/project/docs/a"), "docs/a");
   editor.filesRoot = "/";
   assert.equal(relative("/project/../a"), "a");
+  assert.equal(relative("//project/a"), "project/a");
+  assert.equal(relative("///project/a"), "project/a");
+  assert.equal(relative("/project/a\\b"), "project/a\\b");
+});
+
+test("Windows drives and network shares keep their roots", () => {
+  const { editor, open } = editorTabs({ spaces: () => [{ active: true }], panes: () => [], nativeWindows: () => true });
+  const relative = path => editor.relativePath(open(path));
+  editor.filesRoot = "\\\\server\\share";
+  assert.equal(relative("//server/share/src/a"), "src/a");
+  assert.equal(relative("//server/other/a"), null);
   editor.filesRoot = "C:\\project";
   assert.equal(relative("C:\\project/src/../a"), "a");
   assert.equal(relative("C:\\project/../outside/a"), null);
+});
+
+test("copying through a parent directory checks the actual file on its machine", { skip: process.platform === "win32" }, async t => {
+  const root = mkdtempSync(join(tmpdir(), "editor paths-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(root + "/docs");
+  mkdirSync(root + "/outside/sub", { recursive: true });
+  symlinkSync(root + "/outside/sub", root + "/link");
+  writeFileSync(root + "/a", "here");
+  writeFileSync(root + "/outside/a", "elsewhere");
+  const { editor, open, notes } = editorTabs({
+    spaces: () => [{ active: true, machine: "remote" }], panes: () => [],
+    sh: async (args, { on }) => {
+      assert.equal(on, "remote");
+      return { code: spawnSync("sh", args).status };
+    },
+  });
+  editor.filesRoot = root;
+  const { cx, settle } = events(), copied = [];
+  cx.write_to_clipboard = text => copied.push(text);
+  for (const dir of ["docs", "link"]) {
+    editor.tabAction("copy-relative-path", open(root + "/" + dir + "/../a", false, "remote"), cx);
+    await settle();
+  }
+  assert.deepEqual(copied, ["a"]);
+  assert.match(notes.at(-1), /couldn’t verify/i);
 });
 
 test("a tab's menu opens the file's history in the diff pane, named as git has the file", async () => {
