@@ -334,7 +334,7 @@ test("one item to the Trash says so with the undo key; a permanent delete leaves
 test("the menu of several selected acts on all of them, and nothing for one alone", () => {
   const clipboard = [], requests = [], asked = [], toasts = [];
   const make = share => {
-    const ops = functionsFrom(source("ops"), { shared: () => null, notify: t => toasts.push(t) }, ["copyPath", "copyPaths", "under", "base", "parent", "within"]);
+    const ops = functionsFrom(source("ops"), { notify: t => toasts.push(t) }, ["copyPath", "copyPaths", "under", "base", "parent", "within"]);
     Object.assign(ops, { canShare: () => share, canTrash: () => share, trashName: () => "Trash", request: r => requests.push(r), openPane() {} });
     return functionsFrom(source("menu"), { ops, external: { choices: () => [{ id: "code", label: "VS Code" }], isReveal: () => false }, askToDelete: (...a) => asked.push(a) }, ["rows"]).rows;
   };

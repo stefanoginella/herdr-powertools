@@ -31,6 +31,7 @@ function editorTabs(host = {}) {
     settings: () => ({ zoom: 1 }),
     spaces: () => [],
     nativeWindows: () => false,
+    focused: () => ({ tab: "t" }),
     notify: note => notes.push(note.title),
     ...host,
   });
@@ -572,9 +573,12 @@ test("copy paths use the clicked tab and the folder Files kept from the last foc
   editor.openTabMenu(file);
   const relative = () => menu.items.find(([name]) => name === "copy-relative-path");
   assert.deepEqual([...relative()], ["copy-relative-path", "Copy Relative Path", true]);
-  editor.tabAction("copy-path", file, cx);
+  const popup = editorTabs({ props: () => ({ tabMenu: JSON.parse(JSON.stringify(menu)) }),
+    shared: key => board.get(key) }).editor;
+  popup.init({}, { focus_handle: () => ({ focus() {} }) });
+  popup.copyPath(false, cx);
   assert.equal(copied, file.path);
-  editor.tabAction("copy-relative-path", file, cx);
+  popup.copyPath(true, cx);
   assert.equal(copied, "my note.md");
   assert.equal(editor.doc(), other);
   editor.openTabMenu(other);
@@ -601,19 +605,29 @@ test("Files supplies the current base and a newer Files copy wins over a pending
     await settle();
   };
   await publish("/project/sub");
-  const { editor, open } = editorTabs({ ...host, sh: async () => ({ code: 0 }) });
+  let menu;
+  const { editor, open } = editorTabs({ ...host, sh: async () => ({ code: 0 }),
+    openOverlay: overlay => { menu = overlay.props.tabMenu; },
+  });
   editor.tab = "t";
   const file = open("/project/sub/docs/../a"); // Search supplies no Files folder.
   assert.equal(editor.relativePath(file), "a");
   editor.filesRoot = "/project/sub";
   await publish("/project"); // Files reloaded while the editor stayed open.
   assert.equal(editor.relativePath(file), "sub/a");
-  editor.tabAction("copy-relative-path", file, cx);
+  editor.openTabMenu(file);
+  editor.menu = menu;
+  editor.prepareCopy(cx);
+  assert.equal(editor.canCopy(true), false);
   ops.copyPaths(cx, panel.root, ["b", "c"], true);
   await settle();
   assert.deepEqual(copied, ["b\nc"]);
-  editor.tabAction("copy-relative-path", file, cx);
-  await settle();
+  assert.equal(editor.canCopy(true), true);
+  editor.copyPath(true, cx);
+  await publish("/elsewhere");
+  assert.equal(editor.canCopy(true), false);
+  board.set("file-editor.moved", { at: 1 });
+  assert.equal(editor.canCopy(false), false);
   assert.deepEqual(copied, ["b\nc", "sub/a"]);
 });
 
@@ -651,22 +665,28 @@ test("copying through a parent directory checks the actual file on its machine",
   symlinkSync(root + "/outside/sub", root + "/link");
   writeFileSync(root + "/a", "here");
   writeFileSync(root + "/outside/a", "elsewhere");
-  const { editor, open, notes } = editorTabs({
+  let menu;
+  const { editor, open } = editorTabs({
+    openOverlay: overlay => { menu = overlay.props.tabMenu; },
     spaces: () => [{ active: true, machine: "remote" }], panes: () => [],
     sh: async (args, { on }) => {
       assert.equal(on, "remote");
       return { code: spawnSync("sh", args).status };
     },
   });
+  editor.tab = "t";
   editor.filesRoot = root;
   const { cx, settle } = events(), copied = [];
   cx.write_to_clipboard = text => copied.push(text);
   for (const dir of ["docs", "link"]) {
-    editor.tabAction("copy-relative-path", open(root + "/" + dir + "/../a", false, "remote"), cx);
+    editor.openTabMenu(open(root + "/" + dir + "/../a", false, "remote"));
+    editor.menu = menu;
+    editor.prepareCopy(cx);
     await settle();
+    assert.equal(editor.canCopy(true), dir === "docs");
+    editor.copyPath(true, cx);
   }
   assert.deepEqual(copied, ["a"]);
-  assert.match(notes.at(-1), /couldn’t verify/i);
 });
 
 test("a tab's menu opens the file's history in the diff pane, named as git has the file", async () => {

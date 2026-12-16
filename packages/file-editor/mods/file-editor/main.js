@@ -54,7 +54,6 @@ const MOD = "file-editor";
 // The pane's name while it shows no file.
 const TITLE = "File Editor";
 const OPEN = "file-editor.open", MOVED = "file-editor.moved", SHOWN = "file-editor.shown";
-const PENDING_PATH = "file-editor.pending-path";
 const TAB_ACTION = "file-editor.tab-action";
 const TAB_ACTIONS = {
   "close": "Close",
@@ -178,6 +177,7 @@ export default class FileEditor extends View {
     const menu = props()?.tabMenu;
     if (menu) {
       this.menu = menu;
+      this.prepareCopy(cx);
       this.menuAt = menu.items.findIndex(([, , enabled]) => enabled);
       this.handle = cx.focus_handle();
       this.handle.focus();
@@ -1158,10 +1158,6 @@ export default class FileEditor extends View {
 
   tabAction(action, d, cx) {
     if (!d) return;
-    if (action === "copy-path" || action === "copy-relative-path") {
-      const src = d.of ?? d, relative = action === "copy-relative-path";
-      return this.copyPath(src, relative, cx);
-    }
     // What it asks, it asks on the tab's side: the keyboard goes there.
     this.enter(d.side);
     if (action === "split-right" || action === "split-down") return this.send(d, action === "split-down" ? "down" : "right", cx);
@@ -1432,10 +1428,6 @@ export default class FileEditor extends View {
         const action = shared(TAB_ACTION);
         if (action?.editor !== this.editor) return;
         setShared(TAB_ACTION, null);
-        if (action.copy) {
-          if (shared(PENDING_PATH) !== action.copy) return;
-          setShared(PENDING_PATH, null);
-        }
         this.tabAction(action.name, this.docs.find(d => d.n === action.tab), cx);
         cx.notify();
       });
@@ -1585,29 +1577,36 @@ export default class FileEditor extends View {
     return path.startsWith(prefix) ? path.slice(prefix.length) : null;
   }
 
-  copyPath(d, relative, cx) {
-    const { path, on, name } = d;
-    const root = relative && this.filesFolder(d);
-    const text = relative ? this.relativePath(d, root) : path;
-    if (!text) return;
-    const copy = cx => {
-      cx.write_to_clipboard(text);
-      notify({ title: `Copied the ${relative ? "relative path" : "path"} of “${name}”`, body: text });
-    };
-    // On Unix, link/.. can be the target's parent. Check the original and the
-    // proposed path on the file's machine before dropping any parent segments.
-    if (!relative || nativeWindows(on) || ![root, path].some(p => p.split("/").includes(".."))) return copy(cx);
-    const request = `${this.editor}-${Math.random()}`;
-    setShared(PENDING_PATH, request);
+  // Check link/.. while the menu is open. An async completion can only enable
+  // a row, never write over a later copy from another panel or application.
+  prepareCopy(cx) {
+    const file = this.menu.file;
+    if (!file?.relative || nativeWindows(file.on) || ![file.root, file.path].some(p => p.split("/").includes(".."))) return;
+    this.verified = false;
     cx.spawn(async cx => {
-      const candidate = (root.endsWith("/") ? root : root + "/") + text;
+      const { root, path, relative, on } = file;
+      const candidate = (root.endsWith("/") ? root : root + "/") + relative;
       const result = await sh(["-c", 'test "$1" -ef "$2"', "sh", path, candidate], { on, timeout: 5000 }).catch(() => null);
-      if (shared(PENDING_PATH) !== request) return;
-      setShared(PENDING_PATH, null);
-      if (d.path !== path || !this.docs.includes(d) || this.filesFolder(d) !== root) return;
-      if (result?.code === 0) copy(cx);
-      else notify({ title: "Couldn’t verify the relative path", body: "Use Copy Path for the full path.", level: "info" });
+      this.verified = result?.code === 0;
+      cx.notify();
     });
+  }
+
+  canCopy(relative) {
+    const file = this.menu.file;
+    if (!file || focused()?.tab !== file.tab || (shared(MOVED)?.at ?? null) !== file.moved) return false;
+    if (!relative) return true;
+    const folder = shared("file-explorer.folder");
+    return !!file.relative && this.verified !== false && (!folder || folder.tab !== file.tab ||
+      (folder.root === file.root && folder.on === file.on));
+  }
+
+  copyPath(relative, cx) {
+    if (!this.canCopy(relative)) return;
+    const file = this.menu.file;
+    const text = relative ? file.relative : file.path;
+    cx.write_to_clipboard(text);
+    notify({ title: `Copied the ${relative ? "relative path" : "path"} of “${file.name}”`, body: text });
   }
 
   // The tab's menu: what closes, the pin, and the other side. With one side a tab can make a
@@ -1623,31 +1622,32 @@ export default class FileEditor extends View {
     const src = d.of ?? d;
     if (this.pageBeside(src)) items.push(["preview-aside", "Close Preview to the Side", true]);
     else if (src.markdown && src.state) items.push(["preview-aside", "Preview to the Side", true]);
-    items.push(["copy-path", "Copy Path", true], ["copy-relative-path", "Copy Relative Path", !!this.relativePath(src)]);
+    const root = this.filesFolder(src);
+    const file = { tab: this.tab, path: src.path, name: src.name, on: src.on, root,
+      relative: this.relativePath(src, root), moved: shared(MOVED)?.at ?? null };
+    items.push(["copy-path", "Copy Path", true], ["copy-relative-path", "Copy Relative Path", !!file.relative]);
     if (this.diffThere && src.path) items.push(["history", "Open History", true]);
     openOverlay({ mod: MOD, kind: "popup", width: 208, height: items.length * 28 + 14,
-      props: { tabMenu: { editor: this.editor, tab: d.n, items } } });
+      props: { tabMenu: { editor: this.editor, tab: d.n, items, file } } });
   }
 
   renderTabMenu() {
     const t = theme();
     const { editor, tab } = this.menu;
     const items = this.menu.items;
-    const available = name => items.some(item => item[0] === name && item[2]);
-    const choose = name => {
+    const available = name => {
+      if (name === "copy-path" || name === "copy-relative-path") return this.canCopy(name === "copy-relative-path");
+      return items.some(item => item[0] === name && item[2]);
+    };
+    const choose = (name, cx) => {
       if (!available(name)) return;
       closeOverlay(props().overlay);
-      const action = { editor, tab, name };
-      // Reserve the copy before the pane waits a frame to take the menu action.
-      if (name === "copy-path" || name === "copy-relative-path") {
-        action.copy = `${editor}-${Math.random()}`;
-        setShared(PENDING_PATH, action.copy);
-      }
-      setShared(TAB_ACTION, action);
+      if (name === "copy-path" || name === "copy-relative-path") return this.copyPath(name === "copy-relative-path", cx);
+      setShared(TAB_ACTION, { editor, tab, name });
     };
     return v_flex().id("fe-tab-menu").w_full().p(5).bg(t.popover).text_size(12.5).track_focus(this.handle)
       .on_key_down((e, cx) => {
-        if (e.key === "enter") choose(items[this.menuAt][0]);
+        if (e.key === "enter") choose(items[this.menuAt][0], cx);
         else if (e.key === "escape") closeOverlay(props().overlay);
         else if (e.key === "up" || e.key === "down") {
           const by = e.key === "up" ? -1 : 1;
@@ -1660,7 +1660,7 @@ export default class FileEditor extends View {
       .children(items.map(([name, label], i) => h_flex().id(`fe-menu-${name}`).h(28).px(9).items_center().rounded(5)
         .text_color(available(name) ? t.foreground : t.dim)
         .when(i === this.menuAt, el => el.bg(t.selected))
-        .when(available(name), el => el.cursor_pointer().hover(s => s.bg(t.hover)).on_click(() => choose(name)))
+        .when(available(name), el => el.cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => choose(name, cx)))
         .child(label)));
   }
 
