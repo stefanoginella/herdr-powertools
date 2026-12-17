@@ -146,6 +146,21 @@ test("a slow read that ends after a later one doesn't take its place", async () 
   assert.deepEqual([p.panel.issues.length, p.panel.kept("me/a", null).issues.length], [2, 2]);
 });
 
+test("a read that ends after going to another project and back is shown", async () => {
+  const p = await open({ issues: [node(1)] });
+  app.folder = "/b"; await p.draw();
+  app.folder = "/a"; await p.draw();
+  const run = app.exec;
+  let answer;
+  app.exec = (cmd, args, o) => args[1] === "graphql" ? new Promise(done => { answer = () => { app.issues = [node(1), node(2)]; done(run(cmd, args, o)); }; }) : run(cmd, args, o);
+  p.panel.refresh(p.cx, true); await settle();
+  app.folder = "/b"; await p.draw();
+  app.folder = "/a"; await p.draw();
+  assert.deepEqual([p.panel.repo, p.panel.issues.length], ["me/a", 1]);
+  answer(); await settle();
+  assert.deepEqual([p.panel.issues.length, p.panel.loading], [2, false]);
+});
+
 test("a repository on two machines: what one's gh read is never shown for the other", async () => {
   const p = await open({ issues: [node(1)] });
   Object.assign(app, { machine: "box", issues: [node(2)] });

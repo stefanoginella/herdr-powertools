@@ -16,7 +16,7 @@ The open GitHub issues of the focused repository, in the right panel. It is not 
 
 ## Behavior to preserve
 
-- **Nothing runs out of sight.** No `git` or `gh` while the panel or Herdr's window is hidden, another app is in front, or the feature is off, not even for a new folder. `wasShown` is how a draw tells that the panel came back. A branch that moved is noted only once GitHub is read for it (`checkRefs()`): with the panel hidden or on another project before that, the move is found again on coming back. Each checkout has its own note (`refs`). A read that has begun asks again before each program and each page (`go()` in `refresh()`), and one given up is `owed` for when the panel shows. An explicit refresh is finished out of sight, but not once the feature is off, and none starts then.
+- **Nothing runs out of sight.** No `git` or `gh` by itself while the panel or Herdr's window is hidden or another app is in front, not even for a new folder, and none at all with the feature off. `wasShown` is how a draw tells that the panel came back. A branch that moved is noted when the read for it begins (`checkRefs()`): with the panel hidden or on another project before that, the move is found again on coming back. A read that fails is not tried again for it, but with the next timed one. Each checkout has its own note (`refs`). A read that has begun asks again before each program and each page (`go()` in `refresh()`), and one given up is `owed` for when the panel shows. An explicit refresh (↻, `R`, **Issues: Refresh**) starts and is finished out of sight too, but not with the feature off.
 - **The frame holds the keyboard, not the row.** Herdr counts Enter and Space on the element that holds the keyboard as a click on it: with the handle on the row, the key unfolded an issue and the click folded it again. `panel.test.mjs` fails if what tracks the handle ever takes clicks.
 - The frame's border is a `focus()` style, which the app draws. Drawn from `is_focused()`, it stayed after the keyboard had left: the panel is not drawn again then.
 - `rows()` gives one entry for each child of the list, since `scroll_to_item()` takes a child's index. Keep them one to one.
@@ -30,7 +30,7 @@ The open GitHub issues of the focused repository, in the right panel. It is not 
 - A repository is `owner/name` on github.com and `host/owner/name` anywhere else (`repoOf()`). `gh api` gets its `--hostname` always: without it, it asks its own default host, where the same name may be another repository.
 - A related issue can be another repository's (`elsewhere`). Its number means nothing in this list, so it opens its own address.
 - Labels make the ids of the area and type groups, in lowercase. The group without any is `NONE`, which no label can make.
-- Reads are numbered as they begin (`turn`, `newest`): one that ends after a later one is neither shown nor kept.
+- Reads are numbered as they begin (`turn`, `newest`): one that ends after a later one is neither shown nor kept. Any other is kept, and shown if its `source()` is the one on screen, whatever the panel showed meanwhile.
 - `gh api` gets `owner`, `name` and `cursor` with `-f`. `-F` sends a repository called `2048` as a number, which GitHub refuses.
 - A priority, type, area or blocked label is recognized by the spellings many repositories use, never by one repository's own. `data.test.mjs` lists what counts and what only looks like it.
 - Links open with `cx.open_url()`, which takes http(s) addresses only, on this computer whichever machine the project is on.
