@@ -79,7 +79,7 @@ if [ "\$1 \$2" = "run view" ]; then
   exit
 fi
 case " \$* " in
-  *" -q .nameWithOwner "*) echo example/herdr-app; exit ;;
+  *" -q .url "*) echo https://github.com/example/herdr-app; exit ;;
   " api graphql "*" owner=example "*) cat $DEMO/gh/issues.json; exit ;;
 esac
 case "\$1" in repo|pr|run|release) cat $DEMO/gh/\$1.json ;; *) exit 1 ;; esac
@@ -491,14 +491,14 @@ rows = [
 ]
 titles = {r[0]: r[1] for r in rows}
 at = lambda hours: datetime.fromtimestamp(now - hours * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-ref = lambda n: {"number": n, "state": "OPEN", "title": titles[n]}
+ref = lambda n: {"number": n, "state": "OPEN", "title": titles[n], "url": f"https://github.com/example/herdr-app/issues/{n}", "repository": {"nameWithOwner": "example/herdr-app"}}
 nodes = [{"number": n, "title": title, "url": f"https://github.com/example/herdr-app/issues/{n}", "body": "", "createdAt": at(hours + 200), "updatedAt": at(hours),
           "issueType": None, "comments": {"totalCount": comments}, "assignees": {"nodes": [{"login": who}] if who else []},
           "labels": {"nodes": [{"name": l, "color": colors[l]} for l in labels]}, "blockedBy": {"nodes": [ref(w) for w in waits]},
           "blocking": {"nodes": [ref(r[0]) for r in rows if n in r[6]]}, "parent": None,
           "subIssuesSummary": {"completed": sub[0], "total": sub[1]} if sub else {"completed": 0, "total": 0}}
          for n, title, labels, hours, comments, who, waits, sub in rows]
-json.dump({"data": {"repository": {"labels": {"nodes": [{"name": l} for l in colors]},
+json.dump({"data": {"repository": {"nameWithOwner": "example/herdr-app", "labels": {"nodes": [{"name": l} for l in colors]},
            "issues": {"totalCount": len(nodes), "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}, open(out, "w"))
 P
 mkdir -p "$A/data/issues"

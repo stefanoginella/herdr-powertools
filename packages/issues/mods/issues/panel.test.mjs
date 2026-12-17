@@ -2,8 +2,9 @@
 // When the panel reads, what it remembers, and its keys. The stand-ins are in docs/tests/issues-host.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { app, node, open, settle, stored, tree } from "../../../../docs/tests/issues-host.mjs";
+import { app, data, node, open, related, settle, stored, tree } from "../../../../docs/tests/issues-host.mjs";
 
+const { NONE } = data;
 const reads = ran => ran.filter(r => r === "gh api").length;
 
 test("out of sight, turned off or with another app in front, nothing runs; then it catches up", async () => {
@@ -64,12 +65,12 @@ test("a branch that moves has GitHub read again, and if the panel was hidden mea
 
 test("with the editor focused, the panel keeps the folder of the tab's terminal", async () => {
   const terminal = { pane: "p1", tab: "t1", terminal: "x1", cwd: "/a/src" }, editor = { pane: "p2", tab: "t1", mod: "file-editor" };
-  const p = await open({ folder: "/elsewhere", panes: [terminal, editor], pane: { pane: "p1", tab: "t1", cwd: "/a/src" } });
-  assert.equal(p.panel.repo, "me/a/src");
+  const p = await open({ folder: "/elsewhere", roots: { "/a/src": "/a" }, panes: [terminal, editor], pane: { pane: "p1", tab: "t1", cwd: "/a/src" } });
+  assert.equal(p.panel.repo, "me/a");
   p.ran();
   app.pane = { pane: "p2", tab: "t1", cwd: null };
   await p.draw();
-  assert.deepEqual([p.panel.repo, p.ran()], ["me/a/src", []]);
+  assert.deepEqual([p.panel.repo, p.ran()], ["me/a", []]);
 });
 
 test("a digits-only repository name is sent as text", async () => {
@@ -90,14 +91,14 @@ test("more open issues than are read are counted in the summary", async () => {
 });
 
 test("out of sight once a read has begun, no other program starts, and it is read when it shows", async () => {
+  const steps = ["git rev-parse", "gh repo", "gh api"];
   for (const [at, state] of [["git rev-parse", {}], ["gh repo", {}], ["gh api", { more: true }]]) {
     const p = await open({ layout: tree({ hidden: true }), ...state });
     const run = app.exec;
     app.exec = async (cmd, args, o) => { const r = await run(cmd, args, o); if (`${cmd} ${args[0]}` === at) app.layout = tree({ hidden: true }); return r; };
     app.layout = tree();
     await p.draw();
-    const ran = p.ran();
-    assert.equal(ran.at(-1), at, `nothing runs after ${at}`);
+    assert.deepEqual(p.ran(), steps.slice(0, steps.indexOf(at) + 1), `nothing runs after ${at}`);
     assert.equal(p.panel.loading, false);
     app.exec = run; app.layout = tree();
     await p.draw();
@@ -115,6 +116,25 @@ test("a refresh asked for by hand is finished out of sight", async () => {
   assert.equal(p.ran().filter(r => r === "gh api").length, 5);
 });
 
+test("turned off, not even a refresh asked for by hand goes on or starts, and it is read once turned on", async () => {
+  const off = { "powertools.features": { issues: false } }, steps = ["git rev-parse", "gh repo", "gh api"];
+  for (const at of steps) {
+    const p = await open({ more: true });
+    p.ran();
+    const run = app.exec;
+    app.exec = async (cmd, args, o) => { const r = await run(cmd, args, o); if (`${cmd} ${args[0]}` === at) app.shared = off; return r; };
+    p.panel.refresh(p.cx, true);
+    await settle();
+    assert.deepEqual(p.ran(), steps.slice(0, steps.indexOf(at) + 1), `nothing runs after ${at}`);
+    p.panel.refresh(p.cx, true);
+    await settle();
+    assert.deepEqual([p.ran(), p.panel.loading], [[], false], "Issues: Refresh while off");
+    app.exec = run; app.shared = {}; app.more = false;
+    await p.draw();
+    assert.equal(reads(p.ran()), 1, `read once on, after ${at}`);
+  }
+});
+
 test("a slow read that ends after a later one doesn't take its place", async () => {
   const p = await open({ issues: [node(1)] });
   const run = app.exec, waiting = [];
@@ -123,7 +143,98 @@ test("a slow read that ends after a later one doesn't take its place", async () 
   p.panel.refresh(p.cx, true); await settle();
   waiting[1]([node(1), node(2)]); await settle();
   waiting[0]([node(1)]); await settle();
-  assert.deepEqual([p.panel.issues.length, p.panel.cache.get("me/a").issues.length], [2, 2]);
+  assert.deepEqual([p.panel.issues.length, p.panel.kept("me/a", null).issues.length], [2, 2]);
+});
+
+test("a repository on two machines: what one's gh read is never shown for the other", async () => {
+  const p = await open({ issues: [node(1)] });
+  Object.assign(app, { machine: "box", issues: [node(2)] });
+  await p.draw();
+  assert.deepEqual(p.panel.issues.map(i => i.number), [2]);
+  // Both folders are known now. Back here its own issues show, and a slow read there stays there.
+  const run = app.exec;
+  let answer;
+  app.exec = (cmd, args, o) => args[1] === "graphql" && o.on === "box" ? new Promise(done => { answer = () => { app.issues = [node(3)]; done(run(cmd, args, o)); }; }) : run(cmd, args, o);
+  p.panel.refresh(p.cx, true); await settle();
+  app.machine = null;
+  await p.draw();
+  assert.deepEqual([p.panel.repo, p.panel.issues.map(i => i.number)], ["me/a", [1]]);
+  answer(); await settle();
+  assert.deepEqual([p.panel.issues, p.panel.kept("me/a", null).issues, p.panel.kept("me/a", "box").issues].map(l => l.map(i => i.number)), [[1], [1], [3]]);
+  // There with gh failing: nothing of this computer's beside the error.
+  app.machine = "other"; app.exec = async (cmd, args, o) => args[1] === "graphql" ? { code: 1, stdout: "", stderr: "not signed in" } : run(cmd, args, o);
+  await p.draw();
+  assert.deepEqual([p.panel.error, p.panel.issues], ["not signed in", []]);
+});
+
+test("a repository on another GitHub host is read there, and kept apart from its namesake", async () => {
+  const hosts = () => app.calls.filter(a => a[1] === "graphql").map(a => a[a.indexOf("--hostname") + 1]);
+  const p = await open({ more: true });
+  assert.deepEqual([p.panel.repo, new Set(hosts())], ["me/a", new Set(["github.com"])]);
+  Object.assign(app, { folder: "/b", host: "git.example.com", repos: { "/b": "me/a" }, calls: [], issues: [node(9)] });
+  await p.draw();
+  assert.deepEqual([p.panel.repo, hosts()], ["git.example.com/me/a", Array(5).fill("git.example.com")]);
+  assert.ok(app.calls.at(-1).includes("owner=me") && app.calls.at(-1).includes("name=a"));
+  assert.deepEqual(p.panel.kept("me/a", null).issues, []);
+});
+
+test("an issue of another repository opens there, though one here has its number", async () => {
+  const p = await open({ issues: [node(7), node(8, { parent: related(7, "other/repo"), blockedBy: { nodes: [related(7), related(7, "other/repo")] }, blocking: { nodes: [related(99)] } })] });
+  const i = p.panel.issues.find(x => x.number === 8);
+  app.texts = []; await p.draw();
+  for (const chip of ["waits #7", "waits other/repo#7", "parent other/repo#7", "→ #99"]) assert.ok(app.texts.includes(chip), chip);
+  app.texts = null;
+  p.panel.jump(i.parent, p.cx);
+  assert.deepEqual([app.urls.splice(0), p.panel.flash], [["https://github.com/other/repo/issues/7"], null]);
+  p.panel.jump(i.blockedBy[1], p.cx);
+  assert.deepEqual([app.urls.splice(0), p.panel.flash], [["https://github.com/other/repo/issues/7"], null]);
+  p.panel.jump(i.blockedBy[0], p.cx);
+  assert.deepEqual([app.urls, p.panel.flash], [[], 7]);
+});
+
+test("a branch that moved while another project was shown is seen on coming back", async () => {
+  const p = await open();
+  await p.tick();
+  app.folder = "/b";
+  await p.draw(); await p.tick();
+  app.refs = "2"; app.folder = "/a"; p.ran();
+  await p.draw();
+  assert.equal(reads(p.ran()), 0, "its issues are a moment old");
+  await p.tick();
+  assert.equal(reads(p.ran()), 1, "but its branches have moved");
+  await p.tick();
+  assert.equal(reads(p.ran()), 0, "once");
+  // Left while the move settles: found again, too.
+  app.refs = "3";
+  app.sleeping = () => { app.folder = "/b"; };
+  await p.tick();
+  app.sleeping = null;
+  await p.draw(); await p.tick(); p.ran();
+  app.folder = "/a";
+  await p.draw(); await p.tick();
+  assert.equal(reads(p.ran()), 1);
+});
+
+test("a folder that became a checkout of its own is watched there after a refresh", async () => {
+  const p = await open({ folder: "/a/sub", roots: { "/a/sub": "/a" }, repos: { "/a": "me/a", "/a/sub": "me/a" } });
+  p.panel.setView("flow", p.cx); p.panel.query.set_value("t");
+  assert.equal(p.panel.root, "/a");
+  app.roots = {};
+  p.panel.refresh(p.cx, true); await settle();
+  app.calls = [];
+  await p.tick();
+  assert.equal(app.calls.find(a => a[0] === "for-each-ref").cwd, "/a/sub");
+  assert.deepEqual([p.panel.root, p.panel.view, p.panel.query.value()], ["/a/sub", "flow", "t"], "the view and the search stay");
+});
+
+test("a label called _none has a group of its own", async () => {
+  const { panel, cx, draw } = await open({ issues: [node(1, { names: ["area:_none"] }), node(2, { names: ["area:ui"] }), node(3)] });
+  panel.setView("area", cx); await draw();
+  const groups = () => panel.rows().filter(r => !r.i).map(r => r.g);
+  assert.deepEqual(groups().map(g => g.title), ["_none", "ui", "No area"]);
+  assert.equal(new Set(groups().map(g => g.id)).size, 3);
+  panel.toggle(groups()[0].id, cx);
+  assert.deepEqual(panel.rows().filter(r => r.i).map(r => r.i.number), [2, 3]);
 });
 
 test("the view is remembered per repository, and starts on Type without priority labels", async () => {
@@ -166,23 +277,24 @@ test("the Group by menu: arrows go around, Enter chooses and closes, other keys 
 
 test("a search starts unfolded and saves no folds, and a link to an issue it leaves out ends it", async () => {
   const { panel, cx, draw } = await open({ issues: [node(1, { title: "One" }), node(2, { title: "Two" })] });
+  const here = number => ({ number, url: `https://github.com/me/a/issues/${number}`, elsewhere: null });
   const type = text => { panel.query.set_value(text); panel.searched(cx); };
   await draw();
-  panel.toggle("_none", cx);
+  panel.toggle(NONE, cx);
   const saved = stored.getItem("collapsed");
   assert.equal(panel.folded().size, 1);
   type("one");
   await draw();
   assert.equal(panel.folded().size, 0);
-  panel.toggle("_none", cx);
+  panel.toggle(NONE, cx);
   assert.equal(panel.folded().size, 1);
   assert.equal(stored.getItem("collapsed"), saved);
-  panel.jump(1, cx);
+  panel.jump(here(1), cx);
   assert.deepEqual([panel.query.value(), panel.flash], ["one", 1], "an issue in the results keeps the search");
-  panel.jump(2, cx);
+  panel.jump(here(2), cx);
   assert.deepEqual([panel.query.value(), panel.flash, app.urls.length], ["", 2, 0]);
   assert.equal(panel.folded().size, 0, "and its group unfolds");
-  panel.jump(99, cx);
+  panel.jump(here(99), cx);
   assert.deepEqual(app.urls, ["https://github.com/me/a/issues/99"], "one not in the list opens on GitHub");
 
   type("one");
@@ -264,7 +376,7 @@ test("the list's keys move, fold and unfold", async () => {
   panel.handle.focus();
   const seen = [];
   for (let k = 0; k < 6; k++) { press("down"); seen.push(here()); }
-  assert.deepEqual(seen, ["bug", 3, "_none", 2, 1, 1]);
+  assert.deepEqual(seen, ["bug", 3, NONE, 2, 1, 1]);
   press("enter");
   assert.ok(panel.expanded.has(1));
   press("right");
@@ -272,16 +384,16 @@ test("the list's keys move, fold and unfold", async () => {
   press("left");
   assert.ok(!panel.expanded.has(1));
   press("left");
-  assert.equal(here(), "_none");
+  assert.equal(here(), NONE);
   press("left");
-  assert.deepEqual(panel.rows().map(r => r.i?.number ?? r.g.id), ["bug", 3, "_none"]);
+  assert.deepEqual(panel.rows().map(r => r.i?.number ?? r.g.id), ["bug", 3, NONE]);
   press("space"); press("down");
   assert.equal(here(), 2);
   // Another view keeps the issue; one no longer listed leaves the keyboard on its group.
   panel.setView("priority", p.cx); await p.draw();
   assert.equal(here(), 2);
   panel.issues = panel.issues.filter(i => i.number !== 2);
-  assert.equal(here(), "_none");
+  assert.equal(here(), NONE);
 });
 
 test("O opens once a press, also in Korean input; C copies and gives the keyboard back", async () => {

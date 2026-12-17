@@ -32,7 +32,7 @@ const dir = mkdtempSync(join(tmpdir(), "issues-"));
 writeFileSync(join(dir, "herdr.mjs"), `
 const a = globalThis.issuesApp;
 export const run = (...args) => { a.commands.push(args); }, openOverlay = spec => { a.commands.push(["overlay", spec]); };
-export const spaces = () => [{ active: true, folder: a.folder, machine: null, tabs: [{ id: "t1" }] }], panes = () => a.panes, focused = () => a.pane;
+export const spaces = () => [{ active: true, folder: a.folder, machine: a.machine, tabs: [{ id: "t1" }] }], panes = () => a.panes, focused = () => a.pane;
 export const exec = (...args) => a.exec(...args);
 export const shared = name => a.shared[name], layoutOptions = () => ({});
 export const theme = () => new Proxy({}, { get: () => "#000000" }), props = () => null;
@@ -61,22 +61,24 @@ export const tree = ({ hidden = false, active = "issues" } = {}) => ({ type: "ro
   { id: "panel", type: "column", hidden, children: [{ id: "panel-body", type: "stack", active, children: [
     { id: "files", type: "block" }, { id: "issues", type: "block", content: { mod: "issues" } }] }] }] }] });
 
-// An issue as GitHub answers it.
+// An issue as GitHub answers it, and one it waits on, blocks or belongs to, in `me/a` unless said otherwise.
+export const related = (number, repo = "me/a", state = "OPEN") => ({ number, state, title: `t${number}`, url: `https://github.com/${repo}/issues/${number}`, repository: { nameWithOwner: repo } });
 export const node = (number, { title = `t${number}`, names = [], ...more } = {}) => ({ number, title, url: `https://x/${number}`, body: "",
   createdAt: "2026-01-01", updatedAt: `2026-01-0${number}`, comments: { totalCount: 0 }, assignees: { nodes: [] },
   labels: { nodes: names.map(name => ({ name, color: "000000" })) }, blockedBy: { nodes: [] }, blocking: { nodes: [] }, ...more });
 
-// A panel in a fresh window, whose folder `/a` is the repository `me/a`. `ran()` lists the programs
+// A panel in a fresh window, whose folder `/a` is the repository `me/a` (on `app.host`), on this computer
+// unless `app.machine` names another. A folder's git root is itself, or what `app.roots` says. `ran()` lists the programs
 // run since it was last asked, `draw()` renders and `tick()` is the panel's timer.
 export async function open({ kept = {}, ...state } = {}) {
   stored.data.clear();
   for (const [k, v] of Object.entries(kept)) stored.setItem(k, JSON.stringify(v));
-  Object.assign(app, { folder: "/a", visible: true, active: true, layout: tree(), refs: "1", issues: [], labels: ["P1"], shared: {},
+  Object.assign(app, { folder: "/a", machine: null, host: "github.com", roots: {}, repos: {}, visible: true, active: true, layout: tree(), refs: "1", issues: [], labels: ["P1"], shared: {},
     commands: [], calls: [], texts: null, total: null, more: false, bars: 0, panes: [], pane: null, copied: undefined, focus: null, programs: [], urls: [], sleeping: null, drawn: null }, state);
-  app.exec = async (cmd, args, { cwd } = {}) => {
-    app.programs.push(`${cmd} ${args[0]}`); app.calls.push(args);
-    const out = args[0] === "rev-parse" ? cwd : args[0] === "for-each-ref" ? app.refs : args[0] === "repo" ? `me${cwd}`
-      : JSON.stringify({ data: { repository: { labels: { nodes: app.labels.map(name => ({ name })) }, issues: { totalCount: app.total ?? app.issues.length, pageInfo: { hasNextPage: app.more, endCursor: "next" }, nodes: app.issues } } } });
+  app.exec = async (cmd, args, { cwd, on } = {}) => {
+    app.programs.push(`${cmd} ${args[0]}`); app.calls.push(Object.assign([...args], { cwd, on }));
+    const out = args[0] === "rev-parse" ? app.roots[cwd] ?? cwd : args[0] === "for-each-ref" ? app.refs : args[0] === "repo" ? `https://${app.host}/${app.repos[cwd] ?? `me${cwd}`}`
+      : JSON.stringify({ data: { repository: { nameWithOwner: ["owner=", "name="].map(k => args.find(a => a.startsWith(k))?.slice(k.length)).join("/"), labels: { nodes: app.labels.map(name => ({ name })) }, issues: { totalCount: app.total ?? app.issues.length, pageInfo: { hasNextPage: app.more, endCursor: "next" }, nodes: app.issues } } } });
     return { code: 0, stdout: out, stderr: "" };
   };
   const cx = { notify() {}, open_url(url) { app.urls.push(url); }, write_to_clipboard(text) { app.copied = text; }, stop_propagation() {},
