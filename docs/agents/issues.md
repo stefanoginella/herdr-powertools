@@ -26,11 +26,12 @@ The open GitHub issues of the focused repository, in the right panel. It is not 
 - `forAgent()` leaves out control characters. An escape sequence in an issue could end a terminal's bracketed paste and have the rest taken as typed.
 - The store refuses a value over 1 MiB and the write throws. `keep()` drops the oldest repositories until the issues fit in 900 KiB, counted in UTF-8 bytes, and `store()` never throws.
 - The query asks for as many labels, assignees and related issues as GitHub lets an issue have. With less, an open blocker past the limit was left out without a word and the issue stood under Ready to start.
-- **What one machine's `gh` read is never shown for another.** Each has its own login, which may see other issues of the same repository, so `cache` and `newest` go by `source()`. The chosen view goes by repository alone.
+- **What one machine's `gh` read is never shown for another.** Each has its own login, which may see other issues of the same repository, so `cache` and `newest` go by `source()`. The chosen view goes by repository alone. When GitHub refuses a read (`isDenied()`: no such repository for this login, a bad or missing login), the kept issues go too (`drop()`). Being offline or out of rate limit keeps them.
+- Which repository a folder is in is remembered (`places`) and not asked again by itself: after its remote is changed, only an explicit refresh finds the new one. `docs/issues.md` says so.
 - A repository is `owner/name` on github.com and `host/owner/name` anywhere else (`repoOf()`). `gh api` gets its `--hostname` always: without it, it asks its own default host, where the same name may be another repository.
 - A related issue can be another repository's (`elsewhere`). Its number means nothing in this list, so it opens its own address.
 - Labels make the ids of the area and type groups, in lowercase. The group without any is `NONE`, which no label can make.
-- Reads are numbered as they begin (`turn`, `newest`): one that ends after a later one is neither shown nor kept. Any other is kept, and shown if its `source()` is the one on screen, whatever the panel showed meanwhile.
+- Reads are numbered as they begin (`turn`). Once GitHub has answered a later read of the same `source()` (`newest`), an earlier one is neither shown nor kept: a later one that merely failed, or one of another repository, doesn't count. Any other is kept, and shown if its `source()` is the one on screen, whatever the panel showed meanwhile.
 - `gh api` gets `owner`, `name` and `cursor` with `-f`. `-F` sends a repository called `2048` as a number, which GitHub refuses.
 - A priority, type, area or blocked label is recognized by the spellings many repositories use, never by one repository's own. `data.test.mjs` lists what counts and what only looks like it.
 - Links open with `cx.open_url()`, which takes http(s) addresses only, on this computer whichever machine the project is on.

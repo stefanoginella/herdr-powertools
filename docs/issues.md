@@ -43,7 +43,9 @@ With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), 
 
 ## When it reads
 
-While it is on screen and Herdr is the active app: every five minutes, when you go to another project, a few seconds after a commit, merge, pull or push moves a branch, and on the refresh button or **Issues: Refresh** in the command palette. Otherwise it starts nothing by itself, and catches up when you come back. A refresh you asked for is finished even if you hide the panel meanwhile. With **Issues** turned off nothing runs at all. Going back to a project seen before shows its issues at once, as that machine's `gh` last read them.
+While it is on screen and Herdr is the active app: every five minutes, when you go to another project, a few seconds after a commit, merge, pull or push moves a branch, and on the refresh button or **Issues: Refresh** in the command palette. Otherwise it starts nothing by itself, and catches up when you come back. A refresh you asked for is finished even if you hide the panel meanwhile. With **Issues** turned off nothing runs at all. Going back to a project seen before shows its issues at once, as that machine's `gh` last read them. Once GitHub says that your login can't see a repository, its issues are gone from the panel too.
+
+Changed a project's remote to another repository? Refresh once: until then the panel goes on reading the old one.
 
 Up to 500 open issues are read, the last changed first. With more, the line above the list says so ("500 of 812 open"), and the views and the search cover those 500.
 

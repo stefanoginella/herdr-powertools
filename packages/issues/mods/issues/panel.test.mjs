@@ -161,6 +161,26 @@ test("a read that ends after going to another project and back is shown", async 
   assert.deepEqual([p.panel.issues.length, p.panel.loading], [2, false]);
 });
 
+test("once GitHub refuses a repository its kept issues go, but not for an error that passes", async () => {
+  const p = await open({ issues: [node(1)] }), run = app.exec;
+  const refuse = (what, error) => { app.exec = async (cmd, args, o) => args[0] === what ? { code: 1, stdout: "", stderr: error } : run(cmd, args, o); };
+  const state = () => [p.panel.issues.length, Boolean(p.panel.kept("me/a", null)), stored.getItem("cache").includes("me/a")];
+  const old = async () => { p.panel.fetched = 0; await p.tick(); };
+  for (const passing of ["dial tcp: connection refused", "gh: API rate limit exceeded (HTTP 403)"]) {
+    refuse("api", passing); await old();
+    assert.deepEqual([p.panel.error, state()], [passing, [1, true, true]]);
+  }
+  for (const [what, error] of [["api", "gh: Could not resolve to a Repository with the name 'me/a'."], ["api", "gh: Bad credentials (HTTP 401)"],
+    ["api", "To get started with GitHub CLI, please run:  gh auth login"], ["repo", "GraphQL: Could not resolve to a Repository with the name 'me/a'. (repository)"]]) {
+    app.exec = run; p.panel.refresh(p.cx, true); await settle();
+    assert.deepEqual([p.panel.error, state()], [null, [1, true, true]]);
+    refuse(what, error);
+    if (what === "repo") { p.panel.refresh(p.cx, true); await settle(); } else await old();
+    assert.ok(p.panel.error.includes(error));
+    assert.deepEqual(state(), [0, false, false], error);
+  }
+});
+
 test("a repository on two machines: what one's gh read is never shown for the other", async () => {
   const p = await open({ issues: [node(1)] });
   Object.assign(app, { machine: "box", issues: [node(2)] });
