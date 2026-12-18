@@ -497,3 +497,170 @@ test("the keyboard goes to the search field and the menu, and comes back", async
   for (const key of ["down", "up", "enter", "c", "o", "left", "end"]) press(key);
   panel.toList(cx);
 });
+
+// A panel on `me/a` whose `gh api` calls other than the GraphQL read go to a stand-in, which checks
+// the host of each. `writes` notes each write as "METHOD path field=value...", and a write to issue 1
+// changes it in `app.issues`, where the next read finds it. `issue()` is the panel's issue 1.
+async function editable({ labels = ["P1"], names = [], body = "Old body", fail = null } = {}) {
+  const p = await open({ labels, issues: [node(1, { names, body })] });
+  const read = app.exec;
+  p.writes = [];
+  app.exec = async (cmd, args, o) => {
+    if (args[0] !== "api" || args[1] === "graphql") return read(cmd, args, o);
+    assert.deepEqual(args.slice(1, 3), ["--hostname", app.host]);
+    const x = args.indexOf("-X"), field = k => args.find(a => a.startsWith(`${k}=`))?.slice(k.length + 1);
+    if (x >= 0) {
+      if (fail) return { code: 1, stdout: "", stderr: fail };
+      p.writes.push([args[x + 1], args[x + 2], ...args.filter(a => /^(name|labels\[\]|title|body)=/.test(a))].join(" "));
+      const [method, path] = args.slice(x + 1, x + 3), labels = app.issues[0].labels.nodes;
+      if (method === "PATCH") Object.assign(app.issues[0], { title: field("title"), body: field("body") });
+      if (method === "POST" && path.includes("/issues/")) labels.push({ name: field("labels[]"), color: "000000" });
+      if (method === "DELETE") labels.splice(labels.findIndex(l => l.name === decodeURIComponent(path.split("/").pop())), 1);
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    const path = args.find(a => a.startsWith("repos/"));
+    const out = /\/issues\/\d+\/labels/.test(path) ? JSON.stringify(app.issues[0].labels.nodes.map(l => l.name))
+      : /\/labels/.test(path) ? app.labels.map(name => JSON.stringify({ name, color: "000000" })).join("\n")
+      : JSON.stringify({ title: app.issues[0].title, body: app.issues[0].body });
+    return { code: 0, stdout: out, stderr: "" };
+  };
+  p.issue = () => p.panel.issues[0];
+  return p;
+}
+
+test("a label the repository doesn't have is made only after a yes, for a priority and in the label picker", async () => {
+  const { panel, cx, writes, issue, draw } = await editable({ labels: ["bug"] });
+  panel.expand(1, cx);
+  panel.setPriority(issue(), 1, cx);
+  await settle(); await draw();
+  assert.deepEqual([writes, panel.asking?.name, issue().priority, panel.saving.size], [[], "priority:P1", null, 0], "asked, and nothing written");
+  panel.expand(1, cx);
+  assert.equal(panel.asking, null, "folding the card drops the question");
+  panel.setPriority(issue(), 1, cx);
+  await settle();
+  panel.asking.yes(cx);
+  assert.equal(panel.asking, null);
+  await settle();
+  assert.deepEqual(writes.splice(0), ["POST repos/me/a/labels name=priority:P1", "POST repos/me/a/issues/1/labels labels[]=priority:P1"]);
+  assert.equal(issue().priority, 1);
+
+  // The picker: Enter or + Create asks; closing the picker takes the question back.
+  panel.startPicking(issue(), cx);
+  assert.equal(app.focus, null, "the filter gets the keyboard a moment later");
+  app.later();
+  assert.equal(app.focus, "Filter, or a new label name");
+  panel.askLabel(issue(), "later", cx);
+  assert.equal(panel.asking.name, "later");
+  panel.stopPicking();
+  assert.equal(panel.asking, null);
+  panel.askLabel(issue(), "later", cx);
+  await draw();
+  assert.deepEqual(writes, []);
+  panel.asking.yes(cx);
+  await settle();
+  assert.deepEqual(writes.splice(0), ["POST repos/me/a/labels name=later", "POST repos/me/a/issues/1/labels labels[]=later"]);
+  assert.ok(issue().names.includes("later"));
+
+  // Another repository starts without the question.
+  panel.askLabel(issue(), "later", cx);
+  app.folder = "/b";
+  await draw();
+  assert.equal(panel.asking, null);
+
+  // The repository's own label needs no question.
+  const own = await editable({ labels: ["bug", "high priority"] });
+  own.panel.setPriority(own.issue(), 1, own.cx);
+  await settle();
+  assert.deepEqual([own.writes, own.panel.asking], [["POST repos/me/a/issues/1/labels labels[]=high priority"], null]);
+
+  // On another GitHub host and another machine, the label is written there (each call's host is checked above).
+  const far = await editable({ labels: ["P1"] });
+  Object.assign(app, { folder: "/b", host: "git.example.com", machine: "far" });
+  await far.draw();
+  far.panel.setPriority(far.issue(), 1, far.cx);
+  await settle();
+  assert.deepEqual([far.panel.repo, far.writes], ["git.example.com/me/b", ["POST repos/me/b/issues/1/labels labels[]=P1"]]);
+  assert.ok(app.calls.filter(c => c[0] === "api" && c.includes("-X")).every(c => c.on === "far"), "on the project's machine");
+});
+
+test("a label is added and removed from the picker, and a failed write says why and changes nothing", async () => {
+  const { panel, cx, writes, issue } = await editable({ labels: ["bug", "documentation"], names: ["bug"] });
+  panel.expand(1, cx);
+  panel.startPicking(issue(), cx);
+  await settle();
+  assert.deepEqual(panel.choices(panel.picking).map(c => c.label.name), ["bug", "documentation"]);
+  panel.toggleLabel(issue(), { name: "documentation", color: "#000000" }, cx);
+  await settle();
+  panel.toggleLabel(issue(), { name: "bug", color: "#000000" }, cx);
+  await settle();
+  assert.deepEqual(writes, ["POST repos/me/a/issues/1/labels labels[]=documentation", "DELETE repos/me/a/issues/1/labels/bug"]);
+  assert.deepEqual([issue().names, issue().types], [["documentation"], ["documentation"]], "what the labels say is read again");
+
+  const failing = await editable({ labels: ["bug"], fail: "HTTP 403: Resource not accessible by integration" });
+  failing.panel.expand(1, failing.cx);
+  failing.panel.toggleLabel(failing.issue(), { name: "bug", color: "#000000" }, failing.cx);
+  await settle();
+  assert.match(failing.panel.failed.get(1), /Resource not accessible/);
+  assert.deepEqual([failing.issue().names, failing.panel.saving.size], [[], 0]);
+});
+
+test("editing: Save writes the title and body, and nothing is written when GitHub has changed them since", async () => {
+  const { panel, cx, writes, issue, draw } = await editable();
+  panel.expand(1, cx);
+  panel.startEditing(issue(), cx);
+  app.later();
+  assert.equal(app.focus, "Description (Markdown)");
+  const fields = panel.editing;
+
+  // Unchanged, Save only closes the fields; an empty title is refused.
+  panel.save(cx);
+  assert.deepEqual([panel.editing, writes], [null, []]);
+  panel.startEditing(issue(), cx);
+  panel.editing.title.set_value("  ");
+  panel.save(cx);
+  assert.match(panel.failed.get(1), /title can't be empty/);
+  assert.deepEqual(writes, []);
+  assert.ok(fields.title.released && fields.body.released, "closed fields are let go");
+
+  panel.editing.title.set_value("New title");
+  panel.editing.body.set_value("New body\n");
+  panel.save(cx);
+  await settle();
+  assert.deepEqual(writes.splice(0), ["PATCH repos/me/a/issues/1 title=New title body=New body\n"]);
+  assert.deepEqual([panel.editing, panel.failed.has(1), issue().title, issue().body], [null, false, "New title", "New body"]);
+
+  // Someone else saves meanwhile: the text typed stays, with the reason.
+  panel.startEditing(issue(), cx);
+  app.issues[0].body = "Theirs";
+  panel.editing.body.set_value("Mine");
+  panel.save(cx);
+  await settle();
+  assert.deepEqual(writes, []);
+  assert.match(panel.failed.get(1), /changed on GitHub after you started editing/);
+  assert.equal(panel.editing.body.value(), "Mine");
+
+  // Another repository closes the fields.
+  const open = panel.editing;
+  app.folder = "/b";
+  await draw();
+  assert.deepEqual([panel.editing, open.body.released, panel.failed.size], [null, true, 0]);
+});
+
+test("a write shows at once, and what is kept of the repository stays as it was read", async () => {
+  const { panel, cx, issue, draw } = await editable({ labels: ["P1", "bug"] });
+  app.total = 812;
+  panel.refresh(cx, true); await settle();
+  // GitHub is slow to answer the read that follows the write.
+  const write = app.exec;
+  let held = 0;
+  app.exec = (cmd, args, o) => args[1] === "graphql" ? (held++, new Promise(() => {})) : write(cmd, args, o);
+  panel.expand(1, cx);
+  panel.toggleLabel(issue(), { name: "P1", color: "#000000" }, cx);
+  await settle();
+  assert.deepEqual([issue().priority, held], [1, 1], "its labels are read again before GitHub answers");
+  // Back from another repository, the kept issues still say that there are priority labels and how many issues there are.
+  app.exec = write;
+  app.folder = "/b"; await draw();
+  app.folder = "/a"; await draw();
+  assert.deepEqual([panel.repo, panel.start, panel.total, issue().priority], ["me/a", "priority", 812, 1]);
+});

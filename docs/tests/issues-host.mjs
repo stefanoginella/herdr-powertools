@@ -42,9 +42,12 @@ export const nextCommand = () => new Promise(() => {}), checking = () => false;
 writeFileSync(join(dir, "kit.mjs"), `
 export class View {}
 const e = globalThis.issuesElement, a = globalThis.issuesApp;
-export const div = e, svg = e, v_flex = e, h_flex = e, Popover = e(), Scrollbar = { vertical: () => { a.bars++; return e(); } }, TextView = e(), Input = e();
+export const div = e, svg = e, v_flex = e, h_flex = e, Popover = e(), Scrollbar = { vertical: () => { a.bars++; return e(); } }, TextView = e(), Input = e(), Textarea = e();
 export const ScrollHandle = { new: e };
-export const InputState = { new: ({ value = "" } = {}) => ({ value: () => value, set_value(v) { value = v; }, on() {}, focus() { a.focus = "search"; }, blur() { this.left = true; } }) };
+// A text field. What it is for is its placeholder, and focus() notes it in app.focus ("search" for the search field).
+const field = ({ value = "", placeholder = "" } = {}) => ({ value: () => value, set_value(v) { value = v; }, on() {}, set_auto_grow() {}, release() { this.released = true; },
+  focus() { a.focus = placeholder.startsWith("Search") ? "search" : placeholder; }, blur() { this.left = true; } });
+export const InputState = { new: field }, TextareaState = { new: field };
 `);
 for (const name of ["data.js", "main.js"]) {
   writeFileSync(join(dir, name.replace(".js", ".mjs")), readFileSync(new URL(name, mod), "utf8")

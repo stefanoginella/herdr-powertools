@@ -2,12 +2,12 @@
 
 Notes for agents on the mod in `packages/issues/mods/issues/`. The index and what holds for every mod are in `AGENTS.md`.
 
-The open GitHub issues of the focused repository, in the right panel. It is not a clone. It only reads (`data.test.mjs` checks the sources for a write).
+The open GitHub issues of the focused repository, in the right panel. It is not a clone. It writes only an issue's labels, title and body, when asked to in an unfolded card (`data.test.mjs` checks the sources for any other write).
 
 ## What is where
 
-- `main.js`: the panel. `location()` is the focused terminal's folder and machine, kept while a mod pane has the focus; `shown()` says whether it may work at all; `due()` decides what to read, on a 20 s timer and from `render()` when the panel comes back or the folder changed; `refresh()` finds the repository and reads it; `checkRefs()` sees branches move. `rows()` is what the list shows, `at()` the row the keyboard is on, `listKey()` its keys, `framed()` the element that holds the keyboard.
-- `data.js`: the two `gh` calls (`repoOf()`, `fetchIssues()`, one GraphQL query per 100 issues, at most 5), what labels say (`priorityOf()`, `typeOf()`, `areaOf()`, `isBlockedLabel()`), the groups and their order (`grouped()`, `sorted()`), `search()` and `forAgent()`. It touches nothing of the app but `exec`.
+- `main.js`: the panel. `location()` is the focused terminal's folder and machine, kept while a mod pane has the focus; `shown()` says whether it may work at all; `due()` decides what to read, on a 20 s timer and from `render()` when the panel comes back or the folder changed; `refresh()` finds the repository and reads it; `checkRefs()` sees branches move. `write()` runs a change to GitHub, `patch()` shows it at once, and the card's controls are `body()`, `labelRow()` and `question()`. `rows()` is what the list shows, `at()` the row the keyboard is on, `listKey()` its keys, `framed()` the element that holds the keyboard.
+- `data.js`: the reads (`repoOf()`, `fetchIssues()`, one GraphQL query per 100 issues, at most 5, and `listLabels()`), the writes, all through `api()` (`setPriority()`, `addLabel()`, `removeLabel()`, `createLabel()`, `editIssue()`), what labels say (`priorityOf()`, `typeOf()`, `areaOf()`, `isBlockedLabel()`), the groups and their order (`grouped()`, `sorted()`), `search()` and `forAgent()`. It touches nothing of the app but `exec`.
 - `issues.svg`: the panel's icon, on its tab bar button.
 - State, in the mod's `localStorage`: `views` (repository → chosen view), `places` (folder and machine → git root and repository, the last 60), `cache` (machine and repository, `source()` → its issues, the last 6) and `collapsed` (folded groups).
 - The switch: `issues` in shared `powertools.features`, on unless it is `false`. `hide-names` shows and hides the layout's `issues` block by it (`feature-blocks.js`).
@@ -34,6 +34,12 @@ The open GitHub issues of the focused repository, in the right panel. It is not 
 - Reads are numbered as they begin (`turn`). Once GitHub has answered a later read of the same `source()` (`newest`), an earlier one is neither shown nor kept: a later one that merely failed, or one of another repository, doesn't count. Any other is kept, and shown if its `source()` is the one on screen, whatever the panel showed meanwhile.
 - `gh api` gets `owner`, `name` and `cursor` with `-f`. `-F` sends a repository called `2048` as a number, which GitHub refuses.
 - A priority, type, area or blocked label is recognized by the spellings many repositories use, never by one repository's own. `data.test.mjs` lists what counts and what only looks like it.
+- **No label is created without a yes.** `setPriority()` without `create` answers `{ missing }` and writes nothing, and the card asks (`asking`). Only a click on **Create label** answers it: Enter in the label filter asks, and a second Enter must not also say yes. Folding the card, closing the picker or going to another repository takes the question back.
+- A priority is the repository's own label for the level (`priorityLabel()`), never a new one beside it. `priority:P0` to `priority:P3` (`PRIORITY_LABELS`) are made only in a repository with no priority label at all. Before writing, `setPriority()` reads the issue's labels from GitHub, so that one added there since the last read is kept.
+- `editIssue()` reads the title and body first and writes nothing if they differ from what editing started from (`base`). Line endings and surrounding space don't count. The fields keep the typed text, with the reason.
+- After a write, `patch()` changes the kept issue and reads its labels again (`classify()`), then numbers it as the newest of its `source()`, so a read begun before the write is not shown. `keep()` takes `ranked` and `total` from what is kept when it isn't given them.
+- One write at a time per issue (`saving`). The failure is kept per issue (`failed`) and shown in its card. Another repository drops the question, the open fields and the picker, and lets go of their text fields (`release()`).
+- Writes go to the project's machine and host, as reads do: `api()` always names the host.
 - Links open with `cx.open_url()`, which takes http(s) addresses only, on this computer whichever machine the project is on.
 - The letters in `HANGUL` are the list's keys as a Korean keyboard types them.
 - A long unfolded issue can't be scrolled by keyboard: a `ScrollHandle` only brings a child into view.
@@ -42,4 +48,4 @@ The open GitHub issues of the focused repository, in the right panel. It is not 
 
 - `node --test packages/issues/mods/issues/*.test.mjs`. The stand-ins for Herdr are in `docs/tests/issues-host.mjs`.
 - In the screenshot sandbox, `./shoot.sh issues`. `gh` is a stub there, with issues of its own (`build.sh`).
-- Tried in the sandbox on macOS with Herdr 0.1.21: the Flow view, the switch turned off with the panel open (it goes back to Files, and no `gh` runs on going to another project) and on again. In the standalone version this mod comes from: every view, search, an unfolded issue, the panel at 280 px and `pane.go` in the sandbox, and clicks, typing and the keys by hand on macOS. Not tried on Windows or Linux. Another GitHub host is tried only in `panel.test.mjs`.
+- Tried in the sandbox on macOS with Herdr 0.1.21: the Flow view, the switch turned off with the panel open (it goes back to Files, and no `gh` runs on going to another project) and on again. In the standalone version this mod comes from: every view, search, an unfolded issue, the panel at 280 px and `pane.go` in the sandbox, and clicks, typing and the keys by hand on macOS. Not tried on Windows or Linux. Another GitHub host is tried only in `panel.test.mjs`. The writes come from the standalone version, where they were used on github.com on macOS; in this package they are tried only in the tests.
