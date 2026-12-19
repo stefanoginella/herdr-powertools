@@ -435,7 +435,8 @@ function findSources(home, copilotHome = path.join(home, '.copilot'), off = []) 
         s.bytes += st.size;
         // A session can continue for days. Appending a later turn does
         // not make the older usage in the same file a new source.
-        s.fileTimes.set(f, st.birthtimeMs > 0 ? Math.min(st.birthtimeMs, st.mtimeMs) : st.mtimeMs);
+        const first = st.birthtimeMs > 0 ? Math.min(st.birthtimeMs, st.mtimeMs) : st.mtimeMs;
+        s.fileTimes.set(f, { first, last: st.mtimeMs });
       } catch {}
     }
   }
@@ -2395,13 +2396,16 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
     // Migration needs the portion already readable at an older write. Group
     // by input time, never by the latest file in a whole day. OpenCode has
     // one database, so use the reply or compaction time for each record.
-    const time = base.agent === 'opencode' ? m.ts : m.fileTime ?? modified.get(base);
+    const file = m.fileTime ?? modified.get(base);
+    const time = base.agent === 'opencode' ? m.ts : file?.first;
     const dated = d <= settled && time > 0;
     if (dated) {
       const day = h === null ? k : sourceKey(dayKey, r, origin);
-      const byTime = inputs(day);
-      if (!byTime.has(time)) byTime.set(time, { n: 0, in: 0, out: 0, cr: 0, cw: 0, cost: null });
-      accumulate(byTime.get(time), m, cost);
+      const byInput = inputs(day), input = file ?? time;
+      if (!byInput.has(input)) byInput.set(input, { time, n: 0, in: 0, out: 0, cr: 0, cw: 0, cost: null });
+      const usage = byInput.get(input);
+      accumulate(usage, m, cost);
+      if (origin && file?.last > time && (m.count ?? 1) === 1) (usage.replies ??= []).push(m);
     }
     let row = rows.get(k);
     if (!row) { row = { ...r, ...(origin && { origin }), n: 0, in: 0, out: 0, cr: 0, cw: 0, cost: null }; rows.set(k, row); }
@@ -2424,8 +2428,9 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
   const tops = [];
   const sortedSessions = [...sessions.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   for (const s of sortedSessions) {
-    const fileTime = [s.main, ...s.subs].reduce((t, f) => Math.max(t, s.src.fileTimes?.get(f?.file) ?? 0), 0);
-    const base = from({ agent: 'claude', where: s.src.where, box: s.src.box, project: s.project }, s.raw, fileTime || null);
+    const fileTime = [s.main, ...s.subs].map(f => s.src.fileTimes?.get(f?.file))
+      .reduce((latest, file) => file && (!latest || file.first > latest.first) ? file : latest, null);
+    const base = from({ agent: 'claude', where: s.src.where, box: s.src.box, project: s.project }, s.raw, fileTime);
     const cs = s.own || null;
     const t = { cost: 0, tok: 0, subTok: 0, models: new Map(), use: new Map() };
     const spent = (m, cost) => {
@@ -2634,7 +2639,7 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
   // trace's tokens, a row a model and its turns on the costliest; without, its cost alone, on the
   // suite's model. The judge's cost is a row of its own. Not among the biggest sessions.
   for (const e of ev ? ev.found : []) {
-    const base = from({ agent: 'claude', where: 'eval', box: null, project: mapProject(e.dir) }, e.dir, e.mtime);
+    const base = from({ agent: 'claude', where: 'eval', box: null, project: mapProject(e.dir) }, e.dir, { first: e.mtime });
     for (const x of e.runs) {
       const sid = 'eval:' + JSON.stringify(x.id);
       const none = { ts: x.ts, sub: false, in: 0, out: 0, cr: 0, cw: 0 };
@@ -3298,7 +3303,7 @@ function beforeWrite(r, key, cutoff, contributions) {
   }
   const earlier = { ...r, n: 0, in: 0, out: 0, cr: 0, cw: 0, cost: null, pr: undefined, aiu: undefined };
   let found = false;
-  for (const [time, usage] of inputs) if (time < cutoff) {
+  for (const usage of inputs.values()) if (usage.time < cutoff) {
     sumUsage(earlier, usage);
     found = true;
   }
@@ -3309,6 +3314,23 @@ function covers(total, part) {
   if (!part || total.n < part.n) return false;
   if (total.n === part.n) return sameUsage(total, part);
   return ['in', 'out', 'cr', 'cw'].every(f => (total[f] ?? 0) >= (part[f] ?? 0));
+}
+
+// A transcript can span the old write. Only attribute its growth to an
+// append when removing the trailing replies reproduces the saved counts.
+function matchesPrefix(old, tree, direct, written, contributions) {
+  const total = direct ? combined([tree, direct], false) : tree;
+  const added = total.n - old.n;
+  if (added <= 0 || !tokSum(old)) return false;
+  for (const [file, { replies }] of contributions.get(sourceKey(dayKey, tree))) {
+    if (!replies || file.first >= written || file.last < written || replies.length <= added) continue;
+    const earlier = { ...total, n: old.n };
+    for (const m of replies.slice(-added)) {
+      for (const f of ['in', 'out', 'cr', 'cw']) earlier[f] -= m[f];
+    }
+    if (sameUsage(old, earlier)) return true;
+  }
+  return false;
 }
 
 // An unmarked total might be entirely unrelated to today's readable tree.
@@ -3341,6 +3363,11 @@ function splitLegacy(parts, scanned, key, { confirmed, contributions, written },
       const source = sourceKey(key, tree);
       const paired = other !== k && (groups.has(other) || replaced.has(other));
       if (!paired && !parts.has(source)) {
+        if (!sessions && earlier.length && matchesPrefix(old, earlier[0], direct, written, contributions)) {
+          parts.delete(k);
+          confirmed.add(sessKey(old));
+          continue;
+        }
         if (!covers(old, earlier[0])) {
           // A file can predate the old write and still have been unreadable.
           // Incompatible counts cannot have included this worktree.

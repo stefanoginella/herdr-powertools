@@ -866,6 +866,37 @@ test('one later file cannot make the whole legacy worktree new', t => {
   }
 });
 
+test('a later reply in the original worktree file does not duplicate its saved prefix', t => {
+  const { tree, repo, session, scan, legacy, timestamp } = worktreeHome(t);
+  const file = session('a', tree, 40);
+  legacy(scan('--no-state'));
+  const later = new Date(Date.parse(timestamp) + 60000).toISOString();
+  fs.appendFileSync(file, jl(
+    asst('a', 'next', later, 'claude-demo', { out: 10 }, { cwd: tree }),
+    costState('a', 0.5, Date.parse(timestamp), { 'claude-demo': mu(0.5, { out: 50 }) })));
+  session('name', repo);
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(doc.rows.map(r => [r.project, r.out, r.n, r.cost]), [[repo, 50, 2, 0.5]]);
+    assert.deepEqual(doc.sessions.map(s => [s.project, s.n]), [[repo, 1]]);
+  }
+});
+
+test('a growing worktree file must match the old replies to replace direct usage', t => {
+  const { tree, repo, session, scan, legacy, timestamp } = worktreeHome(t);
+  const file = session('a', tree, 30);
+  fs.renameSync(file, file + '.away');
+  const direct = session('b', repo, 40);
+  legacy(scan('--no-state'));
+  fs.rmSync(direct);
+  fs.renameSync(file + '.away', file);
+  fs.appendFileSync(file, jl(asst('a', 'next', timestamp, 'claude-demo', { out: 20 }, { cwd: tree })));
+  session('name', repo);
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(doc.rows.map(r => [r.project, r.out, r.n]), [[repo, 90, 3]]);
+    assert.deepEqual(doc.sessions.map(s => [s.project, s.n]), [[repo, 2]]);
+  }
+});
+
 test('a previously unreadable worktree cannot replace incompatible legacy direct totals', t => {
   const { tree, repo, session, scan, legacy } = worktreeHome(t);
   const hidden = session('a', tree, 40);
