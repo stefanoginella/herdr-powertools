@@ -60,6 +60,37 @@ test('Vibe counts each accepted reply once and adds only the usage missing from 
   assert.deepEqual(run(['--no-mistral']).rows, []);
 });
 
+test('rotating a Vibe journal keeps saved replies on their day and recovers only unseen tokens', t => {
+  const { home, run } = fixture(t);
+  const dir = path.join(home, '.vibe', 'logs', 'session', 'unified', 'demo');
+  const file = path.join(dir, 'journal', 'segment.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const day = 86400000;
+  const reply = { type: 'core_input', sequence: 7, payload: { input: {
+    determinism: { time_unix_ms: now - 10 * day },
+    command: { type: 'completion_succeeded', result: {
+      usage: { input_tokens: 80, cached_input_tokens: 30, output_tokens: 20 },
+    } },
+  } } };
+  fs.writeFileSync(file, JSON.stringify(reply) + '\n');
+  const summary = inputTokens => fs.writeFileSync(path.join(dir, 'listing-summary.json'), JSON.stringify({
+    entry: { session: { createdAt: now - 12 * day, tokenUsage: { inputTokens, cachedInputTokens: 30, outputTokens: 20 } } },
+  }));
+  const collect = () => run(['--state', path.join(home, 'state')]);
+  summary(80);
+  const original = collect();
+  assert.equal(original.rows.length, 1);
+  fs.unlinkSync(file);
+  assert.deepEqual(collect().rows, original.rows);
+  summary(95);
+  const recovered = collect();
+  assert.equal(recovered.rows.length, 2);
+  const prior = recovered.rows.find(r => r.d < original.rows[0].d);
+  assert.deepEqual([prior.in, prior.cr, prior.out, prior.n], [15, 0, 0, 0]);
+  assert.equal(recovered.top[0].tok, 115);
+  assert.deepEqual(collect().rows, recovered.rows);
+});
+
 test('Vibe reads only the monthly budget through an opt-in ephemeral session', t => {
   const { home, run } = fixture(t);
   const cli = path.join(home, 'fake vibe.mjs'), log = path.join(home, 'calls');
