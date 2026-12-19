@@ -1,0 +1,278 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
+
+const source = name => new URL(name, import.meta.url);
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+function sidebar(folders, exec) {
+  const spaces = folders.map((folder, i) => ({ id: String(i), folder, tabs: [{ id: i }] }));
+  const panes = spaces.map((_, i) => ({ tab: i, pane: i, terminal: "t" + i, program: { agent: true }, status: "working" }));
+  const machines = [{ name: null, layout: "ready" }];
+  const win = { active: true, visible: true };
+  const timers = new Map(), watches = new Map();
+  let now = 10000;
+  const cx = {
+    timer: { every: (ms, fn) => timers.set(ms, fn) },
+    notify() {}, spawn: fn => fn(cx),
+  };
+  const host = { exec, window: () => win, settings: () => ({ wsl: win.wsl }) };
+  const { sh } = functionsFrom(source("sh.js"), host, ["sh"]);
+  const panel = view(source("main.js"), {
+    ...host, sh, Date: { now: () => now }, model: {}, props: () => null,
+    ScrollHandle: { new() {} }, UnderSpaces: class { start() {} }, checking: () => false,
+    nextCommand: () => new Promise(() => {}), stacks: { enabled: () => false },
+    spaces: () => spaces, panes: () => panes, machines: () => machines,
+    watchFolder: path => {
+      const watch = new Promise(resolve => watches.set(path, resolve));
+      watch.cancel = () => watches.delete(path);
+      return watch;
+    },
+  });
+  panel.refreshMachines = () => {};
+  panel.init({}, cx);
+  const tick = (ms = 250) => { now += ms; timers.get(250)(cx); };
+  return { panel, spaces, panes, machines, win, watches, tick, cx };
+}
+
+const key = (cwd, on = null) => JSON.stringify([on, cwd]);
+const ok = stdout => ({ code: 0, stdout, stderr: "" });
+const answer = (cwd, branch = "main", common = cwd + "/.git") =>
+  ok([cwd, common, "refs/heads/" + branch, "0\t0"].map(value => value + "\n").join("\0"));
+
+test("the 250 ms timer leaves five slow initial checks alone", async () => {
+  // With two pairs of commands taking 160 ms each, the second tick used to
+  // schedule all five folders again (40 Git calls instead of 20).
+  const waiting = [], launches = [];
+  const folders = Array.from({ length: 5 }, (_, i) => "/repo" + i);
+  const { tick, panel } = sidebar(folders, (command, args, { cwd }) => {
+    launches.push([command, cwd]);
+    return new Promise(resolve => waiting.push(() => resolve(answer(cwd))));
+  });
+  tick();
+  tick();
+  tick();
+  waiting.splice(0).forEach(done => done());
+  await flush();
+  assert.deepEqual(launches, folders.map(cwd => ["sh", cwd]));
+  assert.equal(Object.keys(panel.git).length, 5);
+  assert.equal(panel.refreshing, false);
+});
+
+test("six places at once, one follow-up for changes during a read, none for queued places", async () => {
+  const calls = [], waiting = [];
+  const folders = Array.from({ length: 39 }, (_, i) => "/repo" + i);
+  const { tick, panes, panel } = sidebar(folders, (_, args, { cwd }) => {
+    calls.push(cwd);
+    return new Promise(resolve => waiting.push(() => resolve(answer(cwd))));
+  });
+  tick();
+  assert.deepEqual(calls, folders.slice(0, 6));
+  for (const status of ["idle", "working", "idle"]) {
+    panes[0].status = panes[10].status = status;
+    tick();
+  }
+  for (let i = 0; i < 8; i++) {
+    assert.ok(waiting.length <= 6);
+    waiting.splice(0).forEach(done => done());
+    await flush();
+    tick();
+  }
+  assert.deepEqual(calls, [...folders, folders[0]]);
+  assert.equal(panel.refreshing, false);
+});
+
+test("watch bursts and agent completions share one read per place, including linked worktrees", async () => {
+  const calls = [];
+  const folders = Array.from({ length: 39 }, (_, i) => "/repo" + (i % 5));
+  const { panel, panes, watches, tick } = sidebar(folders, async (_, args, { cwd }) => {
+    calls.push(cwd);
+    return answer(cwd, "main", "/repo0/.git");
+  });
+  tick();
+  await flush();
+  assert.equal(watches.size, 1);
+  assert.deepEqual(calls.splice(0), folders.slice(0, 5));
+  for (let i = 0; i < 3; i++) {
+    watches.get("/repo0/.git")(["HEAD"]);
+    await flush();
+  }
+  panes.forEach(p => p.status = "idle");
+  tick();
+  await flush();
+  assert.deepEqual(calls, folders.slice(0, 5));
+  assert.equal(panel.git[key("/repo1")].linked, true);
+});
+
+test("a write during a refresh is read again even if it finishes before the next tick", async () => {
+  let finish, calls = 0;
+  const { tick, panel, watches } = sidebar(["/repo"], () => {
+    if (++calls === 2) return new Promise(resolve => { finish = resolve; });
+    return answer("/repo", calls === 1 ? "old" : "new");
+  });
+  tick();
+  await flush();
+  tick(61000);
+  watches.get("/repo/.git")(["HEAD"]);
+  await flush();
+  finish(answer("/repo", "stale"));
+  await flush();
+  assert.equal(calls, 3);
+  assert.equal(panel.git[key("/repo")].branch, "new");
+});
+
+test("no hidden or inactive fallback poll, live watches still work and cancel on cd", async () => {
+  const calls = [];
+  const { win, tick, watches, panes, panel } = sidebar(["/repo"], (_, args, { cwd }) => {
+    calls.push(cwd);
+    return answer(cwd);
+  });
+  win.visible = false;
+  tick();
+  assert.deepEqual(calls, []);
+  win.visible = true;
+  win.active = false;
+  tick();
+  await flush();
+  tick(61000);
+  win.visible = false;
+  tick(61000);
+  assert.deepEqual(calls, ["/repo"]);
+  watches.get("/repo/.git")(["HEAD"]);
+  await flush();
+  tick();
+  await flush();
+  assert.deepEqual(calls, ["/repo", "/repo"]);
+  win.visible = win.active = true;
+  watches.get("/repo/.git")(["HEAD"]);
+  await flush();
+  panes[0].cwd = "/other";
+  tick();
+  await flush();
+  assert.deepEqual(calls, ["/repo", "/repo", "/other"]);
+  assert.deepEqual([...watches.keys()], ["/other/.git"]);
+  panel.folded.add(null);
+  tick(61000);
+  assert.equal(calls.length, 3);
+  panel.folded.clear();
+  tick();
+  await flush();
+  assert.equal(calls.length, 4);
+});
+
+test("machines keep separate identities, failed reads keep the last result until reconnect or retry", async () => {
+  const calls = [];
+  const { tick, spaces, machines, panel, win, watches } = sidebar(["/repo", "/repo"], (command, args, { cwd, on }) => {
+    calls.push([command, cwd, on]);
+    if (on && calls.length === 3) throw new Error("offline");
+    if (on && calls.length === 5) return ok("incomplete");
+    return answer(cwd, "branch" + calls.length);
+  });
+  win.platform = "windows";
+  win.wsl = true;
+  spaces[1].machine = "other";
+  const machine = { name: "other", layout: "ready" };
+  machines.push(machine);
+  const remote = key("/repo", "other");
+  tick();
+  await flush();
+  assert.deepEqual(calls, [["sh", "/repo", null], ["sh", "/repo", "other"]]);
+  assert.notEqual(panel.git[remote].repo, panel.git[key("/repo")].repo);
+  assert.equal(watches.size, 1);
+  panel.folded.add(null);
+  tick(61000);
+  await flush();
+  assert.equal(panel.git[remote].branch, "branch2");
+  assert.ok(panel.unsure.has(remote));
+  machine.layout = "loading";
+  tick();
+  machine.layout = "ready";
+  tick();
+  await flush();
+  assert.equal(panel.git[remote].branch, "branch4");
+  tick(61000);
+  await flush();
+  assert.equal(panel.git[remote].branch, "branch4");
+  assert.ok(panel.unsure.has(remote));
+  tick(61000);
+  await flush();
+  assert.equal(panel.git[remote].branch, "branch6");
+  assert.equal(panel.unsure.size, 0);
+});
+
+test("remote Windows can still read Git directly without looking for sh", async () => {
+  const path = "C:/Project's folder", calls = [];
+  const { tick, spaces, panel, watches } = sidebar([path], (command, args, options) => {
+    calls.push([command, options.cwd, options.on]);
+    if (args.includes("--show-toplevel")) return ok(path + "\n");
+    if (args.includes("--git-common-dir")) return ok(path + "/.git\n");
+    if (args.includes("symbolic-ref")) return ok("refs/heads/topic\n");
+    return ok("1\t2\n");
+  });
+  spaces[0].machine = "remote";
+  tick();
+  await flush();
+  assert.deepEqual(calls, Array(4).fill(["git", path, "remote"]));
+  assert.equal(panel.git[key(path, "remote")].branch, "topic");
+  assert.equal(watches.size, 0);
+});
+
+test("real Git preserves paths, empty and detached checkouts, divergence and worktree identity", async t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "spaces-git-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // A pre-push hook can inherit GIT_DIR from a linked worktree.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  Object.assign(env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+  const exec = (command, args, { cwd }) => {
+    const r = spawnSync(command, args, { cwd, env, encoding: "utf8" });
+    if (r.error) throw r.error;
+    return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+  };
+  const git = (cwd, ...args) => {
+    const r = exec("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture", ...args], { cwd });
+    assert.equal(r.code, 0, r.stderr);
+    return r.stdout.replace(/\n$/, "");
+  };
+  const name = "repo's 漢字" + (process.platform === "win32" ? "" : ' "two"\nlines\n');
+  const root = join(dir, name), sub = join(root, "sub"), tree = join(dir, "linked tree");
+  mkdirSync(sub, { recursive: true });
+  git(root, "init", "-qb", "main");
+  const { tick, panel, spaces, watches, win } = sidebar([sub, dir], exec);
+  if (process.platform === "win32") win.platform = "windows";
+  const refresh = async () => { tick(61000); await flush(); return panel.git[key(sub)]; };
+  const top = git(root, "rev-parse", "--show-toplevel");
+  const empty = await refresh();
+  assert.equal(panel.git[key(dir)], null);
+  assert.equal(panel.unsure.size, 0);
+  assert.deepEqual({ ...empty }, {
+    name, top, repo: key(top + "/.git"), linked: false, branch: "main", ahead: 0, behind: 0,
+  });
+  assert.equal(panel.projectFolder({ key: key(sub), cwd: sub }), top);
+  assert.equal(panel.project({}, empty).path, top);
+  const commit = (cwd, message) => git(cwd, "commit", "-qm", message, "--allow-empty");
+  commit(root, "base");
+  git(root, "worktree", "add", "-qb", "topic", tree);
+  git(root, "branch", "--set-upstream-to=topic", "main");
+  commit(tree, "one");
+  commit(tree, "two");
+  commit(root, "local");
+  spaces.push({ id: "tree", folder: tree });
+  const main = await refresh();
+  assert.deepEqual([main.ahead, main.behind], [1, 2]);
+  const linked = panel.git[key(tree)];
+  assert.equal(linked.repo, main.repo);
+  assert.equal(linked.top, git(tree, "rev-parse", "--show-toplevel"));
+  assert.equal(linked.linked, true);
+  assert.equal(linked.branch, "topic");
+  assert.deepEqual([...watches.keys()], [top + "/.git"]);
+  git(root, "config", "branch.main.merge", "refs/heads/gone");
+  const gone = await refresh();
+  assert.deepEqual([gone.branch, gone.ahead, gone.behind], ["main", 0, 0]);
+  git(root, "checkout", "-q", "--detach");
+  const detached = await refresh();
+  assert.deepEqual([detached.branch, detached.ahead, detached.behind], ["(detached)", 0, 0]);
+});

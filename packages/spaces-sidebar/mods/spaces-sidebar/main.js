@@ -24,6 +24,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, agents, terminals, setAgentOrder, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, layoutOptions, props, home, nextCommand, notify, checking } from "herdr";
 import * as model from "./model.js";
+import { sh } from "./sh.js";
 import * as opening from "./open.js";
 import * as external from "./external-apps.js";
 import * as stacks from "./stacks.js";
@@ -104,7 +105,7 @@ const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
-// Places looked at together (two git runs each). All at once, a few hundred spaces
+// Places looked at together. All at once, a few hundred spaces
 // run out of the app's open files (256 when started from the Dock on macOS) or
 // past a machine core's 16 running execs, and those spaces wait for FALLBACK.
 const AT_ONCE = 6;
@@ -113,12 +114,38 @@ const AT_ONCE = 6;
 const STACK_POLL = 15000;
 const STACK_FIND = 300000;
 
-// Both runs, finished: a place isn't done while one of its runs still holds a slot.
-async function both(a, b) {
-  const done = await Promise.allSettled([a, b]);
-  const failed = done.find((d) => d.status === "rejected");
-  if (failed) throw failed.reason;
-  return done.map((d) => d.value);
+// One launch from Herdr per place. Read refs only, without scanning the worktree or
+// waking the index watch. Stream paths straight from Git with NUL separators:
+// command substitution would eat trailing newlines in a folder's name.
+const GIT_STATE = `export LC_ALL=C
+git rev-parse --path-format=absolute --show-toplevel || exit 1
+printf '\\0'
+git rev-parse --path-format=absolute --git-common-dir || exit 1
+printf '\\0'
+git symbolic-ref -q HEAD || [ "$?" = 1 ] || exit 1
+printf '\\0'
+git rev-list --left-right --count 'HEAD...@{upstream}' || echo '0 0'`;
+
+async function gitState(cwd, on) {
+  // sh.js finds Git's shell on this computer only. On remote Windows keep
+  // asking Git directly. Elsewhere only fall back if the shell can't start.
+  const remoteWindows = on && /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(cwd);
+  if (!remoteWindows) {
+    try {
+      return await sh(["-c", GIT_STATE], { cwd, on });
+    } catch (e) {
+      if (!/cannot start sh:|cannot run sh: program not found/.test(String(e))) throw e;
+    }
+  }
+  const git = (...args) => exec("git", args, { cwd, on });
+  const top = await git("rev-parse", "--path-format=absolute", "--show-toplevel");
+  if (top.code !== 0) return top;
+  const common = await git("rev-parse", "--path-format=absolute", "--git-common-dir");
+  if (common.code !== 0) return common;
+  const branch = await git("symbolic-ref", "-q", "HEAD");
+  if (branch.code !== 0 && branch.code !== 1) return branch;
+  const counts = await git("rev-list", "--left-right", "--count", "HEAD...@{upstream}");
+  return { code: 0, stdout: [top.stdout, common.stdout, branch.stdout, counts.code === 0 ? counts.stdout : "0 0"].join("\0") };
 }
 
 // A mark set on another, with a 1 px ring in the row's color around it (the selected row's color is
@@ -180,6 +207,7 @@ export default class Spaces extends View {
     this.checked = {}; // a place's key -> when it was last looked at
     this.unsure = new Set(); // places' keys git couldn't answer for (a machine away)
     this.pending = new Set(); // places' keys to look at next
+    this.checking = new Set(); // places being read now
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // space -> its place's key at the last look
@@ -224,7 +252,10 @@ export default class Spaces extends View {
     cx.timer.every(15000, cx => { if (window()?.visible) this.refreshMachines(cx); });
     this.syncStacks(cx);
     // Refresh only when the refs could have changed (see `due`).
-    cx.timer.every(250, (cx) => { if (window()?.visible) this.checkNew(cx); });
+    cx.timer.every(250, (cx) => {
+      if (window()?.visible) this.checkNew(cx);
+      else if (this.pending.size) this.refreshGit([], cx); // existing watches still fire while hidden
+    });
   }
 
   checkNew(cx) {
@@ -232,7 +263,7 @@ export default class Spaces extends View {
     const sp = spaces();
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const due = this.due(now, sp, panes());
-    if (due.size) this.refreshGit(due, cx);
+    if (due.size || this.pending.size) this.refreshGit(due, cx);
     if (sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now) || this.unplaced) cx.notify();
   }
 
@@ -249,6 +280,7 @@ export default class Spaces extends View {
       at[s.id] = loc.key;
       if (loc.cwd) keys.add(loc.key);
     }
+    for (const k of this.pending) if (!keys.has(k)) this.pending.delete(k);
     for (const k of Object.keys(this.git)) if (!keys.has(k)) {
       delete this.git[k];
       delete this.checked[k];
@@ -259,7 +291,10 @@ export default class Spaces extends View {
       this.watching.delete(repo);
       pending.cancel();
     }
-    const due = new Set([...keys].filter((k) => !(k in this.git)));
+    // A missing or old answer alone never warrants another look while one is underway.
+    // A move, a finished command or a reconnect below still does.
+    const idle = k => !this.pending.has(k) && !this.checking.has(k);
+    const due = new Set([...keys].filter((k) => !(k in this.git) && idle(k)));
     for (const [id, k] of Object.entries(at)) if (this.at[id] && this.at[id] !== k && keys.has(k)) due.add(k);
     this.at = at;
     const busy = {};
@@ -278,7 +313,7 @@ export default class Spaces extends View {
     if (window()?.active) {
       for (const k of keys) {
         const asks = this.git[k] || this.unsure.has(k);
-        if (asks && !this.folded.has(JSON.parse(k)[0]) && now - (this.checked[k] ?? 0) > FALLBACK) due.add(k);
+        if (asks && idle(k) && !this.folded.has(JSON.parse(k)[0]) && now - (this.checked[k] ?? 0) > FALLBACK) due.add(k);
       }
     }
     return due;
@@ -487,10 +522,17 @@ export default class Spaces extends View {
     cx.spawn(async (cx) => {
       while (this.pending.size) {
         const keys = [...this.pending];
-        this.pending.clear();
         let next = 0;
         await Promise.all(Array.from({ length: Math.min(AT_ONCE, keys.length) }, async () => {
-          while (next < keys.length) await this.check(keys[next++], cx);
+          while (next < keys.length) {
+            const key = keys[next++];
+            // Until this point a change is covered by the queued read. After it,
+            // the set keeps one follow-up for the next round.
+            if (!this.pending.delete(key)) continue;
+            this.checking.add(key);
+            try { await this.check(key, cx); }
+            finally { this.checking.delete(key); }
+          }
         }));
       }
       this.refreshing = false;
@@ -504,30 +546,19 @@ export default class Spaces extends View {
     this.checked[key] = Date.now();
     this.unsure.delete(key);
     try {
-      // Ref-only reads avoid scanning the worktree or waking its index watch.
-      // Two reads: a folder name may itself contain a newline.
-      const [r, common] = await both(
-        exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], { cwd, on }),
-        exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on }),
-      );
-      if (r.code !== 0 || common.code !== 0) {
-        // Only git's own "no" is remembered as no repo; anything else is asked again.
-        if (!/not a git repository/i.test(r.code !== 0 ? r.stderr : common.stderr)) {
-          this.unsure.add(key);
-          this.git[key] ??= null;
-        } else this.git[key] = null;
+      const r = await gitState(cwd, on);
+      if (r.code !== 0) {
+        // Only Git's own "no" is remembered as no repo.
+        if (!/not a git repository/i.test(r.stderr)) throw new Error(r.stderr);
+        this.git[key] = null;
         return;
       }
-      // The repo's own .git folder names it; a worktree's top differs from it.
-      const top = r.stdout.replace(/\n$/, ""), repo = common.stdout.replace(/\n$/, "");
-      const [branch, counts] = await both(
-        exec("git", ["symbolic-ref", "-q", "HEAD"], { cwd, on }),
-        exec("git", ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], { cwd, on }),
-      );
-      const name = repoName(repo);
-      const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
-      const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), top, linked: repo !== `${top}/.git` };
-      this.git[key] = info;
+      const fields = r.stdout.split("\0");
+      const [top, repo, head, counts] = fields.map(field => field.replace(/\n$/, ""));
+      if (fields.length !== 4 || !top || !repo || !/^\d+\s+\d+$/.test(counts)) throw new Error("Incomplete Git state");
+      const branch = head ? head.replace(/^refs\/heads\//, "") : "(detached)";
+      const [ahead, behind] = counts.split(/\s+/).map(Number);
+      this.git[key] = { name: repoName(repo), branch, ahead, behind, repo: JSON.stringify([on, repo]), top, linked: repo !== `${top}/.git` };
       if (!on) this.watch(repo, cx);
     } catch {
       // Couldn't ask (the machine is away): keep what it showed, look again later.
@@ -549,7 +580,8 @@ export default class Spaces extends View {
           const mine = JSON.stringify([null, repo]);
           const keys = Object.keys(this.git).filter((k) => this.git[k]?.repo === mine);
           if (!keys.length) break;
-          this.refreshGit(keys, cx);
+          // Combine a burst of writes with any commands ending on the next tick.
+          for (const key of keys) this.pending.add(key);
           current = watchFolder(repo);
           this.watching.set(repo, current);
         }

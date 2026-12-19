@@ -56,6 +56,12 @@ Click the arrow at the end of a space’s row to hide or show its agents. The ar
 
 In a layout of your own, add the same `agents` option with its `set`, and keep a block of `mark-agents-unread` in it: in **Under their spaces**, that block is 0 px tall and draws nothing, but it still takes the unread key, settles the marks and writes the pins.
 
+## Git updates
+
+Spaces in the same folder on the same machine share a Git check. Each worktree keeps its own branch and counts. A linked worktree appears under its main checkout when both are open.
+
+The sidebar checks new folders, refreshes after a command or agent finishes and checks again when a machine reconnects. It also watches local repositories. Changes that arrive together share a check. While Herdr is in front, it checks again about once a minute for machines whose lists are open.
+
 ## Placement and order
 
 Placement survives restarts. It is also remembered by project (the repo, else the folder), so the next space opened on a filed project lands in the same folder.
