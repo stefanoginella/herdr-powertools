@@ -620,6 +620,47 @@ test('a fuller direct session count accepts a newly discovered worktree overlap'
   for (const doc of [scan(), scan()]) assert.deepEqual(doc.sessions.map(r => r.n), [2]);
 });
 
+function copilotHistory(t) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-history-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const tree = path.join(home, '.herdr', 'worktrees', 'demo', 'branch'), repo = path.join(home, 'code', 'demo');
+  const file = path.join(home, '.copilot', 'session-state', 'x', 'events.jsonl');
+  const old = NOW - 12 * DAY, state = path.join(home, 'state');
+  const scan = (...args) => run(home, ['--no-devcontainers', '--state', state, ...args]);
+  const legacy = () => {
+    const { rows, sessions } = scan('--no-state');
+    put(path.join(state, 'history.json'), JSON.stringify({ v: 1, paths: 1, rows, sessions }));
+  };
+  const nameRepo = () => put(path.join(home, '.claude', 'projects', 'demo', 'name.jsonl'),
+    jl({ type: 'user', cwd: repo, timestamp: iso(old), sessionId: 'name' }));
+  return { tree, repo, file, old, scan, legacy, nameRepo };
+}
+
+test('a Copilot shutdown summary enriches the original worktree reply after discovery', t => {
+  const { tree, repo, file, old, scan, legacy, nameRepo } = copilotHistory(t);
+  put(file, jl(start(old, tree), ev('assistant.message', old, { messageId: 'a', outputTokens: 40 })));
+  legacy();
+  fs.appendFileSync(file, jl(ev('session.shutdown', NOW, { modelMetrics: {
+    demo: { requests: { count: 1, cost: 1 }, usage: { inputTokens: 30, outputTokens: 40, cacheReadTokens: 10 } },
+  } })));
+  nameRepo();
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(cop(doc).map(r => [r.project, r.n, r.in, r.cr, r.out, r.pr]), [[repo, 1, 20, 10, 40, 1]]);
+    assert.deepEqual(doc.sessions.map(s => [s.project, s.n]), [[repo, 1]]);
+  }
+});
+
+test('an older collector adding Copilot AI Credits cannot double those credits on upgrade', t => {
+  const { tree, file, old, scan, legacy, nameRepo } = copilotHistory(t);
+  const record = aiu => put(file, jl(start(old, tree), call(old, 'a', 'demo', { in: 0, out: 40, aiu })));
+  nameRepo();
+  record();
+  scan();
+  record(0.1);
+  legacy();
+  for (const doc of [scan(), scan()]) assert.deepEqual(cop(doc).map(r => [r.out, r.aiu]), [[40, 0.1]]);
+});
+
 test('a stale worktree scan cannot forget a newer shared session', t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-stale-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));

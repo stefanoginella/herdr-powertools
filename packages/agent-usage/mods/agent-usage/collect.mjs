@@ -436,7 +436,7 @@ function findSources(home, copilotHome = path.join(home, '.copilot'), off = []) 
         // A session can continue for days. Appending a later turn does
         // not make the older usage in the same file a new source.
         const first = st.birthtimeMs > 0 ? Math.min(st.birthtimeMs, st.mtimeMs) : st.mtimeMs;
-        s.fileTimes.set(f, { first, last: st.mtimeMs });
+        s.fileTimes.set(f, { first, last: st.mtimeMs, changed: st.ctimeMs });
       } catch {}
     }
   }
@@ -1806,6 +1806,7 @@ class Collector {
       if (m?.requests?.count === 1 && u?.outputTokens === reply.out && (reply.model === 'unknown' || reply.model === model)) {
         // A reply already eligible for saved history must keep its row key on later scans.
         if (Number.isFinite(closedAt) && localParts(reply.ts).d > dayShift(localParts(closedAt).d, -SETTLED_DAYS)) reply.model = model;
+        reply.beforeShutdown = { in: reply.in, cr: reply.cr, cw: reply.cw, pr: reply.pr };
         reply.cr = Math.max(0, u.cacheReadTokens || 0);
         reply.cw = Math.max(0, u.cacheWriteTokens || 0);
         reply.in = Math.max(0, (u.inputTokens || 0) - reply.cr - reply.cw);
@@ -3268,6 +3269,8 @@ function remapHistory(h, res) {
 }
 
 const bigger = (a, b) => a.n > b.n || (a.n === b.n && a.in + a.out + a.cr + a.cw > b.in + b.out + b.cr + b.cw);
+// A scan that still covers a saved day can supply its missing AI Credits.
+const preferUsage = (a, b) => bigger(a, b) || (a.aiu != null && b.aiu == null && !bigger(b, a));
 const moreSessions = (a, b) => a.n > b.n;
 
 function sameUsage(a, b) {
@@ -3316,21 +3319,36 @@ function covers(total, part) {
   return ['in', 'out', 'cr', 'cw'].every(f => (total[f] ?? 0) >= (part[f] ?? 0));
 }
 
-// A transcript can span the old write. Only attribute its growth to an
-// append when removing the trailing replies reproduces the saved counts.
+// Check the counters before an append or a Copilot shutdown summary.
+// Older Copilot versions initially recorded just the reply's output.
 function matchesPrefix(old, tree, direct, written, contributions) {
   const total = direct ? combined([tree, direct], false) : tree;
   const added = total.n - old.n;
-  if (added <= 0 || !tokSum(old)) return false;
+  if (added < 0 || (!added && old.agent !== 'copilot') || !tokSum(old)) return false;
   for (const [file, { replies }] of contributions.get(sourceKey(dayKey, tree))) {
     if (!replies || file.first >= written || file.last < written || replies.length <= added) continue;
     const earlier = { ...total, n: old.n };
+    if (!added) {
+      for (const m of replies) if (m.beforeShutdown) {
+        for (const f of ['in', 'cr', 'cw', 'pr']) earlier[f] -= m[f] - m.beforeShutdown[f];
+      }
+      if (sameUsage(old, earlier) && old.pr === earlier.pr) return true;
+      continue;
+    }
     for (const m of replies.slice(-added)) {
       for (const f of ['in', 'out', 'cr', 'cw']) earlier[f] -= m[f];
     }
     if (sameUsage(old, earlier)) return true;
   }
   return false;
+}
+
+// A rename or permission change can bring back an old file without
+// changing its contents. Its age alone cannot justify subtracting it
+// from an otherwise unexplained repository total.
+function restoredFiles(tree, written, contributions) {
+  const inputs = contributions.get(sourceKey(dayKey, tree));
+  return inputs && [...inputs.keys()].every(file => file.last < written && file.changed > written);
 }
 
 // An unmarked total might be entirely unrelated to today's readable tree.
@@ -3368,7 +3386,7 @@ function splitLegacy(parts, scanned, key, { confirmed, contributions, written },
           confirmed.add(sessKey(old));
           continue;
         }
-        if (!covers(old, earlier[0])) {
+        if (!covers(old, earlier[0]) || (!sessions && !matches(earlier) && restoredFiles(tree, written, contributions))) {
           // A file can predate the old write and still have been unreadable.
           // Incompatible counts cannot have included this worktree.
           parts.set(k, { ...old, origin: null });
@@ -3422,7 +3440,7 @@ function keepGrowth(totals, scanned, replaced, key, sessions, contributions) {
     // Keep credit per source, including a direct source first seen on a
     // retry. A disappearing file cannot reopen a previously covered gap.
     const credit = new Map(baseline.map(r => [sourceKey(key, r), r]));
-    const more = sessions ? moreSessions : bigger;
+    const more = sessions ? moreSessions : preferUsage;
     for (const id of new Set([...credit.keys(), ...additional])) {
       const live = scanned.get(id);
       if (!live) continue;
@@ -3457,7 +3475,7 @@ function keepGrowth(totals, scanned, replaced, key, sessions, contributions) {
 // digests or extra fields go into the document.
 function mergeDays(saved, backup, scanned, key, context) {
   const parts = new Map();
-  const sessions = key === sessKey, more = sessions ? moreSessions : bigger;
+  const sessions = key === sessKey, more = sessions ? moreSessions : preferUsage;
   const protectedTotals = new Map();
   for (const r of backup) protectedTotals.set(key(r), r);
   const replaced = new Map();
@@ -3467,6 +3485,14 @@ function mergeDays(saved, backup, scanned, key, context) {
     const entry = previous || r;
     const sources = entry.parts ?? [entry];
     for (const part of sources) parts.set(sourceKey(key, part), part);
+    // The last protected worktree may have been unavailable for an older
+    // writer's entire replacement. Keep that replacement at its own key.
+    if (previous?.origin && r.n > previous.n && !scanned.has(k) &&
+        (sessions ? context.independent.has(k) : restoredFiles(previous, context.written, context.contributions))) {
+      parts.set(k, { ...r, origin: null });
+      if (!sessions) context.independent.add(sessKey(r));
+      continue;
+    }
     if (previous || r.pending) {
       const pending = previous ? { total: r, baseline: sources, cutoff: context.written } : r.pending;
       replaced.set(k, { ...pending, additional: [] });
@@ -3478,8 +3504,7 @@ function mergeDays(saved, backup, scanned, key, context) {
     // The old writer may be the first to see direct usage at this key.
     if (replaced.size) replaced.get(key(r))?.additional.push(k);
     const old = parts.get(k);
-    // A day saved without AI Credits gets them while the scan still covers it.
-    const replace = !old || more(r, old) || (r.aiu != null && old.aiu == null && !more(old, r));
+    const replace = !old || more(r, old);
     // A null origin identifies known direct usage. A missing one may still
     // include worktree sessions saved by another version of the collector.
     const origin = r.origin ?? null;
@@ -3580,16 +3605,22 @@ function history(stateDir, res, limits, codex, now, copilot, agy, localQuotas) {
     // intact for the interrupted-write check.
     const h = { ...restored };
     const remapped = h.paths !== PATHS_V && remapHistory(h, res);
-    const context = { confirmed: new Set(), contributions: res.contributions, written, now };
+    const context = { confirmed: new Set(), independent: new Set(), contributions: res.contributions, written, now };
     const { totals: hr, changed: rowsChanged } = mergeDays(h.rows || [], backup.rows || [], daily, dayKey, context);
     const { totals: hs, changed: sessionsChanged } = mergeDays(h.sessions || [], backup.sessions || [], sess, sessKey, context);
     const next = { v: STATE_V, rows: [...hr.values()].filter(protectedPart), sessions: [...hs.values()].filter(protectedPart) };
     const changed = remapped || rowsChanged || sessionsChanged || written === undefined || restored !== disk;
     // A failed recovery write must not block saving any of the day's usage.
     try {
-      if (JSON.stringify(next.rows) !== JSON.stringify(backup.rows) || JSON.stringify(next.sessions) !== JSON.stringify(backup.sessions)) {
-        if (changed) next.retry = { before: historyId(disk), written,
+      const splitChanged = JSON.stringify(next.rows) !== JSON.stringify(backup.rows) ||
+        JSON.stringify(next.sessions) !== JSON.stringify(backup.sessions);
+      // Another failed save can strand new direct usage during a retry
+      // even when the worktree breakdown itself has stayed the same.
+      if (changed && (splitChanged || restored !== disk)) {
+        next.retry = { before: historyId(disk), written,
           rows: historyChanges(disk.rows || [], hr, dayKey), sessions: historyChanges(disk.sessions || [], hs, sessKey) };
+      }
+      if (splitChanged || (next.retry && JSON.stringify(next.retry) !== JSON.stringify(backup.retry))) {
         writeAtomic(treeFile, next);
       }
     } catch (e) {

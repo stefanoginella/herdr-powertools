@@ -1001,6 +1001,21 @@ test('retrying a failed aggregate write recovers the newer split after a file ex
   }
 });
 
+test('a second failed save protects new direct usage even when the worktree stays unchanged', t => {
+  const { home, tree, session, scan, state } = worktreeHome(t);
+  const worktree = session('a', tree, 40);
+  failedSave(home, state, 'history.json');
+  fs.rmSync(worktree);
+  const direct = session('b', path.join(home, 'elsewhere'), 20);
+  const before = failedSave(home, state, 'history.json');
+  assert.equal(total(before.rows, 'out'), 60);
+  fs.rmSync(direct);
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(doc.rows, before.rows);
+    assert.deepEqual(doc.sessions, before.sessions);
+  }
+});
+
 test('a failed aggregate write replays moves and direct changes once before the next scan', t => {
   const { home, repo, root, tree, session, scan, state } = worktreeHome(t);
   session('a', tree, 40);
@@ -1032,6 +1047,30 @@ test('a worktree update survives interruption before the aggregate write and a l
   assert.deepEqual(doc.rows.map(r => [r.project, r.out]).sort(), [[root, 50], [repo, 25]].sort());
   assert.equal(total(doc.sessions, 'n'), 4);
 });
+
+for (const backup of [false, true]) {
+  test('a restored worktree preserves an independent older repository total with backup = ' + backup, t => {
+    const { tree, repo, root, session, scan, legacy, file: history } = worktreeHome(t);
+    const hidden = session('a', tree, 40);
+    const name = session('name', repo);
+    if (backup) scan();
+    fs.renameSync(hidden, hidden + '.away');
+    const tokens = backup ? 70 : 100;
+    const direct = [session('b', repo, tokens / 2), session('c', repo, tokens / 2)];
+    legacy(scan('--no-state'));
+    // Keep the write and the rename apart even on coarse filesystem clocks.
+    const written = new Date((fs.statSync(hidden + '.away').mtimeMs + fs.statSync(history).mtimeMs) / 2);
+    fs.utimesSync(history, written, written);
+    for (const file of direct) fs.rmSync(file);
+    if (backup) fs.rmSync(name);
+    fs.renameSync(hidden + '.away', hidden);
+    for (const doc of [scan(), scan()]) {
+      const expected = backup ? [[root, 40], [repo, tokens]] : [[repo, 40 + tokens]];
+      assert.deepEqual(doc.rows.map(r => [r.project, r.out]).sort(), expected.sort());
+      assert.equal(total(doc.sessions, 'n'), 3);
+    }
+  });
+}
 
 test('one legacy repository total can contain usage from two different worktree folders', t => {
   const { root, repo, tree, session, scan, legacy } = worktreeHome(t);
