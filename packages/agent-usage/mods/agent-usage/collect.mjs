@@ -1719,10 +1719,42 @@ class Collector {
       out: usage.output_tokens, cr: cached, cw: 0 });
   }
 
-  vibeSessions(sources) {
+  // Journal segments overlap and rotate. Keep the numbers by sequence so
+  // the summary can only add tokens we never saw in a reply.
+  keepVibe(stateDir, sessions) {
+    const file = path.join(stateDir, 'mistral.json');
+    const saved = readState(file, () => ({ v: STATE_V, sessions: [] }));
+    const kept = new Map(saved.sessions);
+    let changed = false;
+    for (const dir of sessions) {
+      const id = path.basename(dir);
+      const steps = this.mistral.get(dir) ?? new Map();
+      const old = kept.get(id) ?? [];
+      for (const [seq, ts, input, out, cr] of old) {
+        if (!steps.has(seq)) steps.set(seq, { ts, in: input, out, cr, cw: 0 });
+      }
+      if (steps.size) this.mistral.set(dir, steps);
+      if (steps.size > old.length) {
+        kept.set(id, Array.from(steps, ([seq, m]) => [seq, m.ts, m.in, m.out, m.cr]));
+        changed = true;
+      }
+    }
+    if (changed) writeAtomic(file, { v: STATE_V, sessions: [...kept] });
+  }
+
+  vibeSessions(sources, stateDir) {
     const sessions = sources.find(s => s.agent === 'mistral')?.sessions;
+    if (!sessions?.length) return [];
+    if (stateDir) {
+      try {
+        fs.mkdirSync(stateDir, { recursive: true });
+        withLock(stateDir, () => this.keepVibe(stateDir, sessions));
+      } catch (e) {
+        process.stderr.write(`collect: Vibe history not kept: ${e.message}\n`);
+      }
+    }
     const records = [];
-    for (const dir of sessions ?? []) {
+    for (const dir of sessions) {
       const entry = readJson(path.join(dir, 'listing-summary.json'))?.entry;
       const meta = readJson(path.join(dir, 'meta.json'));
       const project = entry?.metadata?.cwd ?? meta?.environment?.working_directory ?? meta?.repository_root;
@@ -2241,7 +2273,7 @@ function copilotReading(points, now, stateDir = null) {
   return { at: q.ts, cacheKey: q.cacheKey, unlimited: q.unlimited, resets: q.resets, start: q.resets === null ? null : monthBefore(q.resets), pct, entitlement: q.entitlement, ...(q.free && { free: q.free }) };
 }
 
-function finish(col, sources, home, now, evals = null, cpCache = [], openCode = new Map(), agy = []) {
+function finish(col, sources, home, now, evals = null, cpCache = [], openCode = new Map(), agy = [], mistral = []) {
   const today = localParts(now).d;
   const hourlyFrom = dayShift(today, -(HOURLY_DAYS - 1));
   const wt = herdrWorktrees(home);
@@ -2600,7 +2632,7 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
 
   // Each agent can use known repositories to resolve worktrees without
   // changing the mapping of other agents' settled rows.
-  for (const [agent, records] of [['agy', agy], ['mistral', col.vibeSessions(sources)]]) {
+  for (const [agent, records] of [['agy', agy], ['mistral', mistral]]) {
     const dirs = records.filter(s => s.project).map(s => ({ path: s.project, where: 'host' }));
     const map = dirs.length ? projectMapper([...raws, ...dirs], wt) : mapProject;
     for (const s of records) {
@@ -3475,7 +3507,7 @@ async function main(argv) {
   const openCode = on('opencode') ? await readOpenCode(openCodeFile(home, !opt.home)) : null;
   const agy = on('agy') ? await readAgy(home, stateDir, now) : null;
   const res = finish(col, sources, home, now, on('claude') ? (folders) => readEvals(folders, stateDir) : null,
-    cpCache, openCode?.sessions, agy?.transcripts);
+    cpCache, openCode?.sessions, agy?.transcripts, col.vibeSessions(sources, stateDir));
   const limits = on('claude') ? claudeLimits(home) : null;
   const codex = res.codexLimits;
   if (codex) codex.weeks = earlierCodexWeeks(Object.fromEntries(res.codexWindows.slice(-TRAIL_WEEKS).map((w) => [String(w.resets), w.trail])), codex.week ? String(res.codexWindows.find((w) => w.current).resets) : null);
