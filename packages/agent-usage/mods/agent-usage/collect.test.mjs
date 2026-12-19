@@ -487,6 +487,196 @@ test('history kept before Windows worktrees were mapped: their days move to the 
   assert.equal(pick(run(home, ['--no-state', '--no-devcontainers']).rows, { project: 'C:\\.claude\\worktrees\\x' }).length, 1);
 });
 
+function worktreeHome(t) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-worktree-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const state = path.join(home, 'state'), root = path.join(home, '.herdr', 'worktrees', 'demo');
+  const repo = path.join(home, 'code', 'demo'), tree = path.join(root, 'feature');
+  const timestamp = '2026-11-09T12:00:00Z', model = 'claude-demo';
+  const session = (id, cwd, out = 0) => {
+    const file = path.join(home, '.claude', 'projects', id, id + '.jsonl');
+    put(file, jl({ type: 'user', cwd, timestamp, sessionId: id }, ...(out ? [
+      asst(id, 'm' + id, timestamp, model, { out }, { cwd }),
+      costState(id, out / 100, Date.parse(timestamp), { [model]: mu(out / 100, { out }) }),
+    ] : [])));
+    return file;
+  };
+  const scan = (...flags) => run(home, ['--no-devcontainers', '--state', state, ...flags]);
+  const file = path.join(state, 'history.json');
+  const saved = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const legacy = (...docs) => {
+    const rows = docs.flatMap(d => d.rows), sessions = docs.flatMap(d => d.sessions);
+    fs.mkdirSync(state, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ v: 1, paths: 1, rows, sessions }));
+  };
+  return { home, root, repo, tree, session, scan, saved, legacy, timestamp };
+}
+
+test('a settled worktree moves to its repository once, including sessions, after the hourly days', t => {
+  const { root, repo, tree, session, scan, saved, timestamp } = worktreeHome(t);
+  const at = days => scan('--now', String(Date.parse(timestamp) + days * 86400000));
+  session('a', tree, 40);
+  assert.equal(at(2).rows[0].project, root);
+  session('b', repo); // Seeing the folder is enough, even with no usage here.
+  assert.equal(at(3).rows[0].project, repo);
+  assert.deepEqual(saved().rows.map(r => [r.project, r.out]), [[repo, 40]]);
+  assert.deepEqual(saved().sessions.map(s => [s.project, s.n]), [[repo, 1]]);
+  for (const doc of [at(8), scan(), scan('--no-rg')]) {
+    assert.deepEqual(doc.rows.map(r => [r.project, r.n, r.out, r.cost]), [[repo, 1, 40, 0.4]]);
+    assert.deepEqual(doc.sessions.map(s => [s.project, s.n]), [[repo, 1]]);
+  }
+});
+
+test('a Codex worktree follows a repository identified by Claude as agent switches change', t => {
+  const { home, root, repo, tree, session, scan, saved, timestamp } = worktreeHome(t);
+  put(path.join(home, '.codex', 'sessions', '2026', '11', '09', 'rollout-demo.jsonl'), jl(
+    { timestamp, type: 'session_meta', payload: { id: 'one', cwd: tree, model: 'gpt-6.2-sol' } },
+    tokenCount(timestamp, 40, { input_tokens: 0, output_tokens: 40 })));
+  session('a', repo);
+  for (const [project, flags] of [[root, ['--no-claude']], [repo, []], [root, ['--no-claude']], [repo, []]]) {
+    const doc = scan(...flags);
+    assert.deepEqual(doc.rows.map(r => [r.project, r.out, r.cost]), [[project, 40, 0.0004]]);
+    assert.deepEqual(doc.sessions.map(s => [s.project, s.n]), [[project, 1]]);
+    const history = saved();
+    assert.equal(history.rows[0].cost, null);
+    assert.deepEqual(scan('--no-codex').rows, []);
+    assert.deepEqual(saved(), history);
+  }
+});
+
+test('existing duplicate worktree history is repaired with real repository usage and a subfolder', t => {
+  const { root, repo, tree, session, scan, saved, legacy } = worktreeHome(t);
+  session('a', path.join(tree, 'src'), 40);
+  session('b', path.join(repo, 'src'), 20);
+  scan();
+  const old = saved();
+  session('c', repo);
+  const fresh = scan('--no-state');
+  // An old collector already saved both the fallback and the combined repository totals.
+  for (const key of ['rows', 'sessions']) {
+    old[key] = [...old[key].filter(r => r.project === path.join(root, 'src')), ...fresh[key]];
+  }
+  for (const mixedVersions of [true, false]) {
+    // Older writers may leave the newer collector's fallback untouched.
+    if (!mixedVersions) for (const r of [...old.rows, ...old.sessions]) {
+      delete r.origin;
+      delete r.parts;
+    }
+    legacy(old);
+    for (const doc of [scan(), scan()]) {
+      assert.deepEqual(doc.rows, fresh.rows);
+      assert.deepEqual(doc.sessions, fresh.sessions);
+    }
+  }
+  assert.equal(saved().rows.length, 1);
+  assert.equal(saved().sessions.length, 1);
+});
+
+test('worktree history preserves missing transcripts and separates a repository when its name becomes ambiguous', t => {
+  const { home, root, repo, tree, session, scan } = worktreeHome(t);
+  const check = (expected) => {
+    const doc = scan();
+    assert.deepEqual(doc.rows.map(r => [r.project, r.out, r.n, r.cost]).sort(), expected.map(([p, out, n]) => [p, out, n, out / 100]).sort());
+    assert.deepEqual(doc.sessions.map(s => [s.project, s.n]).sort(), expected.map(([p, , n]) => [p, n]).sort());
+  };
+  session('a', tree, 40);
+  const deleted = session('b', path.join(root, 'another'), 60);
+  check([[root, 100, 2]]);
+  fs.rmSync(deleted);
+  const direct = session('c', repo, 20);
+  check([[repo, 120, 3]]);
+  const other = session('d', path.join(home, 'other', 'demo'));
+  check([[repo, 20, 1], [root, 100, 2]]);
+  fs.rmSync(other);
+  check([[repo, 120, 3]]);
+  fs.rmSync(direct);
+  check([[repo, 20, 1], [root, 100, 2]]);
+});
+
+test('a later worktree preserves repository usage whose file is gone', t => {
+  const { repo, tree, session, scan } = worktreeHome(t);
+  const direct = session('a', repo, 20);
+  scan();
+  fs.rmSync(direct);
+  session('b', repo);
+  session('c', tree, 40);
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(doc.rows.map(r => [r.project, r.out]), [[repo, 60]]);
+    assert.deepEqual(doc.sessions.map(s => [s.project, s.n]), [[repo, 2]]);
+  }
+});
+
+test('repair uses the whole saved worktree share when one transcript expired after duplication', t => {
+  const { root, repo, tree, session, scan, legacy } = worktreeHome(t);
+  session('a', tree, 40);
+  const expired = session('b', path.join(root, 'second'), 60);
+  const before = scan('--no-state');
+  session('c', repo, 20);
+  const after = scan('--no-state');
+  legacy(before, after);
+  fs.rmSync(expired);
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(doc.rows, after.rows);
+    assert.deepEqual(doc.sessions, after.sessions);
+  }
+});
+
+test('a partly deleted legacy project total retains its worktree share when its name becomes ambiguous', t => {
+  const { home, root, repo, tree, session, scan, legacy } = worktreeHome(t);
+  session('a', tree, 40);
+  const direct = session('b', repo, 20);
+  session('c', repo);
+  const original = scan('--no-state');
+  legacy(original);
+  fs.rmSync(direct);
+  for (const doc of [scan(), scan()]) assert.deepEqual(doc.rows, original.rows);
+  session('d', path.join(home, 'other', 'demo'));
+  const doc = scan();
+  assert.deepEqual(doc.rows.map(r => [r.project, r.out, r.cost]).sort(), [[root, 40, 0.4], [repo, 20, 0.2]].sort());
+  assert.equal(total(doc.sessions, 'n'), 2);
+});
+
+test('one legacy repository total can contain usage from two different worktree folders', t => {
+  const { root, repo, tree, session, scan, legacy } = worktreeHome(t);
+  session('a', path.join(tree, 'src'), 40);
+  session('b', path.join(path.dirname(root), 'src', 'feature'), 60);
+  session('c', repo);
+  session('d', path.join(repo, 'src'));
+  const original = scan('--no-state');
+  legacy(original);
+  const doc = scan();
+  assert.deepEqual(doc.rows, original.rows);
+  assert.deepEqual(doc.sessions, original.sessions);
+});
+
+test('real usage in the fallback directory stays separate from a resolved worktree', t => {
+  const { root, repo, tree, session, scan, legacy } = worktreeHome(t);
+  session('a', tree, 40);
+  session('b', root, 20);
+  const original = scan('--no-state');
+  legacy(original);
+  assert.deepEqual(scan().rows, original.rows);
+  session('c', repo);
+  for (const doc of [scan('--no-state'), scan(), scan()]) {
+    assert.deepEqual(doc.rows.map(r => [r.project, r.out]).sort(), [[root, 20], [repo, 40]].sort());
+    assert.deepEqual(doc.sessions.map(s => [s.project, s.n]).sort(), [[root, 1], [repo, 1]].sort());
+  }
+});
+
+test('a plugin eval follows its worktree once even without a host usage row', t => {
+  const { repo, tree, session, scan, timestamp } = worktreeHome(t);
+  session('a', tree);
+  put(path.join(tree, 'evals', 'results', 'run', 'aggregate-result.json'), JSON.stringify({
+    schemaVersion: 1, suite: { plugins: [], modelOverride: 'claude-demo' },
+    cases: [{ name: 'one', arms: { with: [{ startedAt: timestamp, turns: 2, costUsd: 0.25 }] } }],
+  }));
+  scan();
+  session('b', repo);
+  const doc = scan();
+  assert.deepEqual(doc.rows.map(r => [r.where, r.project, r.cost]), [['eval', repo, 0.25]]);
+  assert.deepEqual(doc.sessions.map(s => [s.project, s.n]), [[repo, 1]]);
+});
+
 test('a dev container of a Windows folder is named by the folder, in kept history too', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-winbox-'));
   const D = path.join(home, '.fake-docker');

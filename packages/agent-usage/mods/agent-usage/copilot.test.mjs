@@ -577,6 +577,32 @@ test('the agent switches: --no-<agent> reads nothing of it, and prints the agent
   assert.equal(JSON.parse(r.stdout).limits.claude, null);
 });
 
+test('a session shared by a worktree and its repository stays counted once after a split and rejoin', t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-worktree-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const tree = path.join(home, '.herdr', 'worktrees', 'demo', 'feature'), repo = path.join(home, 'code', 'demo');
+  const old = NOW - 12 * DAY;
+  const file = id => path.join(home, '.copilot', 'session-state', id, 'events.jsonl');
+  const usage = (id, out) => call(old, id, 'demo', { in: 0, out, aiu: 0.1 });
+  put(file('x'), jl(start(old, tree), usage('a', 40), resume(old, repo), usage('b', 20)));
+  put(file('y'), jl(start(old, tree), usage('c', 15)));
+  const folder = name => path.join(home, '.claude', 'projects', name, name + '.jsonl');
+  const nameRepo = name => put(folder(name), jl({ type: 'user', cwd: path.join(home, name, 'demo'), timestamp: iso(old), sessionId: name }));
+  nameRepo('code');
+  const scan = () => run(home, ['--no-devcontainers']);
+  const check = () => {
+    const doc = scan();
+    assert.deepEqual(cop(doc).map(r => [r.project, r.out, r.aiu, r.pr]), [[repo, 75, 0.3, 3]]);
+    assert.deepEqual(doc.sessions.map(s => [s.project, s.n]), [[repo, 2]]);
+  };
+  check();
+  fs.rmSync(file('x'));
+  nameRepo('other');
+  assert.equal(scan().sessions.length, 2);
+  fs.rmSync(folder('other'));
+  check();
+});
+
 test('history of an agent turned off stays kept, out of the answer', () => {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-copilot-keep-'));
   run(fx.home, ['--state', state, '--no-devcontainers']);
