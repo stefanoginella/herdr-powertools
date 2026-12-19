@@ -30,7 +30,7 @@ Check for the `agent-usage` manifest and each installed helper. Show the Simple 
 
 ## Watch out
 
-Herdr imports only from the current mod. Ship identical copies of the shared Agent Usage controls and preference readers in both packages. Settings reads shared results and launches no collector. Codex, Copilot and Antigravity online checks each default to off. Make their scope on connected machines clear. Hide private folders on screen in Hide Names mode while copying the full paths.
+Herdr imports only from the current mod. Ship identical copies of the shared Agent Usage controls and preference readers in both packages. Settings reads shared results and launches no collector. Codex, Copilot, Mistral Vibe and Antigravity online checks each default to off. Make their scope on connected machines clear. Hide private folders on screen in Hide Names mode while copying the full paths.
 
 Preserve other platforms’ launcher definitions. Leave a changed file untouched if an expected-text write fails. A missing helper should offer an update instead of a broken command.
 

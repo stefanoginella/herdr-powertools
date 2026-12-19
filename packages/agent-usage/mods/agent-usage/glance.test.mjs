@@ -19,6 +19,33 @@ function widget(state, host = {}) {
   return { mod, cx, settle };
 }
 
+test("Vibe polls publish the monthly reading to Settings and stop when permission is withdrawn", async () => {
+  const now = Date.now(), calls = [];
+  const state = { "agent-usage.claude": false, "agent-usage.codex": false };
+  const { mod, cx, settle } = widget(state, {
+    exec: async (_cmd, args) => {
+      const online = args.includes("--mistral-quota-network");
+      calls.push(online);
+      const mistral = { at: now, month: { start: now - WEEK_MS, resets: now + 3 * WEEK_MS, pct: 18 } };
+      return { code: 0, stdout: JSON.stringify({ limits: online ? { mistral } : {} }) };
+    },
+  });
+  await mod.look(cx, true);
+  state["agent-usage.mistralQuotaNetwork"] = true;
+  mod.render(cx);
+  await settle();
+  await mod.look(cx, false);
+  assert.deepEqual(calls, [false, true, false]);
+  assert.equal(mod.shown[0].agent, "mistral");
+  assert.equal(mod.shown[0].pct, 18);
+  assert.equal(mod.shown[0].month, true);
+  assert.equal(settingsSources(key => state[key]).mistral.pct, 18);
+  state["agent-usage.mistralQuotaNetwork"] = false;
+  assert.deepEqual(mod.render(cx), []);
+  await settle();
+  assert.equal(calls.at(-1), false);
+});
+
 test("online polls require each opt-in, respect the five-minute cadence and refresh on demand", async () => {
   let now = Date.now();
   const state = { "agent-usage.claude": false, "agent-usage.codex": false };
