@@ -605,6 +605,21 @@ test('a session shared by a worktree and its repository stays counted once after
   check();
 });
 
+test('a fuller direct session count accepts a newly discovered worktree overlap', t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-joined-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const tree = path.join(home, '.herdr', 'worktrees', 'demo', 'branch'), repo = path.join(home, 'code', 'demo');
+  const file = id => path.join(home, '.copilot', 'session-state', id, 'events.jsonl');
+  const old = NOW - 12 * DAY, usage = id => call(old, id, 'demo', { in: 0, out: 10 });
+  const scan = () => run(home, ['--no-devcontainers']);
+  put(file('x'), jl(start(old, repo), usage('x')));
+  put(file('y'), jl(start(old, repo), usage('y')));
+  assert.equal(scan().sessions[0].n, 2);
+  fs.rmSync(file('y'));
+  put(file('x'), jl(start(old, repo), usage('x'), resume(old, tree), usage('z')));
+  for (const doc of [scan(), scan()]) assert.deepEqual(doc.sessions.map(r => r.n), [2]);
+});
+
 for (const expired of [false, true]) {
   test('session overlap follows the participating worktrees ' + (expired ? 'after deletion' : 'on each scan'), t => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-origins-'));

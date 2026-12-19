@@ -509,7 +509,7 @@ function worktreeHome(t) {
     fs.mkdirSync(state, { recursive: true });
     fs.writeFileSync(file, JSON.stringify({ v: 1, paths: 1, rows, sessions }));
   };
-  return { home, root, repo, tree, session, scan, saved, legacy, timestamp };
+  return { home, root, repo, tree, session, scan, saved, legacy, timestamp, state, file };
 }
 
 test('a settled worktree moves to its repository once, including sessions, after the hourly days', t => {
@@ -606,7 +606,7 @@ test('a later worktree preserves repository usage whose file is gone', t => {
   }
 });
 
-for (const [where, amounts] of [['fallback', [20]], ['repo', [100]], ['repo', [10, 10]]]) {
+for (const [where, amounts] of [['fallback', [20]], ['repo', [100]], ['repo', [10, 10]], ['repo', [40]], ['fallback', [40]]]) {
   test('unidentified legacy ' + where + ' usage survives a newly readable worktree (' + amounts.join('+') + ')', t => {
     const { home, root, repo, tree, session, scan, legacy } = worktreeHome(t);
     const folder = where === 'repo' ? repo : root;
@@ -658,7 +658,8 @@ test('worktree migration matches tokens when an estimate appears on a later scan
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').slice(0, 2).join('\n') + '\n');
   const first = scan('--no-state');
   assert.equal(first.rows[0].cost, null);
-  legacy(first);
+  session('name', repo);
+  legacy(first, scan('--no-state'));
   session('b', repo, 20);
   const doc = scan();
   assert.deepEqual(doc.rows.map(r => [r.project, r.out, r.cost]), [[repo, 60, 0.6]]);
@@ -743,13 +744,100 @@ test('an older collector’s extra usage is counted once when a missing worktree
   const extra = session('c', tree, 10);
   const larger = scan('--no-state');
   legacy(larger);
-  fs.rmSync(extra);
+  fs.renameSync(extra, extra + '.away');
   assert.deepEqual(scan().rows, larger.rows);
-  session('c', tree, 10);
+  fs.renameSync(extra + '.away', extra);
   for (const doc of [scan(), scan()]) {
     assert.deepEqual(doc.rows, larger.rows);
     assert.deepEqual(doc.sessions, larger.sessions);
   }
+});
+
+test('an older collector can be first to see direct usage at a worktree project', t => {
+  const { tree, repo, session, scan, legacy } = worktreeHome(t);
+  session('a', tree, 40);
+  session('b', repo);
+  scan();
+  session('c', repo, 20);
+  const larger = scan('--no-state');
+  legacy(larger);
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(doc.rows, larger.rows);
+    assert.deepEqual(doc.sessions, larger.sessions);
+  }
+});
+
+test('new worktree activity cannot account for equally sized growth saved by an older collector', t => {
+  const { tree, repo, session, scan, legacy, file } = worktreeHome(t);
+  session('a', tree, 40);
+  session('b', repo, 20);
+  scan();
+  const expired = session('c', repo, 10);
+  legacy(scan('--no-state'));
+  fs.rmSync(expired);
+  const later = session('d', tree, 10);
+  const after = new Date(fs.statSync(file).mtimeMs + 5000);
+  fs.utimesSync(later, after, after);
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(doc.rows.map(r => [r.project, r.out, r.n]), [[repo, 80, 4]]);
+    assert.deepEqual(doc.sessions.map(r => r.n), [4]);
+  }
+});
+
+test('a stale worktree scan cannot overwrite a later repository observation', t => {
+  const { tree, repo, session, scan, saved } = worktreeHome(t);
+  session('a', tree, 40);
+  session('b', repo);
+  scan('--now', String(NOW + 1000));
+  scan('--no-claude'); // The source is not observed in this scan.
+  session('c', path.join(repo, '..', '..', 'other', 'demo'));
+  scan('--now', String(NOW));
+  assert.deepEqual(saved().rows.map(r => r.project), [repo]);
+  assert.deepEqual(saved().sessions.map(s => s.project), [repo]);
+});
+
+function failedSave(home, state, filename) {
+  const hook = path.join(home, 'fail-save.cjs');
+  put(hook, `const fs = require('node:fs'), rename = fs.renameSync;
+    fs.renameSync = (src, dst) => {
+      if (dst.endsWith('${filename}')) throw Error('test write failure');
+      return rename(src, dst);
+    };`);
+  const result = spawnSync(process.execPath, ['--require', hook, ...argsFor('file', home, ['--no-devcontainers', '--state', state])],
+    { env: envFor(home, {}), encoding: 'utf8' });
+  assert.equal(result.status, 0);
+  assert.match(result.stderr, /test write failure/);
+  return JSON.parse(result.stdout);
+}
+
+test('a failed worktree backup still returns expired history and retries the write', t => {
+  const { home, repo, tree, session, scan, state } = worktreeHome(t);
+  const expired = session('a', repo, 20);
+  scan();
+  fs.rmSync(expired);
+  session('b', repo);
+  session('c', tree, 40);
+  const doc = failedSave(home, state, 'worktrees.json');
+  assert.equal(total(doc.rows, 'out'), 60);
+  assert.equal(total(doc.sessions, 'n'), 2);
+  assert.deepEqual(scan().rows, doc.rows);
+  assert.ok(fs.existsSync(path.join(state, 'worktrees.json')));
+});
+
+test('a worktree update survives interruption before the aggregate write and a later older writer', t => {
+  const { home, repo, root, tree, session, scan, legacy, state } = worktreeHome(t);
+  session('a', repo, 20);
+  session('b', tree, 40);
+  scan();
+  const expired = session('c', tree, 10);
+  assert.equal(total(failedSave(home, state, 'history.json').rows, 'out'), 70);
+  session('d', repo, 5);
+  legacy(scan('--no-state'));
+  fs.rmSync(expired);
+  session('e', path.join(home, 'other', 'demo'));
+  const doc = scan();
+  assert.deepEqual(doc.rows.map(r => [r.project, r.out]).sort(), [[root, 50], [repo, 25]].sort());
+  assert.equal(total(doc.sessions, 'n'), 4);
 });
 
 test('one legacy repository total can contain usage from two different worktree folders', t => {
