@@ -620,6 +620,23 @@ test('a fuller direct session count accepts a newly discovered worktree overlap'
   for (const doc of [scan(), scan()]) assert.deepEqual(doc.sessions.map(r => r.n), [2]);
 });
 
+test('a stale worktree scan cannot forget a newer shared session', t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-stale-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const tree = path.join(home, '.herdr', 'worktrees', 'demo', 'branch'), repo = path.join(home, 'code', 'demo');
+  const file = id => path.join(home, '.copilot', 'session-state', id, 'events.jsonl');
+  const old = NOW - 12 * DAY, usage = id => call(old, id, 'demo', { in: 0, out: 10 });
+  const scan = at => run(home, ['--no-devcontainers', '--now', String(at)]);
+  put(file('x'), jl(start(old, tree), usage('a'), resume(old, repo), usage('b')));
+  const first = scan(NOW);
+  assert.deepEqual(first.sessions.map(s => [s.project, s.n]), [[repo, 1]]);
+  fs.rmSync(file('x'));
+  put(file('y'), jl(start(old, tree), usage('c')));
+  assert.deepEqual(scan(NOW - 1000).sessions, first.sessions);
+  put(path.join(home, '.claude', 'projects', 'demo', 'name.jsonl'), jl({ type: 'user', cwd: repo, timestamp: iso(old), sessionId: 'name' }));
+  assert.deepEqual(scan(NOW + 1000).sessions.map(s => [s.project, s.n]), [[repo, 2]]);
+});
+
 for (const expired of [false, true]) {
   test('session overlap follows the participating worktrees ' + (expired ? 'after deletion' : 'on each scan'), t => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-origins-'));

@@ -854,6 +854,56 @@ test('new worktree activity cannot account for equally sized growth saved by an 
   }
 });
 
+test('one later file cannot make the whole legacy worktree new', t => {
+  const { tree, repo, session, scan, legacy } = worktreeHome(t);
+  session('a', tree, 40);
+  legacy(scan('--no-state'));
+  session('b', tree, 10);
+  session('name', repo);
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(doc.rows.map(r => [r.project, r.out, r.n, r.cost]), [[repo, 50, 2, 0.5]]);
+    assert.deepEqual(doc.sessions.map(s => [s.project, s.n]), [[repo, 2]]);
+  }
+});
+
+test('a previously unreadable worktree cannot replace incompatible legacy direct totals', t => {
+  const { tree, repo, session, scan, legacy } = worktreeHome(t);
+  const hidden = session('a', tree, 40);
+  fs.renameSync(hidden, hidden + '.away');
+  const direct = [session('b', repo, 10), session('c', repo, 10)];
+  session('name', repo);
+  legacy(scan('--no-state'));
+  for (const file of direct) fs.rmSync(file);
+  fs.renameSync(hidden + '.away', hidden);
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(doc.rows.map(r => [r.out, r.n, r.cost]), [[60, 3, 0.6]]);
+    assert.equal(total(doc.sessions, 'n'), 3);
+  }
+});
+
+test('pending usage keeps credit when one of the returned files disappears again', t => {
+  const { tree, repo, session, scan, legacy } = worktreeHome(t);
+  session('a', tree, 40);
+  session('name', repo);
+  scan();
+  const b = session('b', repo, 10), c = session('c', repo, 10);
+  const larger = scan('--no-state');
+  legacy(larger);
+  fs.renameSync(c, c + '.away');
+  const check = () => {
+    const doc = scan();
+    assert.deepEqual(doc.rows, larger.rows);
+    assert.deepEqual(doc.sessions, larger.sessions);
+  };
+  check();
+  fs.renameSync(b, b + '.away');
+  check();
+  check();
+  fs.renameSync(b + '.away', b);
+  fs.renameSync(c + '.away', c);
+  check();
+});
+
 test('a stale worktree scan cannot overwrite a later repository observation', t => {
   const { tree, repo, session, scan, saved } = worktreeHome(t);
   session('a', tree, 40);
@@ -892,6 +942,48 @@ test('a failed worktree backup still returns expired history and retries the wri
   assert.equal(total(doc.sessions, 'n'), 2);
   assert.deepEqual(scan().rows, doc.rows);
   assert.ok(fs.existsSync(path.join(state, 'worktrees.json')));
+});
+
+test('a failed backup cannot prevent saving unrelated direct usage', t => {
+  const { home, repo, tree, session, scan, state } = worktreeHome(t);
+  session('a', tree, 40);
+  session('name', repo);
+  const direct = session('b', path.join(home, 'elsewhere'), 20);
+  const before = failedSave(home, state, 'worktrees.json');
+  fs.rmSync(direct);
+  const after = scan();
+  assert.deepEqual(after.rows, before.rows);
+  assert.deepEqual(after.sessions, before.sessions);
+});
+
+test('retrying a failed aggregate write recovers the newer split after a file expires', t => {
+  const { home, repo, tree, session, scan, state } = worktreeHome(t);
+  session('a', tree, 40);
+  session('name', repo);
+  scan();
+  const extra = session('b', tree, 10);
+  const before = failedSave(home, state, 'history.json');
+  fs.rmSync(extra);
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(doc.rows, before.rows);
+    assert.deepEqual(doc.sessions, before.sessions);
+  }
+});
+
+test('a failed aggregate write replays moves and direct changes once before the next scan', t => {
+  const { home, repo, root, tree, session, scan, state } = worktreeHome(t);
+  session('a', tree, 40);
+  scan();
+  const marker = session('name', repo);
+  const direct = session('b', path.join(home, 'elsewhere'), 20);
+  const moved = failedSave(home, state, 'history.json');
+  fs.rmSync(direct);
+  assert.deepEqual(scan().rows, moved.rows);
+  fs.rmSync(marker);
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(doc.rows.map(r => [r.project, r.out]).sort(), [[root, 40], [path.join(home, 'elsewhere'), 20]].sort());
+    assert.equal(total(doc.sessions, 'n'), 2);
+  }
 });
 
 test('a worktree update survives interruption before the aggregate write and a later older writer', t => {
