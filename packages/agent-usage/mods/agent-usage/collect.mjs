@@ -428,12 +428,14 @@ function findSources(home, copilotHome = path.join(home, '.copilot'), off = []) 
   for (const s of src) {
     for (const r of s.roots) walk(r, s.files);
     s.files.sort();
-    s.mtimes = new Map();
+    s.fileTimes = new Map();
     for (const f of s.files) {
       try {
         const st = fs.statSync(f);
         s.bytes += st.size;
-        s.mtimes.set(f, st.mtimeMs);
+        // A session can continue for days. Appending a later turn does
+        // not make the older usage in the same file a new source.
+        s.fileTimes.set(f, st.birthtimeMs > 0 ? Math.min(st.birthtimeMs, st.mtimeMs) : st.mtimeMs);
       } catch {}
     }
   }
@@ -2331,8 +2333,8 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
   // repository. A later scan can find no repository, or two with the same name.
   const fallback = projectMapper([], wt);
   const origins = new Map(), modified = new Map(), sourceTimes = new Map();
-  const from = (base, raw, mtime) => {
-    if (mtime != null) modified.set(base, mtime);
+  const from = (base, raw, fileTime) => {
+    if (fileTime != null) modified.set(base, fileTime);
     if (base.where === 'host' && raw !== base.project) readAt.set(base, raw);
     if (base.where !== 'container' && raw !== base.project) {
       const origin = fallback(raw);
@@ -2401,8 +2403,8 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
   const tops = [];
   const sortedSessions = [...sessions.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   for (const s of sortedSessions) {
-    const mtime = [s.main, ...s.subs].reduce((t, f) => Math.max(t, s.src.mtimes?.get(f?.file) ?? 0), 0);
-    const base = from({ agent: 'claude', where: s.src.where, box: s.src.box, project: s.project }, s.raw, mtime || null);
+    const fileTime = [s.main, ...s.subs].reduce((t, f) => Math.max(t, s.src.fileTimes?.get(f?.file) ?? 0), 0);
+    const base = from({ agent: 'claude', where: s.src.where, box: s.src.box, project: s.project }, s.raw, fileTime || null);
     const cs = s.own || null;
     const t = { cost: 0, tok: 0, subTok: 0, models: new Map(), use: new Map() };
     const spent = (m, cost) => {
@@ -2461,7 +2463,7 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
     const meta = st.meta || {};
     const src = meta.source;
     const sub = !!(src && typeof src === 'object' && src.subagent) || meta.thread_source === 'subagent';
-    const base = from({ agent: 'codex', where: st.src.where, box: st.src.box, project: st.src.project || mapProject(st.raw) }, st.raw, st.src.mtimes?.get(st.file));
+    const base = from({ agent: 'codex', where: st.src.where, box: st.src.box, project: st.src.project || mapProject(st.raw) }, st.raw, st.src.fileTimes?.get(st.file));
     const sid = `${st.src.id}:${meta.session_id || meta.id || path.basename(st.file, '.jsonl')}`;
     for (const ev of st.events) {
       const b = best.get(ev.fp);
@@ -2511,7 +2513,7 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
       if (pseen.has(r.id)) continue;
       pseen.add(r.id);
       const bk = r.cwd + SEP + r.byok;
-      if (!bases.has(bk)) bases.set(bk, from({ agent: 'copilot', where: st.src.where, box: st.src.box, project: st.src.project || mapProject(r.cwd), ...(r.byok ? { byok: true } : {}) }, r.cwd, st.src.mtimes?.get(st.file)));
+      if (!bases.has(bk)) bases.set(bk, from({ agent: 'copilot', where: st.src.where, box: st.src.box, project: st.src.project || mapProject(r.cwd), ...(r.byok ? { byok: true } : {}) }, r.cwd, st.src.fileTimes?.get(st.file)));
       const base = bases.get(bk);
       add(base, r, null, `${st.src.id}:${session}`);
       if (!x) x = { agent: 'copilot', sessionId: session, project: base.project, where: base.where, box: base.box, title: null, first: Infinity, last: -Infinity, n: 0, tok: 0, cost: null, pr: 0, byokTok: 0, models: new Map(), use: new Map() };
@@ -3258,7 +3260,7 @@ function combined(parts, sessions) {
 // An unmarked total might be entirely unrelated to today's readable tree.
 // Only retire a total reproduced by its sources. Session counts alone are
 // particularly easy to match by accident, so require matching usage too.
-function splitLegacy(parts, scanned, key, confirmed, replaced) {
+function splitLegacy(parts, scanned, key, { confirmed, sourceTimes, written }, replaced) {
   const sessions = key === sessKey;
   const groups = new Map();
   for (const r of scanned.values()) {
@@ -3275,13 +3277,28 @@ function splitLegacy(parts, scanned, key, confirmed, replaced) {
     if (!old) continue;
     const direct = scanned.get(k);
     const matches = sources => sameUsage(old, combined(direct ? [...sources, direct] : sources, sessions));
-    // A single matching amount could be unrelated direct usage. Require
-    // either a reconstructed split or both old keys for this worktree.
-    if (trees.length === 1 && !direct) {
+    // A normal upgrade has just one pre-PR total, already including the
+    // worktree. Keep any unreadable excess as a minimum, not a second copy.
+    if (trees.length === 1) {
       const tree = trees[0];
       const counterpart = tree.project === old.project ? tree.origin : tree.project;
       const other = key({ ...old, project: counterpart });
-      if (other === k || (!groups.has(other) && !replaced.has(other))) continue;
+      const source = sourceKey(key, tree);
+      const paired = other !== k && (groups.has(other) || replaced.has(other));
+      if (!paired && !parts.has(source)) {
+        if (sourceTimes.get(source) >= written) {
+          // The file appeared after the old write. The two contributions
+          // are independent, even when they have equal token counts.
+          parts.set(k, { ...old, origin: null });
+          continue;
+        }
+        if (!matches(trees) && (key(tree) === k || sourceTimes.get(source) < written)) {
+          parts.delete(k);
+          replaced.set(k, { total: old, baseline: [tree], cutoff: written, additional: [] });
+          if (!sessions) confirmed.add(sessKey(old));
+          continue;
+        }
+      }
     }
     if (matches(trees)) {
       parts.delete(k);
@@ -3369,7 +3386,7 @@ function mergeDays(saved, backup, scanned, key, context) {
     }
   }
   if (sessions) scanned = sessionSources(scanned, parts);
-  splitLegacy(parts, scanned, key, context.confirmed, replaced);
+  splitLegacy(parts, scanned, key, context, replaced);
   for (const [k, r] of scanned) {
     // The old writer may be the first to see direct usage at this key.
     const pending = replaced.size && replaced.get(key(r));

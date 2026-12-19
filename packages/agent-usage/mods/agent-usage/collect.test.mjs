@@ -606,6 +606,76 @@ test('a later worktree preserves repository usage whose file is gone', t => {
   }
 });
 
+for (const named of [false, true]) {
+  test('plain upgrade counts an existing worktree once with repository named = ' + named, t => {
+    const { repo, tree, session, scan, saved, legacy } = worktreeHome(t);
+    if (named) session('name', repo);
+    session('a', tree, 40);
+    const original = scan('--no-state');
+    legacy(original);
+    for (const doc of [scan(), scan()]) {
+      assert.deepEqual(doc.rows, original.rows);
+      assert.deepEqual(doc.sessions, original.sessions);
+    }
+    if (!named) session('name', repo);
+    const moved = scan();
+    assert.deepEqual(moved.rows.map(r => [r.project, r.out, r.n, r.cost]), [[repo, 40, 1, 0.4]]);
+    assert.deepEqual(moved.sessions.map(r => [r.project, r.n]), [[repo, 1]]);
+    assert.equal(saved().rows.length, 1);
+  });
+
+  test('an older writer adds a copy at the opposite worktree key, first named = ' + named, t => {
+    const { repo, tree, session, scan, saved, legacy } = worktreeHome(t);
+    let marker = named && session('name', repo);
+    session('a', tree, 40);
+    const first = scan();
+    const tracked = saved();
+    if (named) fs.rmSync(marker);
+    else marker = session('name', repo);
+    const other = scan('--no-state');
+    legacy(tracked, other);
+    for (const expected of [other, first]) {
+      if (expected === first) {
+        if (named) session('name', repo);
+        else fs.rmSync(marker);
+      }
+      const doc = scan();
+      assert.deepEqual(doc.rows, expected.rows);
+      assert.deepEqual(doc.sessions, expected.sessions);
+    }
+  });
+}
+
+test('a direct session added during upgrade counts alongside the original worktree once', t => {
+  const { repo, tree, session, scan, legacy } = worktreeHome(t);
+  session('name', repo);
+  session('a', tree, 40);
+  legacy(scan('--no-state'));
+  session('b', repo, 20);
+  const fresh = scan('--no-state');
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(doc.rows, fresh.rows);
+    assert.deepEqual(doc.sessions, fresh.sessions);
+  }
+});
+
+test('upgrading without a repository match never adds a third copy to old duplicate history', t => {
+  const { repo, tree, session, scan, legacy } = worktreeHome(t);
+  session('a', tree, 40);
+  const first = scan('--no-state');
+  const marker = session('name', repo);
+  const second = scan('--no-state');
+  legacy(first, second);
+  fs.rmSync(marker);
+  const unresolved = scan();
+  assert.deepEqual(unresolved.rows.map(r => r.out), [40, 40]);
+  assert.deepEqual(unresolved.sessions.map(s => s.n), [1, 1]);
+  session('name', repo);
+  const repaired = scan();
+  assert.deepEqual(repaired.rows, second.rows);
+  assert.deepEqual(repaired.sessions, second.sessions);
+});
+
 for (const [where, amounts] of [['fallback', [20]], ['repo', [100]], ['repo', [10, 10]], ['repo', [40]], ['fallback', [40]]]) {
   test('unidentified legacy ' + where + ' usage survives a newly readable worktree (' + amounts.join('+') + ')', t => {
     const { home, root, repo, tree, session, scan, legacy } = worktreeHome(t);
@@ -694,20 +764,18 @@ test('a verified legacy split survives a later deletion and an ambiguous reposit
   assert.equal(total(doc.sessions, 'n'), 2);
 });
 
-test('a partly deleted legacy total stays intact until a scan can verify its worktree share', t => {
+test('a partly deleted legacy total already covers the surviving worktree share', t => {
   const { repo, tree, session, scan, legacy } = worktreeHome(t);
   session('a', tree, 40);
   const direct = session('b', repo, 20);
   session('c', repo);
   const original = scan('--no-state');
   legacy(original);
-  fs.rmSync(direct);
-  // The old 60 could equally have come from two unrelated direct replies.
-  // Keep the unidentified total until both inputs are available again.
+  fs.renameSync(direct, direct + '.away');
   const partial = scan();
-  assert.equal(total(partial.rows, 'out'), 100);
-  assert.equal(total(partial.sessions, 'n'), 3);
-  session('b', repo, 20);
+  assert.deepEqual(partial.rows, original.rows);
+  assert.deepEqual(partial.sessions, original.sessions);
+  fs.renameSync(direct + '.away', direct);
   for (const doc of [scan(), scan()]) {
     assert.deepEqual(doc.rows, original.rows);
     assert.deepEqual(doc.sessions, original.sessions);
@@ -754,13 +822,15 @@ test('an older collector’s extra usage is counted once when a missing worktree
 });
 
 test('an older collector can be first to see direct usage at a worktree project', t => {
-  const { tree, repo, session, scan, legacy } = worktreeHome(t);
+  const { tree, repo, session, scan, legacy, file } = worktreeHome(t);
   session('a', tree, 40);
   session('b', repo);
   scan();
-  session('c', repo, 20);
+  const transcript = session('c', repo, 20);
   const larger = scan('--no-state');
   legacy(larger);
+  const later = new Date(fs.statSync(file).mtimeMs + 5000);
+  fs.utimesSync(transcript, later, later);
   for (const doc of [scan(), scan()]) {
     assert.deepEqual(doc.rows, larger.rows);
     assert.deepEqual(doc.sessions, larger.sessions);
