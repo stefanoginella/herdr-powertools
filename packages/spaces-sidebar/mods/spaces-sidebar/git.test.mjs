@@ -250,7 +250,7 @@ test("missing launch tools fall back to Git but timeouts and script failures do 
     [new Error("cannot run C:/Program Files/Git/usr/bin/sh.exe: program not found"), true],
     [new Error("cannot start sh: program not found"), true],
     [{ code: 127, stderr: "exec: timeout: not found" }, true],
-    [{ code: 1, stderr: "timeout: unrecognized option '--signal'" }, true],
+    [{ code: 1, stderr: "timeout: unrecognized option '--kill-after'" }, true],
     [new Error("cannot start folder /repo/sh: No such file or directory"), false],
     [new Error("sh took longer than 125 s and was stopped"), false],
     [new Error("machine unavailable"), false],

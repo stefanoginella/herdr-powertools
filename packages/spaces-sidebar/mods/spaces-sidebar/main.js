@@ -128,9 +128,10 @@ git rev-list --left-right --count 'HEAD...@{upstream}' || echo '0 0'`;
 
 // Four sequential reads, each previously allowed 30 seconds. On a remote
 // machine the core stops the whole process group. Herdr 0.1.21 only kills
-// the direct child locally. Let timeout kill the group five seconds earlier.
+// the direct child locally. Let timeout signal the group five seconds earlier.
+// Use TERM first. Ubuntu's uutils 0.10 sends KILL only to the immediate child.
 const GIT_SECONDS = 4 * 30;
-const LOCAL_GIT = 'exec timeout --signal KILL "$1" sh -c "$2"';
+const LOCAL_GIT = 'exec timeout --kill-after 2 "$1" sh -c "$2"';
 
 async function gitState(cwd, on) {
   // Windows' timeout.exe waits for input. Use direct Git there, including
