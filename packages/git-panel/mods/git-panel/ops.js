@@ -43,6 +43,8 @@ const KEY = "git-panel.request";
 const FRESH = 10000;
 // A push or a fetch waits for the network, and a commit for the repository's hooks.
 const LONG = 120000;
+// A prompt for a password would wait for ever. Native Windows has no env on its PATH.
+const NET = 'GIT_TERMINAL_PROMPT=0; export GIT_TERMINAL_PROMPT; exec git "$@"';
 
 export function request(r) {
   setShared(KEY, { ...r, at: Date.now() });
@@ -163,8 +165,7 @@ export async function perform(r) {
   // Whole-worktree stashes have no path arguments. With --literal-pathspecs, Git can
   // save untracked files but leave them in the worktree when it cleans up.
   const stash = (args) => exec("git", ["stash", "push", ...args], { ...at, timeout: LONG });
-  // A prompt for a password would wait for ever: nobody is there to answer it.
-  const net = (args) => exec("env", ["GIT_TERMINAL_PROMPT=0", "git", ...args], { ...at, timeout: LONG });
+  const net = (args) => sh(["-c", NET, "git-net", ...args], { ...at, timeout: LONG });
   const done = (result, fallback, note) => (result.code === 0 ? (note ? { note } : {}) : { error: complaint(result, fallback) });
   try {
     const why = await refused(r, git);
