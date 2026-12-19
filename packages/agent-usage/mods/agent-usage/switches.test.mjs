@@ -19,8 +19,9 @@ const panel = { ...mode, prepareRemote, layoutOptions: () => ({}), codexFiveHour
 test("the widget applies switches on redraw and ignores a poll for the old selection", async () => {
   const { cx, settle } = events();
   const now = Date.now(), week = { at: now, pct: 0, resets: now + WEEK_MS };
-  const state = { [dashboard]: { at: now, claude: week, codex: { week }, copilot: { ...week, start: now - WEEK_MS }, agy: week },
-    "agent-usage.agyQuotaNetwork": true };
+  const state = { [dashboard]: { at: now, claude: week, codex: { week }, copilot: { ...week, start: now - WEEK_MS },
+      mistral: { ...week, start: now - 3 * WEEK_MS }, agy: week },
+    "agent-usage.agyQuotaNetwork": true, "agent-usage.mistralQuotaNetwork": true };
   const shared = key => state[key];
   const mod = view(source("glance.js"), { layoutOptions: () => ({}), shared, mergeAgy, codexFiveHour, settingsSources, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, checking: () => true, app: () => ({ active: true }), AGENTS, quotaAgentsOn, quotaPrefs, widgetRows,
     theme: () => ({}), layout: () => null });
@@ -137,6 +138,8 @@ test("a live agent's known program key wins, with its reported app as a fallback
   const { kindOf } = functionsFrom(source("main.js"), { ...panel, View: class {} }, ["kindOf"]);
   assert.equal(kindOf({ program: { key: "opencode" }, app: "claude" }), "opencode");
   assert.equal(kindOf({ app: "OpenCode" }), "opencode");
+  assert.equal(kindOf({ program: { key: "vibe" } }), "mistral");
+  assert.equal(kindOf({ app: "Vibe" }), "mistral");
   assert.equal(kindOf({ program: { key: "agent" }, app: "claude-code" }), "claude");
   for (const app of ["pi", "cursor", "gemini"]) assert.equal(kindOf({ program: { key: app }, app }), null);
 });

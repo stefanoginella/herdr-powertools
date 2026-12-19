@@ -8,7 +8,7 @@ It is not an IDE. It covers what a session with an agent needs: reading the code
 
 ![Herdr Power Tools showing a weekly usage forecast, project folders and a Git graph](docs/images/power-tools.webp)
 
-**Agent support.** Agent Usage reads Claude Code, Codex, GitHub Copilot CLI, OpenCode and Antigravity CLI. Pi can supply quota readings. The optional Git commit-message writer can use Claude, Codex or Copilot. The file editor, search, Git tools and the Spaces sidebar work with ordinary terminals. Agents appear in the [Agents Sidebar](docs/unread-agents.md) once they report their status to Herdr.
+**Agent support.** Agent Usage reads Claude Code, Codex, GitHub Copilot CLI, Mistral Vibe, OpenCode and Antigravity CLI. Pi can supply quota readings. The optional Git commit-message writer can use Claude, Codex or Copilot. The file editor, search, Git tools and the Spaces sidebar work with ordinary terminals. Agents appear in the [Agents Sidebar](docs/unread-agents.md) once they report their status to Herdr.
 
 [See the whole window](docs/images/overview.webp) · [Install and update](#install) · [Upgrading an earlier install](#upgrading-an-earlier-install)
 
@@ -48,7 +48,7 @@ Open **[Power Tools Settings](docs/powertools-settings.md) → Features** from t
 
 ### Agent Usage
 
-**Will your limits last?** Follow weekly and monthly forecasts. Open **Settings** on the dashboard to choose subscriptions, link readings for the same account, control collection and set model prices. [See what each agent reports](docs/usage.md#what-works-out-of-the-box) and how to set up [Claude Code](docs/usage.md#set-up-claude-code) or [Pi](docs/usage.md#set-up-pi). Online checks for Codex, Copilot and Antigravity are off by default.
+**Will your limits last?** Follow weekly and monthly forecasts. Open **Settings** on the dashboard to choose subscriptions, link readings for the same account, control collection and set model prices. [See what each agent reports](docs/usage.md#what-works-out-of-the-box) and how to set up [Claude Code](docs/usage.md#set-up-claude-code) or [Pi](docs/usage.md#set-up-pi). Online checks for Codex, Copilot, Mistral Vibe and Antigravity are off by default.
 
 ![The Usage dialog: a forecast and ruler for each agent split by project, and the Claude and Codex weekly charts and Copilot monthly chart, with the sidebar widget over it](docs/images/usage.webp)
 

@@ -124,7 +124,7 @@ export function subscriptionSettings(view, t, cx) {
   const value = id => agentOn(shared, id) ? limits[id] : null;
   const cache = value("copilot");
   const cacheTarget = copilotTarget(cache);
-  const readings = pollReadings(value("claude"), value("codex"), now, cache, value("agy"), limits.quotas ?? [], { ...prefs, hidden: {} }, cliRows);
+  const readings = pollReadings(value("claude"), value("codex"), now, cache, value("agy"), limits.quotas ?? [], { ...prefs, hidden: {} }, cliRows, value("mistral"));
   const sources = new Map([...quotas.map(q => [quotaId(q), q]), ...cliRows.map(q => [cliId(q), q])]);
   const targets = id => isCli(id) ? (cacheTarget ? ["copilot"] : []) : linkTargets(sources.get(id), quotas, prefs.links);
   const destination = id => {
@@ -166,6 +166,10 @@ export function subscriptionSettings(view, t, cx) {
     : "Hidden limits still update. Online checks run here and on connected machines. They’re off by default.",
     controls([setupLink("claude", "Set up Claude"), setupLink("pi", "Set up Pi")]));
   for (const a of QUOTA_AGENTS) {
+    if (a.id === "mistral" && view.helpers?.mistral === false) {
+      subs.child(caption(t, "Update Agent Usage to check Mistral Vibe limits."));
+      continue;
+    }
     const reading = readings.find(r => r.id === a.id);
     const resets = [reading?.week, reading?.fiveHour, ...(reading?.shorts ?? []), reading, ...Object.values(reading?.free ?? {})]
       .map(r => r?.resets).filter(Boolean);
@@ -178,7 +182,7 @@ export function subscriptionSettings(view, t, cx) {
       const { key, name } = online;
       const allowed = shared(key) === true;
       if (enabled && a.id === "codex") detail = "Sessions offline or ChatGPT via Codex CLI.";
-      if (enabled && a.id === "agy" && !allowed) detail = "Limits require an online check. Usage works offline.";
+      if (enabled && (a.id === "agy" || a.id === "mistral") && !allowed) detail = "Limits require an online check. Usage works offline.";
       if (enabled && a.id === "copilot" && cache?.at) {
         detail = `${cacheTarget ? "Cache" : "Session reading"} · ${hostName(cache.cacheMachine, prefs.masked)}`;
       }

@@ -1,6 +1,7 @@
 import * as schedule from "./forecast-schedule.js";
 import * as mode from "./usage-mode.js";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { events, view, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 import * as rules from "./model-rules.js";
@@ -54,6 +55,17 @@ test("Collection toggles local and remote scans with the existing keys, independ
   assert.equal(h.rows.get("Codex").control.on, true);
   assert.deepEqual(state, { "agent-usage.opencode": false, "agent-usage.collectDevcontainers": true,
     "agent-usage.copilotQuotaNetwork": true });
+});
+
+test("Collection offers Vibe only when the installed collector supports it", () => {
+  const state = {}, h = host(state);
+  const { collectionSettings } = functionsFrom(moduleOf("settings-collection"), h, ["collectionSettings"]);
+  collectionSettings({}, null, { mistral: false });
+  assert.equal(h.rows.get("Mistral Vibe")?.control?.click, undefined);
+  assert.ok(h.rows.get("Codex").control.click);
+  collectionSettings({}, null, { mistral: true });
+  h.rows.get("Mistral Vibe").control.click();
+  assert.equal(state["agent-usage.mistral"], false);
 });
 
 test("model choices, pattern prices, validation and removal use the original keys", () => {
@@ -140,9 +152,11 @@ test("the header and Docker warning target settings in standalone Agent Usage", 
 
 test("an installed settings panel receives every dashboard destination, older or missing versions keep standalone access", async () => {
   const h = host({}), opened = [];
-  let installed = new Set();
+  const installed = new Set();
+  let registryText = "";
   const dashboard = view(moduleOf("main"), { ...h, appHome: () => "/demo",
-    readTextFile: async path => installed.has(path) ? "{}" : null, openOverlay: spec => opened.push(plain(spec)) });
+    readTextFile: async path => path.endsWith("/usage-agents.js") ? registryText : installed.has(path) ? "{}" : null,
+    openOverlay: spec => opened.push(plain(spec)) });
   assert.equal(await dashboard.settingsInstalled(), false);
   installed.add("/demo/mods/powertools-settings/mod.json");
   assert.equal(await dashboard.settingsInstalled(), false);
@@ -151,6 +165,10 @@ test("an installed settings panel receives every dashboard destination, older or
   installed.add("/demo/mods/powertools-settings/usage-mode.js");
   assert.equal(await dashboard.settingsInstalled(), false);
   installed.add("/demo/mods/powertools-settings/settings-forecast.js");
+  dashboard.hasSettings = await dashboard.settingsInstalled();
+  dashboard.openSettings();
+  assert.equal(opened.pop().props.role, "settings");
+  registryText = readFileSync(moduleOf("usage-agents"), "utf8");
   dashboard.hasSettings = await dashboard.settingsInstalled();
   assert.equal(dashboard.hasSettings, true);
   dashboard.openSettings();
@@ -241,7 +259,7 @@ test("Simple mode is opt-in and keeps the existing collection preferences", () =
   const state = { "agent-usage.codex": false, "agent-usage.simpleMode": "true" };
   const h = host(state);
   const { collectionSettings } = functionsFrom(moduleOf("settings-collection"), h, ["collectionSettings"]);
-  collectionSettings({}, null, false);
+  collectionSettings({}, null, { simple: false });
   assert.equal(h.rows.has("Simple mode"), false);
   collectionSettings({});
   const toggle = h.rows.get("Simple mode").control;
