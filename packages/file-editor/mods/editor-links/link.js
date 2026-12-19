@@ -38,8 +38,8 @@ function place(raw) {
 }
 
 // The file's path on its machine. Herdr resolves a local one (`link.path`); one on another
-// machine is worked out here, from the text and the terminal's folder there.
-function where(link, source, rest) {
+// machine is worked out here, from the text and the terminal's folder or home there.
+async function where(link, source, rest) {
   if (link.path) return link.path;
   if (!source.machine) return null;
   let p = rest;
@@ -47,9 +47,30 @@ function where(link, source, rest) {
     try { p = decodeURIComponent(new URL(p).pathname); } catch { return null; }
   }
   if (p.startsWith("/")) return p;
-  if (p.startsWith("~")) return null; // the remote home isn't known here: Herdr's own opener
+  if (p === "~" || p.startsWith("~/")) {
+    const home = await remoteHome(source.machine);
+    if (home === null) return null;
+    return p === "~" ? home || "/" : home + p.slice(1);
+  }
+  if (p.startsWith("~")) return null; // `~user`: not resolved
   if (!source.cwd) return null;
   return `${source.cwd.replace(/\/+$/, "")}/${p.replace(/^\.\//, "")}`;
+}
+
+// Only successful answers are kept, so an unreachable machine is asked again on the next click.
+const homes = new Map();
+async function remoteHome(machine) {
+  if (homes.has(machine)) return homes.get(machine);
+  try {
+    const r = await exec("sh", ["-c", 'printf %s "$HOME"'], { on: machine, timeout: CHECK_FOR });
+    if (r.code !== 0 || !r.stdout.startsWith("/")) return null;
+    // Without its trailing slash, so `/` becomes "" and `~/x` joins to `/x`.
+    const home = r.stdout.replace(/\/+$/, "");
+    homes.set(machine, home);
+    return home;
+  } catch {
+    return null;
+  }
 }
 
 export async function handleLink({ link, source }) {
@@ -57,7 +78,7 @@ export async function handleLink({ link, source }) {
   // Herdr's line and column when it found one (never for a `file:` URI), else the mod's own.
   const own = place(link.raw);
   const line = link.line ?? own.line, col = link.line ? link.column ?? null : own.col;
-  const path = where(link, source, own.rest);
+  const path = await where(link, source, own.rest);
   if (!path || BINARY.test(path)) return "pass";
   const on = source.machine ?? null;
   // Only a regular file (not a folder, not a missing one): the editor would show an error.
