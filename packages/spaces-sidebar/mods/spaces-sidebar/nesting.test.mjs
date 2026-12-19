@@ -95,6 +95,7 @@ test("the real space order follows the tree: a folder's subfolders before its sp
     },
   });
   panel.git = Object.fromEntries(live.map((s) => [JSON.stringify([null, s.folder]), null]));
+  panel.at = Object.fromEntries(live.map((s) => [s.id, JSON.stringify([null, s.folder])]));
   panel.shown = new Set(live.map((s) => s.id));
   Object.assign(panel, { born: {}, lastKey: {}, readySince: {}, stacksOf: () => [] });
   const top = panel.arrange();

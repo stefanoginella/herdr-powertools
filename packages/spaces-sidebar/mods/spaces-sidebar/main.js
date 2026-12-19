@@ -216,10 +216,11 @@ export default class Spaces extends View {
       return;
     }
     this.git = {}; // a place's key (spaceLocations) -> { name, branch, ahead, behind, repo, top, linked }, null: not a repo
-    this.checked = {}; // a place's key -> when it was last looked at
+    this.checked = {}; // place -> completion time, null during a read, absent if abandoned
     this.unsure = new Set(); // places' keys git couldn't answer for (a machine away)
     this.pending = new Set(); // places' keys to look at next
     this.checking = new Map(); // place being read -> has a visible tick passed since it started?
+    this.gitChanged = false;
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // space -> its place's key at the last look
@@ -276,7 +277,8 @@ export default class Spaces extends View {
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const due = this.due(now, sp, panes());
     if (due.size || this.pending.size) this.refreshGit(due, cx);
-    if (sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now) || this.unplaced) cx.notify();
+    if (this.gitChanged || sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now) || this.unplaced) cx.notify();
+    this.gitChanged = false;
   }
 
   // Places whose git could have changed: new ones (a new space, a cd), where a
@@ -298,7 +300,7 @@ export default class Spaces extends View {
     // Drop even an unfinished read when its last space leaves. A different
     // space can reopen the same folder before the old answer gets back.
     for (const k of Object.keys(this.checked)) if (!retained.has(k)) {
-      this.checking.delete(k);
+      // The command still occupies a slot until it returns.
       delete this.git[k];
       delete this.checked[k];
       this.unsure.delete(k);
@@ -312,7 +314,7 @@ export default class Spaces extends View {
     // A move, an observed completion or a reconnect can request another
     // read while one is underway. A missing or old answer alone can't.
     const idle = k => !this.pending.has(k) && !this.checking.has(k);
-    const due = new Set([...keys].filter((k) => !(k in this.git) && idle(k)));
+    const due = new Set([...keys].filter((k) => !(k in this.checked) && !this.pending.has(k)));
     for (const [id, k] of Object.entries(at)) if (this.at[id] && this.at[id] !== k && keys.has(k)) due.add(k);
     this.at = at;
     const busy = {};
@@ -532,41 +534,43 @@ export default class Spaces extends View {
     });
   }
 
-  // One look at a time, each place once however often it was asked for meanwhile.
+  // Fill free slots without waiting for the slowest place. A change during
+  // a read stays pending until that particular place is free again.
   refreshGit(keys, cx) {
     for (const k of keys) this.pending.add(k);
-    if (this.refreshing) return;
-    this.refreshing = true;
-    cx.spawn(async (cx) => {
-      while (this.pending.size) {
-        const keys = [...this.pending];
-        let next = 0;
-        await Promise.all(Array.from({ length: Math.min(AT_ONCE, keys.length) }, async () => {
-          while (next < keys.length) {
-            const key = keys[next++];
-            // Until this point a change is covered by the queued read. After it,
-            // the set keeps one follow-up for the next round.
-            if (!this.pending.delete(key)) continue;
-            this.checking.set(key, false);
-            try { await this.check(key, cx); }
-            finally { this.checking.delete(key); }
+    for (const key of this.pending) {
+      if (this.checking.size >= AT_ONCE) break;
+      if (this.checking.has(key)) continue;
+      this.pending.delete(key);
+      this.checking.set(key, false);
+      cx.spawn(async (cx) => {
+        try { await this.check(key, cx); }
+        finally {
+          this.checking.delete(key);
+          if (key in this.checked) {
+            this.checked[key] = Date.now();
+            this.gitChanged = true;
           }
-        }));
-      }
-      this.refreshing = false;
-      cx.notify();
-    });
+          if (this.pending.size) this.refreshGit([], cx);
+          // Show partial results on the next tick and the last result at once.
+          if (!this.checking.size && this.gitChanged) {
+            this.gitChanged = false;
+            cx.notify();
+          }
+        }
+      });
+    }
   }
 
   // One place's git: branch, ahead/behind, its repo.
   async check(key, cx) {
     const [on, cwd] = JSON.parse(key);
     const first = !(key in this.checked);
-    this.checked[key] = Date.now();
+    this.checked[key] = null;
     this.unsure.delete(key);
     try {
       const r = await gitState(cwd, on);
-      if (!this.checking.has(key)) return;
+      if (!(key in this.checked)) return;
       if (r.code !== 0) {
         // Only Git's own "no" is remembered as no repo.
         if (!/not a git repository/i.test(r.stderr)) throw new Error(r.stderr);
@@ -587,7 +591,7 @@ export default class Spaces extends View {
       this.git[key] = { name: repoName(repo), branch, ahead, behind, repo: JSON.stringify([on, repo]), top, linked: repo !== `${top}/.git` };
       if (!on) this.watch(repo, cx);
     } catch {
-      if (!this.checking.has(key)) return;
+      if (!(key in this.checked)) return;
       // Couldn't ask (the machine is away): keep what it showed, look again later.
       this.git[key] ??= null;
       this.unsure.add(key);
@@ -660,14 +664,19 @@ export default class Spaces extends View {
     const sp = spaces(), now = Date.now();
     const { locations } = spaceLocations(sp, panes());
     const loc = (w) => locations.get(w.id);
-    const ready = (w) => this.shown.has(w.id) || loc(w).key in this.git || now - (this.born[w.id] ??= now) > 1500;
-    for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
-    const list = sp.map((w, i) => ({ w, i, g: this.git[loc(w).key] ?? null }));
+    // A render can see a new space or a cd before the timer does. Never
+    // file it using a result left by a previous occupant of the folder.
+    const list = sp.map((w, i) => {
+      const { key } = loc(w);
+      const known = this.at[w.id] === key && key in this.git;
+      if (!this.shown.has(w.id) && (known || now - (this.born[w.id] ??= now) > 1500)) this.shown.add(w.id);
+      return { w, i, known, g: known ? this.git[key] : null };
+    });
     const byId = new Map(list.map((r) => [r.w.id, r]));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => Boolean(r.g?.linked && mains.has(r.g.repo));
     const keys = {};
-    for (const r of list) keys[r.w.id] = this.projectKey(r.w, loc(r.w));
+    for (const r of list) keys[r.w.id] = r.known ? this.projectKey(r.w, loc(r.w)) : null;
     this.keys = keys;
     this.stackMap = {};
     if (this.stackTimer && stacks.enabled()) {
@@ -680,15 +689,14 @@ export default class Spaces extends View {
     this.unplaced = false;
     for (const r of list) {
       if (model.has(m, r.w.id)) continue;
-      const key = loc(r.w).key;
-      if (!(key in this.git)) {
+      if (!r.known) {
         if (now - (this.born[r.w.id] ??= now) <= 1500) {
           this.unplaced = true;
           continue;
         }
         // Show the row after 1.5 s, but let a pending discovery choose its
         // folder. Once filed, a space never moves on its own.
-        if (this.pending.has(key) || this.checking.has(key)) continue;
+        if (loc(r.w).cwd) continue;
       }
       const main = nested(r) ? list.find((o) => o.g && !o.g.linked && o.g.repo === r.g.repo && model.has(m, o.w.id)) : null;
       if (!main || !model.moveSpace(m, r.w.id, { folder: model.folderOf(m, main.w.id)?.id ?? null, after: main.w.id })) model.admit(m, r.w.id, keys[r.w.id]);
@@ -697,9 +705,9 @@ export default class Spaces extends View {
     // seen while this runs counts: after a restart, spaces stay where they were left.
     const last = {};
     for (const r of list) {
-      const id = r.w.id, known = loc(r.w).key in this.git, before = this.lastKey[id];
-      last[id] = known ? keys[id] : before;
-      if (!known || before === undefined || !keys[id] || keys[id] === before) continue;
+      const id = r.w.id, before = this.lastKey[id];
+      last[id] = r.known ? keys[id] : before;
+      if (!r.known || before === undefined || !keys[id] || keys[id] === before) continue;
       const f = model.folder(m, m.projects[keys[id]]);
       if (f && m.root.includes(id) && !nested(r)) model.moveSpace(m, id, { folder: f.id });
     }
@@ -708,7 +716,7 @@ export default class Spaces extends View {
     // (its folder becomes a repo).
     for (const f of model.folders(m)) for (const id of f.spaces) {
       const r = byId.get(id);
-      if (r && keys[id] && loc(r.w).key in this.git) m.projects[keys[id]] ??= f.id;
+      if (r?.known && keys[id]) m.projects[keys[id]] ??= f.id;
     }
     // Closed spaces leave, once it's sure they're closed and not just unlisted while a layout loads.
     for (const k of machines()) {
@@ -785,7 +793,7 @@ export default class Spaces extends View {
       const own = list.filter((r) => (r.w.machine ?? null) === on);
       const have = own.map((r) => r.w.id);
       const want = flat.filter((r) => (r.w.machine ?? null) === on).map((r) => r.w.id);
-      const settled = readySet.has(mk) && own.every((r) => model.has(m, r.w.id) && (!loc(r.w).cwd || loc(r.w).key in this.git));
+      const settled = readySet.has(mk) && own.every((r) => model.has(m, r.w.id) && (!loc(r.w).cwd || r.known));
       const last = this.targets.get(mk);
       let changed = false;
       if (settled) {

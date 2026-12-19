@@ -62,7 +62,7 @@ Spaces in the same folder on the same machine share a Git check. Each worktree k
 
 The sidebar checks new folders and checks again when a machine reconnects. It watches local repositories for changes. On any machine, it refreshes when it sees a command or agent finish. A short command can start and finish between checks. On a remote machine, there’s no file watch to catch that change.
 
-About once a minute while Herdr is in front, the sidebar checks known repositories and retries folders where Git couldn’t answer. It skips folded machines and folders Git confirmed were outside a repository.
+While Herdr is in front, the sidebar checks known repositories and retries folders where Git couldn’t answer. It waits about a minute after each check finishes and skips folded machines and folders Git confirmed were outside a repository.
 
 ## Placement and order
 

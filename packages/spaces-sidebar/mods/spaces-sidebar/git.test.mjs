@@ -60,7 +60,48 @@ test("the 250 ms timer leaves five slow initial checks alone", async () => {
   await flush();
   assert.deepEqual(launches, folders.map(cwd => ["sh", cwd]));
   assert.equal(Object.keys(panel.git).length, 5);
-  assert.equal(panel.refreshing, false);
+  assert.equal(panel.checking.size, 0);
+});
+
+test("the minute between fallback polls starts when a slow read finishes", async () => {
+  for (const failed of [false, true]) {
+    let calls = 0, finish;
+    const { tick } = sidebar(["/repo"], () => {
+      if (++calls === 1) return new Promise(resolve => { finish = resolve; });
+      return answer("/repo");
+    });
+    tick();
+    tick(failed ? 120000 : 61000);
+    finish(failed ? { code: 124, stderr: "timeout" } : answer("/repo"));
+    await flush();
+    tick();
+    assert.equal(calls, 1);
+    tick(60000);
+    assert.equal(calls, 2);
+    await flush();
+  }
+});
+
+test("one slow read leaves room to discover and show new folders", async () => {
+  const calls = [];
+  let finish;
+  const { tick, spaces, panel, cx } = sidebar(["/slow"], (_, args, { cwd }) => {
+    calls.push(cwd);
+    if (cwd === "/slow") return new Promise(resolve => { finish = resolve; });
+    return answer(cwd);
+  });
+  let shown = false;
+  cx.notify = () => { shown ||= Boolean(panel.git[key("/new")]); };
+  tick();
+  spaces.push({ id: "new", folder: "/new" });
+  tick();
+  await flush();
+  tick();
+  assert.deepEqual(calls, ["/slow", "/new"]);
+  assert.ok(shown);
+  finish(answer("/slow"));
+  await flush();
+  assert.equal(panel.checking.size, 0);
 });
 
 test("reopening a folder during discovery discards the old answer and asks once more", async () => {
@@ -153,7 +194,7 @@ test("six places at once, one follow-up for changes during a read, none for queu
     tick();
   }
   assert.deepEqual(calls, [...folders, folders[0]]);
-  assert.equal(panel.refreshing, false);
+  assert.equal(panel.checking.size, 0);
 });
 
 test("watch bursts and agent completions share one read per place, including linked worktrees", async () => {
