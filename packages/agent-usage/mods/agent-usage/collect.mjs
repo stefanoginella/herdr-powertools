@@ -2694,15 +2694,11 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
   }
 
   const splitRows = [...rows.values()].map((r) => ({ ...r, cost: r.cost === null ? null : round6(r.cost) }));
-  const splitSessions = [...sessRows.values()].map(({ ids, ...r }) => ({ ...r, n: ids.size }));
   const outRows = origins.size ? projectTotals(splitRows, hourKey, sumUsage) : splitRows;
-  const sessionOverlap = new Map();
-  const outSess = origins.size ? projectTotals(sessRows.values(), sessKey, (o, r, k) => {
-    for (const id of r.ids) {
-      if (o.ids.has(id)) sessionOverlap.set(k, (sessionOverlap.get(k) || 0) + 1);
-      else o.ids.add(id);
-    }
-  }).map(({ ids, ...r }) => ({ ...r, n: ids.size })) : splitSessions;
+  const grouped = origins.size ? projectTotals(sessRows.values(), sessKey, (o, r) => {
+    o.ids = new Set([...o.ids, ...r.ids]);
+  }) : [...sessRows.values()];
+  const outSess = grouped.map(({ ids, ...r }) => ({ ...r, n: ids.size }));
   const topFrom = now - TOP_DAYS * 86400000;
   const top = tops.filter((x) => x.last >= topFrom).sort((a, b) => b.tok - a.tok || (a.sessionId < b.sessionId ? -1 : 1)).slice(0, TOP_MOST);
   const punchOut = [...punch.values()].filter((p) => p.n > 0).sort((a, b) => a.dow - b.dow || a.h - b.h).map((p) => ({ ...p, cost: round6(p.cost) }));
@@ -2714,14 +2710,63 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
   const recentOut = [...recent.values()].filter((x) => live.has(JSON.stringify([x.agent, x.where, x.box, x.project])))
     .map((x) => ({ ...x, cost15: round6(x.cost15), cost60: round6(x.cost60) }))
     .sort((a, b) => b.tok60 - a.tok60 || b.n60 - a.n60 || (a.project < b.project ? -1 : a.project > b.project ? 1 : a.model < b.model ? -1 : a.model > b.model ? 1 : 0));
-  return { rows: outRows, sessions: outSess, splitRows, splitSessions, sessionOverlap, codexLimits, codexWindows, copilotLimits, copilotWindows, noQuotaPoints, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut, mapProject, unmapped, evals: ev ? ev.took : null, seen };
+  return { rows: outRows, sessions: outSess, splitRows, sessRows, codexLimits, codexWindows, copilotLimits, copilotWindows, noQuotaPoints, today, hourlyFrom, top, punch: punchOut, punchDays, recent: recentOut, mapProject, unmapped, evals: ev ? ev.took : null, seen };
+}
+
+// Remember exactly which sources shared a session, even while their projects
+// are separate. The host source index in front of the id varies with the
+// enabled agents. Exclude it from the per-day digest kept in local history.
+function sessionSources(rows, saved) {
+  const out = new Map(), trees = new Map();
+  const identity = (r, id) => JSON.stringify([r.d, r.agent,
+    ['claude', 'codex', 'copilot'].includes(r.agent) ? id.slice(id.indexOf(':') + 1) : id]);
+  for (const r of rows.values()) if (r.origin && r.where === 'host') {
+    for (const id of r.ids) trees.set(identity(r, id), []);
+  }
+  for (const [k, { ids, ...r }] of rows) {
+    r.n = ids.size;
+    out.set(k, r);
+    // Keep an earlier link if this side of a partial transcript survives.
+    const shared = saved.get(k)?.shared;
+    const prior = Array.isArray(shared) ? new Set(shared) : null;
+    if (r.where !== 'host' || (!trees.size && !prior)) continue;
+    for (const id of ids) {
+      const session = identity(r, id);
+      trees.get(session)?.push(r);
+      if (prior) {
+        const tag = sessionTag(session);
+        if (prior.has(tag)) (r.shared ??= new Set()).add(tag);
+      }
+    }
+  }
+  for (const [id, sources] of trees) if (sources.length > 1) {
+    const tag = sessionTag(id);
+    for (const r of sources) (r.shared ??= new Set()).add(tag);
+  }
+  for (const r of out.values()) if (r.shared) r.shared = [...r.shared].sort();
+  return out;
+}
+
+const sessionTag = id => createHash('sha256').update(id).digest('hex');
+
+function sharedCount(parts) {
+  const seen = new Set();
+  let repeated = 0;
+  for (const part of parts) {
+    if (!Array.isArray(part.shared)) continue;
+    for (const id of part.shared) {
+      if (seen.has(id)) repeated++;
+      else seen.add(id);
+    }
+  }
+  return repeated;
 }
 
 function projectTotals(rows, key, add) {
   const out = new Map();
   for (const { origin, ...r } of rows) {
     const k = key(r);
-    if (out.has(k)) add(out.get(k), r, k);
+    if (out.has(k)) add(out.get(k), r);
     else out.set(k, r);
   }
   return [...out.values()];
@@ -3182,84 +3227,144 @@ function remapHistory(h, res) {
 const bigger = (a, b) => a.n > b.n || (a.n === b.n && a.in + a.out + a.cr + a.cw > b.in + b.out + b.cr + b.cw);
 const moreSessions = (a, b) => a.n > b.n;
 
-function remainder(total, share) {
-  const rest = { ...total };
-  for (const f of ['n', 'in', 'out', 'cr', 'cw', 'cost', 'pr', 'aiu']) {
-    if (total[f] != null) rest[f] = Math.max(0, round6(total[f] - (share[f] ?? 0)));
-  }
-  return rest;
+function sameUsage(a, b) {
+  // Model averages and credit availability change between scans. Cost-only
+  // evals have no tokens to compare, so keep the charge in their comparison.
+  return ['n', 'in', 'out', 'cr', 'cw'].every(f => a[f] === b[f]) &&
+    (!!(a.in || a.out || a.cr || a.cw) || ['cost', 'pr', 'aiu'].every(f => a[f] === b[f]));
 }
 
-// An older collector can leave both an unmarked fallback and a repository
-// total that includes it. Only a reread worktree identifies the two keys.
-// Split off any direct activity at the fallback first. More than one tree
-// can resolve to the same subfolder, so finish all deductions before saving
-// the repository's remaining share as direct usage.
-function splitLegacy(parts, scanned, key, more) {
-  const residuals = new Map();
-  for (const [tree, r] of scanned) {
+function combined(parts, sessions) {
+  const total = { ...parts[0] };
+  if (sessions) total.n = parts.reduce((n, r) => n + r.n, 0) - sharedCount(parts);
+  else for (const r of parts.slice(1)) sumUsage(total, r);
+  return total;
+}
+
+// An unmarked total might be entirely unrelated to today's readable tree.
+// Only retire a total reproduced by its sources. Session counts alone are
+// particularly easy to match by accident, so require matching usage too.
+function splitLegacy(parts, scanned, key, confirmed) {
+  const sessions = key === sessKey;
+  const groups = new Map();
+  for (const r of scanned.values()) {
     if (!r.origin) continue;
-    const fallback = key({ ...r, project: r.origin });
-    const old = parts.get(fallback);
-    if (old && old.origin === undefined) {
-      parts.delete(fallback);
-      const direct = scanned.get(fallback);
-      const share = direct ? remainder(old, direct) : old;
-      if (!parts.has(tree) || more(share, parts.get(tree))) parts.set(tree, { ...share, origin: r.origin });
+    for (const k of new Set([key(r), key({ ...r, project: r.origin })])) {
+      const old = parts.get(k);
+      if (!old || old.origin !== undefined || (sessions && !confirmed.has(sessKey(old)))) continue;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(r);
     }
-    const k = key(r), total = parts.get(k);
-    if (!total || total.origin !== undefined) continue;
-    const kept = parts.get(tree);
-    const share = kept && more(kept, r) ? kept : r;
-    residuals.set(k, remainder(residuals.get(k) ?? total, share));
   }
-  for (const [k, rest] of residuals) {
-    if (rest.n || rest.in || rest.out || rest.cr || rest.cw || rest.cost || rest.pr || rest.aiu) parts.set(k, { ...rest, origin: null });
-    else parts.delete(k);
+  for (const [k, trees] of groups) {
+    const old = parts.get(k);
+    if (!old) continue;
+    const direct = scanned.get(k);
+    const matches = sources => sameUsage(old, combined(direct ? [...sources, direct] : sources, sessions));
+    if (matches(trees)) {
+      parts.delete(k);
+      if (!sessions) confirmed.add(sessKey(old));
+      continue;
+    }
+    // A partial scan can still prove a duplicate when the older fallback
+    // plus the direct usage exactly reproduces the saved repository total.
+    if (trees.length !== 1 || trees[0].project !== old.project) continue;
+    const tree = trees[0], fallback = key({ ...tree, project: tree.origin });
+    const previous = parts.get(fallback);
+    if (k === fallback || !groups.has(fallback) || !previous || scanned.has(fallback) || parts.has(sourceKey(key, tree))) continue;
+    if (sameUsage(previous, tree) && sameUsage(old, tree)) {
+      parts.delete(k);
+      if (!sessions) confirmed.add(sessKey(old));
+      continue;
+    }
+    if (!['n', 'in', 'out', 'cr', 'cw'].every(f => (previous[f] ?? 0) >= (tree[f] ?? 0)) || !matches([previous])) continue;
+    parts.delete(fallback);
+    parts.delete(k);
+    parts.set(sourceKey(key, tree), { ...previous, origin: tree.origin, project: tree.project });
+    if (!sessions) {
+      confirmed.add(sessKey(previous));
+      confirmed.add(sessKey(old));
+    }
+  }
+  // Session keys span models and subagents. A match for one model cannot
+  // account for another model's unidentified sessions on the same day.
+  if (!sessions && confirmed.size) for (const [k, old] of parts) {
+    if (old.origin === undefined && (!scanned.has(k) || !sameUsage(old, scanned.get(k)))) confirmed.delete(sessKey(old));
   }
 }
 
-// Keep the usual project totals on disk for older collectors. Only a worktree
-// needs the breakdown by origin, so it can move without taking the repository's
-// own usage with it. No session ids or extra fields go into the document.
-function mergeDays(saved, scanned, key, sessionOverlap) {
+// An older writer replaces a growing project total wholesale. Reapply the
+// last known split, keeping any excess at that project until its sources can
+// account for it. Never commit that excess to a source by guesswork.
+function keepGrowth(totals, parts, replaced, key, sessions) {
+  for (const [k, { total, origins }] of replaced) {
+    const sources = [...origins].map(origin => parts.get(sourceKey(key, total, origin))).filter(Boolean);
+    if (!sources.length) continue;
+    const accounted = combined(sources, sessions);
+    const current = totals.get(k);
+    const extra = { ...total };
+    let grew = false;
+    for (const f of ['n', 'in', 'out', 'cr', 'cw', 'cost', 'pr', 'aiu']) {
+      if (total[f] == null) continue;
+      const difference = round6(total[f] - (accounted[f] ?? 0));
+      if (difference > 0) grew = true;
+      extra[f] = Math.max(0, difference);
+    }
+    if (!grew) continue;
+    if (current) {
+      if (sessions) extra.n += current.n;
+      else sumUsage(extra, current);
+    }
+    extra.parts = current ? current.parts ?? [current] : [];
+    extra.pending = { total, origins: [...origins] };
+    totals.set(k, extra);
+  }
+}
+
+// Keep the usual project totals on disk for older collectors. No session
+// digests or extra fields go into the document.
+function mergeDays(saved, backup, scanned, key, confirmed) {
   const parts = new Map();
   const sessions = key === sessKey, more = sessions ? moreSessions : bigger;
+  const protectedTotals = new Map();
+  for (const r of backup) protectedTotals.set(key(r), r);
+  const replaced = new Map();
   for (const r of saved) {
-    for (const part of r.parts ?? [r]) parts.set(sourceKey(key, part), part);
+    const k = key(r);
+    const previous = r.origin === undefined && !r.parts && protectedTotals.get(k);
+    const entry = previous || r;
+    const sources = entry.parts ?? [entry];
+    for (const part of sources) parts.set(sourceKey(key, part), part);
+    if (previous || r.pending) {
+      const origins = new Set(entry.pending?.origins ?? sources.map(p => p.origin ?? null));
+      replaced.set(k, { total: previous ? r : r.pending.total, origins });
+    }
   }
-  splitLegacy(parts, scanned, key, more);
+  if (sessions) scanned = sessionSources(scanned, parts);
+  splitLegacy(parts, scanned, key, confirmed);
   for (const [k, r] of scanned) {
+    if (replaced.size) replaced.get(key(r))?.origins.add(r.origin ?? null);
     const old = parts.get(k);
     // A day saved without AI Credits gets them while the scan still covers it.
     const replace = !old || more(r, old) || (r.aiu != null && old.aiu == null && !more(old, r));
     // A null origin identifies known direct usage. A missing one may still
     // include worktree sessions saved by another version of the collector.
     const origin = r.origin ?? null;
-    if (replace) parts.set(k, { ...r, origin, ...(old?.shared && { shared: old.shared }) });
+    const newOverlap = sessions && old?.n === r.n && JSON.stringify(old.shared) !== JSON.stringify(r.shared);
+    if (replace || newOverlap) parts.set(k, { ...r, origin });
     else if (old.project !== r.project || (old.origin === undefined && !more(old, r))) parts.set(k, { ...old, project: r.project, origin });
   }
   const totals = new Map();
   for (const part of parts.values()) {
     const k = key(part), old = totals.get(k);
     if (!old) { totals.set(k, part); continue; }
-    const combined = old.parts ? old : { ...withoutParts(old), parts: [old] };
-    combined.parts.push(part);
-    if (sessions) combined.n += part.n;
-    else sumUsage(combined, part);
-    totals.set(k, combined);
+    if (old.parts) old.parts.push(part);
+    else totals.set(k, { parts: [old, part] });
   }
-  if (sessions) for (const [k, r] of totals) {
-    if (!r.parts) continue;
-    // One session may have worked in both folders. Keep the overlap with
-    // that repository through a split, even if its transcript disappears.
-    const shared = sessionOverlap.get(k) || 0;
-    const i = r.parts.findIndex(p => p.origin);
-    const tree = r.parts[i];
-    const kept = tree.shared?.project === r.project ? tree.shared.n : 0;
-    if (shared > kept) r.parts[i] = { ...tree, shared: { project: r.project, n: shared } };
-    r.n -= Math.max(shared, kept);
+  for (const [k, r] of totals) {
+    if (r.parts) totals.set(k, { ...withoutParts(combined(r.parts, sessions)), parts: r.parts });
   }
+  keepGrowth(totals, parts, replaced, key, sessions);
   // Only mixed totals are rebuilt on every scan. Unchanged single sources
   // retain the saved object, so no need to serialize the whole file twice.
   const changed = saved.length !== totals.size || saved.some(r => {
@@ -3269,7 +3374,7 @@ function mergeDays(saved, scanned, key, sessionOverlap) {
   return { totals, changed };
 }
 
-function withoutParts({ origin, parts, shared, ...r }) { return r; }
+function withoutParts({ origin, parts, shared, pending, ...r }) { return r; }
 
 // Merges settled days into history and returns rows and sessions to show.
 function history(stateDir, res, limits, codex, now, copilot, agy, localQuotas) {
@@ -3283,20 +3388,26 @@ function history(stateDir, res, limits, codex, now, copilot, agy, localQuotas) {
     sumUsage(d, r);
   }
   const sess = new Map();
-  for (const s of res.splitSessions) if (s.agent !== 'agy' && s.d <= settled) sess.set(sourceKey(sessKey, s), s);
+  for (const [k, s] of res.sessRows) if (s.agent !== 'agy' && s.d <= settled) sess.set(k, s);
 
   let rowsOut = null;
   let sessOut = null;
   fs.mkdirSync(stateDir, { recursive: true });
   withLock(stateDir, () => {
     const hfile = path.join(stateDir, 'history.json');
+    const treeFile = path.join(stateDir, 'worktrees.json');
     const h = readState(hfile, () => ({ v: STATE_V, paths: PATHS_V, rows: [], sessions: [] }));
+    const backup = readState(treeFile, () => ({ v: STATE_V, rows: [], sessions: [] }));
     const remapped = h.paths !== PATHS_V && remapHistory(h, res);
-    const { totals: hr, changed: rowsChanged } = mergeDays(h.rows || [], daily, dayKey);
-    const { totals: hs, changed: sessionsChanged } = mergeDays(h.sessions || [], sess, sessKey, res.sessionOverlap);
+    const confirmed = new Set();
+    const { totals: hr, changed: rowsChanged } = mergeDays(h.rows || [], backup.rows || [], daily, dayKey, confirmed);
+    const { totals: hs, changed: sessionsChanged } = mergeDays(h.sessions || [], backup.sessions || [], sess, sessKey, confirmed);
     if (remapped || rowsChanged || sessionsChanged || !exists(hfile)) {
       writeAtomic(hfile, { v: STATE_V, paths: PATHS_V, rows: [...hr.values()], sessions: [...hs.values()] });
     }
+    const protect = r => r.origin || r.parts || r.shared;
+    const next = { v: STATE_V, rows: [...hr.values()].filter(protect), sessions: [...hs.values()].filter(protect) };
+    if (JSON.stringify(next) !== JSON.stringify(backup)) writeAtomic(treeFile, next);
 
     // Agy has already reconciled its own history by conversation. Fold in any
     // old aggregate-only records for display without persisting a second copy.

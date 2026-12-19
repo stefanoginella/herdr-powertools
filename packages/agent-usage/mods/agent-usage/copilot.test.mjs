@@ -596,12 +596,50 @@ test('a session shared by a worktree and its repository stays counted once after
     assert.deepEqual(doc.sessions.map(s => [s.project, s.n]), [[repo, 2]]);
   };
   check();
+  put(file('x'), jl(start(old, tree), usage('a', 40)));
+  check(); // The repository half of the same session is temporarily unreadable.
   fs.rmSync(file('x'));
   nameRepo('other');
   assert.equal(scan().sessions.length, 2);
   fs.rmSync(folder('other'));
   check();
 });
+
+for (const expired of [false, true]) {
+  test('session overlap follows the participating worktrees ' + (expired ? 'after deletion' : 'on each scan'), t => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-origins-'));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    const tree = path.join(home, '.herdr', 'worktrees'), parent = path.join(home, 'code', 'demo');
+    const a = path.join(tree, 'demo', 'branch', 'src'), b = path.join(tree, 'src', 'branch');
+    const repo = path.join(parent, 'src'), old = NOW - 12 * DAY;
+    const folder = name => path.join(home, '.claude', 'projects', name, name + '.jsonl');
+    const nameRepo = (name, cwd) => put(folder(name), jl({ type: 'user', cwd, timestamp: iso(old), sessionId: name }));
+    const session = (id, ...dirs) => {
+      const file = path.join(home, '.copilot', 'session-state', id, 'events.jsonl');
+      put(file, jl(...dirs.flatMap((dir, i) => [
+        (i ? resume : start)(old + i, dir), call(old + i, id + i, 'demo', { in: 0, out: 10 }),
+      ])));
+      return file;
+    };
+    nameRepo('parent', parent);
+    nameRepo('repo', repo);
+    if (expired) session('first', a);
+    else session('first', a, repo);
+    const second = session('second', b, repo);
+    if (expired) session('third', b);
+    const scan = () => run(home, ['--no-devcontainers']);
+    assert.deepEqual(scan().sessions.map(s => s.n), [expired ? 3 : 2]);
+    if (expired) fs.rmSync(second);
+    nameRepo('ambiguous', path.join(home, 'other', expired ? 'demo' : 'src'));
+    for (const doc of [scan(), scan()]) {
+      assert.equal(doc.sessions.find(s => s.project === repo).n, 2);
+      assert.equal(sum(doc.sessions, 'n'), 3);
+      assert.ok(doc.sessions.every(s => Object.keys(s).sort().join() === 'agent,box,d,n,project,where'));
+    }
+    fs.rmSync(folder('ambiguous'));
+    assert.deepEqual(scan().sessions.map(s => s.n), [expired ? 3 : 2]);
+  });
+}
 
 test('history of an agent turned off stays kept, out of the answer', () => {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-copilot-keep-'));
