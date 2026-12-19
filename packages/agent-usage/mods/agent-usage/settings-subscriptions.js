@@ -166,6 +166,10 @@ export function subscriptionSettings(view, t, cx) {
     : "Hidden limits still update. Online checks run here and on connected machines. They’re off by default.",
     controls([setupLink("claude", "Set up Claude"), setupLink("pi", "Set up Pi")]));
   for (const a of QUOTA_AGENTS) {
+    if (a.id === "mistral" && view.helpers?.mistral === false) {
+      subs.child(caption(t, "Update Agent Usage to check Mistral Vibe limits."));
+      continue;
+    }
     const reading = readings.find(r => r.id === a.id);
     const resets = [reading?.week, reading?.fiveHour, ...(reading?.shorts ?? []), reading, ...Object.values(reading?.free ?? {})]
       .map(r => r?.resets).filter(Boolean);
