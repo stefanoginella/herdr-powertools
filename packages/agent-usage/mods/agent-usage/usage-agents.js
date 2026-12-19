@@ -24,6 +24,11 @@ export const COPILOT_QUOTA_NETWORK = "agent-usage.copilotQuotaNetwork";
 export const OMP_QUOTAS = "agent-usage.ompQuotas";
 export const OMP_QUOTA_NETWORK = "agent-usage.ompQuotaNetwork";
 
+// Either mod can be upgraded independently. Check the other copy of the registry.
+export function supportsMistral(readTextFile, dir) {
+  return readTextFile(dir + "/usage-agents.js").then(text => text?.includes(MISTRAL_QUOTA_NETWORK) === true, () => false);
+}
+
 export const AGENTS = [
   { id: "claude", name: "Claude", long: "Claude Code", icon: "icons/claude.svg", files: "~/.claude/projects",
     limit: "Weekly and five-hour limits from the Claude Code statusline", window: "week", cost: "usd", otherRules: true },

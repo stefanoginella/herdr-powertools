@@ -283,7 +283,7 @@ test("Agy fallback rows keep group labels after a failed collection without a sn
   const el = captureText(words);
   const { mod } = agyPanel({ DASHBOARD_LIMITS: "agent-usage.limits", theme: () => ({}),
     agentIcon: el, div: el, h_flex: el, v_flex: el });
-  Object.assign(mod, { failed: "Collector unavailable", header: el, followSettings() {}, followCodex() {} });
+  Object.assign(mod, { failed: "Collector unavailable", header: el, followSettings() {}, followOnline() {} });
   mod.draw(events().cx);
   assert.deepEqual(words.filter(w => /^agy[: ]/i.test(w)), ["Agy Gemini", "Agy Claude/GPT"]);
 });
@@ -352,6 +352,12 @@ test("the standalone controls use the settings keys and require a second click t
     subscriptionSettings(viewState, {});
     controls.get(key)({ notify() {}, timer: { after() {} }, write_to_clipboard(s) { state.copy = s; } });
   };
+  subscriptionSettings({ helpers: { mistral: false } }, {});
+  assert.equal(controls.has("online-mistral"), false);
+  assert.equal(controls.has("visible-mistral"), false);
+  assert.ok(controls.has("online-codex"));
+  click("online-mistral");
+  assert.equal(state[registry.MISTRAL_QUOTA_NETWORK], true);
   click("link-" + id);
   assert.match(details.get("Claude · Pi · example"), /^Unlinked/);
   assert.match(details.get("Antigravity CLI"), /require an online check/);
@@ -863,6 +869,30 @@ test("settings schedule one redraw per pending check deadline and ignore superse
   assert.equal(pending.length, 2);
 });
 
+test("the dashboard follows newer Vibe polls until a fresher scan or an opt-out", async () => {
+  const state = { [registry.MISTRAL_QUOTA_NETWORK]: true };
+  const month = { pct: 18, start: resets - 30 * 24 * HOUR_MS, resets };
+  const mistral = { at: now - 1000, month };
+  const mod = panel(state, { exec: async () => ({ code: 0, stdout: JSON.stringify({ rows: [], limits: { mistral } }) }) });
+  const { cx, settle } = events();
+  await mod.collect(cx);
+  assert.equal(mod.reading().weeks.mistral.pct, 18);
+  mod.shapes.set("old", {});
+  state[subscriptions.POLL_SOURCES] = { mistral: { ...month, at: now, pct: 95 } };
+  mod.followOnline(cx);
+  await settle();
+  assert.equal(mod.reading().weeks.mistral.pct, 95);
+  assert.equal(mod.shapes.size, 0);
+  mistral.at = now + 1000;
+  mistral.month.pct = 97;
+  await mod.collect(cx);
+  mod.followOnline(cx);
+  await settle();
+  assert.equal(mod.reading().weeks.mistral.pct, 97);
+  state[registry.MISTRAL_QUOTA_NETWORK] = false;
+  assert.equal(mod.reading().weeks.mistral, undefined);
+});
+
 test("Codex CLI reads each machine separately and replaces stale session windows only after linking", async () => {
   const local = { provider: "codex", source: "CLI", key: "login", at: now, week: { pct: 21, resets },
     fiveHour: { pct: 29, resets: now + HOUR_MS } };
@@ -904,7 +934,7 @@ test("Codex CLI reads each machine separately and replaces stale session windows
   const poll = subscriptions.beginCodexCheck(k => state[k], (k, v) => { state[k] = v; });
   poll({ codexOnline: { ...local, at: now + 100, week: { pct: 22, resets } } });
   const { cx, settle } = events();
-  restored.followCodex(cx);
+  restored.followOnline(cx);
   await settle();
   assert.equal(restored.reading().weeks.codex.pct, 22);
   state[registry.CODEX_QUOTA_NETWORK] = false;
@@ -952,7 +982,7 @@ test("restored CLI forecasts use the current view time while native forecasts st
   mod.snap = { at, weeks: { claude: { none: true, fiveHour } } };
   for (const week of [undefined, { pct: 30, resets }]) {
     cli.week = week;
-    mod.buildCodexViews(mod.snap, quotaPrefs(k => state[k]));
+    mod.buildOnlineViews(mod.snap, quotaPrefs(k => state[k]));
     const { rulers } = mod.reading();
     const short = rulers.find(r => r.agent === quotaId(cli) && !r.week);
     assert.equal(short.block.pace.runsOutAt, now + 2 * HOUR_MS);
@@ -970,7 +1000,7 @@ test("a native week linked to a live CLI short window keeps the chart and headli
     [QUOTA_LINKS]: { [quotaId(cli)]: "codex" } };
   const mod = panel(state, { Date: class extends Date { static now() { return now; } } });
   mod.snap = { at, codex: { at }, weeks: { codex: { at, end: resets, pct: 30 } } };
-  mod.buildCodexViews(mod.snap, quotaPrefs(k => state[k]));
+  mod.buildOnlineViews(mod.snap, quotaPrefs(k => state[k]));
   const [week, short] = mod.reading().rulers;
   assert.equal(week.view.now, at);
   assert.equal(week.forecastAt, at);
@@ -1249,7 +1279,7 @@ test("the dashboard draws an online reading and a file of one account once, as C
   const mod = panel(state, { Date: class extends Date { static now() { return now; } } });
   const data = { rows: [] };
   mod.snap = { at: now, weeks: {}, quotas: [omp], imports: reduce.importedViews(data, [omp], {}, now) };
-  mod.buildCodexViews(mod.snap, quotaPrefs(k => state[k]));
+  mod.buildOnlineViews(mod.snap, quotaPrefs(k => state[k]));
   const drawn = () => JSON.parse(JSON.stringify(Array.from(mod.reading().rulers).filter(r => r.week).map(r => [r.agent, r.block.pct]))).sort();
   assert.deepEqual(drawn(), [["codex", 29]]);
   // With a session reading that names no account, the two still make one row, headed by the
@@ -1258,7 +1288,7 @@ test("the dashboard draws an online reading and a file of one account once, as C
   const withCodex = { rows: [], codex };
   mod.snap = { at: now, codex, weeks: { codex: reduce.weekView(withCodex, now, "codex") }, quotas: [omp],
     imports: reduce.importedViews(withCodex, [omp], {}, now) };
-  mod.buildCodexViews(mod.snap, quotaPrefs(k => state[k]));
+  mod.buildOnlineViews(mod.snap, quotaPrefs(k => state[k]));
   mod.version++; // As a rebuild does: reading() is memoized by it.
   assert.deepEqual(drawn(), [["codex", 5], [quotaId(cli), 29]].sort());
 });
@@ -1441,7 +1471,7 @@ test("the dashboard groups its saved views again when a source is shown or hidde
   const snapshot = JSON.stringify(mod.snap);
   state[HIDDEN_QUOTAS] = {};
   const { cx, settle } = events();
-  mod.followCodex(cx);
+  mod.followOnline(cx);
   await settle();
   assert.deepEqual(drawn(mod), ["Pi", undefined]);
   // A restored snapshot of the other visibility draws no group of it until a collection.
