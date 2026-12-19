@@ -103,6 +103,7 @@ test('Vibe reads only the monthly budget through an opt-in ephemeral session', t
       const { jsonrpc, id, method, params } = JSON.parse(line);
       appendFileSync(log, method + '\\n');
       assert.equal(jsonrpc, '2.0');
+      if (method === 'initialize') assert.equal(params.clientInfo.entrypoint, 'programmatic');
       if (method === 'initialized') continue;
       if (method === 'session/start') {
         assert.equal(params.kind, 'ephemeral');

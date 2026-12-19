@@ -177,7 +177,7 @@ Agent Usage skips full session, project, cost and devcontainer scans on all mach
 
 #### Agents and devcontainers
 
-Under **Agents**, choose which apps Agent Usage reads on this computer and connected machines. All five agents are on by default. Turning off an agent skips its files and online checks and preserves its history. Imported subscriptions still work. The dashboard refreshes immediately. The sidebar also checks again when you change an agent with a quota.
+Under **Agents**, choose which apps Agent Usage reads on this computer and connected machines. All six agents are on by default. Turning off an agent skips its files and online checks and preserves its history. Imported subscriptions still work. The dashboard refreshes immediately. The sidebar also checks again when you change an agent with a quota.
 
 **Collect devcontainer usage** is on by default for Claude Code and Codex. If you only run agents on the host, turn it off to skip Docker on every machine at the next refresh. Turning it back on restores saved container usage. A Docker warning’s **Open settings** link takes you straight to this switch.
 
