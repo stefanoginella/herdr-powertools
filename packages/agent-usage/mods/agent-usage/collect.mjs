@@ -2406,7 +2406,7 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
       if (!byInput.has(input)) byInput.set(input, { time, n: 0, in: 0, out: 0, cr: 0, cw: 0, cost: null });
       const usage = byInput.get(input);
       accumulate(usage, m, cost);
-      if (origin && file?.last > time && (m.count ?? 1) === 1) (usage.replies ??= []).push(m);
+      if ((origin || m.beforeShutdown) && file?.last > time && (m.count ?? 1) === 1) (usage.replies ??= []).push(m);
     }
     let row = rows.get(k);
     if (!row) { row = { ...r, ...(origin && { origin }), n: 0, in: 0, out: 0, cr: 0, cw: 0, cost: null }; rows.set(k, row); }
@@ -3289,7 +3289,7 @@ function combined(parts, sessions) {
 
 // Restrict both usage and session membership to the evidence available at
 // the saved write. An undated input cannot explain an older contribution.
-function beforeWrite(r, key, cutoff, contributions) {
+function beforeWrite(r, key, cutoff, contributions, includeShutdown = false) {
   const inputs = contributions.get(sourceKey(key, r));
   if (!inputs) return null;
   if (key === sessKey) {
@@ -3306,8 +3306,15 @@ function beforeWrite(r, key, cutoff, contributions) {
   }
   const earlier = { ...r, n: 0, in: 0, out: 0, cr: 0, cw: 0, cost: null, pr: undefined, aiu: undefined };
   let found = false;
-  for (const usage of inputs.values()) if (usage.time < cutoff) {
+  for (const [file, usage] of inputs) if (usage.time < cutoff) {
     sumUsage(earlier, usage);
+    // The reply can predate the save while its shutdown summary does not.
+    // Reconstruct all files at the same cutoff, including for pending usage.
+    if (!includeShutdown && file.last >= cutoff && usage.replies) {
+      for (const m of usage.replies) if (m.beforeShutdown) {
+        for (const f of ['in', 'cr', 'cw', 'pr']) earlier[f] -= m[f] - m.beforeShutdown[f];
+      }
+    }
     found = true;
   }
   return found ? earlier : null;
@@ -3319,24 +3326,19 @@ function covers(total, part) {
   return ['in', 'out', 'cr', 'cw'].every(f => (total[f] ?? 0) >= (part[f] ?? 0));
 }
 
-// Check the counters before an append or a Copilot shutdown summary.
-// Older Copilot versions initially recorded just the reply's output.
-function matchesPrefix(old, tree, direct, written, contributions) {
+// A transcript can span the old write. Check the retained prefix using
+// the same counters as beforeWrite, including any shutdown adjustments.
+function matchesPrefix(old, tree, direct, written, contributions, includeShutdown = false) {
   const total = direct ? combined([tree, direct], false) : tree;
   const added = total.n - old.n;
-  if (added < 0 || (!added && old.agent !== 'copilot') || !tokSum(old)) return false;
+  if (added <= 0 || !tokSum(old)) return false;
   for (const [file, { replies }] of contributions.get(sourceKey(dayKey, tree))) {
     if (!replies || file.first >= written || file.last < written || replies.length <= added) continue;
     const earlier = { ...total, n: old.n };
-    if (!added) {
-      for (const m of replies) if (m.beforeShutdown) {
-        for (const f of ['in', 'cr', 'cw', 'pr']) earlier[f] -= m[f] - m.beforeShutdown[f];
-      }
-      if (sameUsage(old, earlier) && old.pr === earlier.pr) return true;
-      continue;
-    }
     for (const m of replies.slice(-added)) {
-      for (const f of ['in', 'out', 'cr', 'cw']) earlier[f] -= m[f];
+      const counters = !includeShutdown && m.beforeShutdown ? m.beforeShutdown : m;
+      earlier.out -= m.out;
+      for (const f of ['in', 'cr', 'cw']) earlier[f] -= counters[f];
     }
     if (sameUsage(old, earlier)) return true;
   }
@@ -3370,7 +3372,7 @@ function splitLegacy(parts, scanned, key, { confirmed, contributions, written },
     const old = parts.get(k);
     if (!old) continue;
     const direct = scanned.has(k) ? beforeWrite(scanned.get(k), key, written, contributions) : null;
-    const matches = sources => sameUsage(old, combined(direct ? [...sources, direct] : sources, sessions));
+    const matches = (sources, local = direct) => sameUsage(old, combined(local ? [...sources, local] : sources, sessions));
     // On a normal upgrade one old total already includes the worktree.
     // Keep any unreadable excess as a minimum for the original project.
     const earlier = trees.map(r => beforeWrite(r, key, written, contributions)).filter(Boolean);
@@ -3381,12 +3383,28 @@ function splitLegacy(parts, scanned, key, { confirmed, contributions, written },
       const source = sourceKey(key, tree);
       const paired = other !== k && (groups.has(other) || replaced.has(other));
       if (!paired && !parts.has(source)) {
+        if (!sessions && restoredFiles(tree, written, contributions)) {
+          // Even matching counters cannot identify a restored file.
+          parts.set(k, { ...old, origin: null });
+          continue;
+        }
+        // A later append can also touch a file whose shutdown counters
+        // were already in the saved total. Accept either exact match.
+        if (!sessions && earlier.length && old.agent === 'copilot') {
+          const enriched = beforeWrite(tree, key, written, contributions, true);
+          const local = direct && beforeWrite(scanned.get(k), key, written, contributions, true);
+          if (matches([enriched], local) || matchesPrefix(old, enriched, local, written, contributions, true)) {
+            parts.delete(k);
+            confirmed.add(sessKey(old));
+            continue;
+          }
+        }
         if (!sessions && earlier.length && matchesPrefix(old, earlier[0], direct, written, contributions)) {
           parts.delete(k);
           confirmed.add(sessKey(old));
           continue;
         }
-        if (!covers(old, earlier[0]) || (!sessions && !matches(earlier) && restoredFiles(tree, written, contributions))) {
+        if (!covers(old, earlier[0])) {
           // A file can predate the old write and still have been unreadable.
           // Incompatible counts cannot have included this worktree.
           parts.set(k, { ...old, origin: null });
@@ -3476,18 +3494,26 @@ function keepGrowth(totals, scanned, replaced, key, sessions, contributions) {
 function mergeDays(saved, backup, scanned, key, context) {
   const parts = new Map();
   const sessions = key === sessKey, more = sessions ? moreSessions : preferUsage;
-  const protectedTotals = new Map();
-  for (const r of backup) protectedTotals.set(key(r), r);
+  const prior = new Map(backup.map(r => [key(r), r]));
+  // An older collector can rewrite the file and leave some entries
+  // untouched. Restore their exact source information, including pending
+  // usage, without treating the whole file as an interrupted save.
+  saved = saved.map(r => {
+    const previous = prior.get(key(r));
+    if (!previous || hasDetails(r)) return r;
+    return ['n', 'in', 'out', 'cr', 'cw', 'cost', 'pr', 'aiu'].every(f => previous[f] === r[f]) ? previous : r;
+  });
   const replaced = new Map();
   for (const r of saved) {
     const k = key(r);
-    const previous = r.origin === undefined && !r.parts && protectedTotals.get(k);
+    const priorRow = hasDetails(r) ? null : prior.get(k);
+    const previous = priorRow?.origin || priorRow?.parts || priorRow?.shared ? priorRow : null;
     const entry = previous || r;
     const sources = entry.parts ?? [entry];
     for (const part of sources) parts.set(sourceKey(key, part), part);
     // The last protected worktree may have been unavailable for an older
     // writer's entire replacement. Keep that replacement at its own key.
-    if (previous?.origin && r.n > previous.n && !scanned.has(k) &&
+    if (previous?.origin && r.n > previous.n &&
         (sessions ? context.independent.has(k) : restoredFiles(previous, context.written, context.contributions))) {
       parts.set(k, { ...r, origin: null });
       if (!sessions) context.independent.add(sessKey(r));
@@ -3548,34 +3574,10 @@ function mergeDays(saved, backup, scanned, key, context) {
 
 function withoutParts({ origin, parts, shared, pending, observedAt, ...r }) { return r; }
 
-// The recovery copy is written first. Record which aggregate it supersedes
-// so the next scan can finish an interrupted write without rolling back an
-// intervening older collector. Only changes outside the copy need extra space.
+// The recovery file contains the source breakdown. Older collectors
+// forward rows and sessions verbatim, so history.json gets only totals.
 const historyId = h => createHash('sha256').update(JSON.stringify(h)).digest('hex');
-const protectedPart = r => r.origin || r.parts || r.shared;
-
-function historyChanges(before, totals, key) {
-  const prior = new Map(before.map(r => [key(r), r]));
-  const direct = [];
-  for (const [k, r] of totals) {
-    if (!protectedPart(r) && prior.get(k) !== r) direct.push(r);
-    prior.delete(k);
-  }
-  return { direct, removed: [...prior.keys()] };
-}
-
-function replayHistory(disk, backup, written) {
-  const retry = backup.retry;
-  if (!retry || retry.written !== written || retry.before !== historyId(disk)) return disk;
-  const apply = (name, key) => {
-    const rows = new Map((disk[name] || []).map(r => [key(r), r]));
-    for (const k of retry[name].removed) rows.delete(k);
-    for (const r of backup[name]) rows.set(key(r), r);
-    for (const r of retry[name].direct) rows.set(key(r), r);
-    return [...rows.values()];
-  };
-  return { v: STATE_V, paths: PATHS_V, rows: apply('rows', dayKey), sessions: apply('sessions', sessKey) };
-}
+const hasDetails = r => r.origin !== undefined || r.parts || r.shared || r.pending || r.observedAt;
 
 // Merges settled days into history and returns rows and sessions to show.
 function history(stateDir, res, limits, codex, now, copilot, agy, localQuotas) {
@@ -3600,36 +3602,29 @@ function history(stateDir, res, limits, codex, now, copilot, agy, localQuotas) {
     const disk = readState(hfile, () => ({ v: STATE_V, paths: PATHS_V, rows: [], sessions: [] }));
     const backup = readState(treeFile, () => ({ v: STATE_V, rows: [], sessions: [] }));
     const written = fs.statSync(hfile, { throwIfNoEntry: false })?.mtimeMs;
-    const restored = replayHistory(disk, backup, written);
-    // The Windows migration changes the arrays. Keep the disk snapshot
-    // intact for the interrupted-write check.
-    const h = { ...restored };
+    // Replay a complete save only if no intervening collector has changed
+    // the aggregate. Otherwise reconcile its individual entries below.
+    const retry = backup.previous && backup.previous.written === written && backup.previous.id === historyId(disk);
+    const h = { ...(retry ? backup : disk) };
     const remapped = h.paths !== PATHS_V && remapHistory(h, res);
     const context = { confirmed: new Set(), independent: new Set(), contributions: res.contributions, written, now };
     const { totals: hr, changed: rowsChanged } = mergeDays(h.rows || [], backup.rows || [], daily, dayKey, context);
     const { totals: hs, changed: sessionsChanged } = mergeDays(h.sessions || [], backup.sessions || [], sess, sessKey, context);
-    const next = { v: STATE_V, rows: [...hr.values()].filter(protectedPart), sessions: [...hs.values()].filter(protectedPart) };
-    const changed = remapped || rowsChanged || sessionsChanged || written === undefined || restored !== disk;
-    // A failed recovery write must not block saving any of the day's usage.
-    try {
-      const splitChanged = JSON.stringify(next.rows) !== JSON.stringify(backup.rows) ||
-        JSON.stringify(next.sessions) !== JSON.stringify(backup.sessions);
-      // Another failed save can strand new direct usage during a retry
-      // even when the worktree breakdown itself has stayed the same.
-      if (changed && (splitChanged || restored !== disk)) {
-        next.retry = { before: historyId(disk), written,
-          rows: historyChanges(disk.rows || [], hr, dayKey), sessions: historyChanges(disk.sessions || [], hs, sessKey) };
+    const sanitize = disk.rows?.some(hasDetails) || disk.sessions?.some(hasDetails);
+    if (remapped || rowsChanged || sessionsChanged || written === undefined || retry || sanitize) {
+      const rows = [...hr.values()], sessions = [...hs.values()];
+      // Include direct usage even on the first failure with no worktree
+      // changes. A failed recovery write must not block the main save.
+      try {
+        writeAtomic(treeFile, { v: STATE_V, paths: PATHS_V, rows, sessions, previous: { written, id: historyId(disk) } });
+      } catch (e) {
+        process.stderr.write(`collect: worktree backup not saved: ${e.message}\n`);
       }
-      if (splitChanged || (next.retry && JSON.stringify(next.retry) !== JSON.stringify(backup.retry))) {
-        writeAtomic(treeFile, next);
+      try {
+        writeAtomic(hfile, { v: STATE_V, paths: PATHS_V, rows: rows.map(withoutParts), sessions: sessions.map(withoutParts) });
+      } catch (e) {
+        process.stderr.write(`collect: daily history not saved: ${e.message}\n`);
       }
-    } catch (e) {
-      process.stderr.write(`collect: worktree backup not saved: ${e.message}\n`);
-    }
-    try {
-      if (changed) writeAtomic(hfile, { v: STATE_V, paths: PATHS_V, rows: [...hr.values()], sessions: [...hs.values()] });
-    } catch (e) {
-      process.stderr.write(`collect: daily history not saved: ${e.message}\n`);
     }
 
     // Agy has already reconciled its own history by conversation. Fold in any

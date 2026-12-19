@@ -633,16 +633,91 @@ function copilotHistory(t) {
   };
   const nameRepo = () => put(path.join(home, '.claude', 'projects', 'demo', 'name.jsonl'),
     jl({ type: 'user', cwd: repo, timestamp: iso(old), sessionId: 'name' }));
-  return { tree, repo, file, old, scan, legacy, nameRepo };
+  return { tree, repo, file, old, scan, legacy, nameRepo, state };
 }
+
+function shutdown(out) {
+  return ev('session.shutdown', NOW, { modelMetrics: {
+    demo: { requests: { count: 1, cost: 1 }, usage: { inputTokens: 30, outputTokens: out, cacheReadTokens: 10 } },
+  } });
+}
+
+for (const appended of [false, true]) {
+  test('Copilot shutdown counters across files with an appended reply = ' + appended, t => {
+    const { tree, repo, file, old, scan, legacy, nameRepo } = copilotHistory(t);
+    const second = path.join(path.dirname(file), '..', 'y', 'events.jsonl');
+    const reply = (id, out) => ev('assistant.message', old, { messageId: id, outputTokens: out });
+    put(file, jl(start(old, tree), reply('a', 40)));
+    put(second, jl(start(old, tree), reply('b', 40)));
+    legacy();
+    fs.appendFileSync(file, jl(shutdown(40)));
+    fs.appendFileSync(second, jl(shutdown(40)));
+    if (appended) fs.appendFileSync(file, jl(resume(old, tree), reply('c', 10)));
+    nameRepo();
+    for (const doc of [scan(), scan()]) {
+      assert.deepEqual(cop(doc).map(r => [r.project, r.n, r.in, r.cr, r.out, r.pr]),
+        [[repo, appended ? 3 : 2, 40, 20, appended ? 90 : 80, 2]]);
+      assert.deepEqual(doc.sessions.map(s => [s.project, s.n]), [[repo, 2]]);
+    }
+  });
+}
+
+test('a later append keeps Copilot shutdown counters already included in the old total', t => {
+  const { tree, repo, file, old, scan, legacy, nameRepo } = copilotHistory(t);
+  const reply = (id, out) => ev('assistant.message', old, { messageId: id, outputTokens: out });
+  put(file, jl(start(old, tree), reply('a', 40), shutdown(40)));
+  legacy();
+  fs.appendFileSync(file, jl(resume(old, tree), reply('b', 10)));
+  nameRepo();
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(cop(doc).map(r => [r.project, r.n, r.in, r.cr, r.out, r.pr]), [[repo, 2, 20, 10, 50, 1]]);
+    assert.deepEqual(doc.sessions.map(s => [s.project, s.n]), [[repo, 1]]);
+  }
+});
+
+test('a Copilot shutdown after an older save cannot absorb missing direct input', t => {
+  const { tree, repo, file, old, scan, legacy, nameRepo } = copilotHistory(t);
+  nameRepo();
+  put(file, jl(start(old, tree), ev('assistant.message', old, { messageId: 'a', outputTokens: 40 })));
+  scan();
+  const direct = path.join(path.dirname(file), '..', 'y', 'events.jsonl');
+  put(direct, jl(start(old, repo), call(old, 'b', 'unknown', { in: 20, cr: 10, out: 10 })));
+  legacy();
+  fs.rmSync(direct);
+  fs.appendFileSync(file, jl(shutdown(40)));
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(cop(doc).map(r => [r.project, r.n, r.in, r.cr, r.out, r.pr]), [[repo, 2, 40, 20, 50, 2]]);
+    assert.deepEqual(doc.sessions.map(s => [s.project, s.n]), [[repo, 2]]);
+  }
+});
+
+test('an older reader can forward retained totals without disclosing the worktree breakdown', t => {
+  const { tree, repo, file, old, scan, state } = copilotHistory(t);
+  const usage = id => call(old, id, 'demo', { in: 0, out: 10 });
+  put(file, jl(start(old, tree), usage('a'), resume(old, repo), usage('b')));
+  const first = scan();
+  fs.rmSync(file);
+  // The previous reader returns settled rows and sessions verbatim.
+  const history = path.join(state, 'history.json');
+  const check = () => {
+    const saved = JSON.parse(fs.readFileSync(history, 'utf8'));
+    assert.deepEqual(saved.rows, first.rows);
+    assert.deepEqual(saved.sessions, first.sessions);
+  };
+  check();
+  // Also clean up an earlier build's inline details when all files are gone.
+  const { v, paths, rows, sessions } = JSON.parse(fs.readFileSync(path.join(state, 'worktrees.json'), 'utf8'));
+  assert.ok(sessions[0].parts.some(r => r.shared));
+  put(history, JSON.stringify({ v, paths, rows, sessions }));
+  assert.deepEqual(scan().sessions, first.sessions);
+  check();
+});
 
 test('a Copilot shutdown summary enriches the original worktree reply after discovery', t => {
   const { tree, repo, file, old, scan, legacy, nameRepo } = copilotHistory(t);
   put(file, jl(start(old, tree), ev('assistant.message', old, { messageId: 'a', outputTokens: 40 })));
   legacy();
-  fs.appendFileSync(file, jl(ev('session.shutdown', NOW, { modelMetrics: {
-    demo: { requests: { count: 1, cost: 1 }, usage: { inputTokens: 30, outputTokens: 40, cacheReadTokens: 10 } },
-  } })));
+  fs.appendFileSync(file, jl(shutdown(40)));
   nameRepo();
   for (const doc of [scan(), scan()]) {
     assert.deepEqual(cop(doc).map(r => [r.project, r.n, r.in, r.cr, r.out, r.pr]), [[repo, 1, 20, 10, 40, 1]]);

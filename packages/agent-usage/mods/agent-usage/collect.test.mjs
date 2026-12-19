@@ -1001,6 +1001,21 @@ test('retrying a failed aggregate write recovers the newer split after a file ex
   }
 });
 
+test('a first failed save protects direct usage with an unchanged worktree', t => {
+  const { home, tree, session, scan, state } = worktreeHome(t);
+  const worktree = session('a', tree, 40);
+  scan();
+  fs.rmSync(worktree);
+  const direct = session('b', path.join(home, 'elsewhere'), 20);
+  const before = failedSave(home, state, 'history.json');
+  assert.equal(total(before.rows, 'out'), 60);
+  fs.rmSync(direct);
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(doc.rows, before.rows);
+    assert.deepEqual(doc.sessions, before.sessions);
+  }
+});
+
 test('a second failed save protects new direct usage even when the worktree stays unchanged', t => {
   const { home, tree, session, scan, state } = worktreeHome(t);
   const worktree = session('a', tree, 40);
@@ -1071,6 +1086,44 @@ for (const backup of [false, true]) {
     }
   });
 }
+
+test('a surviving direct reply cannot prove that a restored worktree was in a replacement total', t => {
+  const { tree, repo, root, home, session, scan, legacy, file: history } = worktreeHome(t);
+  const hidden = session('a', tree, 40);
+  session('name', repo);
+  scan();
+  fs.renameSync(hidden, hidden + '.away');
+  session('b', repo, 35);
+  const expired = session('c', repo, 35);
+  legacy(scan('--no-state'));
+  const written = new Date((fs.statSync(expired).mtimeMs + fs.statSync(history).mtimeMs) / 2);
+  fs.utimesSync(history, written, written);
+  fs.rmSync(expired);
+  fs.renameSync(hidden + '.away', hidden);
+  session('other', path.join(home, 'elsewhere', 'demo'));
+  for (const doc of [scan(), scan()]) {
+    assert.deepEqual(doc.rows.map(r => [r.project, r.out]).sort(), [[repo, 70], [root, 40]].sort());
+    assert.equal(total(doc.sessions, 'n'), 3);
+  }
+});
+
+test('equal totals cannot identify two restored worktree replies as expired direct replies', t => {
+  const { tree, repo, root, home, session, scan, legacy, file: history } = worktreeHome(t);
+  const hidden = [session('a', tree, 15), session('b', tree, 25)];
+  for (const file of hidden) fs.renameSync(file, file + '.away');
+  session('name', repo);
+  const direct = [session('c', repo, 20), session('d', repo, 20)];
+  legacy(scan('--no-state'));
+  const written = new Date((fs.statSync(direct[1]).mtimeMs + fs.statSync(history).mtimeMs) / 2);
+  fs.utimesSync(history, written, written);
+  for (const file of direct) fs.rmSync(file);
+  for (const file of hidden) fs.renameSync(file + '.away', file);
+  const joined = scan();
+  assert.deepEqual(joined.rows.map(r => [r.project, r.out, r.n]), [[repo, 80, 4]]);
+  assert.equal(total(joined.sessions, 'n'), 4);
+  session('other', path.join(home, 'elsewhere', 'demo'));
+  assert.deepEqual(scan().rows.map(r => [r.project, r.out]).sort(), [[repo, 40], [root, 40]].sort());
+});
 
 test('one legacy repository total can contain usage from two different worktree folders', t => {
   const { root, repo, tree, session, scan, legacy } = worktreeHome(t);
