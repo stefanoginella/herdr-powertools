@@ -98,10 +98,11 @@ test('Vibe reads only the monthly budget through an opt-in ephemeral session', t
     import assert from 'node:assert/strict';
     import { appendFileSync } from 'node:fs';
     import { createInterface } from 'node:readline';
-    const { log, budget } = JSON.parse(process.env.FAKE_DATA);
+    const { log, budget, keyBudget } = JSON.parse(process.env.FAKE_DATA);
+    const keyed = process.env.MISTRAL_API_KEY === 'private-test-key';
     for await (const line of createInterface({ input: process.stdin })) {
       const { jsonrpc, id, method, params } = JSON.parse(line);
-      appendFileSync(log, method + '\\n');
+      appendFileSync(log, (keyed && method === 'initialize' ? 'initialize-key' : method) + '\\n');
       assert.equal(jsonrpc, '2.0');
       if (method === 'initialize') assert.equal(params.clientInfo.entrypoint, 'programmatic');
       if (method === 'initialized') continue;
@@ -112,15 +113,16 @@ test('Vibe reads only the monthly budget through an opt-in ephemeral session', t
       }
       if (method === 'account/read') assert.equal(params.sessionId, 'private-session');
       const result = method === 'session/start' ? { state: { session: { id: 'private-session' } } }
-        : method === 'account/read' ? { account: { name: 'private-name', budget } } : {};
+        : method === 'account/read' ? { account: { name: 'private-name', budget: keyed ? keyBudget : budget } } : {};
       console.log(JSON.stringify({ jsonrpc, id, result }));
     }
   `);
   const resets = now + 86400000;
-  const read = (args, budget = { usagePercentage: 23, resetAt: new Date(resets).toISOString() }) => {
+  const read = (args, budget = { usagePercentage: 23, resetAt: new Date(resets).toISOString() }, keyBudget) => {
     fs.writeFileSync(log, '');
     const doc = run(args, { HERDR_USAGE_VIBE_APP_SERVER: JSON.stringify([process.execPath, cli]),
-      FAKE_DATA: JSON.stringify({ log, budget }) });
+      MISTRAL_API_KEY: keyBudget === undefined ? undefined : 'private-test-key',
+      FAKE_DATA: JSON.stringify({ log, budget, keyBudget }) });
     return { doc, calls: fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) };
   };
   const prefs = quotaPrefs(key => key === 'agent-usage.mistralQuotaNetwork' ? true : undefined);
@@ -130,6 +132,14 @@ test('Vibe reads only the monthly budget through an opt-in ephemeral session', t
   }
   const poll = read([flag, '--limits']);
   assert.deepEqual(poll.calls, ['initialize', 'initialized', 'session/start', 'account/read']);
+  const zero = { usagePercentage: 0, resetAt: new Date(resets).toISOString() };
+  assert.deepEqual(read(['--limits'], undefined, zero).calls, []);
+  const keyed = read([flag, '--limits'], undefined, zero);
+  assert.equal(keyed.doc.limits.mistral.month.pct, 0);
+  assert.deepEqual(keyed.calls, ['initialize-key', 'initialized', 'session/start', 'account/read']);
+  const fallback = read([flag], undefined, null);
+  assert.deepEqual(fallback.calls, [...keyed.calls, ...poll.calls]);
+  assert.deepEqual(fallback.doc.limits.mistral, poll.doc.limits.mistral);
   const { doc } = read([flag, '--no-quotas']);
   assert.deepEqual(doc.limits.mistral, poll.doc.limits.mistral);
   const view = weekView(prepare([{ machine: null, doc }], now), now, 'mistral');

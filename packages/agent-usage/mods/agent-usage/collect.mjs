@@ -795,13 +795,13 @@ function watchQuota(child, timeout, closed) {
 
 // Both app servers use newline-delimited JSON over stdio. Ask only for
 // account information and quota. The CLI owns its login and any token refresh.
-function requestQuota(cmd, fixedTime, provider) {
+function requestQuota(cmd, fixedTime, provider, mistralKey) {
   return new Promise(resolve => {
     const vibe = provider === 'mistral';
     const child = vibe
       ? spawnQuota(cmd, ['--disable-external-monitoring', '--no-target-preload'], 'pipe', {
           cwd: os.tmpdir(),
-          env: { ...process.env, MISTRAL_API_KEY: undefined, VIBE_ENABLE_MCP: 'false',
+          env: { ...process.env, MISTRAL_API_KEY: mistralKey, VIBE_ENABLE_MCP: 'false',
             VIBE_INCLUDE_PROJECT_CONTEXT: 'false', VIBE_SESSION_LOGGING__ENABLED: 'false' },
         })
       : spawnQuota(cmd, ['-s', 'read-only', '-a', 'never', 'app-server'], 'pipe');
@@ -888,7 +888,13 @@ function codexObservation(result, at) {
 async function refreshQuota(provider, home, customHome, fixedTime) {
   try {
     const cmd = quotaCommand(provider === 'mistral' ? 'vibe-app-server' : 'codex', home, customHome);
-    return cmd && await requestQuota(cmd, fixedTime, provider);
+    if (!cmd) return null;
+    if (provider === 'mistral' && process.env.MISTRAL_API_KEY?.trim()) {
+      // An API key can authenticate without a monthly budget. Vibe binds the login at initialization.
+      const quota = await requestQuota(cmd, fixedTime, provider, process.env.MISTRAL_API_KEY);
+      if (quota) return quota;
+    }
+    return await requestQuota(cmd, fixedTime, provider);
   } catch { return null; }
 }
 
