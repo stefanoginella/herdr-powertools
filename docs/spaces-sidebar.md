@@ -66,7 +66,7 @@ About once a minute while Herdr is in front, the sidebar checks known repositori
 
 ## Placement and order
 
-Placement survives restarts. It is also remembered by project (the repo, else the folder), so the next space opened on a filed project lands in the same folder.
+Placement survives restarts. It is also remembered by project (the repo, else the folder), so the next space opened on a filed project lands in the same folder. If Git is slow, a new space can appear at the end of the list while the sidebar works out which folder it belongs in.
 
 The real order of spaces follows the sidebar, so `space.next`, `space.prev` and `space.select:N` match what is drawn. With Herdr open on two computers, each screen keeps its own sidebar order and moves only the spaces whose place changed in it: on the other screen, the keys can then follow an order it does not draw.
 

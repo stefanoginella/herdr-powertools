@@ -219,7 +219,7 @@ export default class Spaces extends View {
     this.checked = {}; // a place's key -> when it was last looked at
     this.unsure = new Set(); // places' keys git couldn't answer for (a machine away)
     this.pending = new Set(); // places' keys to look at next
-    this.checking = new Set(); // places being read now
+    this.checking = new Map(); // place being read -> has a visible tick passed since it started?
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // space -> its place's key at the last look
@@ -303,6 +303,7 @@ export default class Spaces extends View {
       delete this.checked[k];
       this.unsure.delete(k);
     }
+    for (const k of this.checking.keys()) this.checking.set(k, true);
     const repos = new Set(Object.values(this.git).filter(Boolean).map((g) => g.repo));
     for (const [repo, pending] of this.watching) if (!repos.has(JSON.stringify([null, repo]))) {
       this.watching.delete(repo);
@@ -546,7 +547,7 @@ export default class Spaces extends View {
             // Until this point a change is covered by the queued read. After it,
             // the set keeps one follow-up for the next round.
             if (!this.pending.delete(key)) continue;
-            this.checking.add(key);
+            this.checking.set(key, false);
             try { await this.check(key, cx); }
             finally { this.checking.delete(key); }
           }
@@ -560,6 +561,7 @@ export default class Spaces extends View {
   // One place's git: branch, ahead/behind, its repo.
   async check(key, cx) {
     const [on, cwd] = JSON.parse(key);
+    const first = !(key in this.checked);
     this.checked[key] = Date.now();
     this.unsure.delete(key);
     try {
@@ -568,6 +570,12 @@ export default class Spaces extends View {
       if (r.code !== 0) {
         // Only Git's own "no" is remembered as no repo.
         if (!/not a git repository/i.test(r.stderr)) throw new Error(r.stderr);
+        // A negative gets neither a watch nor a fallback poll. Confirm a
+        // delayed first negative once before filing spaces by directory.
+        if (first && this.checking.get(key)) {
+          this.pending.add(key);
+          return;
+        }
         this.git[key] = null;
         return;
       }
@@ -672,9 +680,15 @@ export default class Spaces extends View {
     this.unplaced = false;
     for (const r of list) {
       if (model.has(m, r.w.id)) continue;
-      if (!(loc(r.w).key in this.git) && now - (this.born[r.w.id] ??= now) <= 1500) {
-        this.unplaced = true;
-        continue;
+      const key = loc(r.w).key;
+      if (!(key in this.git)) {
+        if (now - (this.born[r.w.id] ??= now) <= 1500) {
+          this.unplaced = true;
+          continue;
+        }
+        // Show the row after 1.5 s, but let a pending discovery choose its
+        // folder. Once filed, a space never moves on its own.
+        if (this.pending.has(key) || this.checking.has(key)) continue;
       }
       const main = nested(r) ? list.find((o) => o.g && !o.g.linked && o.g.repo === r.g.repo && model.has(m, o.w.id)) : null;
       if (!main || !model.moveSpace(m, r.w.id, { folder: model.folderOf(m, main.w.id)?.id ?? null, after: main.w.id })) model.admit(m, r.w.id, keys[r.w.id]);

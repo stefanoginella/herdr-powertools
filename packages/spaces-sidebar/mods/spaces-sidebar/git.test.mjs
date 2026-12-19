@@ -89,6 +89,36 @@ test("reopening a folder during discovery discards the old answer and asks once 
   }
 });
 
+test("only a delayed first no-repo answer needs confirmation, once even if the second read is slow", async () => {
+  const noRepo = { code: 128, stderr: "fatal: not a git repository" };
+  for (const created of [true, false]) {
+    const waiting = [];
+    const { tick, spaces, panel } = sidebar(["/repo"], () => new Promise(resolve => waiting.push(resolve)));
+    const place = key("/repo", "remote");
+    spaces[0].machine = "remote";
+    tick();
+    if (created) spaces.push({ ...spaces[0], id: "another" });
+    tick();
+    tick();
+    waiting.shift()(noRepo);
+    await flush();
+    assert.equal(place in panel.git, false);
+    assert.equal(waiting.length, 1);
+    tick();
+    tick();
+    waiting.shift()(created ? answer("/repo", "new") : noRepo);
+    await flush();
+    tick();
+    assert.equal(waiting.length, 0);
+    if (created) assert.equal(panel.git[place].branch, "new");
+    else {
+      assert.equal(panel.git[place], null);
+      tick(61000);
+      assert.equal(waiting.length, 0);
+    }
+  }
+});
+
 test("a remaining space keeps its read and an abandoned read cannot start a watch", async () => {
   const waiting = [];
   const { tick, spaces, watches, panel } = sidebar(["/repo", "/repo", "/gone"],
