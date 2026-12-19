@@ -24,7 +24,6 @@ import BranchPicker, { missingUpstreamBadge } from "./review-base.js";
 import Confirm from "./confirm.js";
 import Failure from "./failure.js";
 import * as ops from "./ops.js";
-import * as hub from "./hub.js";
 import { forgeOf, repoAt } from "./forge.js";
 import * as git from "./git.js";
 import * as write from "./write.js";
@@ -634,7 +633,7 @@ export default class GitPanel extends View {
 
   // What every request and menu needs to know about the repository as it is shown.
   about() {
-    return { root: this.root, on: this.on, branch: this.status.branch, head: this.status.oid, remotes: this.remoteNames, hub: this.hub?.repo?.url ?? null, forge: this.hub?.repo?.forge ?? null };
+    return { root: this.root, on: this.on, branch: this.status.branch, head: this.status.oid, remotes: this.remoteNames, hub: this.hub?.repo?.url ?? null, hubOrigin: this.hub?.repo?.origin ?? null, forge: this.hub?.repo?.forge ?? null };
   }
 
   // Runs a request, from a button here or left by a menu or a dialog.
@@ -646,9 +645,9 @@ export default class GitPanel extends View {
 
   async act(r, cx) {
     if (r.op === "failure") {
-      const repo = hub.runRepo(r.run, this.hub?.repo?.url);
+      const forge = this.hub?.repo?.forge ?? null, repo = forgeOf(forge).runRepo(r.run, this.hub?.repo);
       if (repo) openOverlay({ mod: MOD, kind: "window", key: "git-graph.failure", width: 0.65, height: 0.67,
-        props: { failure: { root: r.root, on: r.on, repo, run: r.run } } });
+        props: { failure: { root: r.root, on: r.on, forge, repo, run: r.run } } });
       else if (/^https:\/\//.test(r.run?.url || "")) cx.open_url(r.run.url);
       return;
     }
@@ -1347,7 +1346,7 @@ export default class GitPanel extends View {
   pr(t, pr) {
     return h_flex().flex_none().gap(3).items_center().text_size(10.5).text_color(pr.draft ? t.dim : t.muted)
       .when(Boolean(pr.failure), (el) => el.id(`ci-pr-${pr.number}`).cursor_pointer()
-        .tooltip(pr.failure.id ? "Show failed step" : "Open failed check")
+        .tooltip(pr.failure.id ? `Show ${this.words.step.toLowerCase()}` : "Open failed check")
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); this.ask({ op: "failure", run: { ...pr.failure, url: pr.failure.url || pr.url } }, cx); }))
       .child(div().child(`${this.words.sign}${pr.number}`))
@@ -1618,7 +1617,7 @@ export default class GitPanel extends View {
         .when(Boolean(rest), (e) => e.child(div().text_size(12).text_color(t.muted).child(rest.length > 1200 ? `${rest.slice(0, 1200)}…` : rest)))
         .child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
           .child(div().flex_1().min_w(0).truncate().child(`${c.author} · ${git.when(c.time)}`))
-          .when(Boolean(runInfo), (e) => e.child(h_flex().id("git-run").flex_none().gap(4).items_center().cursor_pointer().hover((x) => x.text_color(t.foreground)).tooltip(`${runInfo?.name} · ${runInfo?.state === "fail" && runInfo.id ? "Show failed step" : `Open ${this.words.run.toLowerCase()}`}`)
+          .when(Boolean(runInfo), (e) => e.child(h_flex().id("git-run").flex_none().gap(4).items_center().cursor_pointer().hover((x) => x.text_color(t.foreground)).tooltip(`${runInfo?.name} · ${runInfo?.state === "fail" ? `Show ${this.words.step.toLowerCase()}` : `Open ${this.words.run.toLowerCase()}`}`)
             .on_click((_e, cx) => this.ask(runInfo.state === "fail" ? { op: "failure", run: runInfo } : { op: "url", url: runInfo.url }, cx))
             .child(div().w(6).h(6).rounded(3).bg(checkColor(t, runInfo?.state)))
             .child(div().child(runInfo?.state === "fail" ? "failed" : ["running", "waiting"].includes(runInfo?.state) ? runInfo.state : "passed"))))

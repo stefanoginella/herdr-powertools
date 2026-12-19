@@ -1,9 +1,9 @@
-// A read-only window for one GitHub Actions run. Its pinned repository and machine
+// A read-only window for one GitHub Actions run or GitLab pipeline. Its pinned repository and machine
 // stay with it when the user moves to another space.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
 import { closeOverlay, props, settings, theme } from "herdr";
-import { failedJobs, failedLog } from "./hub.js";
+import { forgeOf } from "./forge.js";
 
 function button(t, id, label, click) {
   return div().id(id).flex_none().px(9).py(5).rounded(5).cursor_pointer().bg(t.raised)
@@ -15,6 +15,8 @@ export default class Failure {
   init(cx) {
     const p = props();
     this.target = p.failure;
+    this.forge = forgeOf(p.failure.forge);
+    const service = this.forge.WORDS.name;
     this.overlay = p.overlay;
     this.handle = cx.focus_handle();
     this.handle.focus();
@@ -24,10 +26,10 @@ export default class Failure {
     cx.spawn(async (cx) => {
       const { run, root, on, repo } = this.target;
       try {
-        this.jobs = await failedJobs(run, root, on, repo);
+        this.jobs = await this.forge.failedJobs(run, root, on, repo);
         const job = this.jobs.find((j) => j.id === run.job) ?? this.jobs[0];
         if (job) return this.select(job, cx);
-        this.message = "GitHub reported no failed jobs for this run.";
+        this.message = `${service} reported no failed jobs for this run.`;
       } catch (e) { this.message = String(e.message || e); }
       cx.notify();
     });
@@ -43,11 +45,11 @@ export default class Failure {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const text = await failedLog(job.id, root, on, repo);
+        const text = await this.forge.failedLog(job.id, root, on, repo);
         if (request !== this.request) return;
         this.log = text;
         this.output.set_value(text);
-        this.message = text ? "" : "GitHub returned no failed-step log for this job.";
+        this.message = text ? "" : `${this.forge.WORDS.name} returned no log of the failure for this job.`;
       } catch (e) {
         if (request !== this.request) return;
         this.message = String(e.message || e);
@@ -65,7 +67,7 @@ export default class Failure {
       })
       .child(h_flex().items_center().gap(8)
         .child(div().flex_1().truncate().font_semibold().text_size(15).child(run.name || "Failed workflow"))
-        .child(button(t, "ci-web", "Open on GitHub", (cx) => cx.open_url(run.url)))
+        .child(button(t, "ci-web", `Open on ${this.forge.WORDS.name}`, (cx) => cx.open_url(run.url)))
         .child(button(t, "ci-close", "Close", () => closeOverlay(this.overlay))))
       .when(this.jobs.length > 0, (el) => el.child(v_flex().id("ci-jobs").flex_none().h(Math.min(116, 27 * this.jobs.length)).overflow_y_scrollbar()
         .children(this.jobs.map((j) => h_flex().id(`ci-job-${j.id}`).h(27).flex_none().items_center().px(7).gap(6)

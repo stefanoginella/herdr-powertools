@@ -6,12 +6,13 @@
 
 import { exec } from "herdr";
 import { sh } from "./sh.js";
+import { boundedLog } from "./hub.js";
 
 const TIMEOUT = 20000;
 const DAY = 86400000;
 
-// What the panel and its menu call things, and where they are on the web.
-export const WORDS = { name: "GitLab", pull: "Merge Request", sign: "!", run: "Pipeline" };
+// What the panel, its menu and the failure window call things, and where they are on the web.
+export const WORDS = { name: "GitLab", pull: "Merge Request", sign: "!", run: "Pipeline", step: "Failed Job" };
 export const links = {
   commit: (url, sha) => `${url}/-/commit/${sha}`,
   branch: (url, path) => `${url}/-/tree/${path}`,
@@ -52,6 +53,7 @@ async function json(host, args, cwd, on) {
 }
 
 // The repository as GitLab names it: { forge, host, name: "group/project", url }, or null.
+// `origin` is the fork's own address when the project read is the one it came from.
 // `afterGitHub`: GitHub was asked and found nothing.
 export async function repo(cwd, on, afterGitHub = false) {
   try {
@@ -65,9 +67,59 @@ export async function repo(cwd, on, afterGitHub = false) {
     const at = place((origin ?? all.find((m) => !github(m)))?.[2] ?? "");
     if (!at || at.host === "github.com") return null;
     if ((await glab(["auth", "status", "--hostname", at.host], cwd, on)).code !== 0) return null;
-    const p = await json(at.host, [`projects/${encodeURIComponent(at.path)}`], cwd, on);
-    return p?.web_url ? { forge: "gitlab", host: at.host, name: p.path_with_namespace, url: p.web_url } : null;
+    let p = await json(at.host, [`projects/${encodeURIComponent(at.path)}`], cwd, on);
+    // A fork's merge requests are in the project it came from. With a remote for that one too
+    // (`upstream`), it is the one read, as `gh` does.
+    let fork;
+    const parent = p?.forked_from_project, same = (m) => {
+      const there = place(m[2]);
+      return there?.host === at.host && there.path.toLowerCase() === parent.path_with_namespace.toLowerCase();
+    };
+    if (parent?.web_url && parent.path_with_namespace && all.some(same)) { fork = p.web_url; p = parent; }
+    return p?.web_url ? { forge: "gitlab", host: at.host, name: p.path_with_namespace, url: p.web_url, origin: fork } : null;
   } catch { return null; }
+}
+
+// The project a failure window reads from, "host/group/project", or null for a run that is not a
+// pipeline on this server: that one opens in the browser. A fork's merge request has its
+// pipeline in the fork, so the project is the one the run's address names.
+export function runRepo(run, repo) {
+  if (!repo?.url?.endsWith(`/${repo.name}`) || !run?.id || typeof run.url !== "string") return null;
+  const root = repo.url.slice(0, -repo.name.length);
+  const m = run.url.startsWith(root) && /^([^?#]+)\/-\/pipelines\/(\d+)$/.exec(run.url.slice(root.length));
+  return m && m[2] === String(run.id) ? `${repo.host}/${m[1]}` : null;
+}
+
+const target = (repo) => {
+  const cut = repo.indexOf("/");
+  return { host: repo.slice(0, cut), api: `projects/${encodeURIComponent(repo.slice(cut + 1))}` };
+};
+
+// A job that is allowed to fail doesn't fail its pipeline: those come last, and say so. The window
+// opens on the first.
+export async function failedJobs(run, cwd, on, repo) {
+  const { host, api } = target(repo);
+  const jobs = [];
+  // Every page, as `gh` reads them: the one that failed the pipeline can be on any. Not `glab --paginate`: it puts the pages' arrays one after another, which isn't JSON.
+  for (let page = 1; ; page++) {
+    const some = await json(host, [`${api}/pipelines/${run.id}/jobs?scope[]=failed&per_page=100&page=${page}`], cwd, on) ?? [];
+    jobs.push(...some);
+    if (some.length < 100) break;
+  }
+  return jobs.sort((a, b) => Boolean(a.allow_failure) - Boolean(b.allow_failure))
+    .map((job) => ({ id: String(job.id), name: job.name, steps: [],
+      conclusion: String(job.failure_reason ?? job.status).replaceAll("_", " ") + (job.allow_failure ? " · allowed to fail" : "") }));
+}
+
+// GitLab keeps one log a job, with a time before each line (runners from 17) and marks where
+// its sections start and end.
+export const plain = (log) => log.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z \d\d[OE][+ ]?/gm, "")
+  .replace(/section_(?:start|end):\d+:[^\r\n]*\r?\n?/g, "");
+
+export async function failedLog(id, cwd, on, repo) {
+  const { host, api } = target(repo);
+  // Through a shell of its own: without the tokens too.
+  return boundedLog(["sh", "-c", GLAB, "glab", "api", "--hostname", host, `${api}/jobs/${id}/trace`], { cwd, on }, WORDS.name, plain);
 }
 
 const QUERY = `query($path: ID!) { project(fullPath: $path) {
@@ -76,8 +128,7 @@ const QUERY = `query($path: ID!) { project(fullPath: $path) {
   pipelines(first: 60) { nodes { id sha status path createdAt } }
   releases(first: 60) { nodes { tagName upcomingRelease } } } }`;
 
-// The same as hub.read(), in one request. A release can be `upcoming`: its date is still ahead. A run has no `id` here: that is what the failure window
-// reads a GitHub run by, and a failed pipeline opens in the browser.
+// The same as hub.read(), in one request. A release can be `upcoming`: its date is still ahead.
 export async function read(cwd, on, repo) {
   // Tags name the releases, and one can be called "constructor": no inherited keys.
   const out = { prs: [], runs: {}, releases: Object.create(null), running: false };
@@ -85,7 +136,7 @@ export async function read(cwd, on, repo) {
   const project = answer?.data?.project;
   // GraphQL gives a path from the server's root, also where GitLab is not at the root.
   const root = /^https?:\/\/[^/]+/.exec(repo.url)?.[0] ?? "";
-  const run = (p) => ({ state: state(p.status), url: root + p.path, name: `Pipeline #${idOf(p.id)}` });
+  const run = (p) => ({ state: state(p.status), url: root + p.path, name: `Pipeline #${idOf(p.id)}`, id: idOf(p.id) });
   for (const m of project?.mergeRequests?.nodes ?? []) {
     const last = m.headPipeline ? run(m.headPipeline) : null;
     out.prs.push({ branch: m.sourceBranch, oid: m.diffHeadSha, cross: m.sourceProjectId !== m.targetProjectId, number: Number(m.iid),

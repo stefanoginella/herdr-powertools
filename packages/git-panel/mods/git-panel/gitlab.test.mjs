@@ -1,6 +1,10 @@
 // node --test packages/git-panel/mods/git-panel/gitlab.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 import * as git from "./git.js";
 
@@ -22,7 +26,7 @@ function gitlab(answer = () => ({}), extra = {}) {
     assert.equal(args[1], 'unset GITLAB_TOKEN GITLAB_ACCESS_TOKEN OAUTH_TOKEN; exec glab "$@"');
     return run(args[2], args.slice(3));
   };
-  const names = ["place", "repo", "read", "links", "WORDS"];
+  const names = ["place", "repo", "runRepo", "failedJobs", "failedLog", "plain", "read", "links", "WORDS"];
   return { ran, ...functionsFrom(at("./gitlab.js"), { exec, sh, ...extra }, names) };
 }
 
@@ -61,6 +65,17 @@ test("the repository: origin before other remotes, github.com left to hub.js", a
   assert.equal(await remotes("origin\tgit@github.com:x/y.git (fetch)\n").repo("/r", null, true), null);
 });
 
+test("a fork with a remote for its project reads the project, as gh does", async () => {
+  const parent = { web_url: URL_, path_with_namespace: REPO.name };
+  const fork = { web_url: "https://git.example.com/me/app", path_with_namespace: "me/app", forked_from_project: parent };
+  const remotes = (text) => gitlab((command) => command === "git" ? { stdout: text } : { stdout: JSON.stringify(fork) }).repo("/r");
+  same(await remotes(`origin\tgit@git.example.com:me/app.git (fetch)\nupstream\tgit@git.example.com:Group/Sub/App.git (fetch)\n`), { ...REPO, origin: fork.web_url });
+  // No remote for the project, or one of that name on another server: the fork's own marks.
+  const own = { forge: "gitlab", host: "git.example.com", name: "me/app", url: "https://git.example.com/me/app" };
+  same(await remotes("origin\tgit@git.example.com:me/app.git (fetch)\n"), own);
+  same(await remotes(`origin\tgit@git.example.com:me/app.git (fetch)\nupstream\tgit@other.example:group/sub/app.git (fetch)\n`), own);
+});
+
 test("a repository on GitLab stays there when gh finds a GitHub mirror", async () => {
   const pick = (lab, hub = "hub") => functionsFrom(at("./forge.js"),
     { gitlab: { repo: async (cwd, on, afterGitHub) => (afterGitHub ? lab.after : lab.first) }, hub: { repo: async () => hub } }, ["repoAt"]).repoAt("/r");
@@ -82,9 +97,9 @@ test("marks: merge requests, the last pipeline of a commit and releases", async 
     pipelines: { nodes: [pipeline(7, "again", "SUCCESS"), pipeline(6, "again", "FAILED"), pipeline(5, "cut", "CANCELED"), pipeline(4, "cut", "FAILED"), pipeline(3, "hand", "MANUAL")] },
     releases: { nodes: [{ tagName: "v3", upcomingRelease: true }, { tagName: "v2", upcomingRelease: false }, { tagName: "v1", upcomingRelease: false }] },
   }).read("/r", null, REPO);
-  same(r.prs.map((p) => [p.number, p.branch, p.cross, p.draft, p.checks, p.failure?.name ?? null]),
-    [[1, "b1", false, false, "fail", "Pipeline #9"], [2, "b2", true, true, null, null], [3, "b3", false, false, "pass", null], [4, "b4", false, false, "waiting", null]]);
-  same(Object.entries(r.runs).map(([sha, run]) => [sha, run.state, run.name]), [["again", "pass", "Pipeline #7"], ["cut", "fail", "Pipeline #4"], ["hand", "waiting", "Pipeline #3"]]);
+  same(r.prs.map((p) => [p.number, p.branch, p.cross, p.draft, p.checks, p.failure?.id ?? null]),
+    [[1, "b1", false, false, "fail", "9"], [2, "b2", true, true, null, null], [3, "b3", false, false, "pass", null], [4, "b4", false, false, "waiting", null]]);
+  same(Object.entries(r.runs).map(([sha, run]) => [sha, run.state, run.id]), [["again", "pass", "7"], ["cut", "fail", "4"], ["hand", "waiting", "3"]]);
   assert.equal(r.runs.again.url, `${URL_}/-/pipelines/7`);
   same(Object.entries(r.releases).map(([tag, x]) => [tag, x.latest, x.pre, x.upcoming]), [["v3", false, false, true], ["v2", true, false, false], ["v1", false, false, false]]);
   assert.equal(r.releases.constructor, undefined);
@@ -101,6 +116,70 @@ test("no answer, or a project that is not there, gives no marks", async () => {
   const none = { prs: [], runs: {}, releases: {}, running: false };
   same(await answered(null).read("/r", null, REPO), none);
   same(await gitlab(() => ({ code: 1, stderr: "no" })).read("/r", null, REPO), none);
+});
+
+test("a pipeline on this server opens in the window, a fork's too", () => {
+  const { runRepo } = gitlab();
+  assert.equal(runRepo({ id: "9", url: `${URL_}/-/pipelines/9` }, REPO), "git.example.com/group/sub/app");
+  // A fork's merge request: its pipeline is in the fork, on the same server.
+  assert.equal(runRepo({ id: "9", url: "https://git.example.com/fork/app/-/pipelines/9" }, REPO), "git.example.com/fork/app");
+  // GitLab not at the server's root.
+  const under = { ...REPO, url: "https://git.example.com/gitlab/group/sub/app" };
+  assert.equal(runRepo({ id: "9", url: "https://git.example.com/gitlab/fork/app/-/pipelines/9" }, under), "git.example.com/fork/app");
+  for (const run of [{ id: "8", url: `${URL_}/-/pipelines/9` }, { id: "9", url: "https://other.example/fork/app/-/pipelines/9" },
+    { id: "9", url: `${URL_}/-/jobs/9` }, { id: "9", url: "" }, null]) assert.equal(runRepo(run, REPO), null);
+});
+
+test("failed jobs: those allowed to fail come last and say so", async () => {
+  const g = gitlab(() => ({ stdout: JSON.stringify([
+    { id: 2, name: "lint", status: "failed", failure_reason: "script_failure", allow_failure: true },
+    { id: 1, name: "test", status: "failed", failure_reason: "script_failure", allow_failure: false }]) }));
+  same(await g.failedJobs({ id: "9" }, "/r", null, "git.example.com/group/sub/app"), [{ id: "1", name: "test", conclusion: "script failure", steps: [] },
+    { id: "2", name: "lint", conclusion: "script failure · allowed to fail", steps: [] }]);
+});
+
+test("a failed job after many full pages of those allowed to fail is found, and comes first", async () => {
+  const allowed = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, name: "lint", status: "failed", allow_failure: true }));
+  const g = gitlab((_, args) => ({ stdout: JSON.stringify(Number(/&page=(\d+)$/.exec(args.at(-1))[1]) <= 12 ? allowed : [{ id: 101, name: "test", status: "failed", allow_failure: false }]) }));
+  const jobs = await g.failedJobs({ id: "9" }, "/r", null, "git.example.com/group/sub/app");
+  assert.equal(jobs.length, 1201);
+  assert.equal(jobs[0].id, "101");
+  assert.equal(g.ran.length, 13);
+});
+
+// The real script in a real shell, with a program in place of gh or glab.
+const realSh = async (args) => { const r = spawnSync("sh", args, { encoding: "utf8" }); return { code: r.status, stdout: r.stdout, stderr: r.stderr }; };
+const { boundedLog } = functionsFrom(at("./hub.js"), { sh: realSh }, ["boundedLog"]);
+// Windows has one on the PATH only inside Git Bash.
+const shell = { skip: spawnSync("sh", ["-c", "true"]).status !== 0 && "no sh on the PATH" };
+const print = (text, code = 0) => [process.execPath, "-e", `process.stdout.write(${JSON.stringify(text)}); process.exitCode = ${code}`];
+
+test("a job's log is read by a glab that sees no token", { skip: process.platform === "win32" && "a program on the PATH is a shell script here" }, async () => {
+  const bin = mkdtempSync(join(tmpdir(), "glab-"));
+  writeFileSync(join(bin, "glab"), '#!/bin/sh\necho "token: ${GITLAB_TOKEN-none}; $*"\n', { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITLAB_TOKEN: "leak" };
+  const sh = async (args) => { const r = spawnSync("sh", args, { encoding: "utf8", env }); return { code: r.status, stdout: r.stdout, stderr: r.stderr }; };
+  const { boundedLog: bounded } = functionsFrom(at("./hub.js"), { sh }, ["boundedLog"]);
+  const { failedLog } = gitlab(undefined, { boundedLog: bounded });
+  try {
+    assert.equal((await failedLog("7", "/r", null, "git.example.com/group/app")).trim(),
+      "token: none; api --hostname git.example.com projects/group%2Fapp/jobs/7/trace");
+  } finally { rmSync(bin, { recursive: true }); }
+});
+
+test("a job's log: times, section marks and colors go, the text stays", shell, async () => {
+  const { plain } = gitlab();
+  const log = "2026-01-02T03:04:05.678901Z 00O section_start:1:script\r\x1b[0K\n2026-01-02T03:04:05.678901Z 01E \x1b[31;1mboom\x1b[0;m\n"
+    + "2026-01-02T03:04:06.678901Z 00O section_end:2:script\r\x1b[0K\n2026-01-02T03:04:06.678901Z 00O+\x1b[0KERROR: exit 1\n";
+  assert.equal((await boundedLog(print(log), {}, "GitLab", plain)).trim(), "boom\nERROR: exit 1");
+});
+
+test("a log is cut to its end, and a program that fails says why", shell, async () => {
+  const long = await boundedLog(print(Array.from({ length: 400 }, (_, i) => `line ${i}`).join("\n")), {}, "GitLab");
+  assert.match(long, /^… earlier output omitted …\nline 240\n/);
+  assert.match(long, /line 399$/);
+  await assert.rejects(boundedLog(print("404 Not found", 1), {}, "GitLab"), /404 Not found/);
+  await assert.rejects(boundedLog(print("", 1), {}, "GitLab"), /GitLab could not provide the job log/);
 });
 
 test("marks read on one machine are dropped when the panel went to another, at the same folder", async () => {
@@ -172,4 +251,7 @@ test("the menu names and links each service its own way", () => {
     ["Open Branch on GitHub", `${g}/tree/a/b%23c`], ["Open Release on GitHub", `${g}/releases/tag/v%2F1`], ["Open on GitHub", g]]);
   same(all("gitlab", URL_, "Pipeline #7"), [["Open Commit on GitLab", `${URL_}/-/commit/abc1234`], ["Open Pipeline #7", `${URL_}/run`], ["Open Merge Request !4", `${URL_}/4`],
     ["Open Branch on GitLab", `${URL_}/-/tree/a/b%23c`], ["Open Release on GitLab", `${URL_}/-/releases/v%2F1`], ["Open on GitLab", URL_]]);
+  // Marks from the project a fork came from: the fork's branch still opens in the fork.
+  same(webs("gitlab", URL_, { kind: "remote", name: "origin/a", remote: "origin", short: "a", sha: "abc1234", hubOrigin: "https://git.example.com/me/app" }),
+    [["Open Branch on GitLab", "https://git.example.com/me/app/-/tree/a"]]);
 });

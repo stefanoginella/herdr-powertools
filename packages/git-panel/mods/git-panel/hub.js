@@ -11,9 +11,9 @@ import { sh } from "./sh.js";
 const TIMEOUT = 20000;
 const MOST = 60;
 
-// What the panel and its menu call things, and where they are on the web.
+// What the panel, its menu and the failure window call things, and where they are on the web.
 // gitlab.js has the same for GitLab.
-export const WORDS = { name: "GitHub", pull: "Pull Request", sign: "#", run: "Workflow Run" };
+export const WORDS = { name: "GitHub", pull: "Pull Request", sign: "#", run: "Workflow Run", step: "Failed Step" };
 export const links = {
   commit: (url, sha) => `${url}/commit/${sha}`,
   branch: (url, path) => `${url}/tree/${path}`,
@@ -50,9 +50,9 @@ export async function repo(cwd, on) {
 
 // gh accepts HOST/OWNER/REPO, also on Enterprise. Pin it to the selected run's
 // address: a remote or the focused folder can change while the window stays open.
-export function runRepo(run, repoUrl) {
+export function runRepo(run, repo) {
   const parts = /^https:\/\/([\w.:-]+)\/([\w.-]+)\/([\w.-]+)\/actions\/runs\/(\d+)(?:[/?#]|$)/.exec(run?.url || "");
-  const host = /^https:\/\/([^/]+)/.exec(repoUrl || "")?.[1];
+  const host = /^https:\/\/([^/]+)/.exec(repo?.url || "")?.[1];
   if (!parts || host?.toLowerCase() !== parts[1].toLowerCase() || parts[4] !== String(run.id)) return null;
   return parts.slice(1, 4).join("/");
 }
@@ -65,21 +65,25 @@ export async function failedJobs(run, cwd, on, repo) {
 }
 
 // Bound the stream BEFORE it goes over a remote connection or enters the JS engine.
-// The last line carries gh's exit status: tail's alone would report success even for
+// The last line carries the program's exit status: tail's alone would report success even for
 // an expired log. Losing the leading marker means the byte limit was reached.
 const LOG = `{
   printf 'BEGIN_LOG\\n'
-  gh run view --job "$1" --repo "$2" --log-failed 2>&1
+  "$@" 2>&1
   printf '\\n%s\\n' "$?"
 } | tail -c 32768`;
 
-export async function failedLog(id, cwd, on, repo) {
-  const result = await sh(["-c", LOG, "gh-log", String(id), repo], { cwd, on, timeout: 60000 });
+export const failedLog = (id, cwd, on, repo) =>
+  boundedLog(["gh", "run", "view", "--job", String(id), "--repo", repo, "--log-failed"], { cwd, on }, WORDS.name);
+
+// The end of what `command` prints. `plain` takes out what the service adds to a log.
+export async function boundedLog(command, { cwd, on }, service, plain = (log) => log) {
+  const result = await sh(["-c", LOG, "ci-log", ...command], { cwd, on, timeout: 60000 });
   const body = result.stdout || "", end = /\n(\d+)\n?$/.exec(body);
   if (result.code !== 0 || !end) throw new Error(result.stderr?.trim() || "Could not read the job log.");
   const whole = body.startsWith("BEGIN_LOG\n");
-  const raw = body.slice(whole ? 10 : 0, end.index).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").trimEnd();
-  if (end[1] !== "0") throw new Error(raw.slice(-700).trim() || "GitHub could not provide the job log.");
+  const raw = plain(body.slice(whole ? 10 : 0, end.index).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")).trimEnd();
+  if (end[1] !== "0") throw new Error(raw.slice(-700).trim() || `${service} could not provide the job log.`);
   const lines = raw.split(/\r?\n/);
   return (!whole || lines.length > 160 ? "… earlier output omitted …\n" : "") + lines.slice(-160).join("\n");
 }

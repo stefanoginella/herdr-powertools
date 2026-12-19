@@ -1,5 +1,5 @@
 // Which service a repository is on: hub.js reads GitHub and gitlab.js GitLab, with the same
-// functions for its marks and links. `forge` is the repository's own mark: "gitlab", or none for GitHub.
+// functions. `forge` is the repository's own mark: "gitlab", or none for GitHub.
 import * as hub from "./hub.js";
 import * as gitlab from "./gitlab.js";
 
