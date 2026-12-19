@@ -77,10 +77,8 @@ function snapshotCodex(s) {
   };
 }
 
-// Copilot's month in the dialog's snapshot, as the limits step gives it. A dated unlimited
-// reading is kept: newer than a finite one, it takes the row away.
-function snapshotCopilot(s) {
-  const w = s?.weeks?.copilot;
+// Keep a dated unlimited Copilot reading so it can retire an older finite one.
+function snapshotMonth(w) {
   if (!w || w.at == null) return null;
   if (w.none && !w.stale && !w.free && !w.unlimited && w.entitlement !== 0) return null;
   return { at: w.at, cacheMachine: w.cacheMachine, cacheKey: w.cacheKey, pct: w.pct ?? null, resets: w.end ?? w.stale ?? null, start: w.start ?? null,
@@ -116,7 +114,7 @@ function snapshotLimits(s) {
   const claude = snapshotWeek(s.weeks.claude);
   if (claude && s.acct?.claude) claude.acct = s.acct.claude;
   return { at: s.at, agents: s.agents, scanAt: s.scanAt, cacheAt: s.cacheAt, claude, codex: snapshotCodex(s),
-    copilot: snapshotCopilot(s), agy: snapshotAgy(s.weeks.agy), quotas, quotasAt: s.quotasAt, online: s.online ?? [] };
+    copilot: snapshotMonth(s.weeks.copilot), mistral: snapshotMonth(s.weeks.mistral), agy: snapshotAgy(s.weeks.agy), quotas, quotasAt: s.quotasAt, online: s.online ?? [] };
 }
 
 export function publishLimits(s) {
@@ -146,6 +144,8 @@ export default class Glance {
     this.codexKeep = {}; // codexPick's held readings and resets, keyed by "week" or duration in ms
     this.codexAt = 0;
     this.copilot = null;   // its month: the limits step's or the snapshot's, the newer
+    this.mistral = null;
+    this.mistralAt = 0;
     this.agy = null;
     this.agyAt = 0;
     this.codexOnlineAt = 0;
@@ -208,6 +208,10 @@ export default class Glance {
       const cli = doc?.limits?.copilotOnline;
       next.cli = cli ? { ...cli, machine: null } : null;
     }
+    const mistral = doc?.limits?.mistral;
+    if (mistral?.at > (next.mistral?.at ?? 0) && quotaPrefs(shared).mistralOnline) {
+      next.mistral = { at: mistral.at, ...mistral.month };
+    }
     if (doc || onlineCopilot) setShared(POLL_SOURCES, next);
     this.syncSources(settingsSources(shared));
   }
@@ -215,6 +219,10 @@ export default class Glance {
   syncSources(update) {
     this.quotas = update.quotas ?? [];
     this.copilot = update.copilot ?? null;
+    if (this.prefs.mistralOnline && update.mistral?.at > (this.mistral?.at ?? 0)) {
+      this.mistral = update.mistral;
+      this.mistralAt = Math.max(this.mistralAt, Math.min(update.mistral.at, Date.now()));
+    }
     this.online = this.prefs.copilotOnline ? update.online ?? [] : [];
   }
 
@@ -269,10 +277,12 @@ export default class Glance {
       // Local quota files work even when all agents are disabled. They share the Node poll.
       const onlineCodex = active && on("codex") && this.prefs.codexOnline && (manual || now - this.codexOnlineAt >= SLOW_POLL);
       if (onlineCodex) this.codexOnlineAt = now;
+      const onlineMistral = active && on("mistral") && this.prefs.mistralOnline && (manual || now - this.mistralAt >= SLOW_POLL);
+      if (onlineMistral) this.mistralAt = now;
       // Codex's session file is read before the limits step reads the login (codexLogin): every
       // reading in it is then older than that login, and one from before a switch to it is left out.
       const tail = on("codex") && checkCodex ? this.readCodexFile() : null;
-      const limits = () => this.readLimits(on, onlineCopilot, onlineCodex, active);
+      const limits = () => this.readLimits(on, onlineCopilot, onlineCodex, onlineMistral, active);
       const step = tail ? tail.then(limits) : limits();
       const [doc, local, codex, agy] = await Promise.all([
         step,
@@ -328,7 +338,7 @@ export default class Glance {
   rows(now, prefs, makeRows = widgetRows, enabled = this.enabled) {
     const on = (id) => enabled.includes(id);
     return makeRows(on("claude") ? this.reading : null, on("codex") ? this.codex : null, now, on("copilot") ? this.copilot : null,
-      on("agy") && prefs.online ? this.agy : null, this.quotas, prefs, on("copilot") ? this.online : []);
+      on("agy") && prefs.online ? this.agy : null, this.quotas, prefs, on("copilot") ? this.online : [], on("mistral") ? this.mistral : null);
   }
 
   updateShown(now) {
@@ -343,8 +353,8 @@ export default class Glance {
 
   // The collector's limits step. Keep the previous local files on failure (e.g. no Node).
   // `active`: whether this poll may go online. omp's recorded limits are read either way.
-  async readLimits(on, onlineCopilot, onlineCodex, active) {
-    let finish, finishCodex, doc;
+  async readLimits(on, onlineCopilot, onlineCodex, onlineMistral, active) {
+    let finish, finishCodex, finishMistral, doc;
     try {
       const flags = ["claude", "codex", "copilot"].filter((a) => !on(a)).map((a) => `--no-${a}`);
       const prefs = quotaPrefs(shared);
@@ -356,14 +366,19 @@ export default class Glance {
         flags.push("--codex-quota-network");
         finishCodex = beginCodexCheck(shared, setShared);
       }
+      if (onlineMistral && quotaPrefs(shared).mistralOnline) {
+        flags.push("--mistral-quota-network");
+        finishMistral = beginCheck(shared, setShared, "mistral");
+      }
       flags.push(...ompFlags({ ...prefs, ompNetwork: prefs.ompNetwork && active }));
       // omp is a child of the collector, bounded like the online checks.
-      const r = await runLocal(["--limits", ...flags], onlineCopilot || onlineCodex || prefs.ompQuotas ? ONLINE_TIMEOUT : LIMITS_TIMEOUT);
+      const r = await runLocal(["--limits", ...flags], onlineCopilot || onlineCodex || onlineMistral || prefs.ompQuotas ? ONLINE_TIMEOUT : LIMITS_TIMEOUT);
       if (r.code === 0) doc = JSON.parse(r.stdout);
     } catch {} finally {
       if (usageOn()) {
         finish?.(doc?.limits?.copilotOnline);
         finishCodex?.(doc?.limits);
+        finishMistral?.(doc?.limits?.mistral);
       }
     }
     return doc;
@@ -498,12 +513,17 @@ export default class Glance {
     const enabled = quotaAgentsOn(shared);
     const prefs = quotaPrefs(shared);
     const repoll = this.enabled.join() !== enabled.join() || this.prefs.online !== prefs.online || this.prefs.copilotOnline !== prefs.copilotOnline ||
-      this.prefs.codexOnline !== prefs.codexOnline || this.prefs.ompQuotas !== prefs.ompQuotas || this.prefs.ompNetwork !== prefs.ompNetwork;
+      this.prefs.codexOnline !== prefs.codexOnline || this.prefs.mistralOnline !== prefs.mistralOnline ||
+      this.prefs.ompQuotas !== prefs.ompQuotas || this.prefs.ompNetwork !== prefs.ompNetwork;
     if (repoll || JSON.stringify(this.prefs) !== JSON.stringify(prefs)) {
       this.enabled = enabled;
       this.prefs = prefs;
       if (!prefs.codexOnline) this.codexOnlineAt = 0;
       if (!prefs.online) this.agy = null;
+      if (!prefs.mistralOnline) {
+        this.mistral = null;
+        this.mistralAt = 0;
+      }
       if (!prefs.online || !enabled.includes("agy")) this.agyAt = 0;
       if (!prefs.copilotOnline || !enabled.includes("copilot")) {
         this.copilotOnlineAt = 0;

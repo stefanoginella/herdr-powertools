@@ -19,6 +19,7 @@ On Windows, if you selected a WSL distribution for **This computer**, install No
 | Claude Code | Transcripts and reported costs | [Statusline cache](#set-up-claude-code) for weekly and five-hour limits. A helper is included. |
 | Codex | Session files and estimated costs | Account limits from sessions or an optional [online check](#online-quota-checks) with Codex CLI. |
 | GitHub Copilot CLI | Session files and credits or premium requests | Cached monthly quota or Free balances. An [online check](#online-quota-checks) is optional. |
+| Mistral Vibe | Local sessions and token counts, without prices | Monthly allowance from an optional [online check](#online-quota-checks). |
 | Antigravity CLI | Local planner replies, without prices | Weekly and five-hour limits require an [online check](#online-quota-checks). |
 | OpenCode | Database records and reported costs ([SQLite required](#where-the-figures-come-from)) | No built-in quota source. |
 | Pi | No session import | The [optional extension](#set-up-pi) saves Claude or Codex limits included in replies. |
@@ -32,7 +33,7 @@ To stop Agent Usage checks in every layout, turn off **Agent Usage** in **[Power
 
 Click **Settings** in Agent Usage or open [Power Tools Settings](powertools-settings.md) → **Agent Usage** from the command palette. If Power Tools Settings is absent or lacks the new panel, Agent Usage opens the same four tabs in a standalone dialog. The steps below work in either dialog.
 
-**Upgrading?** Update both packages if you have both installed. Your agent switches, devcontainer preference, model rules, custom prices and history carry over. Keep a working Claude statusline. Agent Usage includes local Antigravity transcripts by default when present. Codex, Copilot and Antigravity online checks stay off unless you enable them separately. An older Copilot link without a recorded cache and machine needs [confirmation](#online-quota-checks) before the readings combine.
+**Upgrading?** Update both packages if you have both installed. Your agent switches, devcontainer preference, model rules, custom prices and history carry over. Keep a working Claude statusline. Agent Usage includes local Mistral Vibe and Antigravity sessions by default when present. Codex, Copilot, Mistral Vibe and Antigravity online checks stay off unless you enable them separately. An older Copilot link without a recorded cache and machine needs [confirmation](#online-quota-checks) before the readings combine.
 
 | Tab | What you can change |
 |---|---|
@@ -157,6 +158,8 @@ On Windows the optional online checks use Windows PowerShell to keep each comman
 - If the selected cache entry or machine changes, the CLI reading stays separate. Choose **Review link…** to confirm the new source. **Unlink before changing the CLI login** on the same machine. Agent Usage cannot detect that change from the CLI response.
 - Chat, Completions and premium requests update independently. After linking, a premium update keeps each cached Free balance visible until it resets or a newer balance arrives. Each balance shows its own age. The [offline cache](#copilot-quota-and-charges) still works if a check fails or you switch it off.
 
+**Mistral Vibe.** Turn on **Check online** to see how much of your monthly allowance you’ve used and when it resets. Agent Usage asks `vibe-app-server` through a temporary session using Vibe’s own sign-in. It sends no prompt and keeps only the percentage, reset time and time of the reading. The dashboard uses the newest reading across machines. Turning off checks hides the allowance and keeps local token counts available.
+
 **Antigravity.** Agent Usage runs `agy usage --json` and shows a separate limit and forecast for each model group. Agy Gemini comes first, then Agy Claude/GPT, then other groups by name. Each group uses its own latest live weekly and five-hour readings across machines. Groups at 0% in both windows still save history but stay hidden. If all groups are at 0%, you see Gemini or the first available group. One Agy switch controls all groups. Switching off online checks hides the built-in limits. Transcript collection works offline.
 
 **Burning now** shows one project list for all Agy groups. Agy transcripts give token counts but do not say which limit each reply used. The list shows tokens for the last hour and leaves out the hourly percentage.
@@ -208,7 +211,7 @@ Under **Agents**, choose which apps Agent Usage reads on this computer and conne
 
 ### Models
 
-The **Other models** list includes third-party models found through Claude Code or Codex, plus models with rules or prices. **Show all** includes the rest. Leave a model on **Auto** to use [automatic classification](#how-automatic-model-classification-works), or choose **Other**, **Claude** or **Codex** to correct its classification. OpenCode and Antigravity stay in their own groups. Copilot calls on your own key count as Other without a custom price.
+The **Other models** list includes third-party models found through Claude Code or Codex, plus models with rules or prices. **Show all** includes the rest. Leave a model on **Auto** to use [automatic classification](#how-automatic-model-classification-works), or choose **Other**, **Claude** or **Codex** to correct its classification. Mistral Vibe, OpenCode and Antigravity stay in their own groups. Copilot calls on your own key count as Other without a custom price.
 
 Choose **Set price…** beside an unpriced third-party model on the dashboard, or **Price…** in **Models**. Enter input and output prices in USD per million tokens. If you leave cached input blank, it uses the input price. Press Enter or **Save**. Switching to another price keeps your unfinished entries under **Resume draft** until you close Settings. **Cancel** discards the current draft. Estimates are marked ≈. A saved price applies only while a model counts as Other.
 
@@ -257,7 +260,7 @@ Each subscription gets a row for its most urgent limit. Click the readings to op
 
 - **Forecast.** The footer highlights the limit expected to run out first. Exhausted limits keep their 100% bars. If all are exhausted the forecast stays blank. When all readings are fresh with room to spare and no recent surge, it says “both will last” or “all will last”.
 - **Hover.** Point at a row to preview its forecast or reset time. Move away to restore the summary. In the collapsed sidebar, hover a logo or percentage.
-- **Freshness.** Claude, Copilot, Antigravity, Codex CLI and imported readings older than six hours appear dimmed. The footer prioritizes fresh forecasts. After the last known window resets, **Awaiting reading** appears until the next report. An agent that has never reported a quota has no limit row. A fresh 0% is a valid reading.
+- **Freshness.** Claude, Copilot, Mistral Vibe, Antigravity, Codex CLI and imported readings older than six hours appear dimmed. The footer prioritizes fresh forecasts. After the last known window resets, **Awaiting reading** appears until the next report. An agent that has never reported a quota has no limit row. A fresh 0% is a valid reading.
 - **Refresh.** Click the refresh icon for an immediate local poll. While Herdr is active, the widget checks Claude and Copilot caches and imported files every minute, Codex every five minutes. It also receives dashboard results. The widget skips agents disabled in **Collection**. Imported files remain independent. [Online checks](#online-quota-checks) have separate switches.
 
 ## Keys
@@ -266,7 +269,7 @@ Each subscription gets a row for its most urgent limit. Click the readings to op
 - **Dashboard** — `1` to `4` select the range, `r` refreshes, and `h` [hides names](hide-names.md). Escape clears a project filter first, then closes the dashboard.
 - **Settings** — Tab and Shift-Tab move between controls. Enter or Space activates a focused button or switch. Escape goes back from setup or link confirmation before closing Settings. The × closes Settings directly.
 
-The default `keys.json` binds `cmd-shift-u` to `mod.open:agent-usage` in `global`. You can also bind `agent-usage.refresh`, `agent-usage.day`, `agent-usage.week`, `agent-usage.month`, `agent-usage.all`, `agent-usage.names`, `agent-usage.claude`, `agent-usage.codex`, `agent-usage.copilot`, `agent-usage.agy` and `agent-usage.settings` (also available as `agent-usage.providers`).
+The default `keys.json` binds `cmd-shift-u` to `mod.open:agent-usage` in `global`. You can also bind `agent-usage.refresh`, `agent-usage.day`, `agent-usage.week`, `agent-usage.month`, `agent-usage.all`, `agent-usage.names`, `agent-usage.claude`, `agent-usage.codex`, `agent-usage.copilot`, `agent-usage.mistral`, `agent-usage.agy` and `agent-usage.settings` (also available as `agent-usage.providers`).
 
 ## Where the figures come from
 
@@ -276,6 +279,7 @@ Tokens include input, output, cache writes and cache reads. Claude Code and Open
 
 - **Claude Code and Codex.** The [collector](../packages/agent-usage/mods/agent-usage/collect.mjs) reads Claude Code transcripts and cost records in `~/.claude/projects` and Codex sessions in `~/.codex/sessions`. It uses ripgrep when available.
 - **GitHub Copilot CLI.** The collector reads `~/.copilot/session-state/<session>/events.jsonl` or the corresponding folder under `COPILOT_HOME`. [Quota and charge details](#copilot-quota-and-charges) explain why project usage can differ from the account balance.
+- **Mistral Vibe.** The collector reads unified sessions under `~/.vibe/logs/session/unified` or the corresponding folder under `VIBE_HOME`. Each successful reply counts once. Cached input appears separately. If Vibe has rotated away older journal entries, Agent Usage assigns the remaining tokens in the session summary to the start of the session. The model comes from the session metadata, so a session that changed models can appear under one model.
 - **Antigravity CLI.** The collector reads planner responses in `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`, once per step. Session titles, projects and subagent details come from `conversation_summaries.db` when available. The project can also come from `history.jsonl`. Agy models stay in their own group, with no price.
 - **OpenCode.** The collector reads `~/.local/share/opencode/opencode.db` read-only through Node’s built-in `node:sqlite`, or the `sqlite3` command when Node lacks read-only SQLite support. It honors `XDG_DATA_HOME` and `OPENCODE_DB`. If the database is locked or unreadable, or neither SQLite reader is available, Agent Usage skips the OpenCode scan and still collects the other agents. OpenCode 2 assistant replies and compaction usage count toward tokens and reported dollars. Older databases and sessions awaiting migration are supported. A zero or missing cost shows as “no price”. OpenCode has no quota reading of its own. If you use a Claude or ChatGPT subscription through OpenCode, those calls consume the subscription’s quota. The built-in quota breakdown can only attribute that usage to projects recorded by Claude Code or Codex.
 - **Codex session limits.** The collector skips copies of a parent session’s readings in subagents and model-specific limits such as Spark. A drop of at least three percentage points within the same window needs a second low reading at least ten minutes later to confirm a reset.

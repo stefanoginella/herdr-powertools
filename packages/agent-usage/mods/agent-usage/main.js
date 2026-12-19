@@ -200,6 +200,7 @@ const kindOf = (a) => {
   const key = a?.program?.key;
   if (AGENT_IDS.includes(key)) return key;
   const name = (a?.app ?? "").toLowerCase();
+  if (key === "vibe" || /\bvibe\b/.test(name)) return "mistral";
   if (key === "antigravity" || /\b(agy|antigravity)\b/.test(name)) return "agy";
   return AGENT_IDS.find((id) => id !== "agy" && name.includes(id)) ?? null;
 };
@@ -292,7 +293,9 @@ function startCollection(cx, view) {
     const agy = prefs.online && on.includes("agy") && beginCheck(shared, setShared, "agy", machine);
     const copilot = prefs.copilotOnline && on.includes("copilot") && beginCheck(shared, setShared, "copilot", machine);
     const codex = prefs.codexOnline && beginCodexCheck(shared, setShared, machine);
-    if (agy || copilot || codex) checks.set(machine, limits => {
+    const mistral = prefs.mistralOnline && on.includes("mistral") && beginCheck(shared, setShared, "mistral", machine);
+    if (agy || copilot || codex || mistral) checks.set(machine, limits => {
+      if (mistral) mistral(limits?.mistral);
       if (codex) codex(limits);
       if (agy) agy(limits?.agy);
       if (copilot) copilot(limits?.copilotOnline);
@@ -1092,6 +1095,7 @@ export default class Usage extends View {
     const imports = codex && prefs.codexSources.length ? withoutCodex(saved) : saved;
     const weeks = { ...dashboardWeeks(s?.weeks, prefs.online), ...imports, ...codex, ...(prefs.copilotOnline && s?.accounts) };
     for (const id of Object.keys(weeks)) {
+      if (id === "mistral" && !prefs.mistralOnline) { delete weeks[id]; continue; }
       weeks[id] = linkedViewAt(weeks[id], wallTime);
     }
     const ids = Object.keys(weeks);
@@ -2633,7 +2637,7 @@ export default class Usage extends View {
     if (!matching && (this.snap || shared(DASHBOARD_LIMITS))) {
       const limits = shared(DASHBOARD_LIMITS) ?? {};
       const value = id => enabled.includes(id) ? limits[id] : null;
-      const rows = widgetRows(value("claude"), value("codex"), Date.now(), value("copilot"), value("agy"), limits.quotas, prefs, enabled.includes("copilot") ? limits.online : []);
+      const rows = widgetRows(value("claude"), value("codex"), Date.now(), value("copilot"), value("agy"), limits.quotas, prefs, enabled.includes("copilot") ? limits.online : [], value("mistral"));
       const list = v_flex().px(PAD).py(10);
       for (const row of rows) {
         list.child(this.quotaRow(t, row.agent, row.reset ? row.words : `${row.pct}%`, row.label));

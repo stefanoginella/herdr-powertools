@@ -27,6 +27,6 @@ These choices follow you across layouts. On the first use of the updated Power T
 | [Models](usage.md#models) | Classify third-party models and set prices. **Resume draft** restores unfinished prices while Settings stays open, including models opened from a saved dashboard. |
 | [Forecast](usage.md#forecast) | Set daily hours, breaks and days off for all agents. |
 
-**Show** only changes visibility. Codex, Copilot and Antigravity each have a separate **Check online** switch, off by default. Enabling one allows that CLI to contact its provider here and on connected machines. Simple mode checks this computer only.
+**Show** only changes visibility. Codex, Copilot, Mistral Vibe and Antigravity each have a separate **Check online** switch, off by default. Enabling one allows that CLI to contact its provider here and on connected machines. Simple mode checks this computer only.
 
 **Tab Bar** has **Toolbar labels**: on, the Editor, Files, Search, Git, Issues and Databases buttons on the Power Tools tab bar show their names; off, the default, they are icons, each named when you point at it. The tab bar changes at once. A window too narrow for the names shows the icons either way, and one too narrow for the icons hides the buttons, as before.

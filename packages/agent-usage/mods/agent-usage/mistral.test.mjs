@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { prepare, rangeView, weekView } from './reduce.js';
+import { quotaFlags, quotaPrefs } from './subscriptions.js';
+
+const collector = fileURLToPath(new URL('./collect.mjs', import.meta.url));
+const now = 1800000000000;
+const flag = '--mistral-quota-network';
+
+function fixture(t) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-mistral-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const run = (args = [], env = {}) => {
+    const stdout = execFileSync(process.execPath, [collector, '--home', home, '--now', String(now),
+      '--no-devcontainers', '--no-state', ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
+    assert.doesNotMatch(stdout, /private-/);
+    return JSON.parse(stdout);
+  };
+  return { home, run };
+}
+
+test('Vibe counts each accepted reply once and adds only the usage missing from rotated journals', t => {
+  const { home, run } = fixture(t);
+  const dir = path.join(home, '.vibe', 'logs', 'session', 'unified', 'demo');
+  const journal = path.join(dir, 'journal');
+  fs.mkdirSync(journal, { recursive: true });
+  const usage = { input_tokens: 80, cached_input_tokens: 30, output_tokens: 12 };
+  const reply = { type: 'core_input', sequence: 7, payload: { input: {
+    determinism: { time_unix_ms: now - 1000 },
+    command: { type: 'completion_succeeded', result: { usage, text: 'private-content' } },
+  } } };
+  const write = (name, rows) => fs.writeFileSync(path.join(journal, name),
+    rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+  write('0000000000000001.jsonl', [reply, { ...reply, type: 'action_result', sequence: 8 }]);
+  write('0000000000000007.jsonl', [reply]);
+  fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ config: { model_name: 'demo-model' } }));
+  fs.writeFileSync(path.join(dir, 'listing-summary.json'), JSON.stringify({ entry: {
+    metadata: { cwd: '/work/demo' }, session: { createdAt: now - 86400000,
+      tokenUsage: { inputTokens: 120, cachedInputTokens: 40, outputTokens: 20 } },
+  } }));
+  const doc = run();
+  assert.deepEqual(run(['--no-rg']).rows, doc.rows);
+  const recent = doc.rows.find(r => r.n === 1), earlier = doc.rows.find(r => r.n === 0);
+  assert.deepEqual([recent.in, recent.cr, recent.out], [50, 30, 12]);
+  assert.deepEqual([earlier.in, earlier.cr, earlier.out], [30, 10, 8]);
+  assert.equal(doc.top[0].n, 1);
+  assert.equal(doc.top[0].tok, 140);
+  assert.equal(doc.recent[0].tok60, 92);
+  const data = prepare([{ machine: null, doc }], now);
+  const range = rangeView(data, 'week', null, now, []);
+  assert.equal(range.byAgent.mistral.T, 140);
+  assert.equal(range.byAgent.mistral.cost, 0);
+  assert.equal(recent.model, 'demo-model');
+  assert.equal(recent.project, '/work/demo');
+  assert.deepEqual(run(['--no-mistral']).rows, []);
+});
+
+test('Vibe reads only the monthly budget through an opt-in ephemeral session', t => {
+  const { home, run } = fixture(t);
+  const cli = path.join(home, 'fake vibe.mjs'), log = path.join(home, 'calls');
+  fs.writeFileSync(cli, `
+    import assert from 'node:assert/strict';
+    import { appendFileSync } from 'node:fs';
+    import { createInterface } from 'node:readline';
+    const { log, budget } = JSON.parse(process.env.FAKE_DATA);
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { jsonrpc, id, method, params } = JSON.parse(line);
+      appendFileSync(log, method + '\\n');
+      assert.equal(jsonrpc, '2.0');
+      if (method === 'initialized') continue;
+      if (method === 'session/start') {
+        assert.equal(params.kind, 'ephemeral');
+        assert.equal(params.firstTurn, undefined);
+        assert.deepEqual(params.agentConfig.disabledTools, ['*']);
+      }
+      if (method === 'account/read') assert.equal(params.sessionId, 'private-session');
+      const result = method === 'session/start' ? { state: { session: { id: 'private-session' } } }
+        : method === 'account/read' ? { account: { name: 'private-name', budget } } : {};
+      console.log(JSON.stringify({ jsonrpc, id, result }));
+    }
+  `);
+  const resets = now + 86400000;
+  const read = (args, budget = { usagePercentage: 23, resetAt: new Date(resets).toISOString() }) => {
+    fs.writeFileSync(log, '');
+    const doc = run(args, { HERDR_USAGE_VIBE_APP_SERVER: JSON.stringify([process.execPath, cli]),
+      FAKE_DATA: JSON.stringify({ log, budget }) });
+    return { doc, calls: fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) };
+  };
+  const prefs = quotaPrefs(key => key === 'agent-usage.mistralQuotaNetwork' ? true : undefined);
+  assert.deepEqual(quotaFlags(['mistral'], prefs), [flag, '--omp-quotas']);
+  for (const args of [[], ['--limits'], [flag, '--no-mistral'], [flag, '--agy-limits']]) {
+    assert.deepEqual(read(args).calls, []);
+  }
+  const poll = read([flag, '--limits']);
+  assert.deepEqual(poll.calls, ['initialize', 'initialized', 'session/start', 'account/read']);
+  const { doc } = read([flag, '--no-quotas']);
+  assert.deepEqual(doc.limits.mistral, poll.doc.limits.mistral);
+  const view = weekView(prepare([{ machine: null, doc }], now), now, 'mistral');
+  assert.equal(view.month, true);
+  assert.equal(view.end, resets);
+  assert.equal(view.pct, 23);
+  assert.equal(read([flag], { usagePercentage: 0, resetAt: new Date(resets).toISOString() }).doc.limits.mistral.month.pct, 0);
+  for (const budget of [null, { usagePercentage: 75, resetAt: new Date(now).toISOString() }]) {
+    assert.equal(read([flag], budget).doc.limits.mistral, undefined);
+  }
+});

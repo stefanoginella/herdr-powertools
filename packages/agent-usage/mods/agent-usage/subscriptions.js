@@ -1,6 +1,6 @@
 // A subscription can be reported by several apps. A source joins another only by the owner's
 // link or by the same account digest (`acct`), never by a guess. Never add account percentages together.
-import { agentOn, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, OMP_QUOTAS, OMP_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
+import { agentOn, MISTRAL_QUOTA_NETWORK, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, OMP_QUOTAS, OMP_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
 import { readSchedule } from "./forecast-schedule.js";
 import { project, machine } from "./alias.js";
 
@@ -17,6 +17,7 @@ export function quotaPrefs(shared) {
     codexSources: codexOnline ? [...(shared(CODEX_SOURCES) ?? [])].sort((a, b) =>
       (a.machine ?? "") < (b.machine ?? "") ? -1 : (a.machine ?? "") > (b.machine ?? "") ? 1 : 0) : [],
     online: shared(AGY_QUOTA_NETWORK) === true,
+    mistralOnline: shared(MISTRAL_QUOTA_NETWORK) === true && agentOn(shared, "mistral"),
     copilotOnline: shared(COPILOT_QUOTA_NETWORK) === true,
     // omp's limits are local quota files: no agent switch, and on unless turned off.
     ompQuotas: shared(OMP_QUOTAS) !== false,
@@ -408,9 +409,10 @@ export function pollNative(claude, codex, now, copilot, agy) {
 
 // Readings shared by the widget and the settings panel. Keep forecasts and
 // chart calculations out of the settings package.
-export function pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online) {
+export function pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online, mistral) {
   const fiveHours = 300 * 60_000;
-  const native = pollNative(claude, codex, now, copilot, agy);
+  const native = { ...pollNative(claude, codex, now, copilot, agy),
+    mistral: prefs?.mistralOnline && mistral && { ...mistral, monthly: true } };
   const rows = subscriptionReadings(native, [...quotas, ...(prefs?.codexSources ?? [])], prefs, now);
   const x = rows.find(row => row.id === "codex");
   if (x) x.shorts = codexShorts(codex).filter(s => s.windowMs !== fiveHours);
@@ -434,7 +436,7 @@ export function linkedViewAt(view, now) {
 // Online permission is independent of visibility. If a collector was started with
 // different permissions or links, its answer must not replace the current one.
 export function collectionKey(agents, prefs) {
-  return JSON.stringify([agents, prefs.online, prefs.copilotOnline, prefs.codexOnline, prefs.links, prefs.ompQuotas, prefs.ompNetwork]);
+  return JSON.stringify([agents, prefs.online, prefs.mistralOnline, prefs.copilotOnline, prefs.codexOnline, prefs.links, prefs.ompQuotas, prefs.ompNetwork]);
 }
 
 // omp writes quota files on this computer only: never on a connected machine (`local` false).
@@ -444,6 +446,7 @@ export function quotaFlags(agents, prefs, local = true) {
   return [
     ...(prefs.codexOnline && agents.includes("codex") ? ["--codex-quota-network"] : []),
     ...(prefs.online && agents.includes("agy") ? ["--agy-quota-network"] : []),
+    ...(prefs.mistralOnline && agents.includes("mistral") ? ["--mistral-quota-network"] : []),
     ...(prefs.copilotOnline && agents.includes("copilot") ? ["--copilot-quota-network"] : []),
     ...(local ? ompFlags(prefs) : []),
   ];
@@ -457,6 +460,7 @@ export function settingsSources(shared) {
   const limits = { ...shared("agent-usage.limits") };
   const poll = shared(POLL_SOURCES);
   if (!poll) return limits;
+  if (poll.mistral?.at > (limits.mistral?.at ?? 0)) limits.mistral = poll.mistral;
   if (poll.quotasAt > (limits.quotasAt ?? limits.at ?? 0)) {
     limits.quotasAt = poll.quotasAt;
     limits.quotas = poll.quotas;

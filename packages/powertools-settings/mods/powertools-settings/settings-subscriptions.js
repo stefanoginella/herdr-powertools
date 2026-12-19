@@ -126,7 +126,7 @@ export function subscriptionSettings(view, t, cx) {
   const value = id => agentOn(shared, id) ? limits[id] : null;
   const cache = value("copilot");
   const cacheTarget = copilotTarget(cache);
-  const readings = pollReadings(value("claude"), value("codex"), now, cache, value("agy"), limits.quotas ?? [], { ...prefs, showHidden: true }, cliRows);
+  const readings = pollReadings(value("claude"), value("codex"), now, cache, value("agy"), limits.quotas ?? [], { ...prefs, showHidden: true }, cliRows, value("mistral"));
   const sources = new Map([...quotas.map(q => [quotaId(q), q]), ...cliRows.map(q => [cliId(q), q])]);
   const targets = id => isCli(id) ? (cacheTarget ? ["copilot"] : []) : linkTargets(sources.get(id), quotas, prefs.links);
   // The groups both views draw: links, then the same account (subscriptions.js).
@@ -191,7 +191,8 @@ export function subscriptionSettings(view, t, cx) {
       const { key, name } = online;
       const allowed = shared(key) === true;
       if (enabled && a.id === "codex") detail = "Sessions offline or ChatGPT via Codex CLI.";
-      if (enabled && a.id === "agy") detail = allowed ? "Show controls all Agy model groups." : "Limits require an online check. Usage works offline.";
+      if (enabled && a.id === "agy" && allowed) detail = "Show controls all Agy model groups.";
+      if (enabled && (a.id === "agy" || a.id === "mistral") && !allowed) detail = "Limits require an online check. Usage works offline.";
       if (enabled && a.id === "copilot" && cache?.at) {
         detail = `${cacheTarget ? "Cache" : "Session reading"} · ${hostName(cache.cacheMachine, prefs.masked)}`;
       }
