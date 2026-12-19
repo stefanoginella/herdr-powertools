@@ -927,7 +927,7 @@ function requestQuota(cmd, fixedTime, provider) {
         }
       }
     });
-    send('initialize', { clientInfo: { name: 'herdr_agent_usage', version: '1' } }, expected);
+    send('initialize', { clientInfo: { name: 'herdr_agent_usage', version: '1', ...(vibe && { entrypoint: 'programmatic' }) } }, expected);
   });
 }
 
