@@ -60,7 +60,9 @@ In a layout of your own, add the same `agents` option with its `set`, and keep a
 
 Spaces in the same folder on the same machine share a Git check. Each worktree keeps its own branch and counts. A linked worktree appears under its main checkout when both are open.
 
-The sidebar checks new folders, refreshes after a command or agent finishes and checks again when a machine reconnects. It also watches local repositories. Changes that arrive together share a check. While Herdr is in front, it checks again about once a minute for machines whose lists are open.
+The sidebar checks new folders and checks again when a machine reconnects. It watches local repositories for changes. On any machine, it refreshes when it sees a command or agent finish. A short command can start and finish between checks. On a remote machine, there’s no file watch to catch that change.
+
+About once a minute while Herdr is in front, the sidebar checks known repositories and retries folders where Git couldn’t answer. It skips folded machines and folders Git confirmed were outside a repository.
 
 ## Placement and order
 

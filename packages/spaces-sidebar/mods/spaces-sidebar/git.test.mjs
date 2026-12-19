@@ -21,9 +21,9 @@ function sidebar(folders, exec) {
     notify() {}, spawn: fn => fn(cx),
   };
   const host = { exec, window: () => win, settings: () => ({ wsl: win.wsl }) };
-  const { sh } = functionsFrom(source("sh.js"), host, ["sh"]);
+  const { sh, needsGit } = functionsFrom(source("sh.js"), host, ["sh", "needsGit"]);
   const panel = view(source("main.js"), {
-    ...host, sh, Date: { now: () => now }, model: {}, props: () => null,
+    ...host, sh, needsGit, Date: { now: () => now }, model: {}, props: () => null,
     ScrollHandle: { new() {} }, UnderSpaces: class { start() {} }, checking: () => false,
     nextCommand: () => new Promise(() => {}), stacks: { enabled: () => false },
     spaces: () => spaces, panes: () => panes, machines: () => machines,
@@ -61,6 +61,46 @@ test("the 250 ms timer leaves five slow initial checks alone", async () => {
   assert.deepEqual(launches, folders.map(cwd => ["sh", cwd]));
   assert.equal(Object.keys(panel.git).length, 5);
   assert.equal(panel.refreshing, false);
+});
+
+test("reopening a folder during discovery discards the old answer and asks once more", async () => {
+  for (const gap of [true, false]) {
+    const waiting = [];
+    const { tick, spaces, panel } = sidebar(["/repo"], () => new Promise(resolve => waiting.push(resolve)));
+    const place = key("/repo", "remote");
+    spaces[0].machine = "remote";
+    tick();
+    const old = spaces.pop();
+    if (gap) tick();
+    spaces.push({ ...old, id: "another" });
+    tick();
+    tick();
+    assert.equal(waiting.length, 1);
+    waiting.shift()({ code: 128, stderr: "fatal: not a git repository" });
+    await flush();
+    // A stale null would let arrange() file the new space by directory.
+    assert.equal(place in panel.git, false);
+    assert.equal(waiting.length, 1);
+    waiting.shift()(answer("/repo", "fresh"));
+    await flush();
+    tick();
+    assert.equal(panel.git[place].branch, "fresh");
+    assert.equal(waiting.length, 0);
+  }
+});
+
+test("a remaining space keeps its read and an abandoned read cannot start a watch", async () => {
+  const waiting = [];
+  const { tick, spaces, watches, panel } = sidebar(["/repo", "/repo", "/gone"],
+    (_, args, { cwd }) => new Promise(resolve => waiting.push(() => resolve(answer(cwd)))));
+  tick();
+  spaces.splice(1);
+  tick();
+  waiting.splice(0).forEach(done => done());
+  await flush();
+  assert.deepEqual([...watches.keys()], ["/repo/.git"]);
+  assert.deepEqual(Object.keys(panel.checked), [key("/repo")]);
+  assert.equal(waiting.length, 0);
 });
 
 test("six places at once, one follow-up for changes during a read, none for queued places", async () => {
@@ -204,21 +244,87 @@ test("machines keep separate identities, failed reads keep the last result until
   assert.equal(panel.unsure.size, 0);
 });
 
-test("remote Windows can still read Git directly without looking for sh", async () => {
+test("missing launch tools fall back to Git but timeouts and script failures do not", async () => {
+  for (const [failure, retry] of [
+    [new Error("cannot run sh: No such file or directory (os error 2)"), true],
+    [new Error("cannot run C:/Program Files/Git/usr/bin/sh.exe: program not found"), true],
+    [new Error("cannot start sh: program not found"), true],
+    [{ code: 127, stderr: "exec: timeout: not found" }, true],
+    [{ code: 1, stderr: "timeout: unrecognized option '--signal'" }, true],
+    [new Error("cannot start folder /repo/sh: No such file or directory"), false],
+    [new Error("sh took longer than 125 s and was stopped"), false],
+    [new Error("machine unavailable"), false],
+    [{ code: 124, stderr: "timeout" }, false],
+    [{ code: 2, stderr: "read failed" }, false],
+  ]) {
+    const calls = [];
+    const { tick, panel } = sidebar(["/repo"], (cmd, args) => {
+      calls.push(cmd);
+      if (cmd === "sh") {
+        if (failure instanceof Error) throw failure;
+        return failure;
+      }
+      if (args.includes("--show-toplevel")) return ok("/repo\n");
+      if (args.includes("--git-common-dir")) return ok("/repo/.git\n");
+      if (args.includes("symbolic-ref")) return ok("refs/heads/topic\n");
+      return ok("1\t2\n");
+    });
+    tick();
+    await flush();
+    assert.deepEqual(calls, retry ? ["sh", "git", "git", "git", "git"] : ["sh"]);
+    assert.equal(panel.unsure.has(key("/repo")), !retry);
+    if (retry) assert.equal(panel.git[key("/repo")].branch, "topic");
+  }
+});
+
+test("the four reads have a full budget and the local guard expires before Herdr", async () => {
+  const calls = [];
+  const { spaces, tick } = sidebar(["/repo", "/repo"], (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    return answer(opts.cwd);
+  });
+  spaces[1].machine = "remote";
+  tick();
+  await flush();
+  const [local, remote] = calls;
+  assert.equal(remote.opts.timeout, 120000);
+  assert.ok(local.opts.timeout > remote.opts.timeout);
+  assert.ok(local.args.includes("120"));
+  assert.match(local.args[1], /timeout/);
+  assert.doesNotMatch(remote.args[1], /timeout/);
+});
+
+test("a local timeout stops the command inside the shell", { skip: process.platform === "win32" }, t => {
+  const { LOCAL_GIT } = functionsFrom(source("main.js"), { View: class {}, model: {} }, ["LOCAL_GIT"]);
+  // Use a separate process group and a short-lived stand-in for a slow Git command.
+  const run = script => spawnSync("sh", ["-c", LOCAL_GIT, "spaces-git", "0.5", script], {
+    detached: true, timeout: 5000, encoding: "utf8",
+  });
+  if (run("exit 0").status !== 0) return t.skip("No compatible timeout utility");
+  const r = run("sh -c 'echo started; sleep 1; echo survived' || exit 1");
+  assert.ifError(r.error);
+  assert.notEqual(r.status, 0);
+  assert.equal(r.stdout, "started\n");
+});
+
+test("local and remote Windows can read Git directly without looking for sh", async () => {
   const path = "C:/Project's folder", calls = [];
-  const { tick, spaces, panel, watches } = sidebar([path], (command, args, options) => {
+  const { tick, spaces, win, panel, watches } = sidebar([path, path], (command, args, options) => {
     calls.push([command, options.cwd, options.on]);
     if (args.includes("--show-toplevel")) return ok(path + "\n");
     if (args.includes("--git-common-dir")) return ok(path + "/.git\n");
     if (args.includes("symbolic-ref")) return ok("refs/heads/topic\n");
     return ok("1\t2\n");
   });
-  spaces[0].machine = "remote";
+  win.platform = "windows";
+  spaces[1].machine = "remote";
   tick();
   await flush();
-  assert.deepEqual(calls, Array(4).fill(["git", path, "remote"]));
+  assert.deepEqual(calls.filter(a => a[2] === null), Array(4).fill(["git", path, null]));
+  assert.deepEqual(calls.filter(a => a[2] === "remote"), Array(4).fill(["git", path, "remote"]));
+  assert.equal(panel.git[key(path)].branch, "topic");
   assert.equal(panel.git[key(path, "remote")].branch, "topic");
-  assert.equal(watches.size, 0);
+  assert.deepEqual([...watches.keys()], [path + "/.git"]);
 });
 
 test("real Git preserves paths, empty and detached checkouts, divergence and worktree identity", async t => {

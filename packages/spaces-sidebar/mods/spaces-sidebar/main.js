@@ -24,7 +24,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, agents, terminals, setAgentOrder, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, layoutOptions, props, home, nextCommand, notify, checking } from "herdr";
 import * as model from "./model.js";
-import { sh } from "./sh.js";
+import { needsGit, sh } from "./sh.js";
 import * as opening from "./open.js";
 import * as external from "./external-apps.js";
 import * as stacks from "./stacks.js";
@@ -114,9 +114,9 @@ const AT_ONCE = 6;
 const STACK_POLL = 15000;
 const STACK_FIND = 300000;
 
-// One launch from Herdr per place. Read refs only, without scanning the worktree or
-// waking the index watch. Stream paths straight from Git with NUL separators:
-// command substitution would eat trailing newlines in a folder's name.
+// Read refs without scanning the worktree or waking the index watch. Stream
+// paths straight from Git with NUL separators. Command substitution would
+// eat trailing newlines in a folder's name.
 const GIT_STATE = `export LC_ALL=C
 git rev-parse --path-format=absolute --show-toplevel || exit 1
 printf '\\0'
@@ -126,15 +126,26 @@ git symbolic-ref -q HEAD || [ "$?" = 1 ] || exit 1
 printf '\\0'
 git rev-list --left-right --count 'HEAD...@{upstream}' || echo '0 0'`;
 
+// Four sequential reads, each previously allowed 30 seconds. On a remote
+// machine the core stops the whole process group. Herdr 0.1.21 only kills
+// the direct child locally. Let timeout kill the group five seconds earlier.
+const GIT_SECONDS = 4 * 30;
+const LOCAL_GIT = 'exec timeout --signal KILL "$1" sh -c "$2"';
+
 async function gitState(cwd, on) {
-  // sh.js finds Git's shell on this computer only. On remote Windows keep
-  // asking Git directly. Elsewhere only fall back if the shell can't start.
+  // Windows' timeout.exe waits for input. Use direct Git there, including
+  // on remote Windows. WSL runs Linux commands.
   const remoteWindows = on && /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(cwd);
-  if (!remoteWindows) {
+  if (!remoteWindows && !needsGit(on)) {
     try {
-      return await sh(["-c", GIT_STATE], { cwd, on });
+      if (on) return await sh(["-c", GIT_STATE], { cwd, on, timeout: GIT_SECONDS * 1000 });
+      const r = await sh(["-c", LOCAL_GIT, "spaces-git", String(GIT_SECONDS), GIT_STATE],
+        { cwd, on, timeout: (GIT_SECONDS + 5) * 1000 });
+      // Missing or incompatible timeout utility. Never repeat a timed-out read.
+      const unavailable = [125, 126, 127].includes(r.code) || (r.code === 1 && /^timeout:/.test(r.stderr));
+      if (!unavailable) return r;
     } catch (e) {
-      if (!/cannot start sh:|cannot run sh: program not found/.test(String(e))) throw e;
+      if (!/cannot (?:start|run) (?:(?:[a-z]:)?[\\/].*[\\/])?sh(?:\.exe)?:/i.test(String(e))) throw e;
     }
   }
   const git = (...args) => exec("git", args, { cwd, on });
@@ -275,13 +286,18 @@ export default class Spaces extends View {
     const { spaceByTab, locations } = spaceLocations(sp, ps);
     const at = {};
     const keys = new Set();
+    const retained = new Set(); // at least one space stayed at this place
     for (const s of sp) {
       const loc = locations.get(s.id);
       at[s.id] = loc.key;
       if (loc.cwd) keys.add(loc.key);
+      if (this.at[s.id] === loc.key) retained.add(loc.key);
     }
     for (const k of this.pending) if (!keys.has(k)) this.pending.delete(k);
-    for (const k of Object.keys(this.git)) if (!keys.has(k)) {
+    // Drop even an unfinished read when its last space leaves. A different
+    // space can reopen the same folder before the old answer gets back.
+    for (const k of Object.keys(this.checked)) if (!retained.has(k)) {
+      this.checking.delete(k);
       delete this.git[k];
       delete this.checked[k];
       this.unsure.delete(k);
@@ -291,8 +307,8 @@ export default class Spaces extends View {
       this.watching.delete(repo);
       pending.cancel();
     }
-    // A missing or old answer alone never warrants another look while one is underway.
-    // A move, a finished command or a reconnect below still does.
+    // A move, an observed completion or a reconnect can request another
+    // read while one is underway. A missing or old answer alone can't.
     const idle = k => !this.pending.has(k) && !this.checking.has(k);
     const due = new Set([...keys].filter((k) => !(k in this.git) && idle(k)));
     for (const [id, k] of Object.entries(at)) if (this.at[id] && this.at[id] !== k && keys.has(k)) due.add(k);
@@ -547,6 +563,7 @@ export default class Spaces extends View {
     this.unsure.delete(key);
     try {
       const r = await gitState(cwd, on);
+      if (!this.checking.has(key)) return;
       if (r.code !== 0) {
         // Only Git's own "no" is remembered as no repo.
         if (!/not a git repository/i.test(r.stderr)) throw new Error(r.stderr);
@@ -561,6 +578,7 @@ export default class Spaces extends View {
       this.git[key] = { name: repoName(repo), branch, ahead, behind, repo: JSON.stringify([on, repo]), top, linked: repo !== `${top}/.git` };
       if (!on) this.watch(repo, cx);
     } catch {
+      if (!this.checking.has(key)) return;
       // Couldn't ask (the machine is away): keep what it showed, look again later.
       this.git[key] ??= null;
       this.unsure.add(key);
@@ -580,7 +598,7 @@ export default class Spaces extends View {
           const mine = JSON.stringify([null, repo]);
           const keys = Object.keys(this.git).filter((k) => this.git[k]?.repo === mine);
           if (!keys.length) break;
-          // Combine a burst of writes with any commands ending on the next tick.
+          // A completion noticed before the worker starts can share this read.
           for (const key of keys) this.pending.add(key);
           current = watchFolder(repo);
           this.watching.set(repo, current);
