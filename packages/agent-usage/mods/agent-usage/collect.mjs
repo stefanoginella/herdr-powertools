@@ -2397,8 +2397,10 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
     // Migration needs the portion already readable at an older write. Group
     // by input time, never by the latest file in a whole day. OpenCode has
     // one database, so use the reply or compaction time for each record.
+    // So does any source that gives no file times: undated rows would
+    // never be matched with an older total, and stay counted twice.
     const file = m.fileTime ?? modified.get(base);
-    const time = base.agent === 'opencode' ? m.ts : file?.first;
+    const time = base.agent === 'opencode' ? m.ts : file?.first ?? m.ts;
     const dated = d <= settled && time > 0;
     if (dated) {
       const day = h === null ? k : sourceKey(dayKey, r, origin);
