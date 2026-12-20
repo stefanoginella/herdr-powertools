@@ -11,8 +11,8 @@
 // publishes its limits to the widget. Its refresh button reads every agent immediately using the
 // same light poll. An agent turned off in Agent Usage settings (usage-agents.js) is not read.
 // The limits step also reads independent local quota files, omp's among them (--omp-quotas, which
-// the collector runs at most every 5 minutes). Only explicit opt-ins add online Codex, Agy,
-// Copilot or omp quota commands.
+// the collector runs at most every 5 minutes). Only explicit opt-ins add online Claude, Codex,
+// Agy, Copilot or omp quota commands.
 //
 // Readings carry their account digest (`acct`) for subscriptions.js to merge same-account
 // sources. Claude's comes with the limits step. For Codex that step gives only the login and since
@@ -27,7 +27,7 @@ import { layoutOptions, readTextFile, exec, home, theme, settings, layout, run, 
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, limitRows, widgetForecast, levelColor, dur } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
 import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
-import { quotaPrefs, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour, ompFlags } from "./subscriptions.js";
+import { quotaPrefs, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour, ompFlags } from "./subscriptions.js";
 import { WEEK_MS } from "./pace.js";
 import { runLocal } from "./local-run.js";
 import { sh } from "./sh.js";
@@ -148,6 +148,7 @@ export default class Glance {
     this.copilot = null;   // its month: the limits step's or the snapshot's, the newer
     this.agy = null;
     this.agyAt = 0;
+    this.claudeOnlineAt = 0;
     this.codexOnlineAt = 0;
     this.copilotOnlineAt = 0;
     this.online = [];
@@ -264,6 +265,8 @@ export default class Glance {
       const enabled = quotaAgentsOn(shared);
       const on = (id) => enabled.includes(id);
       const active = manual || app()?.active !== false;
+      const onlineClaude = active && on("claude") && this.prefs.claudeOnline && (manual || now - this.claudeOnlineAt >= SLOW_POLL);
+      if (onlineClaude) this.claudeOnlineAt = now;
       const checkAgy = active && on("agy") && this.prefs.online && (manual || now - this.agyAt >= SLOW_POLL);
       const onlineCopilot = active && on("copilot") && this.prefs.copilotOnline && (manual || now - this.copilotOnlineAt >= SLOW_POLL);
       // Local quota files work even when all agents are disabled. They share the Node poll.
@@ -272,7 +275,7 @@ export default class Glance {
       // Codex's session file is read before the limits step reads the login (codexLogin): every
       // reading in it is then older than that login, and one from before a switch to it is left out.
       const tail = on("codex") && checkCodex ? this.readCodexFile() : null;
-      const limits = () => this.readLimits(on, onlineCopilot, onlineCodex, active);
+      const limits = () => this.readLimits(on, onlineCopilot, onlineCodex, onlineClaude, active);
       const step = tail ? tail.then(limits) : limits();
       const [doc, local, codex, agy] = await Promise.all([
         step,
@@ -288,7 +291,9 @@ export default class Glance {
         this.acceptAgy(agy, Date.now());
         this.agyAt = Math.max(this.agyAt, now);
       }
-      this.prefs.codexSources = quotaPrefs(shared).codexSources;
+      const sources = quotaPrefs(shared);
+      this.prefs.claudeSources = sources.claudeSources;
+      this.prefs.codexSources = sources.codexSources;
       this.publishSources(doc, now, onlineCopilot);
       if (dashboardAt !== this.dashboardAt) {
         if (this.updateShown(Date.now())) cx.notify();
@@ -343,11 +348,15 @@ export default class Glance {
 
   // The collector's limits step. Keep the previous local files on failure (e.g. no Node).
   // `active`: whether this poll may go online. omp's recorded limits are read either way.
-  async readLimits(on, onlineCopilot, onlineCodex, active) {
-    let finish, finishCodex, doc;
+  async readLimits(on, onlineCopilot, onlineCodex, onlineClaude, active) {
+    let finish, finishClaude, finishCodex, doc;
     try {
       const flags = ["claude", "codex", "copilot"].filter((a) => !on(a)).map((a) => `--no-${a}`);
       const prefs = quotaPrefs(shared);
+      if (onlineClaude && prefs.claudeOnline) {
+        flags.push("--claude-quota-network");
+        finishClaude = beginClaudeCheck(shared, setShared);
+      }
       if (onlineCopilot && on("copilot") && quotaPrefs(shared).copilotOnline) {
         flags.push("--copilot-quota-network");
         finish = beginCheck(shared, setShared, "copilot");
@@ -358,11 +367,12 @@ export default class Glance {
       }
       flags.push(...ompFlags({ ...prefs, ompNetwork: prefs.ompNetwork && active }));
       // omp is a child of the collector, bounded like the online checks.
-      const r = await runLocal(["--limits", ...flags], onlineCopilot || onlineCodex || prefs.ompQuotas ? ONLINE_TIMEOUT : LIMITS_TIMEOUT);
+      const r = await runLocal(["--limits", ...flags], onlineCopilot || onlineCodex || onlineClaude || prefs.ompQuotas ? ONLINE_TIMEOUT : LIMITS_TIMEOUT);
       if (r.code === 0) doc = JSON.parse(r.stdout);
     } catch {} finally {
       if (usageOn()) {
         finish?.(doc?.limits?.copilotOnline);
+        finishClaude?.(doc?.limits?.claudeOnline);
         finishCodex?.(doc?.limits);
       }
     }
@@ -498,10 +508,12 @@ export default class Glance {
     const enabled = quotaAgentsOn(shared);
     const prefs = quotaPrefs(shared);
     const repoll = this.enabled.join() !== enabled.join() || this.prefs.online !== prefs.online || this.prefs.copilotOnline !== prefs.copilotOnline ||
-      this.prefs.codexOnline !== prefs.codexOnline || this.prefs.ompQuotas !== prefs.ompQuotas || this.prefs.ompNetwork !== prefs.ompNetwork;
+      this.prefs.codexOnline !== prefs.codexOnline || this.prefs.claudeOnline !== prefs.claudeOnline ||
+      this.prefs.ompQuotas !== prefs.ompQuotas || this.prefs.ompNetwork !== prefs.ompNetwork;
     if (repoll || JSON.stringify(this.prefs) !== JSON.stringify(prefs)) {
       this.enabled = enabled;
       this.prefs = prefs;
+      if (!prefs.claudeOnline) this.claudeOnlineAt = 0;
       if (!prefs.codexOnline) this.codexOnlineAt = 0;
       if (!prefs.online) this.agy = null;
       if (!prefs.online || !enabled.includes("agy")) this.agyAt = 0;

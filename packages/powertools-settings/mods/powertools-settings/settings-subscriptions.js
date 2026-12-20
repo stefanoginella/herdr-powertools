@@ -60,7 +60,7 @@ function checkStatus(online, enabled, masked, now) {
     const status = pending ? "Checking…" : (c.ok == null ? "Check interrupted" : "No quota returned") + " " + age(c.started, now);
     return `${host} · ${status}${c.success ? " · last success " + age(c.success, now) : ""}`;
   });
-  if (retry) lines.push(`Check that ${online.id === "agy" ? online.name : online.name + " CLI"} is installed and signed in. Press R in Agent Usage to retry.`);
+  if (retry) lines.push(`Check that ${online.id === "agy" ? online.name : online.method} is installed and signed in. Press R in Agent Usage to retry.`);
   return lines.join("\n");
 }
 
@@ -190,6 +190,7 @@ export function subscriptionSettings(view, t, cx) {
     if (online) {
       const { key, name } = online;
       const allowed = shared(key) === true;
+      if (enabled && a.id === "claude") detail = "The statusline provides limits offline. Check online for Fable and a weekly limit if you have no statusline.";
       if (enabled && a.id === "codex") detail = "Sessions offline or ChatGPT via Codex CLI.";
       if (enabled && a.id === "agy") detail = allowed ? "Show controls all Agy model groups." : "Limits require an online check. Usage works offline.";
       if (enabled && a.id === "copilot" && cache?.at) {
@@ -203,6 +204,9 @@ export function subscriptionSettings(view, t, cx) {
     if (incoming.has(a.id)) detail += "\n" + combined(a.id);
     actions.push(visibility(a.id));
     subs.child(row(t, online?.name ?? a.name, detail, controls(actions), a.id));
+    if (a.id === "claude") for (const { id } of prefs.claudeSources) {
+      if (id !== "claude") subs.child(row(t, name(id), "Separate weekly limit from Claude Code.", controls([visibility(id)]), id));
+    }
   }
   const accounts = section(t, "Additional sources",
     (simple ? "To refresh local limits, open Agent Usage and press R." : "To refresh, press R in Agent Usage.") +

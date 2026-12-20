@@ -14,8 +14,9 @@
 //                   limits and models out of the answer (kept on disk)
 //   --docker-timeout <ms>  how long docker may take to answer (default 3000; a copy gets 10 times that)
 //   --pretty        indent the JSON
-//   --limits        local quota files and caches, optional Codex and Copilot checks
+//   --limits        local quota files and caches, optional Claude, Codex and Copilot checks
 //   --no-quotas     skip local quota files (for connected machines)
+//   --claude-quota-network   allow Claude Code to read weekly account and Fable limits online
 //   --codex-quota-network    allow Codex CLI to read ChatGPT account limits online
 //   --copilot-quota-network  allow Copilot CLI to refresh its quota online
 //   --agy-quota-network  allow `agy usage --json` to refresh quotas (may contact its backend)
@@ -39,6 +40,7 @@
 //                       For the tests, whose stand-in for docker is a script: Windows starts no
 //                       script by its name. Unset or empty: `docker`, from PATH.
 //   HERDR_USAGE_AGY     the command run in place of `agy`, as a JSON array of strings (for tests).
+//   HERDR_USAGE_CLAUDE  the same for Claude Code's optional quota request.
 //   HERDR_USAGE_COPILOT the same for Copilot CLI's optional quota request.
 //   HERDR_USAGE_OMP     the same for omp's limits (--omp-quotas).
 //
@@ -61,6 +63,7 @@
 //             hourly trail, recent samples and its restarts (week: { pct, resets, trail, samples, restarts },
 //             codexTrail) and the earlier weeks' peaks (weeks)
 //             agy: optional Antigravity five-hour and weekly windows by model group
+//             claudeOnline: optional weekly account and Fable limits, separate from the statusline
 //             codexOnline: optional five-hour and weekly account windows, separate from sessions
 //             copilotOnline: optional CLI snapshot, isolated from the cache and its history
 //   cacheAt   local Copilot cache scan time, including scans that find no entry
@@ -202,7 +205,7 @@ const AGENTS = [...Object.keys(NEEDLES), 'opencode', 'agy'];
 
 function parseArgs(argv) {
   const o = { home: null, state: undefined, rg: true, now: null, pretty: false, help: false, limits: false,
-    quotas: true, agyLimits: false, agyQuotaNetwork: false, codexQuotaNetwork: false, copilotQuotaNetwork: false,
+    quotas: true, agyLimits: false, agyQuotaNetwork: false, claudeQuotaNetwork: false, codexQuotaNetwork: false, copilotQuotaNetwork: false,
     ompQuotas: false, ompQuotaNetwork: false, ompOff: false, devcontainers: true, dockerTimeout: 3000, off: [] };
   for (let i = 0; i < argv.length; i++) {
     let a = argv[i];
@@ -223,6 +226,7 @@ function parseArgs(argv) {
     else if (a === '--no-quotas') o.quotas = false;
     else if (a === '--agy-limits') o.agyLimits = true;
     else if (a === '--agy-quota-network' && inline === null) o.agyQuotaNetwork = true;
+    else if (a === '--claude-quota-network' && inline === null) o.claudeQuotaNetwork = true;
     else if (a === '--codex-quota-network' && inline === null) o.codexQuotaNetwork = true;
     else if (a === '--copilot-quota-network' && inline === null) o.copilotQuotaNetwork = true;
     else if (a === '--omp-quotas' && inline === null) o.ompQuotas = true;
@@ -806,8 +810,8 @@ exit $process.ExitCode
 // Quote each native argument separately, including trailing backslashes.
 const winArg = value => '"' + value.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, s => s + s) + '"';
 
-function spawnQuota(cmd, args, stdin = 'ignore') {
-  const options = { stdio: [stdin, 'pipe', 'ignore'], windowsHide: true };
+function spawnQuota(cmd, args, stdin = 'ignore', env = process.env) {
+  const options = { stdio: [stdin, 'pipe', 'ignore'], windowsHide: true, env };
   if (process.platform !== 'win32') {
     return spawn(cmd[0], [...cmd.slice(1), ...args], { ...options, detached: true });
   }
@@ -820,7 +824,7 @@ function spawnQuota(cmd, args, stdin = 'ignore') {
   }
   const shell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return spawn(shell, ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_QUOTA],
-    { ...options, env: { ...process.env, HERDR_QUOTA_EXE: exe, HERDR_QUOTA_ARGS: line } });
+    { ...options, env: { ...env, HERDR_QUOTA_EXE: exe, HERDR_QUOTA_ARGS: line } });
 }
 
 function watchQuota(child, timeout, closed) {
@@ -848,6 +852,54 @@ function watchQuota(child, timeout, closed) {
     closed(!stopping && code === 0);
   });
   return stop;
+}
+
+function claudeObservation(text, at) {
+  for (const line of text.split('\n')) {
+    let msg;
+    try { msg = JSON.parse(line); } catch { continue; } // Startup diagnostics.
+    const reply = msg?.response;
+    if (msg?.type !== 'control_response' || reply?.request_id !== 'usage' || reply.subtype !== 'success') continue;
+    const limits = reply.response?.rate_limits?.limits;
+    if (!Array.isArray(limits)) return null;
+    const reading = { at };
+    for (const w of limits) {
+      const pct = w?.percent, resets = typeof w?.resets_at === 'string' ? Date.parse(w.resets_at) : NaN;
+      if (!Number.isFinite(pct) || pct < 0 || pct > 100 || !Number.isFinite(resets) ||
+          resets <= at || resets > at + (10080 + 5) * 60_000) continue;
+      if (w.kind === 'weekly_all') reading.week = { pct, resets };
+      if (w.kind === 'weekly_scoped' && w.scope?.model?.display_name === 'Fable') reading.fable = { pct, resets };
+    }
+    return reading.week || reading.fable ? reading : null;
+  }
+  return null;
+}
+
+// The statusline omits model-specific limits. Send one control request and close
+// stdin without a user message. Claude Code handles the subscription login.
+function refreshClaudeQuota(home, customHome, fixedTime) {
+  const cmd = quotaCommand('claude', home, customHome);
+  if (!cmd) return null;
+  return new Promise(resolve => {
+    const env = { ...process.env };
+    delete env.ANTHROPIC_API_KEY;
+    const args = ['-p', '--safe-mode', '--no-session-persistence',
+      '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'];
+    let child;
+    try { child = spawnQuota(cmd, args, 'pipe', env); } catch { return resolve(null); }
+    if (!child) return resolve(null);
+    const bytes = Buffer.alloc(256 * 1024);
+    let size = 0;
+    const stop = watchQuota(child, 15_000, ok => {
+      resolve(ok ? claudeObservation(bytes.toString('utf8', 0, size), fixedTime ?? Date.now()) : null);
+    });
+    child.stdout.on('data', chunk => {
+      if (size + chunk.length > bytes.length) return stop();
+      size += chunk.copy(bytes, size);
+    });
+    child.stdin.end(JSON.stringify({ type: 'control_request', request_id: 'usage',
+      request: { subtype: 'get_usage', skip_behaviors: true } }) + '\n');
+  });
 }
 
 // Codex app-server uses newline-delimited JSON over stdio. Ask only for
@@ -4253,7 +4305,7 @@ function cmp(a, b) {
   return 0;
 }
 
-const HELP = `usage: node collect.mjs [--home <dir>] [--state <dir> | --no-state] [--no-rg] [--now <ms>] [--no-devcontainers] [--no-claude] [--no-codex] [--no-copilot] [--no-opencode] [--no-agy] [--no-quotas] [--docker-timeout <ms>] [--pretty] [--limits | --agy-limits] [--agy-quota-network] [--copilot-quota-network] [--codex-quota-network] [--omp-quotas [--omp-quota-network] | --no-omp-quotas]\n`;
+const HELP = `usage: node collect.mjs [--home <dir>] [--state <dir> | --no-state] [--no-rg] [--now <ms>] [--no-devcontainers] [--no-claude] [--no-codex] [--no-copilot] [--no-opencode] [--no-agy] [--no-quotas] [--docker-timeout <ms>] [--pretty] [--limits | --agy-limits] [--agy-quota-network] [--claude-quota-network] [--copilot-quota-network] [--codex-quota-network] [--omp-quotas [--omp-quota-network] | --no-omp-quotas]\n`;
 
 async function main(argv) {
   const t0 = Date.now();
@@ -4281,10 +4333,11 @@ async function main(argv) {
   };
   // omp's files are written before the folder is read, so this run already shows them. Local
   // only: connected machines get --no-quotas.
-  const [agyLim, freshCopilot, codexCheck] = await Promise.all([
+  const [agyLim, freshCopilot, codexCheck, claudeOnline] = await Promise.all([
     on('agy') && opt.agyQuotaNetwork && !opt.limits ? agyLimits(home, now, customHome) : null,
     on('copilot') && opt.copilotQuotaNetwork && !opt.agyLimits ? refreshCopilotQuota(home, customHome, opt.now) : null,
     on('codex') && opt.codexQuotaNetwork && !opt.agyLimits ? refreshCodexQuota(home, customHome, opt.now) : null,
+    on('claude') && opt.claudeQuotaNetwork && !opt.agyLimits ? refreshClaudeQuota(home, customHome, opt.now) : null,
     quotaDir && (opt.ompQuotas || opt.ompOff) && (async () => (opt.ompQuotas
       ? ompQuotas(quotaDir, home, customHome, opt.ompQuotaNetwork, () => opt.now ?? Date.now()) : ompOff(quotaDir)))().catch((e) => {
       process.stderr.write(`collect: omp limits not ${opt.ompQuotas ? 'kept' : 'removed'}: ${e.message}\n`);
@@ -4293,7 +4346,7 @@ async function main(argv) {
   const readCache = on('copilot') && !opt.agyLimits;
   const cacheAt = readCache ? opt.now ?? Date.now() : undefined;
   const cpCache = readCache ? readCopilotCache(copilotCacheFile(home, !customHome)) : [];
-  const online = { ...codexCheck, ...(freshCopilot && { copilotOnline: freshCopilot }) };
+  const online = { ...codexCheck, ...(freshCopilot && { copilotOnline: freshCopilot }), ...(claudeOnline && { claudeOnline }) };
   if (opt.limits || opt.agyLimits) {
     const limits = on('claude') && !opt.agyLimits ? claudeLimits(home) : null;
     // The widget reads Codex's session file itself: `codexLogin` tells it whose a reading is

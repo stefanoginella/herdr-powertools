@@ -2,8 +2,8 @@ import { usageView as view } from "../../../../docs/tests/usage-host.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { events } from "../../../../docs/tests/mod-view.mjs";
-import { AGENTS, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, OMP_QUOTAS, OMP_QUOTA_NETWORK, quotaAgentsOn } from "./usage-agents.js";
-import { mergeAgy, codexFiveHour, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, ompFlags } from "./subscriptions.js";
+import { AGENTS, CLAUDE_QUOTA_NETWORK, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, OMP_QUOTAS, OMP_QUOTA_NETWORK, quotaAgentsOn } from "./usage-agents.js";
+import { mergeAgy, codexFiveHour, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, settingsSources, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, ompFlags } from "./subscriptions.js";
 import { widgetRows, dur, codexPick, codexLast, sampledCodexWeek } from "./limits.js";
 import { WEEK_MS, HOUR_MS } from "./pace.js";
 
@@ -12,7 +12,7 @@ const dashboard = "agent-usage.limits";
 
 function widget(state, host = {}) {
   const { cx, settle } = events();
-  const mod = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, beginCodexCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, ompFlags, widgetRows, dur, shared: key => state[key],
+  const mod = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, ompFlags, widgetRows, dur, shared: key => state[key],
     appHome: () => "/fixture", checking: () => true, app: () => ({ active: true }), theme: () => ({}), layout: () => null, ...host });
   mod.init(cx, "side");
   mod.side = (_t, rows) => rows;
@@ -369,6 +369,40 @@ test("an old manual poll cannot end the new refresh after switching off and back
   pending[1]({});
   await fresh;
   assert.ok(!mod.refreshing);
+});
+
+test("Claude and Fable keep separate percentages between active online polls", async () => {
+  let now = Date.now(), active = false, checks = 0;
+  const state = { "agent-usage.codex": false, [CLAUDE_QUOTA_NETWORK]: true };
+  const { mod, cx, settle } = widget(state, {
+    Date: class extends Date { static now() { return now; } },
+    app: () => ({ active }),
+    exec: async (_cmd, args) => {
+      const limits = { claude: { at: now, week: { pct: 23, resets: now + HOUR_MS } } };
+      if (args.includes("--claude-quota-network")) {
+        checks++;
+        limits.claudeOnline = { at: now, fable: { pct: 67, resets: now + HOUR_MS } };
+      }
+      return { code: 0, stdout: JSON.stringify({ limits }) };
+    },
+  });
+  await mod.look(cx, true);
+  assert.equal(checks, 0);
+  active = true;
+  await mod.look(cx, false);
+  now += 60_000;
+  await mod.look(cx, false);
+  assert.equal(checks, 1);
+  const rows = mod.render(cx);
+  assert.deepEqual(rows.map(r => [r.label, r.pct]), [["Claude", 23], ["Fable", 67]]);
+  assert.equal(rows[1].agent.split(":")[1], "claude");
+  now += 240_000;
+  await mod.look(cx, false);
+  assert.equal(checks, 2);
+  state["agent-usage.claude"] = false;
+  assert.deepEqual(mod.render(cx), []);
+  await settle();
+  assert.equal(checks, 2);
 });
 
 test("Codex online is opt-in, local, active-only and independent of the session tail", async () => {

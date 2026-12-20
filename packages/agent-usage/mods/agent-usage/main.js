@@ -50,7 +50,7 @@ import { collectorPath, runLocal } from "./local-run.js";
 import { prepareRemote, runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
 import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, COLLECT_DEVCONTAINERS } from "./usage-agents.js";
-import { beginCheck, beginCodexCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt, visibleAgy } from "./subscriptions.js";
+import { beginCheck, beginClaudeCheck, beginCodexCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt, visibleAgy } from "./subscriptions.js";
 import { simpleMode, modeRevision } from "./usage-mode.js";
 import { compactView } from "./compact.js";
 import UsageSettings from "./settings.js";
@@ -60,7 +60,7 @@ const currentKey = enabled => collectionKey(enabled, quotaPrefs(shared));
 const withoutCodex = views => Object.fromEntries(Object.entries(views ?? {}).filter(([id]) => id !== "codex" && !id.startsWith("q:codex:")));
 // A hidden source takes no part in the automatic merge (sourceGroups()): saved views that group
 // sources are of the visibility they were made under (the snapshot's `hidden`).
-const codexSig = prefs => JSON.stringify([prefs.codexSources, prefs.hidden]);
+const cliKey = prefs => JSON.stringify([prefs.claudeSources, prefs.codexSources, prefs.hidden]);
 const sameHidden = (snap, prefs) => JSON.stringify(snap?.hidden ?? {}) === JSON.stringify(prefs.hidden);
 const displayName = (id, view) => view?.label ?? AGENTS[id] ?? subscriptionName(id, shared("names.hidden") === true);
 const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
@@ -291,8 +291,10 @@ function startCollection(cx, view) {
   const startChecks = machine => {
     const agy = prefs.online && on.includes("agy") && beginCheck(shared, setShared, "agy", machine);
     const copilot = prefs.copilotOnline && on.includes("copilot") && beginCheck(shared, setShared, "copilot", machine);
+    const claude = prefs.claudeOnline && beginClaudeCheck(shared, setShared, machine);
     const codex = prefs.codexOnline && beginCodexCheck(shared, setShared, machine);
-    if (agy || copilot || codex) checks.set(machine, limits => {
+    if (agy || copilot || claude || codex) checks.set(machine, limits => {
+      if (claude) claude(limits?.claudeOnline);
       if (codex) codex(limits);
       if (agy) agy(limits?.agy);
       if (copilot) copilot(limits?.copilotOnline);
@@ -596,7 +598,7 @@ export default class Usage extends View {
       // Before cacheAt, snapshots could contain a different login’s trail.
       if (s.weeks.copilot?.cacheKey && !s.cacheAt) return;
       if (s.accounts?.copilot && !s.weeks.copilot?.cacheKey) return;
-      this.buildCodexViews(s, quotaPrefs(shared));
+      this.buildCliViews(s, quotaPrefs(shared));
       this.snap = s;
       this.version++;
       this.rising(cx);
@@ -693,9 +695,16 @@ export default class Usage extends View {
 
   // Keep the snapshot's offline views intact. CLI readings live in shared
   // state and can change between collections, including from a sidebar poll.
-  buildCodexViews(snap, prefs) {
-    this.codexSig = codexSig(prefs);
-    this.codexViews = {};
+  buildCliViews(snap, prefs) {
+    this.cliSig = cliKey(prefs);
+    this.cliViews = {};
+    const now = Date.now();
+    for (const source of prefs.claudeSources) {
+      const id = source.id;
+      // The CLI gives no account id. Never mix its week with a statusline or linked reading.
+      if (id === "claude" && (snap.weeks.claude?.at || snap.imports?.claude)) continue;
+      this.cliViews[id] = { ...weekView({ rows: [], [id]: source }, now, id), source: source.source };
+    }
     if (!prefs.codexSources.length) return;
     // Before the first scan finishes, reconstruct the native windows from
     // the saved session reading, and the rows that split a linked reading
@@ -704,7 +713,7 @@ export default class Usage extends View {
     const codex = this.data?.codex ?? (snap.codex && { ...snap.codex, weeks: w?.earlier, acct: snap.acct?.codex,
       week: w?.end ? { pct: w.pct, resets: w.end, samples: w.samples, trail: w.readings, restarts: w.restarts } : null });
     const rows = this.data?.rows ?? digestRows(snap.codexRows, "codex");
-    this.codexViews = this.codexViewsOf(codex, rows, snap.quotas ?? [], prefs, Date.now(), snap.at);
+    Object.assign(this.cliViews, this.codexViewsOf(codex, rows, snap.quotas ?? [], prefs, now, snap.at));
   }
 
   // Codex's views with its online readings (the files linked with them too), at `now`. They are made
@@ -718,21 +727,21 @@ export default class Usage extends View {
 
   // Also when a visibility changed: the file imports are grouped again from the collection in
   // memory (a restored snapshot's wait for one: reading() leaves them out meanwhile).
-  followCodex(cx) {
+  followCli(cx) {
     const prefs = quotaPrefs(shared);
     const stale = this.data && !sameHidden(this.snap, prefs);
-    if (!this.snap || this.codexPending || (this.codexSig === codexSig(prefs) && !stale)) return;
-    this.codexPending = true;
+    if (!this.snap || this.cliPending || (this.cliSig === cliKey(prefs) && !stale)) return;
+    this.cliPending = true;
     cx.spawn(async task => {
       await task.sleep(0);
-      this.codexPending = false;
+      this.cliPending = false;
       // A cancelled preview drops its snapshot while this task sleeps.
       if (!this.snap) return;
       const live = quotaPrefs(shared);
       if (this.data && !sameHidden(this.snap, live)) {
         this.snap = { ...this.snap, hidden: live.hidden, imports: importedViews(this.data, this.snap.quotas ?? [], live, this.snap.at) };
       }
-      this.buildCodexViews(this.snap, live);
+      this.buildCliViews(this.snap, live);
       this.version++;
       this.shapes.clear();
       task.notify();
@@ -773,7 +782,7 @@ export default class Usage extends View {
     if (!current()) return;
     // A reading linked to a built-in agent is drawn in that agent's place, with its projects:
     // the colors go by what is drawn. Codex's online readings are linked at each rebuild
-    // (buildCodexViews()), from the rows kept in the snapshot.
+    // (buildCliViews()), from the rows kept in the snapshot.
     // A source of Codex's account joins it without a link, an online one maybe after this scan. With
     // no reading of its own (no session files), the Codex row takes the account of its sources
     // when they name one (sourceGroups()).
@@ -836,7 +845,7 @@ export default class Usage extends View {
       this.hoverBar = null;
     }
     this.data = data;
-    this.buildCodexViews(snap, quotaPrefs(shared));
+    this.buildCliViews(snap, quotaPrefs(shared));
     this.localTz = data.tz;
     this.cache = new Map(RANGES.map((r) => [`${r.id}|`, ranges[r.id]]));
     this.pending.clear();
@@ -1087,10 +1096,10 @@ export default class Usage extends View {
     if (this.memo?.key === key && wallTime < this.memo.expires) return this.memo;
     const s = this.snap;
     const now = s?.at ?? Date.now();
-    const codex = this.codexSig === codexSig(prefs) ? this.codexViews : null;
+    const cli = this.cliSig === cliKey(prefs) ? this.cliViews : null;
     const saved = sameHidden(s, prefs) ? s?.imports : null;
-    const imports = codex && prefs.codexSources.length ? withoutCodex(saved) : saved;
-    const weeks = { ...dashboardWeeks(s?.weeks, prefs.online), ...imports, ...codex, ...(prefs.copilotOnline && s?.accounts) };
+    const imports = cli && prefs.codexSources.length ? withoutCodex(saved) : saved;
+    const weeks = { ...dashboardWeeks(s?.weeks, prefs.online), ...imports, ...cli, ...(prefs.copilotOnline && s?.accounts) };
     for (const id of Object.keys(weeks)) {
       weeks[id] = linkedViewAt(weeks[id], wallTime);
     }
@@ -1208,7 +1217,7 @@ export default class Usage extends View {
         .child(div().child(`${working} ${working === 1 ? "agent" : "agents"} working`)));
     }
     el.child(div().flex_1());
-    const setup = s?.claudeInstalled && !s.weeks.claude?.at && !s.imports?.claude && !quotaPrefs(shared).hidden.claude;
+    const setup = s?.claudeInstalled && !s.weeks.claude?.at && !s.imports?.claude && !this.cliViews?.claude && !quotaPrefs(shared).hidden.claude;
     if (setup) {
       el.child(div().id("usage-setup-claude").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).px(7).py(3).rounded(4).cursor_pointer().text_size(LABEL)
         .text_color(t.accent).hover(st => st.bg(t.hover))
@@ -2605,7 +2614,7 @@ export default class Usage extends View {
     const t = theme();
     const enabled = agentsOn(shared);
     this.followSettings(cx, enabled);
-    this.followCodex(cx);
+    this.followCli(cx);
     const root = v_flex().id("usage").size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(BODY)
       .track_focus(this.handle).tab_index(0).tab_stop(false)
       .on_key_down((e, cx) => this.key(e, cx))

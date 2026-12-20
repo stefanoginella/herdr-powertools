@@ -27,7 +27,7 @@ Install the mod packages under `packages/`, then install `layouts/herdr-powertoo
 
 ## Watch out
 
-Agent Usage needs Node.js 18+ on each machine it reads. Claude Code session history works without a statusline. Offer the bundled statusline helper for limits and keep existing custom displays intact. Read Pi quota files on this computer only. Keep Codex, Copilot and Antigravity online checks off by default. Each needs its own permission, which covers this computer and connected machines.
+Agent Usage needs Node.js 18+ on each machine it reads. Claude Code session history works without a statusline. Offer the bundled statusline helper for limits and keep existing custom displays intact. Read Pi quota files on this computer only. Keep Claude, Codex, Copilot and Antigravity online checks off by default. Each needs its own permission, which covers this computer and connected machines.
 
 Run Git and ripgrep on the machine holding the project. GitHub marks use an authenticated `gh`. The optional message writer sends the change to the chosen provider when requested. Finder, Trash and the system clipboard integrations are Mac-specific. Spotify Mini works on macOS only. Keep the pane gaps option’s `set` and the optional blocks’ `hidden: true` so Herdr can load the layout without their packages. Keep real identifiers for actions while drawing disguised names. Screenshots use a separate demo workspace.
 

@@ -16,7 +16,7 @@ On Windows, if you selected a WSL distribution for **This computer**, install No
 
 | App | Session usage | Where limits come from |
 |---|---|---|
-| Claude Code | Transcripts and reported costs | [Statusline cache](#set-up-claude-code) for weekly and five-hour limits. A helper is included. |
+| Claude Code | Transcripts and reported costs | [Statusline cache](#set-up-claude-code) for weekly and five-hour limits. An optional [online check](#online-quota-checks) adds the Fable week. |
 | Codex | Session files and estimated costs | Account limits from sessions or an optional [online check](#online-quota-checks) with Codex CLI. |
 | GitHub Copilot CLI | Session files and credits or premium requests | Cached monthly quota or Free balances. An [online check](#online-quota-checks) is optional. |
 | Antigravity CLI | Local planner replies, without prices | Weekly and five-hour limits require an [online check](#online-quota-checks). |
@@ -32,7 +32,7 @@ To stop Agent Usage checks in every layout, turn off **Agent Usage** in **[Power
 
 Click **Settings** in Agent Usage or open [Power Tools Settings](powertools-settings.md) → **Agent Usage** from the command palette. If Power Tools Settings is absent or lacks the new panel, Agent Usage opens the same four tabs in a standalone dialog. The steps below work in either dialog.
 
-**Upgrading?** Update both packages if you have both installed. Your agent switches, devcontainer preference, model rules, custom prices and history carry over. Keep a working Claude statusline. Agent Usage includes local Antigravity transcripts by default when present. Codex, Copilot and Antigravity online checks stay off unless you enable them separately. An older Copilot link without a recorded cache and machine needs [confirmation](#online-quota-checks) before the readings combine.
+**Upgrading?** Update both packages if you have both installed. Your agent switches, devcontainer preference, model rules, custom prices and history carry over. Keep a working Claude statusline. Agent Usage includes local Antigravity transcripts by default when present. Claude, Codex, Copilot and Antigravity online checks stay off unless you enable them separately. An older Copilot link without a recorded cache and machine needs [confirmation](#online-quota-checks) before the readings combine.
 
 | Tab | What you can change |
 |---|---|
@@ -80,7 +80,7 @@ A reading that isn’t linked to a built-in row has no project shares or **Burni
 
 ### Set up Claude Code
 
-**If Claude limits already appear, keep your current setup.** Claude Code session history works without a statusline. The built-in quota reader needs a compatible cache. You can use the included helper without writing a script.
+**If Claude limits already appear, keep your current setup.** Claude Code session history works without a statusline. The offline quota reader needs a compatible cache. You can use the included helper without writing a script.
 
 Open **Subscriptions → Set up Claude**. The dashboard also offers **Set up Claude** when it detects Claude Code projects without a reading. Check the settings file shown, normally `~/.claude/settings.json`, for an existing `statusLine` entry before choosing a path below.
 
@@ -143,6 +143,10 @@ The switch shows permission. The text below the provider shows the outcome for e
 Turn off **Check online** to prevent new checks. A running command may finish. Turning off the agent in **Collection** pauses checks and keeps the permission for later.
 
 On Windows the optional online checks use Windows PowerShell to keep each command and its child processes together. If the system prevents that setup, Agent Usage skips the command. Local usage collection still works.
+
+**Claude.** Turn on **Subscriptions → Claude → Check online** and press `r` in Agent Usage. Claude Code checks usage without sending a prompt. When it reports a separate weekly limit for Fable, **Fable** appears with the Claude icon in the sidebar, dashboard and Simple mode. Each machine has its own Fable reading and **Show** switch. You can hide Claude and keep Fable visible.
+
+Your statusline and linked readings keep supplying the Claude row. If neither is available, the local CLI can supply the account-wide week. Turning off online checks hides Fable and that fallback. The check requires a signed-in Claude Code version that supports the `get_usage` control request.
 
 **Codex.** Each machine uses its own Codex CLI sign-in to ask for five-hour and weekly account limits through [Codex app-server](https://developers.openai.com/codex/app-server/). This requires a ChatGPT login. The check starts no conversation and reads no credentials. Apart from the check, Agent Usage reads the account ID from Codex CLI’s sign-in file, also in dev containers, and saves only a digest of it. That file holds your tokens too: nothing else from it is saved, shown, logged or sent. It keeps the latest readings separate from session history and Pi files.
 
