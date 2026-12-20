@@ -265,10 +265,12 @@ public static class HerdrPdh {
 // -ErrorAction Stop: without it a failed Get-CimInstance still exits 0 (tried on Windows 11),
 // and the RAM size would be kept empty; with it the exit code is 1 and the call is asked again.
 export const WIN_ONCE = [
-  // Windows PowerShell writes to a pipe in the console's OEM code page (850 on a German one),
-  // which turns the "ü" of a local counter name or a drive label into U+FFFD: UTF-8 instead,
-  // with no BOM to stick to the first key.
-  "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false",
+  // Changing Console.OutputEncoding also changes the console code page. On Russian
+  // Windows PDH then returns English names while the next typeperf process expects
+  // Russian. Encode only the stdout stream and keep Seen()'s raw OEM lines in order.
+  "$writer = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), [Text.UTF8Encoding]::new($false))",
+  "$writer.AutoFlush = $true",
+  "[Console]::SetOut($writer)",
   'Write-Output "drive=$env:SystemDrive"',
   'Write-Output ("ram_total=" + (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory)',
   // counter_0= ... the local name of each of WIN_COUNTERS, in order (empty when it has none),

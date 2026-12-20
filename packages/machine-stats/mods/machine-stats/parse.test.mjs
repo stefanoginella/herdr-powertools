@@ -684,8 +684,8 @@ test("WIN_ONCE asks Windows for each counter's local name, and how typeperf will
   assert.match(WIN_ONCE, /\$l = \[HerdrPdh\]::Local\(\$p\); Write-Output \("counter_" \+ \$i \+ "=" \+ \$l\); try \{ \[HerdrPdh\]::Seen\(\$i, \$p, \$l\) \} catch \{\}; \$i\+\+/);
 });
 
-test("WIN_ONCE has PowerShell answer in UTF-8, before anything it prints", () => {
-  assert.ok(WIN_ONCE.startsWith("[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false"));
+test("WIN_ONCE leaves the console encoding alone when looking up counters", () => {
+  assert.doesNotMatch(WIN_ONCE, /\[Console\]::OutputEncoding\s*=/i);
 });
 
 test("parseWinOnce keeps each counter's names as typeperf will write them", () => {
@@ -842,6 +842,20 @@ test("on Windows: the C# compiles and writes a name's bytes straight to the pipe
   assert.equal(compiled.status, 0, said(compiled));
   // Whole lines, in place among PowerShell's own: an object without an instance, and one with.
   assert.deepEqual(text(compiled).split(/\r?\n/).filter(Boolean), ["seen_7=System\tSystem Up Time", "seen_4=Disk (old)\tFree (%)", "compiled"]);
+});
+
+test("on Windows: WIN_ONCE writes UTF-8 without changing the console code page", { skip: !onWindows }, (t) => {
+  const check = ps([
+    "$before = [Console]::OutputEncoding.CodePage",
+    WIN_ONCE,
+    'Write-Output "probe=Память ü"',
+    'Write-Output ("unchanged=" + ($before -eq [Console]::OutputEncoding.CodePage))',
+  ].join("; "));
+  if (cantLoad(check)) return t.skip(cantLoad(check));
+  assert.equal(check.status, 0, said(check));
+  assert.match(text(check), /^drive=/, "no BOM before the first key");
+  assert.match(text(check), /^probe=Память ü$/m);
+  assert.match(text(check), /^unchanged=True$/m);
 });
 
 test("on Windows: WIN_ONCE tells each counter's name here, and how typeperf will write it", { skip: !onWindows }, (t) => {

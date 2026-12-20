@@ -50,11 +50,11 @@ Each machine is read on its own, so a slow one holds no other row back. A read t
 
 ## Limits
 
-- When collection starts, Machine Stats asks Windows for counter names in its display language. The current version was tested on English Windows and an earlier version on German Windows. Tests simulate Japanese, Chinese and Russian counter names and encodings.
+- When collection starts, Machine Stats asks Windows for counter names in its display language. The counter lookup has been tested on English and Russian Windows, and an earlier version on German Windows. Tests simulate Japanese, Chinese and Russian counter names and encodings.
 - Windows needs admin rights for the CPU's temperature, so the temperature there is the GPU's. The CPU's power comes from Intel's counter, which most AMD processors don't have.
 - Linux CPU power needs `/sys/class/powercap/intel-rapl:0/energy_uj` to be readable by the account (above).
 - The figures are saved with Herdr's state, and a row shows none more than three minutes old: removed, or before a restart's first read, the package leaves no old sample on screen.
-- Tried on macOS with a Windows 11 machine connected, Ubuntu in WSL, and a native Ubuntu 20.04.6 remote with Intel integrated graphics. Running Herdr itself on Windows remains untested.
+- Tried on macOS with a Windows 11 machine connected, Ubuntu in WSL, and a native Ubuntu 20.04.6 remote with Intel integrated graphics. An automated check also verified local readings in Herdr on Russian Windows 11.
 
 ## In your own layout
 
