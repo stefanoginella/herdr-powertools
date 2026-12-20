@@ -1107,23 +1107,29 @@ test('a surviving direct reply cannot prove that a restored worktree was in a re
   }
 });
 
-test('equal totals cannot identify two restored worktree replies as expired direct replies', t => {
-  const { tree, repo, root, home, session, scan, legacy, file: history } = worktreeHome(t);
-  const hidden = [session('a', tree, 15), session('b', tree, 25)];
-  for (const file of hidden) fs.renameSync(file, file + '.away');
-  session('name', repo);
-  const direct = [session('c', repo, 20), session('d', repo, 20)];
-  legacy(scan('--no-state'));
-  const written = new Date((fs.statSync(direct[1]).mtimeMs + fs.statSync(history).mtimeMs) / 2);
-  fs.utimesSync(history, written, written);
-  for (const file of direct) fs.rmSync(file);
-  for (const file of hidden) fs.renameSync(file + '.away', file);
-  const joined = scan();
-  assert.deepEqual(joined.rows.map(r => [r.project, r.out, r.n]), [[repo, 80, 4]]);
-  assert.equal(total(joined.sessions, 'n'), 4);
-  session('other', path.join(home, 'elsewhere', 'demo'));
-  assert.deepEqual(scan().rows.map(r => [r.project, r.out]).sort(), [[repo, 40], [root, 40]].sort());
-});
+// A changed permission or name leaves the same file times as a restored
+// file. The saved total already holds this worktree, so matching counts win.
+for (const change of ['permissions', 'name']) {
+  test('a matching worktree total is counted once after only its file ' + change + ' changed', t => {
+    const { tree, repo, session, scan, legacy, file: history } = worktreeHome(t);
+    session('name', repo);
+    const file = session('a', tree, 40);
+    const original = scan('--no-state');
+    legacy(original);
+    // Keep the write and the change apart even on coarse filesystem clocks.
+    const written = new Date((fs.statSync(file).mtimeMs + fs.statSync(history).mtimeMs) / 2);
+    fs.utimesSync(history, written, written);
+    if (change === 'permissions') fs.chmodSync(file, 0o600);
+    else {
+      fs.renameSync(file, file + '.away');
+      fs.renameSync(file + '.away', file);
+    }
+    for (const doc of [scan(), scan()]) {
+      assert.deepEqual(doc.rows, original.rows);
+      assert.deepEqual(doc.sessions, original.sessions);
+    }
+  });
+}
 
 test('one legacy repository total can contain usage from two different worktree folders', t => {
   const { root, repo, tree, session, scan, legacy } = worktreeHome(t);

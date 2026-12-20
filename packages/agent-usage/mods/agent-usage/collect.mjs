@@ -3383,11 +3383,6 @@ function splitLegacy(parts, scanned, key, { confirmed, contributions, written },
       const source = sourceKey(key, tree);
       const paired = other !== k && (groups.has(other) || replaced.has(other));
       if (!paired && !parts.has(source)) {
-        if (!sessions && restoredFiles(tree, written, contributions)) {
-          // Even matching counters cannot identify a restored file.
-          parts.set(k, { ...old, origin: null });
-          continue;
-        }
         // A later append can also touch a file whose shutdown counters
         // were already in the saved total. Accept either exact match.
         if (!sessions && earlier.length && old.agent === 'copilot') {
@@ -3404,9 +3399,11 @@ function splitLegacy(parts, scanned, key, { confirmed, contributions, written },
           confirmed.add(sessKey(old));
           continue;
         }
-        if (!covers(old, earlier[0])) {
+        if (!covers(old, earlier[0]) || (!sessions && !matches(earlier) && restoredFiles(tree, written, contributions))) {
           // A file can predate the old write and still have been unreadable.
-          // Incompatible counts cannot have included this worktree.
+          // Incompatible counts cannot have included this worktree. A changed
+          // permission or name leaves the same file times as a restored file,
+          // so those times count only when the counters differ too.
           parts.set(k, { ...old, origin: null });
           continue;
         }
