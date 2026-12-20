@@ -3461,7 +3461,19 @@ function keepGrowth(totals, scanned, replaced, key, sessions, contributions) {
       if (!live) continue;
       const earlier = beforeWrite(live, key, cutoff, contributions);
       const saved = credit.get(id);
-      if (earlier && (!saved || more(earlier, saved))) credit.set(id, earlier);
+      if (!earlier || (saved && !more(earlier, saved))) continue;
+      // The reconstruction leaves out what a shutdown summary added once
+      // its file changed after the cutoff. A source accounting for more
+      // replies keeps the counts it was already credited, up to what its
+      // files show now.
+      if (saved && !sessions) {
+        const enriched = beforeWrite(live, key, cutoff, contributions, true);
+        for (const f of ['in', 'cr', 'cw', 'pr']) {
+          const kept = Math.min(enriched?.[f] ?? 0, saved[f] ?? 0);
+          if (kept > (earlier[f] ?? 0)) earlier[f] = kept;
+        }
+      }
+      credit.set(id, earlier);
     }
     const sources = [...credit.values()];
     if (!sources.length) continue;

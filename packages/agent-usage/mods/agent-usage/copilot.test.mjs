@@ -691,6 +691,27 @@ test('a Copilot shutdown after an older save cannot absorb missing direct input'
   }
 });
 
+for (const backdated of [false, true]) {
+  test('credited Copilot shutdown counters stay credited when the worktree accounts for more replies, back-dated = ' + backdated, t => {
+    const { tree, repo, file, old, scan, legacy, nameRepo } = copilotHistory(t);
+    const reply = (id, out, ts = old) => ev('assistant.message', ts, { messageId: id, outputTokens: out });
+    nameRepo();
+    put(file, jl(start(old, tree), reply('a', 40), shutdown(40)));
+    const day = cop(scan())[0].d;
+    // An older writer is the first to save a second session of the worktree.
+    put(path.join(path.dirname(file), '..', 'y', 'events.jsonl'), jl(start(old, tree), reply('b', 10)));
+    legacy();
+    // Resuming the first session changes its file after that save.
+    const at = backdated ? old : NOW - H;
+    fs.appendFileSync(file, jl(resume(at, tree), reply('c', 10, at)));
+    for (const doc of [scan(), scan()]) {
+      const rows = cop(doc).filter(r => r.d === day);
+      assert.deepEqual(rows.map(r => [r.project, r.in, r.cr, r.pr]), [[repo, 20, 10, 1]]);
+      if (!backdated) assert.deepEqual(rows.map(r => [r.n, r.out]), [[2, 50]]);
+    }
+  });
+}
+
 test('an older reader can forward retained totals without disclosing the worktree breakdown', t => {
   const { tree, repo, file, old, scan, state } = copilotHistory(t);
   const usage = id => call(old, id, 'demo', { in: 0, out: 10 });
