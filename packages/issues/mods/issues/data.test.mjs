@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { app, data } from "../../../../docs/tests/issues-host.mjs";
 
 const { grouped, forAgent, search, sorted, classify, priorityOf, typeOf, areaOf, isBlockedLabel, priorityLabel, priorityLevels,
-  setPriority, editIssue, createLabel, addLabel, removeLabel, listLabels } = data;
+  setPriority, editIssue, createLabel, addLabel, removeLabel, listLabels, tidyBody } = data;
 
 test("priority labels in the spellings repositories use, from 0 (most urgent) to 3", () => {
   const priorities = {
@@ -171,6 +171,12 @@ test("a title and body are saved only over what editing started from", async () 
   let writes = github({ issue: { title: "Old", body: "One\r\ntwo\n" } });
   await editIssue("me/a", 7, { title: "New", body: "One\ntwo, three" }, { title: "Old", body: "One\ntwo" }, "/a", null);
   assert.deepEqual(writes, ["PATCH repos/me/a/issues/7 title=New body=One\ntwo, three"]);
+
+  // Only what changed is written: a description left alone keeps its first line's indent.
+  writes = github({ issue: { title: "Old", body: "\n    code\n" } });
+  await editIssue("me/a", 7, { title: "New" }, { title: "Old", body: "    code" }, "/a", null);
+  assert.deepEqual(writes, ["PATCH repos/me/a/issues/7 title=New"]);
+  assert.equal(tidyBody("\r\n \n    code\r\nmore \n\n"), "    code\nmore");
 
   writes = github({ issue: { title: "Old", body: "Changed by someone else" } });
   await assert.rejects(editIssue("me/a", 7, { title: "New", body: "Mine" }, { title: "Old", body: "One" }, "/a", null), /changed on GitHub after you started editing/);

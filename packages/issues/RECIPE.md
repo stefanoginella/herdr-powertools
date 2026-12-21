@@ -22,7 +22,7 @@ Install `mods/issues/` and give it a block with `{ "mod": "issues" }`, as a chil
 
 ## Watch out
 
-Start no `git` or `gh` by itself while the panel is hidden or another app is in front, and none at all with the feature off. Leave control characters out of copied text, since it is pasted into a terminal. Put the keyboard's focus on an element that takes no clicks, or Enter acts twice. Keep the stored issues under the 1 MiB that a mod's store accepts. Ask before creating a label the repository doesn't have. Don't save a title or body that changed on GitHub after editing began.
+Start no `git` or `gh` by itself while the panel is hidden or another app is in front, and none at all with the feature off. Leave control characters out of copied text, since it is pasted into a terminal. Put the keyboard's focus on an element that takes no clicks, or Enter acts twice. Keep the stored issues under the 1 MiB that a mod's store accepts. Ask before creating a label the repository doesn't have. Don't save a title or body that changed on GitHub after editing began (checked just before the write: GitHub can't make the write itself conditional), and write only the fields that changed.
 
 ## Done when
 

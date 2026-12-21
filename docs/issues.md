@@ -27,11 +27,11 @@ The open GitHub issues of the project you are in, in the right panel: what is re
 
 ## Change an issue
 
-An unfolded issue can be changed from the panel, as your `gh` login. GitHub decides what that login may change: labels need at least triage access to the repository, and the title and description write access unless you wrote the issue. When it refuses, the issue says why and nothing changes.
+An unfolded issue can be changed from the panel, as your `gh` login. GitHub decides what that login may change: labels need at least triage access to the repository, and the title and description write access unless you wrote the issue. When it refuses, the issue says why. A priority change is an add and a remove: if GitHub refuses the second, the first stays, and the panel reads the issue again to show what GitHub has.
 
 - **Priority** sets P0 to P3, or None. It adds the repository's own label for that level, such as `P1` or `high priority`, and removes the issue's other priority labels. Only the levels the repository has labels for are offered. A repository without any priority label is offered all four, and the panel asks before it creates the one you pick (`priority:P0` to `priority:P3`).
 - **Edit labels** lists the repository's other labels. Click one to add or remove it, or type to narrow the list. Enter or **+ Create** adds a label the repository doesn't have, after you confirm with **Create label**.
-- **Edit** turns the title and description into fields. **Save**, or Cmd+Enter (Ctrl+Enter on Windows and Linux), writes them to GitHub, and **Cancel** drops them. If the issue was changed on GitHub after you began, nothing is saved: copy your text, cancel, refresh and edit again.
+- **Edit** turns the title and description into fields. **Save**, or Cmd+Enter (Ctrl+Enter on Windows and Linux), writes them to GitHub, and **Cancel** drops them. Only what you changed is written, so a description you left alone stays exactly as it was. If the issue was changed on GitHub after you began, nothing is saved: copy your text, cancel, refresh and edit again. That check is made just before saving, and GitHub has no way to save only if nothing changed, so a change someone saves in that same moment is still overwritten. Text you type while a save runs stays in the fields.
 
 A change shows at once, and the panel then reads GitHub again. Nothing else is written: no comments, assignees or change of state, and no change to a label that exists.
 
