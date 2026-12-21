@@ -82,7 +82,7 @@ On macOS common images use the built-in `sips` tool. On Linux the image preview 
 
 The HTML tools need Python 3.9+ and the snapshot uses a local Chrome or Chromium browser. SSH machines use their standard shell tools, including `realpath`. Paths starting with `/` start at the Git project root, or at the page's folder outside Git. The server allows HTML, CSS, images and fonts. In the browser it also allows JavaScript, JSON, web manifests, WebAssembly, audio, video and captions. External URLs work in the browser.
 
-Each HTML asset must be smaller than 8 MiB. The server skips names starting with a dot. If you open a page inside a hidden folder, it can still load visible assets in its own folder and below it. A symbolic link must stay inside the project and point to a permitted file with the same extension.
+Each HTML asset must be smaller than 8 MiB. The server skips names starting with a dot. If you open a page inside a hidden folder, it can still load visible assets in its own folder and below it. A symbolic link must stay inside the project and point to a permitted file with the same extension. This also blocks links into hidden package folders such as `node_modules/.pnpm`.
 
 A file on another machine is edited the same way. It is saved by a short shell script that Herdr runs there, sent along with every save: nothing is installed on that machine, which only needs `sh`. The file keeps its permissions, and a save is refused when the file changed there meanwhile.
 

@@ -73,6 +73,7 @@ with tempfile.TemporaryDirectory() as tmp:
     readers = [(Project, "")]
     if os.name != "nt":
         readers.append((LocalShell, "shell"))
+        (root / "public").symlink_to(".build/site", target_is_directory=True)
         (root.parent / "outside.css").write_bytes(b"asset")
         for alias, target in [("hidden.css", ".hidden.css"), ("private.css", ".git/file.css"),
                               ("wrong.css", "source.py"), ("outside.css", "../outside.css"),
@@ -82,6 +83,9 @@ with tempfile.TemporaryDirectory() as tmp:
     for reader, machine in readers:
         for static in (True, False):
             check(reader(str(page), machine, draft if static else None), static)
+            if os.name != "nt":
+                linked = reader(str(root / "public" / page.name), machine, draft if static else None)
+                check(linked, static)
         hidden = root / ".html"
         hidden.write_bytes(b"saved")
         project = reader(str(hidden), machine)
@@ -116,10 +120,10 @@ function images(size, detected) {
 }
 
 test("both ImageMagick commands use the selected decoder and cache limits", async () => {
-  for (const [mode, memory] of [["full", "1GiB"], ["inline", "256MiB"]]) {
+  for (const [mode, memory, disk] of [["full", "1GiB", "2GiB"], ["inline", "256MiB", "0"]]) {
     const preview = images([640, 480]);
     await preview[mode]();
-    const limits = ["-limit", "memory", memory, "-limit", "map", memory, "-limit", "disk", "0"];
+    const limits = ["-limit", "memory", memory, "-limit", "map", memory, "-limit", "disk", disk];
     const first = "jpeg:home/cache/file.jpg[0]";
     assert.deepEqual(preview.calls, [
       ["magick", "identify", ...limits, "-ping", "-format", "%w %h", first],
@@ -149,8 +153,10 @@ test("a mismatched macOS format skips sips conversion and keeps the requested de
   for (const call of preview.calls.slice(1)) assert.ok(call.includes("png:home/cache/file.png[0]"));
 });
 
-test("sips can report HEIF by its extension instead of the ImageMagick decoder name", async () => {
-  const preview = images([640, 480], "heif");
-  await preview.full("photo.heif");
-  assert.deepEqual(preview.calls.map(call => call[0]), ["sips", "sips"]);
+test("sips accepts both extensions for a HEIF image", async () => {
+  for (const path of ["photo.heif", "photo.heic"]) {
+    const preview = images([640, 480], "heif");
+    await preview.full(path);
+    assert.deepEqual(preview.calls.map(call => call[0]), ["sips", "sips"]);
+  }
 });

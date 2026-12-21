@@ -9,8 +9,8 @@ const MAX_BYTES = 50 * 1024 * 1024;
 const RASTER = /\.(png|jpe?g|gif|webp|bmp|ico|icns|tiff?|hei[cf]|avif)$/i;
 // Keep an automatically loaded Markdown asset below Core's 8 MiB stdout limit.
 const MAX_INLINE_BYTES = 8 * 1024 * 1024 - 1;
-const INLINE_IMAGE = { pixels: 40_000_000, memory: "256MiB" };
-const FULL_IMAGE = { pixels: 64_000_000, memory: "1GiB" };
+const INLINE_IMAGE = { pixels: 40_000_000, memory: "256MiB", disk: "0" };
+const FULL_IMAGE = { pixels: 64_000_000, memory: "1GiB", disk: "2GiB" };
 const RASTER_FORMAT = {
   png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp", bmp: "bmp", ico: "ico",
   icns: "icns", tif: "tiff", tiff: "tiff", heic: "heic", heif: "heic", avif: "avif",
@@ -305,7 +305,7 @@ async function raster(source, dir, extension, budget, run = exec) {
       const width = Number(/pixelWidth:\s*(\d+)/.exec(output)?.[1]);
       const height = Number(/pixelHeight:\s*(\d+)/.exec(output)?.[1]);
       const detected = /format:\s*(\w+)/.exec(output)?.[1];
-      if (width && height && (detected === decoder || detected === extension)) {
+      if (width && height && RASTER_FORMAT[detected] === decoder) {
         sizeLimit(width, height);
         const resize = Math.max(width, height) > 2400 ? ["-Z", "2400"] : [];
         await checked("sips", ["-s", "format", "png", ...resize, source, "--out", file], { timeout: 8000 }, run);
@@ -317,7 +317,7 @@ async function raster(source, dir, extension, budget, run = exec) {
       // Use ImageMagick for formats this macOS version cannot decode.
     }
   }
-  const limits = ["-limit", "memory", budget.memory, "-limit", "map", budget.memory, "-limit", "disk", "0"];
+  const limits = ["-limit", "memory", budget.memory, "-limit", "map", budget.memory, "-limit", "disk", budget.disk];
   try {
     const output = await checked("magick", ["identify", ...limits, "-ping", "-format", "%w %h", first], { timeout: 4000 }, run);
     const [width, height] = output.split(/\s+/).map(Number);

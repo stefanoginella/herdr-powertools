@@ -35,13 +35,21 @@ BROWSER_TYPES = {
     "aac": "audio/aac", "flac": "audio/flac", "opus": "audio/ogg",
 }
 
+# Resolve the selected directory and find its Git root in one remote call.
+PROJECT_REMOTE = r'''
+parent=$(realpath -- "$1") || exit 1
+printf '%s\0' "$parent"
+git -C "$parent" rev-parse --show-toplevel || :
+'''
+
 # Apply the same checks to the resolved remote path before sending any bytes.
 READ_REMOTE = '''
 root=$(realpath -- "$1") && file=$(realpath -- "$2") || exit 1
-limit=$3 page=$4 folder=$5 extension=$6
+limit=$3 page=$4 extension=$5
 prefix=${root%/}/
 case "$file" in "$prefix"*) relative=${file#"$prefix"} ;; *) exit 1 ;; esac
 if [ "$relative" != "$page" ]; then
+  case "$page" in */*) folder=${page%/*}/ ;; *) folder= ;; esac
   case "/${relative#"$folder"}" in */.*) exit 1 ;; esac
 fi
 case "$(printf '%s' "${file##*/}" | LC_ALL=C tr A-Z a-z)" in
@@ -54,20 +62,23 @@ esac
 class Project:
     def __init__(self, path, machine, draft=None):
         self.machine = machine
-        # Find the project from the selected folder, before following a file link.
-        self.path = PurePosixPath(path) if machine else Path(path)
-        if not machine:
-            self.path = self.path.parent.resolve() / self.path.name
-        self.root = self.path.parent
         self.draft = Path(draft) if draft else None
-        git = self.command("git", "-C", str(self.root), "rev-parse", "--show-toplevel")
-        try:
-            root = subprocess.check_output(git, stderr=subprocess.DEVNULL, timeout=6).decode().rstrip("\n")
-            candidate = type(self.path)(root)
-            if candidate.is_absolute() and self.path.is_relative_to(candidate):
-                self.root = candidate
-        except (OSError, subprocess.SubprocessError, UnicodeError):
-            pass
+        # Resolve the selected folder, but check a file link like any other asset.
+        self.path = PurePosixPath(path) if machine else Path(path)
+        if machine:
+            query = self.command("sh", "-c", PROJECT_REMOTE, "html-preview", str(self.path.parent))
+            result = subprocess.check_output(query, stderr=subprocess.DEVNULL, timeout=6).decode()
+            parent, root = result.split("\0", 1)
+            self.path = PurePosixPath(parent) / self.path.name
+        else:
+            self.path = self.path.parent.resolve() / self.path.name
+            git = ["git", "-C", str(self.path.parent), "rev-parse", "--show-toplevel"]
+            try:
+                root = subprocess.check_output(git, stderr=subprocess.DEVNULL, timeout=6).decode()
+            except (OSError, subprocess.SubprocessError, UnicodeError):
+                root = ""
+        candidate = type(self.path)(root.rstrip("\n"))
+        self.root = candidate if candidate.is_absolute() and self.path.is_relative_to(candidate) else self.path.parent
         self.page = self.path.relative_to(self.root).as_posix()
         self.folder = self.page.removesuffix(self.path.name)
 
@@ -99,7 +110,7 @@ class Project:
         if self.machine:
             data = subprocess.check_output(
                 self.command("sh", "-c", READ_REMOTE, "html-preview", str(self.root), str(file),
-                             str(MAX_ASSET + 1), self.page, self.folder, extension),
+                             str(MAX_ASSET + 1), self.page, extension),
                 stderr=subprocess.DEVNULL, timeout=8,
             )
         else:
