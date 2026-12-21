@@ -1,7 +1,6 @@
 """Serve one HTML file and its project assets to a local browser."""
 import http.server
 import json
-import mimetypes
 import os
 from pathlib import Path, PurePosixPath
 import secrets
@@ -19,17 +18,46 @@ IDLE = 15 * 60
 WIDTH, HEIGHT = 1080, 1440
 CSP = ("sandbox allow-same-origin; default-src 'none'; "
        "img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:")
+# The snapshot only needs the page and the assets its policy permits.
+SNAPSHOT_TYPES = {
+    "html": "text/html", "htm": "text/html", "css": "text/css",
+    "png": "image/png", "apng": "image/apng", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+    "gif": "image/gif", "webp": "image/webp", "svg": "image/svg+xml", "avif": "image/avif",
+    "bmp": "image/bmp", "ico": "image/x-icon",
+    "woff": "font/woff", "woff2": "font/woff2", "ttf": "font/ttf", "otf": "font/otf",
+}
+BROWSER_TYPES = {
+    **SNAPSHOT_TYPES,
+    "js": "text/javascript", "mjs": "text/javascript", "json": "application/json",
+    "wasm": "application/wasm", "webmanifest": "application/manifest+json",
+    "mp4": "video/mp4", "webm": "video/webm", "ogv": "video/ogg", "vtt": "text/vtt",
+    "mp3": "audio/mpeg", "wav": "audio/wav", "ogg": "audio/ogg", "m4a": "audio/mp4",
+    "aac": "audio/aac", "flac": "audio/flac", "opus": "audio/ogg",
+}
+
+# Apply the same checks to the resolved remote path before sending any bytes.
 READ_REMOTE = '''
 root=$(realpath -- "$1") && file=$(realpath -- "$2") || exit 1
-case "$file" in "${root%/}/"*) ;; *) exit 1 ;; esac
-[ -f "$file" ] && head -c "$3" "$file"
+limit=$3 page=$4 folder=$5 extension=$6
+prefix=${root%/}/
+case "$file" in "$prefix"*) relative=${file#"$prefix"} ;; *) exit 1 ;; esac
+if [ "$relative" != "$page" ]; then
+  case "/${relative#"$folder"}" in */.*) exit 1 ;; esac
+fi
+case "$(printf '%s' "${file##*/}" | LC_ALL=C tr A-Z a-z)" in
+  *."$extension") ;; *) exit 1 ;;
+esac
+[ -f "$file" ] && head -c "$limit" "$file"
 '''
 
 
 class Project:
     def __init__(self, path, machine, draft=None):
         self.machine = machine
-        self.path = PurePosixPath(path) if machine else Path(path).resolve()
+        # Find the project from the selected folder, before following a file link.
+        self.path = PurePosixPath(path) if machine else Path(path)
+        if not machine:
+            self.path = self.path.parent.resolve() / self.path.name
         self.root = self.path.parent
         self.draft = Path(draft) if draft else None
         git = self.command("git", "-C", str(self.root), "rev-parse", "--show-toplevel")
@@ -40,32 +68,50 @@ class Project:
                 self.root = candidate
         except (OSError, subprocess.SubprocessError, UnicodeError):
             pass
+        self.page = self.path.relative_to(self.root).as_posix()
+        self.folder = self.page.removesuffix(self.path.name)
 
     def command(self, *args):
         if self.machine:
             return ["hc", "exec", "--on", self.machine, "--timeout", "6", "--", *args]
         return list(args)
 
-    def read(self, relative):
-        if not relative or any(p in ("", ".", "..") or "\\" in p for p in relative.split("/")):
+    def check_path(self, relative, extension):
+        # Only the selected page and its parent folders may have hidden names.
+        if relative != self.page and "/." in "/" + relative.removeprefix(self.folder):
             raise FileNotFoundError
+        if not relative.lower().endswith("." + extension):
+            raise FileNotFoundError
+
+    def read(self, relative, static):
+        if any(p in ("", ".", "..") or "\\" in p or "\0" in p for p in relative.split("/")):
+            raise FileNotFoundError
+        if not self.machine and os.name == "nt" and ":" in relative:
+            raise FileNotFoundError
+        extension = relative.rpartition(".")[2].lower()
+        mime = (SNAPSHOT_TYPES if static else BROWSER_TYPES).get(extension)
+        if not mime:
+            raise FileNotFoundError
+        self.check_path(relative, extension)
         file = self.root / relative
         if self.draft and file == self.path:
-            return self.draft.read_bytes()
+            return self.draft.read_bytes(), mime
         if self.machine:
             data = subprocess.check_output(
-                self.command("sh", "-c", READ_REMOTE, "html-preview", str(self.root), str(file), str(MAX_ASSET + 1)),
+                self.command("sh", "-c", READ_REMOTE, "html-preview", str(self.root), str(file),
+                             str(MAX_ASSET + 1), self.page, self.folder, extension),
                 stderr=subprocess.DEVNULL, timeout=8,
             )
         else:
-            file = file.resolve()
-            if not file.is_relative_to(self.root) or not file.is_file():
+            file = file.resolve(strict=True)
+            self.check_path(file.relative_to(self.root).as_posix(), extension)
+            if not file.is_file():
                 raise FileNotFoundError
             with file.open("rb") as stream:
                 data = stream.read(MAX_ASSET + 1)
         if len(data) > MAX_ASSET:
             raise FileNotFoundError
-        return data
+        return data, mime
 
 
 class Server(http.server.ThreadingHTTPServer):
@@ -76,7 +122,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.cookie = f"herdr_html_{self.server_port}"
         self.token = secrets.token_urlsafe(24)
         self.last = time.monotonic()
-        route = quote(project.path.relative_to(project.root).as_posix())
+        route = quote(project.page)
         self.url = f"http://{self.host}/{route}?__herdr_preview={self.token}"
 
 
@@ -95,11 +141,10 @@ class Request(http.server.BaseHTTPRequestHandler):
         self.server.last = time.monotonic()
         relative = unquote(parts.path).removeprefix("/")
         try:
-            data = self.server.project.read(relative)
-        except (OSError, ValueError, subprocess.SubprocessError):
+            data, mime = self.server.project.read(relative, self.server.static)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             self.send_error(404)
             return
-        mime = mimetypes.guess_type(relative)[0] or "application/octet-stream"
         if mime == "text/html" and self.server.static:
             mime += "; charset=utf-8"
         self.send_response(200)

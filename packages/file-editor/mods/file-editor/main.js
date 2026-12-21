@@ -1729,7 +1729,7 @@ export default class FileEditor extends View {
         }));
     }
     if (d?.kind === "html") out.push(this.button(t, `fe-browser-${k}`, "Open in Browser",
-      "Open the saved HTML file and its project assets in your browser", does("open-browser")));
+      "Open trusted pages only. Scripts can read and share project web files, including JSON.", does("open-browser")));
     if (d?.kind === "image" && d.media && !d.mediaError) out.push(this.button(t, `fe-reload-image-${k}`, "Reload",
       "Reload this image", cx => this.refreshPreview(d, cx, true), { off: Boolean(d.previewJob) }));
     return out;
