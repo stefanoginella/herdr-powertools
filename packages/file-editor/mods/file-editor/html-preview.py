@@ -1,9 +1,13 @@
 """Serve one HTML file and its project assets to a local browser."""
+import base64
 import http.server
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
+import re
 import secrets
+import select
 import shutil
 import subprocess
 import sys
@@ -16,6 +20,10 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 MAX_ASSET = 8 * 1024 * 1024 - 1
 IDLE = 15 * 60
 WIDTH, HEIGHT = 1080, 1440
+# Herdr draws the snapshot as one image, and some GPUs can't hold one taller than 8192 px.
+MAX_HEIGHT = 8000
+RENDER_TIMEOUT = 24
+DECLARED_CHARSET = re.compile(rb"<meta\b[^>]*\bcharset\s*=", re.I)
 CSP = ("sandbox allow-same-origin; default-src 'none'; "
        "img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:")
 # The snapshot only needs the page and the assets its policy permits.
@@ -125,6 +133,17 @@ class Project:
         return data, mime
 
 
+def undeclared_utf8(page):
+    """Whether a page is UTF-8 but doesn't say so, which leaves the browser to guess."""
+    if DECLARED_CHARSET.search(page):
+        return False
+    try:
+        page.decode()
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
 class Server(http.server.ThreadingHTTPServer):
     def __init__(self, project, static):
         super().__init__(("127.0.0.1", 0), Request)
@@ -156,7 +175,9 @@ class Request(http.server.BaseHTTPRequestHandler):
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             self.send_error(404)
             return
-        if mime == "text/html" and self.server.static:
+        # The header wins over the page's own <meta>, so a saved page that declares an encoding keeps it.
+        # A draft is always UTF-8.
+        if mime == "text/html" and (self.server.static or undeclared_utf8(data)):
             mime += "; charset=utf-8"
         self.send_response(200)
         self.send_header("Content-Type", mime)
@@ -186,19 +207,127 @@ def chrome(home):
     raise RuntimeError("Install Chrome or Chromium on this desktop for HTML snapshots.")
 
 
+class DevTools:
+    """Chrome's DevTools protocol over a pair of pipes: JSON messages that end in a zero byte."""
+
+    def __init__(self, commands, replies):
+        self.commands, self.replies = commands, replies
+        self.deadline = time.monotonic() + RENDER_TIMEOUT
+        self.last, self.rest, self.answers, self.loaded = 0, bytearray(), {}, set()
+
+    def receive(self):
+        if not select.select([self.replies], [], [], max(0, self.deadline - time.monotonic()))[0]:
+            raise RuntimeError("The browser took too long to render this page.")
+        chunk = os.read(self.replies, 1 << 16)
+        if not chunk:
+            raise RuntimeError("The browser closed before it rendered this page.")
+        self.rest += chunk
+        if 0 not in chunk:
+            return
+        *messages, self.rest = self.rest.split(b"\0")
+        for message in map(json.loads, messages):
+            if "id" in message:
+                self.answers[message["id"]] = message
+            elif message.get("method") == "Page.lifecycleEvent" and message["params"]["name"] == "load":
+                self.loaded.add(message["params"]["loaderId"])
+
+    def call(self, method, session=None, **params):
+        self.last += 1
+        request = {"id": self.last, "method": method, "params": params}
+        if session:
+            request["sessionId"] = session
+        os.write(self.commands, json.dumps(request).encode() + b"\0")
+        while self.last not in self.answers:
+            self.receive()
+        answer = self.answers.pop(self.last)
+        if "error" in answer:
+            raise RuntimeError(f"The browser could not render this page: {answer['error'].get('message')}")
+        return answer["result"]
+
+    def capture(self, url):
+        """Return a PNG of the page from its top, its height, and whether the page goes on below it."""
+        target = self.call("Target.createTarget", url="about:blank")["targetId"]
+        session = self.call("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+        # A window as tall as the page would stretch what is sized to the screen (100vh).
+        # Keep the usual window and capture beyond it.
+        self.call("Emulation.setDeviceMetricsOverride", session, width=WIDTH, height=HEIGHT,
+                  deviceScaleFactor=1, mobile=False)
+        self.call("Page.enable", session)
+        self.call("Page.setLifecycleEventsEnabled", session, enabled=True)
+        page = self.call("Page.navigate", session, url=url)
+        if page.get("errorText"):
+            raise RuntimeError(f"The browser could not open this page: {page['errorText']}")
+        while page["loaderId"] not in self.loaded:
+            self.receive()
+        full = math.ceil(self.call("Page.getLayoutMetrics", session)["cssContentSize"]["height"])
+        height = min(max(full, HEIGHT), MAX_HEIGHT)
+        image = self.call("Page.captureScreenshot", session, format="png", captureBeyondViewport=True,
+                          clip={"x": 0, "y": 0, "width": WIDTH, "height": height, "scale": 1})
+        return base64.b64decode(image["data"]), height, full > height
+
+
+def attach(commands, replies, *command):
+    """Become the browser, which reads commands on descriptor 3 and answers on 4."""
+    import fcntl  # Unix only, as is this command.
+    ends = []
+    for end in (int(commands), int(replies)):
+        # Either pipe may already be 3 or 4: move both away first.
+        ends.append(fcntl.fcntl(end, fcntl.F_DUPFD, 10))
+        os.close(end)
+    for end, descriptor in zip(ends, (3, 4)):
+        os.dup2(end, descriptor)
+        os.close(end)
+    os.execv(command[0], command)
+
+
+def render(command, url):
+    child_in, commands = os.pipe()
+    replies, child_out = os.pipe()
+    try:
+        process = subprocess.Popen(
+            [sys.executable, __file__, "attach", str(child_in), str(child_out), *command, "--remote-debugging-pipe"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            pass_fds=(child_in, child_out),
+        )
+    finally:
+        os.close(child_in)
+        os.close(child_out)
+    try:
+        tools = DevTools(commands, replies)
+        result = tools.capture(url)
+        try:
+            tools.call("Browser.close")
+            process.wait(5)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            pass  # The picture is taken. The browser is killed below.
+        return result
+    finally:
+        process.kill()
+        process.wait()
+        os.close(commands)
+        os.close(replies)
+
+
 def snapshot(path, machine, draft, output, home):
     browser = chrome(home)
     with Server(Project(path, machine, draft), static=True) as server, tempfile.TemporaryDirectory() as profile:
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        command = [browser, "--headless", f"--user-data-dir={profile}", "--disable-extensions",
+                   "--no-first-run", "--no-proxy-server", "--hide-scrollbars"]
+        file = Path(output) / "page.png"
         try:
-            subprocess.run([
-                browser, "--headless", f"--user-data-dir={profile}", "--disable-extensions",
-                "--no-first-run", "--no-proxy-server", "--hide-scrollbars",
-                f"--window-size={WIDTH},{HEIGHT}", f"--screenshot={output}/page.png", server.url,
-            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=24)
+            if os.name == "nt":
+                # Windows can't hand over the pipes this way. Take the first screen, and always say where it stops.
+                subprocess.run([*command, f"--window-size={WIDTH},{HEIGHT}", f"--screenshot={file}", server.url],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+                               timeout=RENDER_TIMEOUT)
+                height, cut = HEIGHT, True
+            else:
+                image, height, cut = render(command, server.url)
+                file.write_bytes(image)
         finally:
             server.shutdown()
-    print(json.dumps({"width": WIDTH, "height": HEIGHT}))
+    print(json.dumps({"width": WIDTH, "height": height, "cut": cut}))
 
 
 def serve(path, machine):
@@ -227,7 +356,7 @@ def browser(path, machine):
 
 if __name__ == "__main__":
     try:
-        {"browser": browser, "snapshot": snapshot, "serve": serve}[sys.argv[1]](*sys.argv[2:])
+        {"attach": attach, "browser": browser, "snapshot": snapshot, "serve": serve}[sys.argv[1]](*sys.argv[2:])
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
         print(str(error), file=sys.stderr)
         sys.exit(1)

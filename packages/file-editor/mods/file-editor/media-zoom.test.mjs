@@ -697,6 +697,17 @@ test("an unsized SVG keeps its source links and steps relative to fit; HTML keep
   assert.equal(html.mediaView, undefined);
 });
 
+test("an HTML snapshot says where it stops only when the page goes on", () => {
+  const { open, draw, nodes } = editorView();
+  const d = open("html", { width: 1080, height: 4056, cut: false });
+  draw();
+  assert.equal(nodes.has("fe-cut-1"), false);
+  d.media = { width: 1080, height: 8000, cut: true };
+  draw();
+  assert.match(texts(nodes.get("fe-cut-1")).join(""), /stops at 8.?000 px\. Use Open in Browser/);
+  assert.equal(nodes.get("fe-media-frame-1").items[0].props.h, 334 * 8000 / 1080);
+});
+
 function pagedPreview() {
   const tiles = new Map();
   for (let n = 1; n <= 3; n++) {

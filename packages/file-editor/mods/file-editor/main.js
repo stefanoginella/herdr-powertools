@@ -2252,10 +2252,13 @@ export default class FileEditor extends View {
     else body = this.mediaFrame(d, frame, shown, current);
     return v_flex().flex_1().min_h(0)
       .when(!isHtml, el => el.child(this.zoomBar(t, d, current)))
-      .when(d.kind === "html", el => el.child(h_flex().h(32).flex_none().px(8).items_center()
+      .when(d.kind === "html", el => el.child(h_flex().h(32).flex_none().min_w(0).px(8).gap(8).items_center()
         .border_b(1).border_color(t.border).bg(t.surface)
         .child(this.button(t, `fe-refresh-${d.n}`, d.previewJob ? "Rendering…" : "Refresh", "Refresh this HTML snapshot",
-          cx => this.refreshPreview(d, cx, true), { off: Boolean(d.previewJob) }))))
+          cx => this.refreshPreview(d, cx, true), { off: Boolean(d.previewJob) }))
+        .when(Boolean(media.cut), bar => bar.child(div().id(`fe-cut-${d.n}`).flex_1().min_w(0).truncate()
+          .text_size(11).text_color(t.muted).tooltip("Open in Browser shows the whole saved page")
+          .child(`Preview stops at ${media.height.toLocaleString()} px. Use Open in Browser for the whole page.`)))))
       .when(Boolean(d.sourceLinks?.length), el => el.child(h_flex().id(`fe-source-links-${d.n}`).h(30).flex_none().min_w(0).gap(8).px(8)
         .items_center().overflow_x_scroll().border_b(1).border_color(t.border).text_size(11)
         .child(div().flex_none().text_color(t.muted).child("Source links"))
