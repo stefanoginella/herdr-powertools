@@ -119,6 +119,18 @@ cases = [
     ('<meta content="a > b" charset="iso-2022-jp"><p>\u65e5\u672c</p>'.encode("iso-2022-jp"), plain),
     ("<meta content='a \" > b' charset=iso-2022-jp><p>\u65e5\u672c</p>".encode("iso-2022-jp"), plain),
     ("<meta name=it's charset=iso-2022-jp><p>\u65e5\u672c</p>".encode("iso-2022-jp"), plain),
+    # The same three ways to write the tag, on bytes that nothing but the declaration tells from UTF-8.
+    (b'<meta content="a > b" charset="windows-1252"><p>\xc2\xa3</p>', plain),
+    (b"<meta content='a \" > b' charset=windows-1252><p>\xc2\xa3</p>", plain),
+    (b"<meta name=it's charset=windows-1252><p>\xc2\xa3</p>", plain),
+    # The word in a description, a comment or a script declares nothing.
+    (f'<meta name="description" content="a > charset=euc-kr"><p>{text}</p>'.encode(), named),
+    (f'<!-- <meta charset="euc-kr"> --><script>"<meta charset=euc-kr>"</script><p>{text}</p>'.encode(), named),
+    # An escape byte that isn't ISO-2022-JP's, as in a colored log.
+    (f"<pre>\x1b[31m{text}\x1b[0m</pre>".encode(), named),
+    (f"<![x y]><p>{text}</p>".encode(), named),
+    # Unfinished tags must not hold up the answer: the client below waits 5 seconds.
+    (b"<meta " * 40000, named),
     # Plain ASCII gets the header too: its scripts are read in the page's encoding.
     (b"<p>text</p>", named),
     # A tag that ends before the word doesn't declare it.

@@ -1,5 +1,6 @@
 """Serve one HTML file and its project assets to a local browser."""
 import base64
+from html.parser import HTMLParser
 import http.server
 import json
 import math
@@ -23,7 +24,10 @@ WIDTH, HEIGHT = 1080, 1440
 # Herdr draws the snapshot as one image, and some GPUs can't hold one taller than 8192 px.
 MAX_HEIGHT = 8000
 RENDER_TIMEOUT = 24
-DECLARED_CHARSET = re.compile(rb"<meta\b[^>]*\bcharset\s*=", re.I)
+# HTML wants the encoding declared in the first 1024 bytes. Browsers look a little further, and so does this.
+DECLARATION = 8192
+# How ISO-2022-JP switches to Japanese. It is the one encoding on the web whose pages also pass as UTF-8.
+ISO_2022_JP = re.compile(rb"\x1b(?:\$[@B]|\(I)")
 CSP = ("sandbox allow-same-origin; default-src 'none'; "
        "img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:")
 # The snapshot only needs the page and the assets its policy permits.
@@ -133,17 +137,29 @@ class Project:
         return data, mime
 
 
+class Declaration(HTMLParser):
+    """Whether a <meta> tag names the page's encoding."""
+    found = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "meta":
+            values = {name: (value or "").lower() for name, value in attrs}
+            old = values.get("http-equiv") == "content-type" and "charset" in values.get("content", "")
+            self.found = self.found or old or "charset" in values
+
+
 def undeclared_utf8(page):
     """Whether a page is UTF-8 but doesn't say so, which leaves the browser to guess."""
-    # ISO-2022-JP is the one encoding on the web whose pages also pass as UTF-8. Its escape byte tells it,
-    # however the tag that declares it is written.
-    if b"\x1b" in page or DECLARED_CHARSET.search(page):
-        return False
     try:
         page.decode()
     except UnicodeDecodeError:
         return False
-    return True
+    declaration = Declaration()
+    try:
+        declaration.feed(page[:DECLARATION].decode("latin-1"))
+    except (AssertionError, NotImplementedError):
+        pass  # Older Pythons stop at markup such as "<![x". What came before it counts.
+    return not (declaration.found or ISO_2022_JP.search(page))
 
 
 class Server(http.server.ThreadingHTTPServer):
