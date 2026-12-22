@@ -23,9 +23,7 @@ WIDTH, HEIGHT = 1080, 1440
 # Herdr draws the snapshot as one image, and some GPUs can't hold one taller than 8192 px.
 MAX_HEIGHT = 8000
 RENDER_TIMEOUT = 24
-# A quoted value may hold a ">", which doesn't end the tag.
-META = re.compile(rb"""<meta\b(?:[^>"']+|"[^"]*"|'[^']*')*""", re.I)
-CHARSET = re.compile(rb"\bcharset\s*=", re.I)
+DECLARED_CHARSET = re.compile(rb"<meta\b[^>]*\bcharset\s*=", re.I)
 CSP = ("sandbox allow-same-origin; default-src 'none'; "
        "img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:")
 # The snapshot only needs the page and the assets its policy permits.
@@ -137,7 +135,9 @@ class Project:
 
 def undeclared_utf8(page):
     """Whether a page is UTF-8 but doesn't say so, which leaves the browser to guess."""
-    if any(CHARSET.search(tag) for tag in META.findall(page)):
+    # ISO-2022-JP is the one encoding on the web whose pages also pass as UTF-8. Its escape byte tells it,
+    # however the tag that declares it is written.
+    if b"\x1b" in page or DECLARED_CHARSET.search(page):
         return False
     try:
         page.decode()

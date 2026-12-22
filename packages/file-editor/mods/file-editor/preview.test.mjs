@@ -114,10 +114,13 @@ cases = [
     (f'<meta charset="utf-8"><p>{text}</p>'.encode(), plain),
     (f"<META\n CharSet = euc-kr><p>{text}</p>".encode("euc-kr"), plain),
     (f'<meta http-equiv="Content-Type" content="text/html; charset=euc-kr"><p>{text}</p>'.encode("euc-kr"), plain),
-    # Valid as UTF-8, since every byte is ASCII, but only right in the encoding it declares.
+    # Valid as UTF-8, since every byte is ASCII, but only right in the encoding it declares, however it does.
     ('<meta charset="iso-2022-jp"><p>\u65e5\u672c</p>'.encode("iso-2022-jp"), plain),
     ('<meta content="a > b" charset="iso-2022-jp"><p>\u65e5\u672c</p>'.encode("iso-2022-jp"), plain),
     ("<meta content='a \" > b' charset=iso-2022-jp><p>\u65e5\u672c</p>".encode("iso-2022-jp"), plain),
+    ("<meta name=it's charset=iso-2022-jp><p>\u65e5\u672c</p>".encode("iso-2022-jp"), plain),
+    # Plain ASCII gets the header too: its scripts are read in the page's encoding.
+    (b"<p>text</p>", named),
     # A tag that ends before the word doesn't declare it.
     (f'<meta content="a > b"><p>{text} charset=euc-kr</p>'.encode(), named),
     # No declaration and not UTF-8: the browser still guesses.
