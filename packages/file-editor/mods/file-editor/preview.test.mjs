@@ -116,6 +116,10 @@ cases = [
     (f'<meta http-equiv="Content-Type" content="text/html; charset=euc-kr"><p>{text}</p>'.encode("euc-kr"), plain),
     # Valid as UTF-8, since every byte is ASCII, but only right in the encoding it declares.
     ('<meta charset="iso-2022-jp"><p>\u65e5\u672c</p>'.encode("iso-2022-jp"), plain),
+    ('<meta content="a > b" charset="iso-2022-jp"><p>\u65e5\u672c</p>'.encode("iso-2022-jp"), plain),
+    ("<meta content='a \" > b' charset=iso-2022-jp><p>\u65e5\u672c</p>".encode("iso-2022-jp"), plain),
+    # A tag that ends before the word doesn't declare it.
+    (f'<meta content="a > b"><p>{text} charset=euc-kr</p>'.encode(), named),
     # No declaration and not UTF-8: the browser still guesses.
     (f"<p>{text}</p>".encode("euc-kr"), plain),
     (f"<p>{text}</p>".encode("utf-16"), plain),
