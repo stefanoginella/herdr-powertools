@@ -145,10 +145,10 @@ export function clean(text) {
 
 // Codex has no option for "no tools", and `--sandbox read-only` still lets a command read every
 // file. These features are its tools, and what plugins and hooks add: those on by default, then
-// those a person can have turned on. An unknown name is an error, so each is one that every
-// version with these models knows (0.157.0 has them all).
+// those a person can have turned on. An unknown name is an error, so each is one that 0.162.0
+// knows, the first version that can show its tools (below).
 const CODEX_OFF = ["shell_tool", "view_image", "apps", "plugins", "hooks", "image_generation", "goals", "multi_agent",
-  "multi_agent_v2", "memories", "request_permissions_tool", "send_message_to_user_async", "current_time_reminder", "token_budget", "deferred_executor"]
+  "multi_agent_v2", "memories", "request_permissions_tool", "send_message_to_user_async", "current_time_reminder", "sleep_tool", "token_budget", "deferred_executor"]
   .flatMap((feature) => ["--disable", feature]);
 // Its model list gives a model more of them (code mode, patches, agents), whatever features are
 // off. A model's entry in that list, without tools:
@@ -164,7 +164,9 @@ async function codexWithoutTools(who) {
   // `exec --sandbox` overrides the person's mode. These commands need it too: where the computer's
   // rules forbid that mode, they would fail.
   const ask = (args) => exec("codex", [...args, "-c", 'sandbox_mode="read-only"'], { cwd: home(), timeout: 10000 });
-  const failed = (what, r) => ({ error: `${who.label} could not list ${what}: ${r ? r.stderr.trim().slice(0, 200) : "unexpected response"}` });
+  const failed = (what, r) => ({ error: /Unknown feature flag/.test(r?.stderr)
+    ? "This version of Codex can't be started without tools. Update Codex or choose another writer."
+    : `${who.label} could not list ${what}: ${r ? r.stderr.trim().slice(0, 200) : "unexpected response"}` });
   const [models, servers] = await Promise.all([
     ask(["debug", "models", "--bundled"]),
     // With plugins off, as in the run: a plugin's server is not one the settings can name.
@@ -179,8 +181,9 @@ async function codexWithoutTools(who) {
   if (!names?.every((name) => name && typeof name === "string")) return failed("MCP servers");
   const entry = list.find((model) => model?.slug === who.model);
   if (!entry) return { error: `This version of Codex does not know ${who.model}. Update Codex or choose another writer.` };
-  // Codex ignores a field it doesn't know: were one renamed, its tools would be back.
-  if (!Object.keys(NO_TOOLS).every((field) => field in entry)) return { error: "This version of Codex can't be started without tools. Choose another writer." };
+  // Codex ignores a field it doesn't know: were one renamed, its tools would be back. And the
+  // preview shows the tools only of a "Responses Lite" model: for another, none proves nothing.
+  if (!Object.keys(NO_TOOLS).every((field) => field in entry) || entry.use_responses_lite !== true) return { error: "This version of Codex can't be started without tools. Choose another writer." };
 
   // One file for each model, written again only when Codex's own entry changed.
   const dir = `${appHome()}/data/git-panel`, file = `${dir}/codex-${who.model}.json`;
@@ -202,8 +205,8 @@ async function codexWithoutTools(who) {
     "-c", 'web_search="disabled"', "-c", "tools.experimental_request_user_input.enabled=false", "-c", "tools.update_plan.enabled=false",
     "-c", `model_catalog_json=${JSON.stringify(path)}`,
     ...(names.length ? ["-c", `mcp_servers={${names.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",")}}`] : []),
-    // The preview lists tools only with this feature on. Versions without it ignore the setting.
-    "-c", "features.incremental_tools=true",
+    // The preview shows tools only with this feature on. A version without it stops here.
+    "--enable", "incremental_tools",
   ];
   const preview = await ask(["debug", "prompt-input", "-c", `model=${JSON.stringify(who.model)}`, ...args]);
   if (preview.code !== 0) return failed("its tools", preview);

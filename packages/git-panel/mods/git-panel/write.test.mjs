@@ -90,7 +90,7 @@ for (const stdout of ["not JSON", "null", "{}", '{"mcpServers":null}', '{"mcpSer
 
 // What `codex debug models --bundled` says of a model, cut down: its own fields give it tools.
 const codexModel = slug => ({ slug, base_instructions: "Fixture instructions", shell_type: "unified_exec", tool_mode: "code_mode_only",
-  apply_patch_tool_type: "freeform", multi_agent_version: "v2", experimental_supported_tools: ["clock"], supports_search_tool: true });
+  apply_patch_tool_type: "freeform", multi_agent_version: "v2", experimental_supported_tools: ["clock"], supports_search_tool: true, use_responses_lite: true });
 const ok = value => ({ code: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
 
 // The panel with a Codex that answers from `replies`. `runs` holds each `codex exec`, with the
@@ -146,10 +146,10 @@ for (const id of ["codex:gpt-6-luna", "codex:gpt-6.1-terra"]) {
     const [{ args, list, file }] = codex.runs, settings = option(args, "-c");
     // The model's own entry, with nothing in it that gives it a tool.
     assert.deepEqual(list, { models: [{ slug: id.slice("codex:".length), base_instructions: "Fixture instructions", shell_type: "disabled", tool_mode: "direct",
-      apply_patch_tool_type: null, multi_agent_version: "disabled", experimental_supported_tools: [], supports_search_tool: false }] });
+      apply_patch_tool_type: null, multi_agent_version: "disabled", experimental_supported_tools: [], supports_search_tool: false, use_responses_lite: true }] });
     assert.ok(settings.includes(`model_catalog_json=${JSON.stringify(file)}`));
     assert.deepEqual(option(args, "--disable"), ["shell_tool", "view_image", "apps", "plugins", "hooks", "image_generation", "goals", "multi_agent",
-      "multi_agent_v2", "memories", "request_permissions_tool", "send_message_to_user_async", "current_time_reminder", "token_budget", "deferred_executor"]);
+      "multi_agent_v2", "memories", "request_permissions_tool", "send_message_to_user_async", "current_time_reminder", "sleep_tool", "token_budget", "deferred_executor"]);
     for (const off of ['web_search="disabled"', "tools.update_plan.enabled=false", "tools.experimental_request_user_input.enabled=false"]) assert.ok(settings.includes(off), off);
     assert.ok(settings.includes('mcp_servers={"fixture"={enabled=false},"odd \\"name\\".x"={enabled=false}}'));
     // An "allow" rule runs its command outside the sandbox.
@@ -163,7 +163,7 @@ for (const id of ["codex:gpt-6-luna", "codex:gpt-6.1-terra"]) {
     assert.equal(codex.previews.length, 1);
     assert.deepEqual(option(preview, "--disable"), option(args, "--disable"));
     assert.deepEqual(option(preview, "-c"), [`model="${id.slice("codex:".length)}"`, ...settings.filter(setting => !setting.startsWith("model_reasoning_effort")), 'sandbox_mode="read-only"']);
-    assert.ok(settings.includes("features.incremental_tools=true"), "Without it the preview hides the tools");
+    for (const all of [preview, args]) assert.deepEqual(option(all, "--enable"), ["incremental_tools"], "Without it the preview hides the tools");
     assert.ok(!preview.some(arg => arg.includes("+new line")), "The diff is not part of it");
   });
 }
@@ -195,11 +195,18 @@ for (const [name, replies, expected] of [
   ["model list failure", { models: { code: 1, stdout: "", stderr: "unrecognized subcommand" } }, "Codex · GPT-6 Luna could not list its models: unrecognized subcommand"],
   ["unreadable model list", { models: ok("not JSON") }, "Codex · GPT-6 Luna could not list its models: unexpected response"],
   ["unknown model", { models: ok({ models: [codexModel("another")] }) }, "This version of Codex does not know gpt-6-luna. Update Codex or choose another writer."],
-  ...["shell_type", "tool_mode", "apply_patch_tool_type", "multi_agent_version", "experimental_supported_tools", "supports_search_tool"].map(field =>
+  ...["shell_type", "tool_mode", "apply_patch_tool_type", "multi_agent_version", "experimental_supported_tools", "supports_search_tool", "use_responses_lite"].map(field =>
     [`model entry without ${field}`, { models: ok({ models: [without(field)] }) }, "This version of Codex can't be started without tools. Choose another writer."]),
   ["tools left by the person's settings", { preview: ok([{ type: "additional_tools", tools: [{ type: "namespace", name: "skills", tools: [{ name: "list" }, { name: "read" }] }, { type: "function", name: "other" }] }, { type: "message" }]) },
     "Codex would still give the model tools: skills.list, skills.read, other. Turn them off in its settings or choose another writer."],
-  ["preview failure", { preview: { code: 1, stdout: "", stderr: "Error: Unknown feature flag: goals" } }, "Codex · GPT-6 Luna could not list its tools: Error: Unknown feature flag: goals"],
+  // Its tools (an always-on sleep tool, say) would be in the request and not in the preview.
+  ["model whose tools the preview can't show", { models: ok({ models: [{ ...codexModel("gpt-6-luna"), use_responses_lite: false }] }), preview: ok([{ type: "message" }]) },
+    "This version of Codex can't be started without tools. Choose another writer."],
+  ["version that can't show its tools", { preview: { code: 1, stdout: "", stderr: "Error: Unknown feature flag: incremental_tools" } },
+    "This version of Codex can't be started without tools. Update Codex or choose another writer."],
+  ["version without one of the features", { servers: { code: 1, stdout: "", stderr: "Error: Unknown feature flag: goals" } },
+    "This version of Codex can't be started without tools. Update Codex or choose another writer."],
+  ["preview failure", { preview: { code: 1, stdout: "", stderr: "Error: no" } }, "Codex · GPT-6 Luna could not list its tools: Error: no"],
   ["unreadable preview", { preview: ok("not JSON") }, "Codex · GPT-6 Luna could not list its tools: unexpected response"],
   ["preview that is no list", { preview: ok({}) }, "Codex · GPT-6 Luna could not list its tools: unexpected response"],
   ["MCP list failure", { servers: { code: 1, stdout: "", stderr: "MCP configuration is unreadable" } }, "Codex · GPT-6 Luna could not list MCP servers: MCP configuration is unreadable"],
@@ -442,6 +449,11 @@ send_message_to_user_async = true
 current_time_reminder = true
 token_budget = true
 deferred_executor = true
+incremental_tools = false
+
+[features.sleep_tool]
+enabled = true
+mode = "always_on"
 
 [memories]
 dedicated_tools = true
