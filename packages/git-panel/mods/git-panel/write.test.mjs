@@ -88,6 +88,147 @@ for (const stdout of ["not JSON", "null", "{}", '{"mcpServers":null}', '{"mcpSer
   });
 }
 
+// What `codex debug models --bundled` says of a model, cut down: its own fields give it tools.
+const codexModel = slug => ({ slug, base_instructions: "Fixture instructions", shell_type: "unified_exec", tool_mode: "code_mode_only",
+  apply_patch_tool_type: "freeform", multi_agent_version: "v2", experimental_supported_tools: ["clock"], supports_search_tool: true });
+const ok = value => ({ code: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
+
+// The panel with a Codex that answers from `replies`. `runs` holds each `codex exec`, with the
+// model list it could read at that moment; `files` holds what is on the disk; `previews` the
+// arguments of each `codex debug prompt-input`.
+function codexPanel(replies = {}, { id = "codex:gpt-6-luna", wsl = false } = {}) {
+  const files = new Map(), runs = [], previews = [];
+  let writes = 0;
+  const exec = async (command, args, options) => {
+    if (command === "wslpath") return replies.wslpath ?? ok(`/mnt/c${args[1].slice(2)}\n`);
+    assert.equal(command, "codex");
+    assert.equal(options.cwd, "/home/fixture");
+    // The person's own sandbox mode can be one that the computer's rules forbid.
+    if (args[0] !== "exec") assert.ok(args.includes('sandbox_mode="read-only"'), args.join(" "));
+    if (args[1] === "prompt-input") {
+      previews.push([...args]);
+      return replies.preview ?? ok([{ type: "message", role: "developer", content: [] }]);
+    }
+    if (args[0] === "debug") return replies.models ?? ok({ models: [codexModel("gpt-6-luna"), codexModel("gpt-6.1-terra")] });
+    if (args[0] === "mcp") return replies.servers ?? ok([]);
+    assert.equal(args[0], "exec");
+    const [text] = files.values();
+    runs.push({ args: [...args], list: text && JSON.parse(text), file: [...files.keys()][0] });
+    return replies.exec ? replies.exec() : ok("fix: a fixture");
+  };
+  const write = functionsFrom(source("write"), {
+    exec, home: () => "/home/fixture", appHome: () => wsl ? "C:/herdr" : "/app",
+    settings: () => ({ wsl }), window: () => ({ platform: wsl ? "windows" : "linux" }), app: () => ({ platform: wsl ? "windows" : "linux" }),
+    mkdir: async () => {}, writeFile: async (path, text) => { files.set(path, text); writes++; }, readTextFile: async path => files.get(path) ?? null,
+  }, ["writer", "prompt", "write"]);
+  write.gather = async () => ({ stat: "story.txt | 1 +", diff: "+new line", added: "", earlier: [] });
+  const panel = view(source("main"), { write });
+  let field = "";
+  Object.assign(panel, {
+    root: "/work", on: null, writer: id, status: { staged: [1], unstaged: [], branch: "main" },
+    writerTools: new Set(["codex"]), displayedWriter: id, view: "graph", sel: { kind: "work" },
+    drafts: new Map(), writers: new Map(), pending: {},
+    input: { value: () => field, set_value: value => { field = value; } },
+  });
+  panel.showDraft(JSON.stringify([null, "/work"]));
+  panel.setDraft(panel.draftKey, "My draft");
+  return { panel, files, runs, previews, writes: () => writes, field: () => field, async generate() { const { cx, settle } = events(); panel.generate(cx); await settle(); } };
+}
+const option = (args, name) => args.flatMap((arg, i) => arg === name ? [args[i + 1]] : []);
+
+for (const id of ["codex:gpt-6-luna", "codex:gpt-6.1-terra"]) {
+  test(`${id} is started with every tool off`, async () => {
+    const codex = codexPanel({ servers: ok([{ name: "fixture", enabled: true }, { name: 'odd "name".x', enabled: true }]) }, { id });
+    await codex.generate();
+    assert.equal(codex.panel.note, null);
+    assert.equal(codex.field(), "fix: a fixture");
+    assert.equal(codex.runs.length, 1);
+    const [{ args, list, file }] = codex.runs, settings = option(args, "-c");
+    // The model's own entry, with nothing in it that gives it a tool.
+    assert.deepEqual(list, { models: [{ slug: id.slice("codex:".length), base_instructions: "Fixture instructions", shell_type: "disabled", tool_mode: "direct",
+      apply_patch_tool_type: null, multi_agent_version: "disabled", experimental_supported_tools: [], supports_search_tool: false }] });
+    assert.ok(settings.includes(`model_catalog_json=${JSON.stringify(file)}`));
+    assert.deepEqual(option(args, "--disable"), ["shell_tool", "view_image", "apps", "plugins", "hooks", "image_generation", "goals", "multi_agent",
+      "multi_agent_v2", "memories", "request_permissions_tool", "send_message_to_user_async", "current_time_reminder", "token_budget", "deferred_executor"]);
+    for (const off of ['web_search="disabled"', "tools.update_plan.enabled=false", "tools.experimental_request_user_input.enabled=false"]) assert.ok(settings.includes(off), off);
+    assert.ok(settings.includes('mcp_servers={"fixture"={enabled=false},"odd \\"name\\".x"={enabled=false}}'));
+    // An "allow" rule runs its command outside the sandbox.
+    assert.ok(args.includes("--ignore-rules"));
+    assert.deepEqual(option(args, "--sandbox"), ["read-only"]);
+    // Ignoring the settings would send the diff to another provider than the person's own.
+    assert.ok(!args.includes("--ignore-user-config"));
+    assert.match(args.at(-1), /^You write git commit messages/);
+    // What Codex was asked to show first is this run: the same model, with the same things off.
+    const [preview] = codex.previews;
+    assert.equal(codex.previews.length, 1);
+    assert.deepEqual(option(preview, "--disable"), option(args, "--disable"));
+    assert.deepEqual(option(preview, "-c"), [`model="${id.slice("codex:".length)}"`, ...settings.filter(setting => !setting.startsWith("model_reasoning_effort")), 'sandbox_mode="read-only"']);
+    assert.ok(settings.includes("features.incremental_tools=true"), "Without it the preview hides the tools");
+    assert.ok(!preview.some(arg => arg.includes("+new line")), "The diff is not part of it");
+  });
+}
+
+test("Codex's model list is one file, written again only when it changed", async () => {
+  const replies = {}, codex = codexPanel(replies);
+  await codex.generate(); await codex.generate();
+  assert.deepEqual([...codex.files.keys()], ["/app/data/git-panel/codex-gpt-6-luna.json"]);
+  assert.equal(codex.writes(), 1);
+  replies.models = ok({ models: [{ ...codexModel("gpt-6-luna"), base_instructions: "Newer" }] });
+  await codex.generate();
+  assert.equal(codex.writes(), 2);
+  assert.equal(codex.files.size, 1);
+  assert.deepEqual(codex.runs.map(run => run.list.models[0].base_instructions), ["Fixture instructions", "Fixture instructions", "Newer"]);
+  assert.equal(codex.runs[2].list.models[0].shell_type, "disabled");
+});
+
+test("Codex in WSL gets the model list by its Linux path", async () => {
+  const codex = codexPanel({}, { wsl: true });
+  await codex.generate();
+  assert.equal(codex.field(), "fix: a fixture");
+  const [{ args, file }] = codex.runs;
+  assert.match(file, /^C:\/herdr\/data\/git-panel\//);
+  assert.ok(option(args, "-c").includes(`model_catalog_json=${JSON.stringify(`/mnt/c${file.slice(2)}`)}`));
+});
+
+const without = field => { const { [field]: _, ...entry } = codexModel("gpt-6-luna"); return entry; };
+for (const [name, replies, expected] of [
+  ["model list failure", { models: { code: 1, stdout: "", stderr: "unrecognized subcommand" } }, "Codex · GPT-6 Luna could not list its models: unrecognized subcommand"],
+  ["unreadable model list", { models: ok("not JSON") }, "Codex · GPT-6 Luna could not list its models: unexpected response"],
+  ["unknown model", { models: ok({ models: [codexModel("another")] }) }, "This version of Codex does not know gpt-6-luna. Update Codex or choose another writer."],
+  ...["shell_type", "tool_mode", "apply_patch_tool_type", "multi_agent_version", "experimental_supported_tools", "supports_search_tool"].map(field =>
+    [`model entry without ${field}`, { models: ok({ models: [without(field)] }) }, "This version of Codex can't be started without tools. Choose another writer."]),
+  ["tools left by the person's settings", { preview: ok([{ type: "additional_tools", tools: [{ type: "namespace", name: "skills", tools: [{ name: "list" }, { name: "read" }] }, { type: "function", name: "other" }] }, { type: "message" }]) },
+    "Codex would still give the model tools: skills.list, skills.read, other. Turn them off in its settings or choose another writer."],
+  ["preview failure", { preview: { code: 1, stdout: "", stderr: "Error: Unknown feature flag: goals" } }, "Codex · GPT-6 Luna could not list its tools: Error: Unknown feature flag: goals"],
+  ["unreadable preview", { preview: ok("not JSON") }, "Codex · GPT-6 Luna could not list its tools: unexpected response"],
+  ["preview that is no list", { preview: ok({}) }, "Codex · GPT-6 Luna could not list its tools: unexpected response"],
+  ["MCP list failure", { servers: { code: 1, stdout: "", stderr: "MCP configuration is unreadable" } }, "Codex · GPT-6 Luna could not list MCP servers: MCP configuration is unreadable"],
+  ["unreadable MCP list", { servers: ok("not JSON") }, "Codex · GPT-6 Luna could not list MCP servers: unexpected response"],
+  ["MCP list that is no list", { servers: ok({ fixture: {} }) }, "Codex · GPT-6 Luna could not list MCP servers: unexpected response"],
+  ["MCP server without a name", { servers: ok([{ enabled: true }]) }, "Codex · GPT-6 Luna could not list MCP servers: unexpected response"],
+]) {
+  test(`Codex is not started: ${name}`, async () => {
+    const codex = codexPanel(replies);
+    await codex.generate();
+    assert.equal(codex.runs.length, 0);
+    assert.equal(codex.field(), "My draft");
+    assert.equal(codex.panel.note.error, expected);
+  });
+}
+
+for (const [name, replies, wsl, expected] of [
+  ["a failed run", { exec: () => ({ code: 1, stdout: "", stderr: "Not logged in" }) }, false, "Codex · GPT-6 Luna did not answer: Not logged in"],
+  ["a timeout", { exec: () => { throw new Error("Program timed out"); } }, false, "Program timed out"],
+  ["a path WSL can't convert", { wslpath: { code: 1, stdout: "", stderr: "" } }, true, "Could not convert the model list's path for WSL"],
+]) {
+  test(`Codex keeps the draft: ${name}`, async () => {
+    const codex = codexPanel(replies, { wsl });
+    await codex.generate();
+    assert.equal(codex.field(), "My draft");
+    assert.equal(codex.panel.note.error, expected);
+  });
+}
+
 async function cliCommand(file) {
   if (!/\.cmd$/i.test(file)) return { file, args: [] };
   // npm's global and project-local shims both resolve their package from here.
@@ -247,5 +388,88 @@ child.on("exit", code => { process.exitCode = code ?? 1; });
     const userText = requests.flatMap(request => request.messages ?? []).filter(message => message.role === "user")
       .flatMap(message => typeof message.content === "string" ? [message.content] : message.content.filter(part => part.type === "text").map(part => part.text));
     assert.ok(userText.some(text => text.includes(marker)), "Prompt punctuation must reach the model literally, without a shell");
+  });
+}
+
+// The same for the installed Codex: a fresh home, a local endpoint, no login and no paid call.
+const codexCli = process.env.CODEX_WRITER_TEST_CLI;
+for (const id of ["codex:gpt-6-luna", "codex:gpt-6.1-terra"]) {
+  test(`${id} exposes no tools through the real CLI`, { skip: !codexCli, timeout: 30000 }, async t => {
+    const root = await mkdtemp(join(tmpdir(), "writer-codex-")), config = join(root, ".codex"), mark = join(root, "mcp-started");
+    const requests = [], message = "fix(search): match queries case-insensitively";
+    let invocation;
+    const server = createServer(async (req, res) => {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      if (req.method !== "POST" || !req.url.endsWith("/responses")) return void res.writeHead(404).end();
+      requests.push(JSON.parse(Buffer.concat(chunks).toString()));
+      const item = { id: "msg_fixture", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: message, annotations: [] }] };
+      const response = { id: "resp_fixture", object: "response", status: "completed", output: [item],
+        usage: { input_tokens: 1, input_tokens_details: { cached_tokens: 0 }, output_tokens: 1, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 2 } };
+      res.setHeader("content-type", "text/event-stream");
+      for (const event of [
+        { type: "response.created", response: { ...response, status: "in_progress", output: [] } },
+        { type: "response.output_item.done", output_index: 0, item },
+        { type: "response.completed", response },
+      ]) res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+      res.end();
+    });
+    t.after(async () => {
+      await invocation?.catch(() => {});
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+      await rm(root, { recursive: true, force: true });
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    await mkdir(config, { recursive: true });
+    // The provider is the person's own setting, which must stay in use. The MCP server only
+    // leaves a mark: it must never start. The features and the plan are tools a person can turn on.
+    await writeFile(join(config, "config.toml"), `model_provider = "fixture"
+
+[model_providers.fixture]
+name = "Fixture"
+base_url = "http://127.0.0.1:${server.address().port}/v1"
+wire_api = "responses"
+env_key = "WRITER_FIXTURE_KEY"
+request_max_retries = 0
+stream_max_retries = 0
+
+[features]
+multi_agent_v2 = true
+memories = true
+request_permissions_tool = true
+send_message_to_user_async = true
+current_time_reminder = true
+token_budget = true
+deferred_executor = true
+
+[memories]
+dedicated_tools = true
+
+[tools.update_plan]
+enabled = true
+
+[mcp_servers."odd name.x"]
+command = ${JSON.stringify(process.execPath)}
+args = ["-e", ${JSON.stringify(`require("node:fs").writeFileSync(${JSON.stringify(mark)}, "")`)}]
+`);
+    const env = Object.fromEntries(["PATH", "SystemRoot", "WINDIR", "PATHEXT", "TMPDIR", "TMP", "TEMP"]
+      .filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
+    Object.assign(env, { HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root, CODEX_HOME: config, WRITER_FIXTURE_KEY: "fixture", NO_COLOR: "1" });
+    const exec = (_command, args, options) => invocation = runCli({ file: codexCli, args: [] }, args, { cwd: options.cwd, env, signal: t.signal, timeout: 20000 });
+    const api = functionsFrom(source("write"), {
+      exec, home: () => root, appHome: () => root, settings: () => ({}), window: () => null, app: () => null, mkdir, writeFile, readTextFile: path => readFile(path, "utf8"),
+    }, ["writer", "prompt", "write"]);
+    const marker = "literal & | < > % ! $ ' \" \\ $(not-a-command)";
+    const text = api.prompt({ stat: "search.js | 2 +-", diff: `+ // ${marker}`, added: "", earlier: [], branch: "fix/search-case" });
+    const result = await api.write(api.writer(id), text);
+    assert.equal(result.message, message, result.error);
+    assert.equal(requests.length, 1, "The CLI must send an actual model request");
+    // Codex sends its tools in `tools` or, for these models, as an `additional_tools` item.
+    const [request] = requests, tools = [...(request.tools ?? []), ...request.input.filter(item => /tools/.test(item.type)).flatMap(item => item.tools)];
+    assert.deepEqual(tools.map(tool => [tool.name, ...(tool.tools ?? []).map(nested => nested.name)]), [], "No shell, file or other tools may reach the model");
+    const said = request.input.filter(item => item.role === "user").flatMap(item => item.content.map(part => part.text));
+    assert.ok(said.some(part => part.includes(marker)), "Prompt punctuation must reach the model literally");
+    await assert.rejects(readFile(mark), { code: "ENOENT" }, "The person's MCP servers must not start");
   });
 }
