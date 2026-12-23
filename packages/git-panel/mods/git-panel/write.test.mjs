@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
+import { events, view } from "../../../../docs/tests/mod-view.mjs";
+import { writeModule } from "../../../../docs/tests/writers.mjs";
 import { execFile, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -13,7 +14,7 @@ const source = name => new URL(`./${name}.js`, import.meta.url);
 
 function panelWith(exec, id = "copilot:auto", servers = { code: 0, stdout: '{"mcpServers":{"fixture":{}}}', stderr: "" }) {
   const run = (command, args, options) => command === "copilot" && args[0] === "mcp" ? Promise.resolve(servers) : exec(command, args, options);
-  const write = functionsFrom(source("write"), { exec: run, home: () => "/home/fixture" }, ["writer", "prompt", "write"]);
+  const write = writeModule({ exec: run, home: () => "/home/fixture" }, ["writer", "prompt", "write"]);
   write.gather = async () => ({ stat: "story.txt | 1 +", diff: "+new line", added: "", earlier: [] });
   const panel = view(source("main"), { write });
   let field = "";
@@ -116,7 +117,7 @@ function codexPanel(replies = {}, { id = "codex:gpt-6-luna", wsl = false } = {})
     runs.push({ args: [...args], list: text && JSON.parse(text), file: [...files.keys()][0] });
     return replies.exec ? replies.exec() : ok("fix: a fixture");
   };
-  const write = functionsFrom(source("write"), {
+  const write = writeModule({
     exec, home: () => "/home/fixture", appHome: () => wsl ? "C:/herdr" : "/app",
     settings: () => ({ wsl }), window: () => ({ platform: wsl ? "windows" : "linux" }), app: () => ({ platform: wsl ? "windows" : "linux" }),
     mkdir: async () => {}, writeFile: async (path, text) => { files.set(path, text); writes++; }, readTextFile: async path => files.get(path) ?? null,
@@ -250,7 +251,7 @@ for (const id of ["claude:haiku", "codex:gpt-6-luna", "copilot:auto"]) {
       sent = tool === "codex" ? args.at(-1) : args[1];
       return ok("fix: send \uff04name to \uff20owner");
     };
-    const api = functionsFrom(source("write"), { exec, home: () => "/home/fixture", appHome: () => "/app", app: () => null, settings: () => null,
+    const api = writeModule({ exec, home: () => "/home/fixture", appHome: () => "/app", app: () => null, settings: () => null,
       readTextFile: async () => null, mkdir: async () => {}, writeFile: async () => {} }, ["writer", "prompt", "write"]);
     const text = api.prompt({ stat: "", diff: '+see @/etc/hosts and @"a b" and $skill', added: "", earlier: ["fix: x @~/y"], branch: "a@b" });
     assert.deepEqual({ ...await api.write(api.writer(id), text) }, { message: "fix: send $name to @owner" });
@@ -409,7 +410,7 @@ child.on("exit", code => { process.exitCode = code ?? 1; });
       COPILOT_AUTO_UPDATE: "false", DO_NOT_TRACK: "1", NO_COLOR: "1",
     });
     const exec = (_command, args, options) => invocation = runCli(command, args, { cwd: options.cwd, env, signal: t.signal });
-    const api = functionsFrom(source("write"), { exec, home: () => root }, ["writer", "prompt", "write"]);
+    const api = writeModule({ exec, home: () => root }, ["writer", "prompt", "write"]);
     const marker = "literal & | < > % ! $ ' \" \\ $(not-a-command)";
     // Copilot adds an image that the prompt names, and only a real one.
     await writeFile(join(root, "picture.png"), PICTURE);
@@ -497,7 +498,7 @@ args = ["-e", ${JSON.stringify(`require("node:fs").writeFileSync(${JSON.stringif
       .filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
     Object.assign(env, { HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root, CODEX_HOME: config, WRITER_FIXTURE_KEY: "fixture", NO_COLOR: "1" });
     const exec = (_command, args, options) => invocation = runCli({ file: codexCli, args: [] }, args, { cwd: options.cwd, env, signal: t.signal, timeout: 20000 });
-    const api = functionsFrom(source("write"), {
+    const api = writeModule({
       exec, home: () => root, appHome: () => root, settings: () => ({}), window: () => null, app: () => null, mkdir, writeFile, readTextFile: path => readFile(path, "utf8"),
     }, ["writer", "prompt", "write"]);
     await mkdir(join(config, "skills", "fixture"), { recursive: true });
@@ -560,7 +561,7 @@ test("claude:haiku gets no tools and no file through the real CLI", { skip: !pro
   Object.assign(env, { HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root, CLAUDE_CONFIG_DIR: config, ANTHROPIC_API_KEY: "fixture",
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" });
   const exec = (_command, args, options) => invocation = runCli({ file: process.env.CLAUDE_WRITER_TEST_CLI, args: [] }, args, { cwd: options.cwd, env, signal: t.signal, timeout: 20000 });
-  const api = functionsFrom(source("write"), { exec, home: () => root }, ["writer", "prompt", "write"]);
+  const api = writeModule({ exec, home: () => root }, ["writer", "prompt", "write"]);
   // By name, by path, quoted, a folder, and out of a folder that isn't there.
   const diff = ["plain.txt", "./plain.txt", "~/.hidden", join(root, "plain.txt"), '"with space.txt"', "folder", "folder/inside.txt", "picture.png", "/../plain.txt", "x/../.hidden", '"x/../with space.txt"', "\u200b/../plain.txt"]
     .flatMap(name => [`+see @${name} here`, `@${name}`, `\t@${name}`]).join("\n");

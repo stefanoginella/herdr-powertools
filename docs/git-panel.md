@@ -64,7 +64,7 @@ Codex has no single option that turns its tools off. The panel turns off its she
 
 Before it sends the diff, the panel asks Codex what it would give the model. If that shows a tool, for example from an experimental feature you turned on, the panel doesn't send the diff, keeps your draft and names the tool. It does the same when Codex can't list its models, MCP servers or tools, or doesn't know the chosen model. Updating Codex helps when the model is too new for it. Codex older than 0.162.0 can't show its tools, so the panel asks you to update it.
 
-Who can write, and with which model, is the list at the top of `packages/git-panel/mods/git-panel/write.js`: a model's name is the program's own (`copilot --model`, `claude --model`, `codex exec --model`). Copilot Auto lets the CLI choose an available model; specific models depend on your CLI version and account.
+Each program that can write has its own file in `packages/git-panel/mods/git-panel/` (`writer-claude.js`, `writer-codex.js`, `writer-copilot.js`), with its models: a model's name is the program's own (`copilot --model`, `claude --model`, `codex exec --model`). Copilot Auto lets the CLI choose an available model; specific models depend on your CLI version and account.
 
 ---
 
