@@ -41,7 +41,7 @@ test('quota imports are independent of session switches, sanitized and identical
   assert.equal(doc.quotasAt, now);
   assert.deepEqual(doc.quotas, [quota, five]);
   assert.deepEqual(doc.limits, { claude: null, codex: null });
-  const switches = ['--no-state', '--no-claude', '--no-codex', '--no-copilot', '--no-opencode', '--no-agy'];
+  const switches = ['--no-state', '--no-claude', '--no-codex', '--no-copilot', '--no-opencode', '--no-omp', '--no-agy'];
   const off = run(now, ...switches);
   assert.equal(off.claudeInstalled, undefined);
   assert.deepEqual(off.quotas, doc.quotas);

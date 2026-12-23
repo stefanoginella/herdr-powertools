@@ -1029,6 +1029,7 @@ test('the widget: Copilot\'s reading from the limits step, its row, old after 6 
 
 test('each registered agent has a usage switch, with separate quota and Other models capabilities', () => {
   assert.ok(AGENT_IDS.includes('opencode'));
+  assert.ok(AGENT_IDS.includes('omp'));
   assert.deepEqual(QUOTA_AGENT_IDS, ['claude', 'codex', 'copilot', 'agy']);
   for (const a of AGENTS) {
     for (const k of ['id', 'name', 'long', 'icon', 'files', 'cost']) assert.ok(a[k], `${a.id} ${k}`);

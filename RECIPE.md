@@ -13,7 +13,7 @@ Keep Herdr’s 0.1.19 sheet look. The tab, pane header and program share one rou
 - File spaces into a folder, fold it, or start and stop its project's containers.
 - In the [Agents Sidebar](packages/mark-agents-unread/RECIPE.md), group agents by priority or space, follow their tasks and pin agents to the top. Mark an idle agent unread to revisit it later. Blocked, done, working and idle agents retain their distinct indicators and keyboard order.
 - Press Cmd+P to open Go To with the longest waiting agent selected. Preview its message, search across panes or press Enter to go there. Cmd+Alt+P steps through waiting and unread agents directly.
-- Click the usage widget for subscription forecasts and project totals. Agent Usage reads Claude Code, Codex, GitHub Copilot CLI, OpenCode and Antigravity CLI sessions. Pi can supply Claude and Codex limits.
+- Click the usage widget for subscription forecasts and project totals. Agent Usage reads Claude Code, Codex, GitHub Copilot CLI, OpenCode, OMP (oh-my-pi) and Antigravity CLI sessions. Pi can supply Claude and Codex limits.
 - Open **Settings** on the dashboard to manage subscriptions, collection and model prices in Power Tools Settings. If that section is unavailable, Agent Usage opens the same controls on its own.
 - The optional commit-message writer supports Claude Code and Codex. File editing, project navigation, Git and the sidebar also work with ordinary terminals.
 - Right-click a terminal and choose **Equalize panes** to share the tab’s space evenly among its panes.

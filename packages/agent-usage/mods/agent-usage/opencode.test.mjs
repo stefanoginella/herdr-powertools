@@ -782,6 +782,7 @@ test('the dialog identifies live OpenCode agents and Settings describes their us
       row: (_t, name, detail) => { settingsRows.set(name, detail); return node; } }, ['collectionSettings']);
   collectionSettings({});
   assert.equal(settingsRows.get('OpenCode'), '~/.local/share/opencode. Usage only, no limit.');
+  assert.equal(settingsRows.get('OMP (oh-my-pi)'), '~/.omp/agent/sessions. Usage only, no limit.');
 });
 
 fixture('the dialog renders collected OpenCode models and legacy range snapshots', async t => {
@@ -789,13 +790,17 @@ fixture('the dialog renders collected OpenCode models and legacy range snapshots
   const home = homeOf(t), headers = [];
   database(dbFile(home), v2, twoModels);
   otherAgents(home);
+  put(path.join(home, '.omp', 'agent', 'sessions', 'demo.jsonl'), [
+    { type: 'session', id: 'demo', cwd: project, timestamp: date(recent - 60000) },
+    { type: 'message', id: 'abcd1234', timestamp: date(recent), message: { role: 'assistant', model: 'demo', usage: { output: 5 } } },
+  ].map(e => JSON.stringify(e)).join('\n'));
   const { tokens } = await import('./reduce.js');
   const mod = view(main, { ...viewHost(), tokens }), rv = week(dataOf(run(home)));
   mod.folds = {};
   mod.title = mod.barRow = el;
   mod.groupHead = (_t, id) => { headers.push(id); return node; };
   mod.models({}, rv, {});
-  assert.deepEqual(headers, ['claude', 'codex', 'copilot', 'opencode']);
+  assert.deepEqual(headers, ['claude', 'codex', 'copilot', 'opencode', 'omp']);
   headers.length = 0;
   const { byAgent, ...legacyRange } = rv;
   mod.models({}, legacyRange, {});

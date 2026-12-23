@@ -28,6 +28,8 @@ export const AGENTS = [
     limit: "Newest monthly quota across machines", window: "month", cost: "requests" },
   { id: "opencode", name: "OpenCode", long: "OpenCode", icon: "icons/opencode.svg", tint: true,
     files: "~/.local/share/opencode", cost: "usd" },
+  { id: "omp", name: "OMP", long: "OMP (oh-my-pi)", icon: "icons/omp.svg", tint: true,
+    files: "~/.omp/agent/sessions", cost: "usd" },
   { id: "agy", name: "Agy", long: "Antigravity CLI", icon: "icons/antigravity.svg", files: "~/.gemini/antigravity-cli/brain",
     limit: "Weekly and five-hour limits", window: "week", cost: "none" },
 ];

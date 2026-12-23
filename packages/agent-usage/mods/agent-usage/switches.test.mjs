@@ -68,6 +68,8 @@ test("publishing limits preserves disabled quotas and OpenCode uses a tinted ico
   assert.equal(Object.hasOwn(limits, "opencode"), false);
   const icon = agentIcon("opencode", 11);
   assert.deepEqual([icon.path, icon.color], ["icons/opencode.svg", "#abc"]);
+  const omp = agentIcon("omp", 11);
+  assert.deepEqual([omp.path, omp.color], ["icons/omp.svg", "#abc"]);
   assert.equal(agentIcon("q:claude:pi:demo", 11).path, "icons/claude.svg");
   assert.equal(agentIcon("q:unknown:client:demo", 11).path, "mods/agent-usage/other.svg");
 });
@@ -137,6 +139,10 @@ test("a live agent's known program key wins, with its reported app as a fallback
   const { kindOf } = functionsFrom(source("main.js"), { ...panel, View: class {} }, ["kindOf"]);
   assert.equal(kindOf({ program: { key: "opencode" }, app: "claude" }), "opencode");
   assert.equal(kindOf({ app: "OpenCode" }), "opencode");
+  assert.equal(kindOf({ program: { key: "omp" }, app: "claude" }), "omp");
+  assert.equal(kindOf({ app: "OMP" }), "omp");
+  assert.equal(kindOf({ app: "wrapper-oh-my-pi" }), "omp");
+  assert.equal(kindOf({ app: "composer" }), null);
   assert.equal(kindOf({ program: { key: "agent" }, app: "claude-code" }), "claude");
   for (const app of ["pi", "cursor", "gemini"]) assert.equal(kindOf({ program: { key: app }, app }), null);
 });
@@ -147,7 +153,7 @@ test("every host runs the collector from a file locally and through runRemote on
     const answer = { code: 0, stdout: '{"rows":[]}', stderr: "" };
     const exec = async (cmd, argv, options) => { local.push([cmd, [...argv], options.timeout]); return answer; };
     const mod = view(source("main.js"), { ...panel, ...reduce, ...rules, seenList: rules.seen, byDanger, limitBlock,
-      shared: key => ["agent-usage.opencode", "agent-usage.collectDevcontainers"].includes(key) ? false : undefined,
+      shared: key => ["agent-usage.opencode", "agent-usage.omp", "agent-usage.collectDevcontainers"].includes(key) ? false : undefined,
       app: () => ({ platform }), appHome: () => "/fixture", exec, readTextFile: async () => "collector source",
       machines: () => [{ name: null }, { name: "box", layout: "ready" }, { name: "offline", layout: "unavailable" }],
       runRemote: async (execute, machine, { text }, flags, options) => {
@@ -158,7 +164,7 @@ test("every host runs the collector from a file locally and through runRemote on
     Object.assign(mod, { localTz: "Asia/Seoul", pending: new Set(), shapes: new Map(), save: async () => {} });
     await mod.collect(events().cx);
     assert.equal(mod.failed, null, platform);
-    const flags = ["--no-devcontainers", "--no-opencode"];
+    const flags = ["--no-devcontainers", "--no-opencode", "--no-omp"];
     assert.deepEqual(local, [["node", ["/fixture/mods/agent-usage/collect.mjs", ...flags], 120_000]]);
     assert.deepEqual(remote, [[exec, "box", "collector source", [...flags, "--no-quotas"], "Asia/Seoul", 120_000]]);
     assert.deepEqual(Array.from(mod.snap.machines, m => [m.name, m.ok]), [["box", true], ["offline", false]]);

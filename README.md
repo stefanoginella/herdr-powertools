@@ -8,7 +8,7 @@ It is not an IDE. It covers what a session with an agent needs: reading the code
 
 ![Herdr Power Tools showing a weekly usage forecast, project folders and a Git graph](docs/images/power-tools.webp)
 
-**Agent support.** Agent Usage reads Claude Code, Codex, GitHub Copilot CLI, OpenCode and Antigravity CLI. Pi can supply quota readings. The optional Git commit-message writer can use Claude, Codex or Copilot. The file editor, search, Git tools and the Spaces sidebar work with ordinary terminals. Agents appear in the [Agents Sidebar](docs/unread-agents.md) once they report their status to Herdr.
+**Agent support.** Agent Usage reads Claude Code, Codex, GitHub Copilot CLI, OpenCode, OMP (oh-my-pi) and Antigravity CLI. Pi can supply quota readings. The optional Git commit-message writer can use Claude, Codex or Copilot. The file editor, search, Git tools and the Spaces sidebar work with ordinary terminals. Agents appear in the [Agents Sidebar](docs/unread-agents.md) once they report their status to Herdr.
 
 [See the whole window](docs/images/overview.webp) · [Install and update](#install) · [Upgrading an earlier install](#upgrading-an-earlier-install)
 

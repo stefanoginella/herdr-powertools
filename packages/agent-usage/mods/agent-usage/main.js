@@ -201,7 +201,8 @@ const kindOf = (a) => {
   if (AGENT_IDS.includes(key)) return key;
   const name = (a?.app ?? "").toLowerCase();
   if (key === "antigravity" || /\b(agy|antigravity)\b/.test(name)) return "agy";
-  return AGENT_IDS.find((id) => id !== "agy" && name.includes(id)) ?? null;
+  if (name === "omp" || name.includes("oh-my-pi")) return "omp";
+  return AGENT_IDS.find((id) => id !== "agy" && id !== "omp" && name.includes(id)) ?? null;
 };
 // A limit's window: Copilot's month (its view has `month`), else a week.
 const windowOf = (w) => (w?.month ? w.end - (w.windowStart ?? w.start) : WEEK_MS);
@@ -2057,7 +2058,9 @@ export default class Usage extends View {
         const day = d === today ? "today" : d === yesterday ? "yesterday" : now - s.last < 6 * 86_400_000 ? short(s.last) : date(s.last);
         const bits = [this.name(s.p), day];
         if (s.sub > 0.5) bits.push("mostly subagents");
-        const title = s.title ? (this.hidden() ? alias.title(s.title) : s.title) : (s.from ?? s.agent) === "codex" ? "Codex session" : (s.from ?? s.agent) === "agy" ? "Agy session" : "Untitled session";
+        const agent = s.from ?? s.agent;
+        const title = s.title ? (this.hidden() ? alias.title(s.title) : s.title)
+          : agent === "codex" || agent === "agy" || agent === "omp" ? `${AGENTS[agent]} session` : "Untitled session";
         el.child(v_flex().flex_none().h(SESSION_H).when(i > 0, (d) => d.mt(SESSION_GAP))
           .child(h_flex().gap(8).items_center().text_size(BODY).line_height(1.3)
             .child(div().flex_1().min_w(0).truncate().child(title))
