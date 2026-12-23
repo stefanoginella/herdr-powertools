@@ -857,3 +857,22 @@ test("labels are kept per machine, and a read overtaken by a later one isn't kep
   await to(null);
   assert.deepEqual(names(), ["newest"]);
 });
+
+test("a write that ends out of sight reads nothing until the panel shows", async () => {
+  for (const fail of [undefined, () => "HTTP 502"]) {
+    const p = await editable({ labels: ["bug"], fail });
+    const { panel, cx, issue, draw, ran } = p, run = app.exec;
+    let go;
+    const gate = new Promise(done => { go = done; });
+    app.exec = async (cmd, args, o) => { if (args.includes("-X")) await gate; return run(cmd, args, o); };
+    panel.toggleLabel(issue(), { name: "bug", color: "#000000" }, cx); await settle();
+    app.visible = false; app.folder = "/new"; ran();
+    go(); await settle(); await draw();
+    assert.deepEqual([ran(), panel.saving.size], [[], 0], "nothing runs, not even git for the folder not seen before");
+    // Back in the first folder it is read, though its issues were read just now.
+    app.folder = "/a"; app.visible = true;
+    await draw(); await settle();
+    assert.equal(reads(ran()), 1);
+    assert.deepEqual(issue().names, fail ? [] : ["bug"]);
+  }
+});
