@@ -167,7 +167,7 @@ test("labels are read and written on the repository's own host, with names sent 
 });
 
 test("a title and body are saved only over what editing started from", async () => {
-  // Line endings and the space around the text don't count as a change.
+  // Line endings, blank lines around the text and space after it don't count as a change.
   let writes = github({ issue: { title: "Old", body: "One\r\ntwo\n" } });
   await editIssue("me/a", 7, { title: "New", body: "One\ntwo, three" }, { title: "Old", body: "One\ntwo" }, "/a", null);
   assert.deepEqual(writes, ["PATCH repos/me/a/issues/7 title=New body=One\ntwo, three"]);
@@ -180,6 +180,10 @@ test("a title and body are saved only over what editing started from", async () 
 
   writes = github({ issue: { title: "Old", body: "Changed by someone else" } });
   await assert.rejects(editIssue("me/a", 7, { title: "New", body: "Mine" }, { title: "Old", body: "One" }, "/a", null), /changed on GitHub after you started editing/);
+  // The first line's indent may make it code, so a change of only that counts.
+  writes = github({ issue: { title: "Old", body: "    One" } });
+  await assert.rejects(editIssue("me/a", 7, { title: "New" }, { title: "Old", body: "One" }, "/a", null), /changed on GitHub/);
+  assert.deepEqual(writes, []);
   writes = github({ issue: { title: "Renamed", body: null } });
   await assert.rejects(editIssue("me/a", 7, { title: "New", body: "" }, { title: "Old", body: "" }, "/a", null), /changed on GitHub/);
   assert.deepEqual(writes, []);
