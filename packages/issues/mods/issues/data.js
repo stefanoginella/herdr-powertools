@@ -437,7 +437,7 @@ export const isWaiting = i => isBlocked(i) || hasOpenSubIssues(i) || inProgress(
 // can't draw goes too, as far as `uncomment` and UNSEEN know it.
 export function forAgent(repo, i, most = Infinity, trusted = true) {
   const clean = s => s.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").replace(UNSEEN, "");
-  const body = uncomment(clean(i.body)).replace(/\n{3,}/g, "\n\n").trim();
+  const body = uncomment(clean(i.body)).trim();
   const text = body.length > most ? `${body.slice(0, most).trimEnd()}\n\n${trusted ? CUT : CUT_UNREAD}` : body;
   return [`GitHub issue ${repo}#${i.number}: ${clean(i.title)}\n${i.url}`, text || "(No description.)"].join("\n\n");
 }
@@ -453,60 +453,138 @@ export const CUT_UNREAD = "(The description is cut here. The rest was left out.)
 const UNSEEN = /[\u00ad\u034f\u061c\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0e\ufeff\ufff9-\ufffb\u{e0000}-\u{e0fff}]/gu;
 
 // `[label]: address "title"`, a link reference definition, also in a quote or a list item: the mark
-// and label, the address (one word, or none), and what follows it. Not a footnote (`[^1]:`), whose
-// text shows.
-const DEFINITION = /^((?:[ \t]*(?:>|[-*+]|\d{1,9}[.)]))*[ \t]*\[(?!\^)(?:[^\]\\]|\\.){1,400}\]):[ \t]*(<[^<>\s]*>|[^\s<>]*)(.*)$/;
+// and label, the address (one word, or anything in `<>`, or none), and what follows it. Not a
+// footnote (`[^1]:`), whose text shows.
+const DEFINITION = /^((?:[ \t]*(?:>|[-*+]|\d{1,9}[.)]))*[ \t]*\[(?!\^)(?:[^\]\\]|\\.){1,400}\]):[ \t]*(<[^<>]*>|[^\s<>]*)(.*)$/;
 // A definition's title, on a line of its own.
 const TITLE = /^[ \t>]*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\))[ \t]*$/;
 // A line a new block starts after: a blank one, a heading, a rule.
 const BREAK = /^[ \t>]*(?:#{1,6}(?:[ \t].*)?|(?:[-*_][ \t]*){3,})?$/;
 
+// The mark of a code fence that `line` opens, or null. CommonMark's rule: an opening fence of
+// backticks has no backtick after it (that is inline code).
+function opening(line) {
+  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  return m && !(m[1][0] === "`" && m[2].includes("`")) ? m[1] : null;
+}
+
+// A line with its code spans blanked, as long as before: marks inside `a <!-- b` are code that shows.
+const unspanned = line => line.replace(/(`+)(?!`)(.*?[^`])\1(?!`)/g, span => " ".repeat(span.length));
+
+// Where `mark` is in `s`, not counting one after a backslash; -1 when it isn't.
+function markAt(s, mark) {
+  for (let k = 0; k < s.length; k++) {
+    if (s[k] === "\\") k++;
+    else if (s[k] === mark) return k;
+  }
+  return -1;
+}
+
+// The closing mark of a title that begins in `s` and doesn't end in it, or null: no title begins
+// there, or it ends there (TITLE), or text follows its end, which makes it no title.
+function titleBegun(s) {
+  const m = /^[ \t>]*(["'(])(.*)$/.exec(s);
+  const mark = m && (m[1] === "(" ? ")" : m[1]);
+  return m && markAt(m[2], mark) < 0 ? mark : null;
+}
+
 // A text without some of what a Markdown view doesn't show:
-// - HTML comments, also one that is never closed, which hides the rest.
+// - HTML comments. One that begins a line is a block of its own, hidden to its `-->`, or to the end
+//   of the text when there is none. One that begins inside a line ends with `-->` too, but only in
+//   its paragraph: without one, `<!--` is text that shows, and so is what follows it.
 // - What a link reference definition holds beside its label and a one-word address: the line draws
-//   nothing, and its title, or an address in `<>`, can hold a sentence. A definition starts a block
-//   (after a blank line, a heading, a code block or another definition): in a paragraph it is text.
-// Fenced code is text that shows, and stays as it is. The fences are CommonMark's: an opening one
-// of backticks has no backtick after it, and a closing one has only spaces after it. Read loosely,
-// a line that is no fence kept a comment after it, which the view hid.
+//   nothing, and its title (also over several lines), or an address in `<>`, can hold a sentence.
+//   A definition starts a block (after a blank line, a heading, a code block or another
+//   definition), and nothing but a title follows its address: any other line is text, and stays.
+// Code is text that shows, and stays as it is, blank lines too: a fenced block, and a span in
+// backticks within a line. The fences are CommonMark's: a closing one has only spaces after it.
+// Read loosely, a line that is no fence kept a comment after it, which the view hid.
+// Outside code, several blank lines become one.
 //
 // This narrows what is hidden. It is not what keeps a stranger's hidden text from an agent:
 // Markdown has more ways to hide text than a list can name. That text is shown to the person as
 // it is, before it is copied or sent (`wary` in main.js).
 function uncomment(text) {
   const out = [];
-  // An open fence's mark; inside a comment; a definition before this line still lacks its address
-  // (2) or its title (1); a block may start here.
-  let fence = null, hidden = false, lacks = 0, fresh = true;
+  // `fence`: an open fence's mark. `block`: in a comment that began a line. `lacks`: a definition
+  // before this line still lacks its address (2) or its title (1). `fresh`: a block may start
+  // here. `blank`: the last line kept is a blank one.
+  let fence = null, block = false, lacks = 0, fresh = true, blank = true;
+  // Lines left out for now: of a comment that began inside a line, or of a title that began on an
+  // earlier line. `end` is what ends it. `at` is the kept line whose `tail` was left out, and
+  // `more` the whole lines after it. When the paragraph ends first, they were text: `unhold`.
+  let held = null;
+  const push = line => {
+    const empty = !line.trim();
+    if (empty && blank) return;
+    out.push(empty ? "" : line); blank = empty;
+  };
+  const unhold = () => {
+    if (held.at !== null) out[held.at] += held.tail;
+    out.push(...held.more);
+    blank = false; held = null;
+  };
   for (const line of text.split("\n")) {
-    if (!hidden && fence) {
+    if (fence) {
       const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
       if (close && close[0] === fence[0] && close.length >= fence.length) { fence = null; fresh = true; }
-      out.push(line); continue;
+      out.push(line); blank = false;
+      continue;
     }
-    if (!hidden) {
-      const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-      if (open && !(open[1][0] === "`" && open[2].includes("`"))) { fence = open[1]; lacks = 0; out.push(line); continue; }
-      if (lacks && TITLE.test(line)) { lacks = 0; continue; }
-      if (lacks === 2 && /^[ \t>]*\S+[ \t]*$/.test(line)) { lacks = 1; out.push(line); continue; }
-      lacks = 0;
-      const def = fresh ? DEFINITION.exec(line) : null;
-      if (def) { out.push(`${def[1]}: ${def[2]}`.trimEnd()); lacks = def[3].trim() ? 0 : def[2] ? 1 : 2; continue; }
-    }
-    let rest = line, kept = "";
-    for (;;) {
-      if (hidden) {
-        const end = rest.indexOf("-->");
-        if (end < 0) break;
-        rest = rest.slice(end + 3); hidden = false;
+    let rest = line, whole = true;
+    if (block) {
+      const end = line.indexOf("-->");
+      if (end < 0) continue;
+      rest = line.slice(end + 3); block = false; whole = false;
+    } else if (held) {
+      if (!line.trim() || opening(line)) unhold();
+      else if (held.end === "-->") {
+        const end = line.indexOf("-->");
+        if (end < 0) { held.more.push(line); continue; }
+        rest = line.slice(end + 3); held = null; whole = false;
+      } else {
+        const end = markAt(line, held.end);
+        if (end < 0) { held.more.push(line); continue; }
+        if (!line.slice(end + 1).trim()) { held = null; continue; }
+        unhold();
       }
-      const start = rest.indexOf("<!--");
-      if (start < 0) { kept += rest; break; }
-      kept += rest.slice(0, start); rest = rest.slice(start + 4); hidden = true;
     }
-    out.push(kept);
-    fresh = !hidden && BREAK.test(kept);
+    if (whole) {
+      const mark = opening(line);
+      if (mark) { fence = mark; lacks = 0; out.push(line); blank = false; continue; }
+      if (lacks === 2 && /^[ \t>]*\S+[ \t]*$/.test(line)) { lacks = 1; push(line); continue; }
+      if (lacks === 1) {
+        lacks = 0;
+        if (TITLE.test(line)) continue;
+        const end = titleBegun(line);
+        if (end) { held = { end, at: null, tail: "", more: [line] }; continue; }
+      }
+      lacks = 0;
+      const def = fresh ? DEFINITION.exec(line) : null, after = def?.[3].trim();
+      // An address in `<>` may have spaces, and so hold a sentence: it goes.
+      const address = def && (/\s/.test(def[2]) ? "" : def[2]);
+      if (def && (!after || (def[2] && (TITLE.test(after) || titleBegun(after))))) {
+        out.push(`${def[1]}: ${address}`.trimEnd()); blank = false;
+        if (!after) lacks = def[2] ? 1 : 2;
+        else if (!TITLE.test(after)) held = { end: titleBegun(after), at: out.length - 1, tail: `${address ? "" : ` ${def[2]}`} ${after}`, more: [] };
+        continue;
+      }
+    }
+    let kept = "", first = whole;
+    for (;;) {
+      const start = unspanned(rest).indexOf("<!--");
+      if (start < 0) { kept += rest; break; }
+      const end = rest.indexOf("-->", start + 4);
+      kept += rest.slice(0, start);
+      if (end >= 0) { rest = rest.slice(end + 3); first = false; continue; }
+      if (first && /^ {0,3}$/.test(rest.slice(0, start))) block = true;
+      else held = { end: "-->", at: -1, tail: rest.slice(start), more: [] };
+      break;
+    }
+    if (held?.at === -1) { out.push(kept); blank = !kept.trim(); held.at = out.length - 1; } else push(kept);
+    fresh = !block && !held && BREAK.test(kept);
   }
+  if (held) unhold();
   return out.join("\n");
 }
 

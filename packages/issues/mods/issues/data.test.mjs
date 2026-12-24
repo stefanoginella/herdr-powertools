@@ -165,6 +165,36 @@ test("the text for an agent keeps a link definition's label and address, and not
   assert.equal(text('```\n[d]: /a "shown"\n```'), '```\n[d]: /a "shown"\n```');
 });
 
+test("the text for an agent keeps what shows: code as it is, and a comment mark that is text", () => {
+  const text = body => forAgent("me/a", { number: 7, title: "t", url: "u", body }).split("\n\n").slice(1).join("\n\n");
+  const whole = body => forAgent("me/a", { number: 7, title: "t", url: "u", body }).slice("GitHub issue me/a#7: t\nu\n\n".length);
+  // Blank lines are part of a code example. Outside code, several become one.
+  assert.equal(whole("a\n\n\n\nb\n```\nx\n\n\n\ny\n```\n\n\n\nc"), "a\n\nb\n```\nx\n\n\n\ny\n```\n\nc");
+  // In a code span the mark is code, and what follows it stays.
+  assert.equal(text("Handle the literal `<!--` mark.\nAnd the rest."), "Handle the literal `<!--` mark.\nAnd the rest.");
+  assert.equal(text("Use ``a ` <!-- b`` then <!-- gone --> end"), "Use ``a ` <!-- b`` then  end");
+  // A comment begun inside a line ends in its paragraph, also on a later line of it.
+  assert.equal(whole("one <!-- two\nthree --> four\n\nfive"), "one \n four\n\nfive");
+  // Without an end in its paragraph it is no comment: the mark and what follows are text that shows.
+  assert.equal(whole("one <!-- two\nthree\n\nfour"), "one <!-- two\nthree\n\nfour");
+  assert.equal(whole("one <!-- two"), "one <!-- two");
+  // One that begins a line is a block, hidden to the end of the text, across blank lines.
+  assert.equal(whole("one\n<!-- two\n\nthree"), "one");
+  assert.equal(whole("one\n   <!-- two\n\nthree -->four"), "one\n\nfour");
+});
+
+test("the text for an agent drops a link definition's title over several lines, and keeps a line that only looks like a definition", () => {
+  const whole = body => forAgent("me/a", { number: 7, title: "t", url: "u", body }).slice("GitHub issue me/a#7: t\nu\n\n".length);
+  assert.equal(whole('[d]: /path "first\nsecond\nthird"\nafter'), "[d]: /path\nafter");
+  assert.equal(whole("[d]: /path\n(first\nsecond)\n\nafter"), "[d]: /path\n\nafter");
+  // A blank line, or text after its end, makes it no title: those lines are text that shows.
+  assert.equal(whole('[d]: /path "first\nsecond\n\nafter'), '[d]: /path "first\nsecond\n\nafter');
+  assert.equal(whole('[d]: /path\n"first\nsecond" and more\nafter'), '[d]: /path\n"first\nsecond" and more\nafter');
+  assert.equal(whole('[d]: <a b> "first\n\nafter'), '[d]: <a b> "first\n\nafter');
+  // Nothing but a title follows an address: a sentence after a label in brackets is a sentence.
+  assert.equal(whole("[Note]: this is only a sentence.\n\n[TODO]: fix it"), "[Note]: this is only a sentence.\n\n[TODO]: fix it");
+});
+
 test("a cut description sends the agent for the rest only when someone of the repository wrote it", () => {
   const i = { number: 7, title: "t", url: "u", body: "x".repeat(40) };
   assert.ok(forAgent("me/a", i, 10).endsWith(`\n\n${data.CUT}`));
