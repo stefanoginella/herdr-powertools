@@ -131,6 +131,41 @@ test('a reply recovered after its session summary was saved moves its tokens to 
   assert.deepEqual(run([...state, '--no-mistral']).rows, []);
 });
 
+test('Vibe replies keep the model they ran on when the session changes models', t => {
+  const { home, run } = fixture(t);
+  const dir = path.join(home, '.vibe', 'logs', 'session', 'unified', 'demo');
+  const json = (file, value) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), JSON.stringify(value) + '\n');
+  };
+  const config = model => ({ session_api: { agent_config: { completion: { model } } } });
+  const change = (sequence, model) => json(`journal/${sequence}.jsonl`, { type: 'projection_delta', sequence, payload: config(model) });
+  const reply = (sequence, input_tokens) => json(`journal/${sequence}.jsonl`, { type: 'core_input', sequence, payload: { input: {
+    determinism: { time_unix_ms: now - 1000 + sequence },
+    command: { type: 'completion_succeeded', result: { usage: { input_tokens, output_tokens: 0 } } },
+  } } });
+  const state = ['--state', path.join(home, 'state')];
+  const models = (...args) => Object.fromEntries(run([...state, ...args]).rows.map(r => [r.model, r.in]));
+
+  json('meta.json', { config: { model_name: 'last-model' } });
+  reply(2, 1);
+  json('generations/0000000000000004/projection-state.json', config('first-model'));
+  reply(5, 10);
+  change(6, 'second-model');
+  reply(7, 100);
+  // The reply before any recorded model falls back to the session's.
+  const expected = { 'last-model': 1, 'first-model': 10, 'second-model': 100 };
+  assert.deepEqual(models('--no-rg'), expected);
+  assert.deepEqual(models(), expected);
+
+  // Vibe rotates the old segments and snapshots away. What was saved stays.
+  fs.rmSync(path.join(dir, 'generations'), { recursive: true });
+  fs.rmSync(path.join(dir, 'journal', '6.jsonl'));
+  assert.deepEqual(models(), expected);
+  fs.rmSync(path.join(dir, 'journal'), { recursive: true });
+  assert.deepEqual(models(), expected);
+});
+
 test('Vibe reads only the monthly budget through an opt-in ephemeral session', t => {
   const { home, run } = fixture(t);
   const cli = path.join(home, 'fake vibe.mjs'), log = path.join(home, 'calls');

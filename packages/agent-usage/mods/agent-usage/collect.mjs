@@ -199,7 +199,7 @@ const isOpenAI = (provider) => typeof provider !== 'string' || provider === '' |
 const CLAUDE_NEEDLES = ['"usage":{', '"type":"cost-state"', '"type":"ai-title"'];
 const CODEX_NEEDLES = ['"type":"session_meta"', '"type":"turn_context"', '"type":"token_count"'];
 const COPILOT_NEEDLES = ['"type":"assistant.message"', '"type":"session.model_change"', '"type":"session.shutdown"', '"type":"session.start"', '"type":"session.resume"', '"type":"session.usage_record"', '"premium_interactions":{'];
-const NEEDLES = { claude: CLAUDE_NEEDLES, codex: CODEX_NEEDLES, copilot: COPILOT_NEEDLES, mistral: ['"completion_succeeded"'] };
+const NEEDLES = { claude: CLAUDE_NEEDLES, codex: CODEX_NEEDLES, copilot: COPILOT_NEEDLES, mistral: ['"completion_succeeded"', '"agent_config"'] };
 const AGENTS = [...Object.keys(NEEDLES), 'opencode', 'agy'];
 // These keep their own state by conversation, so their rows never enter history.json.
 const OWN_HISTORY = new Set(['agy', 'mistral']);
@@ -1479,11 +1479,13 @@ function keepVibe(file, sessions) {
     s.model ??= old?.model ?? null;
     s.sub ??= old?.sub ?? false;
     if (old?.total && !(s.total && tokSum(s.total) >= tokSum(old.total))) s.total = old.total;
-    for (const [seq, ts, input, out, cr] of old?.steps ?? []) {
-      if (!s.steps.has(seq)) s.steps.set(seq, { ts, in: input, out, cr, cw: 0 });
+    for (const [seq, ts, input, out, cr, model] of old?.steps ?? []) {
+      const step = s.steps.get(seq);
+      if (!step) s.steps.set(seq, { ts, in: input, out, cr, cw: 0, model });
+      else step.model ??= model;
     }
     if (!s.steps.size && !s.total) continue;
-    const steps = Array.from(s.steps, ([seq, m]) => [seq, m.ts, m.in, m.out, m.cr]).sort((a, b) => a[0] - b[0]);
+    const steps = Array.from(s.steps, ([seq, m]) => [seq, m.ts, m.in, m.out, m.cr, m.model ?? null]).sort((a, b) => a[0] - b[0]);
     const entry = { id: s.id, project: s.project, model: s.model, sub: s.sub, total: s.total, steps };
     if (JSON.stringify(entry) !== JSON.stringify(old)) {
       kept.set(s.id, entry);
@@ -2101,6 +2103,7 @@ class Collector {
     this.codex = new Map();
     this.copilot = new Map();
     this.mistral = new Map();
+    this.mistralModels = new Map(); // session folder -> [sequence, model] of each recorded change
     this.heads = new Map(); // file -> its first cwd, for files that are not on this disk
   }
 
@@ -2122,6 +2125,14 @@ class Collector {
     // A result also appears as an action_result and in a cumulative snapshot.
     // Only the accepted core input has both the per-request usage and its time.
     const input = record.payload?.input;
+    if (record.type === 'projection_delta') {
+      const model = record.payload?.session_api?.agent_config?.completion?.model;
+      if (typeof model !== 'string' || !Number.isSafeInteger(record.sequence)) return;
+      const dir = path.dirname(path.dirname(file));
+      if (!this.mistralModels.has(dir)) this.mistralModels.set(dir, []);
+      this.mistralModels.get(dir).push([record.sequence, model]);
+      return;
+    }
     if (record.type !== 'core_input' || input?.command?.type !== 'completion_succeeded') return;
     const usage = input.command.result?.usage, ts = input.determinism?.time_unix_ms;
     const cached = usage?.cached_input_tokens ?? 0;
@@ -2136,7 +2147,23 @@ class Collector {
       out: usage.output_tokens, cr: cached, cw: 0 });
   }
 
+  // The journal names the model only when it changes. Each generation's snapshot, named
+  // after its last sequence number, holds the one in use when the next segment starts.
+  vibeModels(dir, steps) {
+    const models = [...(this.mistralModels.get(dir) ?? [])];
+    let generations = [];
+    try { generations = fs.readdirSync(path.join(dir, 'generations')); } catch {}
+    for (const name of generations) {
+      const model = readJson(path.join(dir, 'generations', name, 'projection-state.json'))?.session_api?.agent_config?.completion?.model;
+      if (/^\d+$/.test(name) && typeof model === 'string') models.push([Number(name), model]);
+    }
+    models.sort((a, b) => a[0] - b[0]);
+    for (const [seq, step] of steps) step.model = models.findLast(([from]) => from < seq)?.[1];
+  }
+
   vibeSession(dir) {
+    const steps = this.mistral.get(dir) ?? new Map();
+    if (steps.size) this.vibeModels(dir, steps);
     const entry = readJson(path.join(dir, 'listing-summary.json'))?.entry;
     const meta = readJson(path.join(dir, 'meta.json'));
     const project = entry?.metadata?.cwd ?? meta?.environment?.working_directory ?? meta?.repository_root;
@@ -2150,7 +2177,7 @@ class Collector {
       model: typeof model === 'string' ? model : null,
       sub: entry || meta ? Boolean(entry?.metadata?.parent_session_id ?? meta?.parent_session_id) : null,
       total: total.ts > 0 && Object.values(total).every(n => Number.isSafeInteger(n) && n >= 0) ? total : null,
-      steps: this.mistral.get(dir) ?? new Map(),
+      steps,
     };
   }
 
@@ -2171,7 +2198,7 @@ class Collector {
       // session's start, since the original reply times and counts are gone.
       const prior = s.total && { ...s.total, model, count: 0, cw: 0 };
       for (const step of s.steps.values()) {
-        step.model = model;
+        step.model ??= model;
         if (prior) for (const f of ['in', 'cr', 'out']) prior[f] -= step[f];
       }
       if (prior && tokSum(prior) > 0 && [prior.in, prior.out, prior.cr].every(n => n >= 0)) s.steps.set('prior', prior);
