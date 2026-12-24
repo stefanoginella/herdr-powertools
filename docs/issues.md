@@ -25,7 +25,7 @@ The open GitHub issues of the project you are in, in the right panel: what is re
 - **Connected pull requests:** after `PR` is each open pull request that says it closes the issue ("Closes #12" in its description, or linked on GitHub), with what it needs most: `draft`, `checks fail`, `changes requested`, `checks running`, `approved`, `needs review`, `checks pass` or `open`. Click its number to open it on GitHub. Merged and closed pull requests are not shown.
 - **Read an issue:** click it to unfold its description under it, with its whole title, who opened it and when, how many comments it has, and its pull requests with their titles.
 - **Start agent** starts an agent on an unfolded issue: see below.
-- **Copy for agent** copies an unfolded issue's title, description and URL, ready to paste into an agent's prompt. Characters that a terminal would act on are left out, and so are HTML comments and characters that draw nothing. On a public repository anyone can write an issue: read one from a stranger before an agent does.
+- **Copy for agent** copies an unfolded issue's title, description and URL, ready to paste into an agent's prompt. Characters that a terminal would act on are left out, and so are HTML comments and characters that draw nothing. An issue written by someone outside the repository asks first, as **Start agent** does: it shows the text as plain text, and **Copy anyway** copies it. On a public repository anyone can write an issue: read one from a stranger before an agent does.
 - **Open on GitHub** shows it in the browser.
 - **Right-click an issue** for a menu, without unfolding it: Start, Copy for Agent, Open on GitHub, Copy Link, Copy Number (`#12`), Edit Title and Description, and Edit Labels. The two edits unfold the issue and open its fields.
 
@@ -38,8 +38,8 @@ The open GitHub issues of the project you are in, in the right panel: what is re
   - **New worktree:** Herdr's own worktree dialog makes a worktree on a branch named after the issue, such as `issue-12-fix-the-clock`, and opens it as a space. Where worktrees go is Herdr's `worktrees.directory` setting.
 - **The choice is kept** for every issue and repository. The button then says **Start** with the agent's name, and starts at once. The arrow beside it opens the choice again.
 - **An issue written by someone outside the repository asks first.** An agent takes the text as instructions, and on a public repository anyone can write an issue. GitHub says who belongs: the owner, the members and the collaborators. The question shows the text exactly as the agent would get it, as plain text. Read it, then click **Start anyway**: the agent gets that text and nothing else. Enter and `S` never answer for you.
-- **The agent gets only what you can read.** HTML comments, which the description's view hides, are left out, and so are characters that draw nothing. **Copy for agent** leaves them out too.
-- A description longer than 6,000 characters is cut, and the text says so. The agent can read the rest at the address.
+- **The agent gets only what you can read.** HTML comments, which the description's view hides, are left out. So are characters that draw nothing, and the title of a link definition (`[label]: address "title"`), which is not drawn either. **Copy for agent** leaves them out too. Markdown has more ways to hide text than these: that is why an outsider's issue is shown as plain text first.
+- A description longer than 6,000 characters is cut, and the text says so. For an issue by someone of the repository, the agent is told to read the rest at the address. For an outsider's issue it is not: you read only the part shown.
 - **On Windows the issue is copied, not passed.** There an agent can be a batch file, and Windows would read a quote or `&` in the issue's text as part of a command. So the agent starts without the text, the issue is on the clipboard, and a notice asks you to paste it. With WSL, and on macOS and Linux, the agent gets the text when it starts. Another machine is asked once what system it is.
 - The tab is named after the issue (`#12 Fix the clock`).
 - Nothing is written to GitHub: the issue is not assigned, labeled or commented on.
@@ -66,7 +66,7 @@ With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), 
 | `/` | Search. Enter there goes to the first result |
 | `G` | Group by |
 | `S` | Start an agent on the issue. It unfolds the issue, where its questions show |
-| `C` | Copy for agent, and back to the pane to paste it |
+| `C` | Copy for agent, and back to the pane to paste it. For an outsider's issue it unfolds the issue, where its question shows |
 | `O` | Open on GitHub |
 | `R` | Refresh |
 | Escape | Back to the pane |

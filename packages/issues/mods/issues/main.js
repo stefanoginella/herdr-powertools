@@ -23,7 +23,7 @@ import { v_flex, h_flex, Popover, Scrollbar, ScrollHandle, TextView, InputState,
 import { spaces, panes, focused, exec, theme, props, window, layout, layoutOptions, shared, nextCommand, openOverlay, run, checking, keys, knownAgents, notify } from "herdr";
 import { repoOf, fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, age, setPriority, editIssue, isPriority, isBlocked, isWaiting, classify, areaOf, typeOf,
   priorityLabel, priorityLevels, listLabels, createLabel, addLabel, addListed, addPriority, removeLabel, tidyBody, branchFor, startArgs, START_TEXT,
-  inProgress, PULL_WORDS, UNIX } from "./data.js";
+  inProgress, PULL_WORDS, UNIX, COPY_TEXT, CUT_UNREAD } from "./data.js";
 import Menu, { token, waiting, take } from "./menu.js";
 
 const MOD = "issues";
@@ -161,8 +161,9 @@ export default class Issues extends View {
     // Starting an agent on an issue. `startWith`: the agent and the place chosen last ({ agent: its
     // key, place: "tab" | "worktree" }), kept for every repository; null until one is chosen.
     // `choosing`: the card whose chooser is open ({ number, agent, place }). `wary`: an issue an
-    // outsider wrote, whose card asks before an agent gets its text ({ number, text }: `text` is
-    // what the card shows and, after a yes, what the agent gets). `agents`: the agents of each
+    // outsider wrote, whose card asks before an agent gets its text ({ number, how, text }: `how` is
+    // "start" or "copy", and `text` is what the card shows and, after a yes, what is sent or
+    // copied). `agents`: the agents of each
     // machine, once asked (machine → list, or a mark while it is asked). `systems`: whether a
     // machine hands a program its arguments as they are (`literalArgs`). `started`: the issue whose
     // button says so for a moment.
@@ -874,9 +875,18 @@ export default class Issues extends View {
     try { cx.open_url(url); } catch (e) { console.log(`issues: couldn't open ${url}: ${e?.message ?? e}`); }
   }
 
-  // Copied to be pasted: the keyboard goes back to the pane.
-  copyForAgent(i, cx) {
-    cx.write_to_clipboard(forAgent(this.repo, i));
+  // Copied to be pasted: the keyboard goes back to the pane. An issue an outsider wrote asks first,
+  // in its card, as Start does (`begin`): what is copied is pasted into an agent, and a pasted text
+  // is often shown there as "pasted, 40 lines", not read.
+  copyForAgent(i, cx, text) {
+    if (text === undefined && i.outsider !== false) {
+      if (!this.expanded.has(i.number)) this.expand(i.number, cx);
+      this.choosing = null;
+      this.wary = { number: i.number, how: "copy", text: forAgent(this.repo, i, COPY_TEXT, false) };
+      cx.notify();
+      return;
+    }
+    cx.write_to_clipboard(text ?? forAgent(this.repo, i));
     if (this.handle.is_focused()) this.leave();
     const mark = this.copied = { number: i.number };   // its button says so for a moment
     cx.timer.after(1500, cx => { if (this.copied === mark) { this.copied = null; cx.notify(); } });
@@ -952,13 +962,16 @@ export default class Issues extends View {
     this.failed.delete(i.number);
     if (!this.startWith) return this.choose(i, cx);
     this.choosing = null;
-    if (i.outsider !== false) { this.wary = { number: i.number, text: forAgent(this.repo, i, START_TEXT) }; cx.notify(); return; }
+    if (i.outsider !== false) { this.wary = { number: i.number, how: "start", text: forAgent(this.repo, i, START_TEXT, false) }; cx.notify(); return; }
     this.launch(i, cx);
   }
 
-  // Start anyway: with the text the question showed, also if GitHub was read again since.
-  startAnyway(i, cx) {
-    if (this.wary?.number === i.number) this.launch(i, cx, this.wary.text);
+  // Start anyway, or Copy anyway: with the text the question showed, also if GitHub was read again since.
+  anyway(i, cx) {
+    const asked = this.wary?.number === i.number ? this.wary : null;
+    if (!asked) return;
+    this.wary = null;
+    if (asked.how === "copy") this.copyForAgent(i, cx, asked.text); else this.launch(i, cx, asked.text);
   }
 
   // Open a card's chooser: which agent, and where it starts. What is chosen is the default from then on.
@@ -1048,13 +1061,16 @@ export default class Issues extends View {
   // The text is shown as the agent would get it, line by line and not as Markdown: a Markdown view
   // hides some of what is written, and what is read here is what is sent.
   warning(i, t) {
+    const { text, how } = this.wary, copy = how === "copy";
     const who = i.author ? `@${i.author} is not a member of ${this.repo}.` : "The author of this issue isn't known to be a member of this repository.";
+    // A cut description is not all there is, and the agent is not sent for the rest (CUT_UNREAD).
+    const what = text.endsWith(CUT_UNREAD) ? "The description is long: only the part shown here is " : "This is all that is ";
     return v_flex().id(`wary-${i.number}`).p(8).gap(6).rounded(6).border_1().border_color(t.blocked).bg(t.background).text_size(11.5)
-      .child(div().whitespace_normal().child(`${who} The agent takes this text as instructions. Read it first: it is all the agent gets.`))
+      .child(div().whitespace_normal().child(`${who} An agent takes this text as instructions. Read it first. ${what}${copy ? "copied" : "sent to the agent"}.`))
       .child(v_flex().id(`wary-text-${i.number}`).max_h(220).overflow_y_scroll().p(6).rounded(5).border_1().border_color(t.border).text_size(11).text_color(t.muted)
-        .children(this.wary.text.split("\n").map(line => div().flex_none().whitespace_normal().child(line || " "))))
+        .children(text.split("\n").map(line => div().flex_none().whitespace_normal().child(line || " "))))
       .child(h_flex().gap(6)
-        .child(this.chip(`wary-yes-${i.number}`, "Start anyway", t.blocked, t, { strong: true, click: cx => this.startAnyway(i, cx) }))
+        .child(this.chip(`wary-yes-${i.number}`, copy ? "Copy anyway" : "Start anyway", t.blocked, t, { strong: true, click: cx => this.anyway(i, cx) }))
         .child(this.chip(`wary-no-${i.number}`, "Cancel", t.muted, t, { click: cx => { this.wary = null; cx.notify(); } })));
   }
 

@@ -427,17 +427,23 @@ export const isWaiting = i => isBlocked(i) || hasOpenSubIssues(i) || inProgress(
 // is pasted into a terminal: control characters go, since an escape sequence could end the paste
 // early and have the rest taken as typed.
 // With `most`, a longer description is cut there and says so: an agent is started with this text as
-// one argument of its command, and a system takes a command only so long. The agent can read the
-// rest at the address.
+// one argument of its command, and a system takes a command only so long.
+//
+// `trusted`: someone of the repository wrote the issue, and the agent may be sent to the address
+// for the rest (CUT). Not for an outsider's issue (CUT_UNREAD): the person read only the part
+// shown, and at the address the rest, and the comments under it, would reach the agent unread.
 //
 // The agent must get what the person can read, and no more. So what a Markdown view hides or
-// can't draw goes too: HTML comments (`uncomment`) and the characters of UNSEEN.
-export function forAgent(repo, i, most = Infinity) {
+// can't draw goes too, as far as `uncomment` and UNSEEN know it.
+export function forAgent(repo, i, most = Infinity, trusted = true) {
   const clean = s => s.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").replace(UNSEEN, "");
   const body = uncomment(clean(i.body)).replace(/\n{3,}/g, "\n\n").trim();
-  const text = body.length > most ? `${body.slice(0, most).trimEnd()}\n\n(The description is cut here. Read the rest at the address above.)` : body;
+  const text = body.length > most ? `${body.slice(0, most).trimEnd()}\n\n${trusted ? CUT : CUT_UNREAD}` : body;
   return [`GitHub issue ${repo}#${i.number}: ${clean(i.title)}\n${i.url}`, text || "(No description.)"].join("\n\n");
 }
+
+export const CUT = "(The description is cut here. Read the rest at the address above.)";
+export const CUT_UNREAD = "(The description is cut here. The rest was left out.)";
 
 // Characters that draw nothing, and so can carry text that a person doesn't see and an agent
 // reads: the soft hyphen, the zero-width space, the direction marks and controls, the word joiner
@@ -446,15 +452,47 @@ export function forAgent(repo, i, most = Infinity) {
 // non-joiner stay: emoji and some scripts are written with them.
 const UNSEEN = /[\u00ad\u034f\u061c\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0e\ufeff\ufff9-\ufffb\u{e0000}-\u{e0fff}]/gu;
 
-// A text without its HTML comments, which a Markdown view hides: also one that is never closed,
-// which hides the rest. Inside a fenced code block `<!--` is text that shows, and stays.
+// `[label]: address "title"`, a link reference definition, also in a quote or a list item: the mark
+// and label, the address (one word, or none), and what follows it. Not a footnote (`[^1]:`), whose
+// text shows.
+const DEFINITION = /^((?:[ \t]*(?:>|[-*+]|\d{1,9}[.)]))*[ \t]*\[(?!\^)(?:[^\]\\]|\\.){1,400}\]):[ \t]*(<[^<>\s]*>|[^\s<>]*)(.*)$/;
+// A definition's title, on a line of its own.
+const TITLE = /^[ \t>]*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\))[ \t]*$/;
+// A line a new block starts after: a blank one, a heading, a rule.
+const BREAK = /^[ \t>]*(?:#{1,6}(?:[ \t].*)?|(?:[-*_][ \t]*){3,})?$/;
+
+// A text without some of what a Markdown view doesn't show:
+// - HTML comments, also one that is never closed, which hides the rest.
+// - What a link reference definition holds beside its label and a one-word address: the line draws
+//   nothing, and its title, or an address in `<>`, can hold a sentence. A definition starts a block
+//   (after a blank line, a heading, a code block or another definition): in a paragraph it is text.
+// Fenced code is text that shows, and stays as it is. The fences are CommonMark's: an opening one
+// of backticks has no backtick after it, and a closing one has only spaces after it. Read loosely,
+// a line that is no fence kept a comment after it, which the view hid.
+//
+// This narrows what is hidden. It is not what keeps a stranger's hidden text from an agent:
+// Markdown has more ways to hide text than a list can name. That text is shown to the person as
+// it is, before it is copied or sent (`wary` in main.js).
 function uncomment(text) {
   const out = [];
-  let fence = null, hidden = false;
+  // An open fence's mark; inside a comment; a definition before this line still lacks its address
+  // (2) or its title (1); a block may start here.
+  let fence = null, hidden = false, lacks = 0, fresh = true;
   for (const line of text.split("\n")) {
-    const mark = hidden ? null : /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (mark && (!fence || (mark[0] === fence[0] && mark.length >= fence.length))) { fence = fence ? null : mark; out.push(line); continue; }
-    if (fence) { out.push(line); continue; }
+    if (!hidden && fence) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+      if (close && close[0] === fence[0] && close.length >= fence.length) { fence = null; fresh = true; }
+      out.push(line); continue;
+    }
+    if (!hidden) {
+      const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (open && !(open[1][0] === "`" && open[2].includes("`"))) { fence = open[1]; lacks = 0; out.push(line); continue; }
+      if (lacks && TITLE.test(line)) { lacks = 0; continue; }
+      if (lacks === 2 && /^[ \t>]*\S+[ \t]*$/.test(line)) { lacks = 1; out.push(line); continue; }
+      lacks = 0;
+      const def = fresh ? DEFINITION.exec(line) : null;
+      if (def) { out.push(`${def[1]}: ${def[2]}`.trimEnd()); lacks = def[3].trim() ? 0 : def[2] ? 1 : 2; continue; }
+    }
     let rest = line, kept = "";
     for (;;) {
       if (hidden) {
@@ -467,12 +505,14 @@ function uncomment(text) {
       kept += rest.slice(0, start); rest = rest.slice(start + 4); hidden = true;
     }
     out.push(kept);
+    fresh = !hidden && BREAK.test(kept);
   }
   return out.join("\n");
 }
 
-// Most characters of a description an agent is started with (`forAgent`).
-export const START_TEXT = 6000;
+// Most characters of a description an agent is started with (`forAgent`), and of an outsider's
+// that is copied: the person is shown all of it first, line by line.
+export const START_TEXT = 6000, COPY_TEXT = 20000;
 
 // What `uname -s` says on a system where Herdr hands a program its arguments as they are. Git for
 // Windows says MINGW64_NT…, which is not one of them.
