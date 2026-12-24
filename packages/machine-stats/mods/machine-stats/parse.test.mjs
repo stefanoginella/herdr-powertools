@@ -94,7 +94,9 @@ test("an empty or missing sensor file prints nothing and the script goes on", { 
 test("a suspended NVIDIA GPU is left asleep: nvidia-smi isn't run", { skip: process.platform === "win32" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "ms-"));
   try {
-    const nv = SH.match(/^nv\(\) \{\n[\s\S]*?\n\}$/m)[0].replace("/sys/bus/pci/drivers/nvidia", '"$1"');
+    // Not every sh takes a function name with a hyphen (dash doesn't).
+    const nv = SH.match(/^nv\(\) \{\n[\s\S]*?\n\}$/m)[0].replaceAll("nvidia-smi", "mockgpu")
+      .replace("/sys/bus/pci/drivers/nvidia", '"$1"');
     assert.ok(nv.includes('"$1"/*/power/runtime_status'), "the test reads its own folder, not /sys");
     const read = (...states) => {
       const gpus = mkdtempSync(join(dir, "gpus-"));
@@ -102,7 +104,7 @@ test("a suspended NVIDIA GPU is left asleep: nvidia-smi isn't run", { skip: proc
         mkdirSync(join(gpus, `gpu${i}`, "power"), { recursive: true });
         writeFileSync(join(gpus, `gpu${i}`, "power", "runtime_status"), `${state}\n`);
       });
-      const smi = "nvidia-smi() { echo '12, 45, 20.5, Some GPU, 300, 100, 8192, 0'; }";
+      const smi = "mockgpu() { echo '12, 45, 20.5, Some GPU, 300, 100, 8192, 0'; }";
       return execFileSync("sh", ["-c", `${smi}\n${nv}\nnv "$1"; echo done=1`, "sh", gpus]).toString();
     };
     assert.equal(read("suspended"), "done=1\n");
