@@ -60,8 +60,11 @@ test('Claude only receives a usage request when enabled and keeps Fable separate
 test('other models, expired windows and invalid percentages never stand in for Fable', t => {
   const read = fixture(t);
   const flags = [flag, '--limits'];
-  const partial = read(flags, [weekly, { ...fable, scope: { model: { display_name: 'Other' } } },
-    { ...fable, percent: null }, { ...fable, resets_at: new Date(now).toISOString() }]);
-  assert.deepEqual(partial.reading, { at: now, week: { pct: 28, resets } });
+  const other = { ...fable, scope: { model: { display_name: 'Other' } } };
+  assert.deepEqual(read(flags, [weekly, other]).reading, { at: now, week: { pct: 28, resets } });
+  // A limit that is reported but unreadable is null, unlike one Claude Code left out.
+  for (const bad of [{ percent: null }, { resets_at: new Date(now).toISOString() }, { resets_at: null }]) {
+    assert.deepEqual(read(flags, [weekly, other, { ...fable, ...bad }]).reading, { at: now, week: { pct: 28, resets }, fable: null });
+  }
   assert.equal(read(flags, [{ ...fable, percent: 101 }]).reading, undefined);
 });

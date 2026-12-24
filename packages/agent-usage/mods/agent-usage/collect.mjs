@@ -864,11 +864,14 @@ function claudeObservation(text, at) {
     if (!Array.isArray(limits)) return null;
     const reading = { at };
     for (const w of limits) {
-      const pct = w?.percent, resets = typeof w?.resets_at === 'string' ? Date.parse(w.resets_at) : NaN;
-      if (!Number.isFinite(pct) || pct < 0 || pct > 100 || !Number.isFinite(resets) ||
-          resets <= at || resets > at + (10080 + 5) * 60_000) continue;
-      if (w.kind === 'weekly_all') reading.week = { pct, resets };
-      if (w.kind === 'weekly_scoped' && w.scope?.model?.display_name === 'Fable') reading.fable = { pct, resets };
+      const key = w?.kind === 'weekly_all' ? 'week'
+        : w?.kind === 'weekly_scoped' && w.scope?.model?.display_name === 'Fable' ? 'fable' : null;
+      if (!key) continue;
+      const pct = w.percent, resets = typeof w.resets_at === 'string' ? Date.parse(w.resets_at) : NaN;
+      const valid = Number.isFinite(pct) && pct >= 0 && pct <= 100 && Number.isFinite(resets) &&
+        resets > at && resets <= at + (10080 + 5) * 60_000;
+      // null: reported but unreadable, so the last reading stands (beginClaudeCheck()).
+      reading[key] = valid ? { pct, resets } : reading[key] ?? null;
     }
     return reading.week || reading.fable ? reading : null;
   }

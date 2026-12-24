@@ -18,8 +18,8 @@ export function quotaPrefs(shared) {
   const claudeOnline = claudeEnabled(shared);
   const claudeSources = [];
   if (claudeOnline) for (const { machine, at, week, fable } of byHost(shared(CLAUDE_SOURCES))) {
-    if (machine == null && week) claudeSources.push({ id: "claude", source: "CLI", at, week });
-    if (fable) claudeSources.push({ id: FABLE + (machine ?? ""), source: "CLI", at, week: fable });
+    if (machine == null && week) claudeSources.push({ id: "claude", source: "CLI", at: week.at ?? at, week });
+    if (fable) claudeSources.push({ id: FABLE + (machine ?? ""), source: "CLI", at: fable.at ?? at, week: fable });
   }
   const codexOnline = codexEnabled(shared);
   return {
@@ -513,8 +513,16 @@ export function beginClaudeCheck(shared, setShared, machine = null) {
   const finish = beginCheck(shared, setShared, "claude", machine);
   return reading => {
     if (!claudeEnabled(shared) || !finish(reading) || !reading) return;
-    const others = (shared(CLAUDE_SOURCES) ?? []).filter(r => r.machine !== machine);
-    setShared(CLAUDE_SOURCES, [{ ...reading, machine }, ...others].slice(0, 64));
+    const all = shared(CLAUDE_SOURCES) ?? [];
+    const others = all.filter(r => r.machine !== machine);
+    const old = all.find(r => r.machine === machine);
+    const next = { ...reading, machine };
+    // A limit reported but unreadable (null) keeps its last reading, with that reading's time.
+    // One that Claude Code left out is gone.
+    for (const key of ["week", "fable"]) {
+      if (next[key] === null && old?.[key]) next[key] = { ...old[key], at: old[key].at ?? old.at };
+    }
+    setShared(CLAUDE_SOURCES, [next, ...others].slice(0, 64));
   };
 }
 

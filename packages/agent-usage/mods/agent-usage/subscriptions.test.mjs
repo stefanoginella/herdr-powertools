@@ -924,6 +924,23 @@ test("Fable follows the latest check per host and keeps remote names private", (
   assert.equal(rows()[0].pct, 0);
 });
 
+test("an unreadable Claude limit keeps its last reading and age while the other one updates", () => {
+  const state = { [registry.CLAUDE_QUOTA_NETWORK]: true };
+  const get = k => state[k], set = (k, v) => { state[k] = v; };
+  const check = reading => subscriptions.beginClaudeCheck(get, set)(reading);
+  const shown = () => quotaPrefs(get).claudeSources.map(q => [q.at, q.week.pct]);
+  check({ at: now, week: { pct: 20, resets }, fable: { pct: 60, resets } });
+  check({ at: now + 1, week: { pct: 21, resets }, fable: null });
+  check({ at: now + 2, week: { pct: 22, resets }, fable: null });
+  assert.deepEqual(shown(), [[now + 2, 22], [now, 60]]);
+  check({ at: now + 3, week: null, fable: { pct: 61, resets } });
+  assert.deepEqual(shown(), [[now + 2, 22], [now + 3, 61]]);
+  check({ at: now + 4, week: { pct: 23, resets } });
+  assert.deepEqual(shown(), [[now + 4, 23]]);
+  check({ at: now + 5, week: { pct: 24, resets }, fable: null });
+  assert.deepEqual(shown(), [[now + 5, 24]]);
+});
+
 test("Codex CLI reads each machine separately and replaces stale session windows only after linking", async () => {
   const local = { provider: "codex", source: "CLI", key: "login", at: now, week: { pct: 21, resets },
     fiveHour: { pct: 29, resets: now + HOUR_MS } };
