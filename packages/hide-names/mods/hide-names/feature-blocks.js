@@ -10,7 +10,11 @@ const blocks = [
   ["machine_stats", "machine-stats", "machine-stats"],
   ["agent_usage", "usage-side", "agent-usage"],
   ["issues", "issues", "issues"],
+  ["agent_sleep", "agent-sleep", "agent-sleep"],
 ];
+
+// Agent Sleep stops programs, so it is the one feature that starts off.
+const wanted = (prefs, key) => prefs?.[key] ?? key !== "agent_sleep";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -55,10 +59,10 @@ export async function syncBlocks() {
   const missing = await Promise.all(blocks.map(async ([key, id, mod]) => {
     const block = find(tree, id);
     const supported = key !== "spotify_mini" || mac;
-    const on = supported && prefs[key] !== false;
+    const on = supported && wanted(prefs, key);
     if (block?.content?.mod !== mod || Boolean(block.hidden) !== on) return;
     const manifest = await readTextFile(appHome() + "/mods/" + mod + "/mod.json").catch(() => null);
-    if (shared("layout") !== name || (supported && shared(KEY)?.[key] !== false) !== on) return;
+    if (shared("layout") !== name || (supported && wanted(shared(KEY), key)) !== on) return;
     if (manifest == null) return on;
     // A panel turned off while it is the one shown gives its place to the stack's first.
     const stack = on ? null : stackShowing(layout(), id);
@@ -77,7 +81,7 @@ export function followBlocks(owner, cx) {
   // Track membership separately from visibility, which syncBlocks changes itself.
   const tree = layout();
   const signature = JSON.stringify(blocks.map(([key, id, mod]) =>
-    [prefs[key] !== false, find(tree, id)?.content?.mod === mod]));
+    [wanted(prefs, key), find(tree, id)?.content?.mod === mod]));
   if (signature === owner.featureSignature) return;
   owner.featureSignature = signature;
   const request = owner.featureRequest = {};

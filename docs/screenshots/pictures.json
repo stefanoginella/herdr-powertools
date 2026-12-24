@@ -191,6 +191,12 @@
         {"src": "raw/file-actions.png", "crop": [1715, 67, 493, 1302], "at": [1020, 70], "radius": 16}
       ]
     },
+    "agent-sleep": {
+      "canvas": [1200, 620],
+      "cards": [
+        {"src": "raw/agent-sleep.png", "crop": [436, 4, 780, 420], "at": "center"}
+      ]
+    },
     "hide-names": {
       "cards": [
         {"src": "raw/hero.png", "crop": [0, 0, 1015, 540], "at": [90, 70], "radius": 13, "lights": [16, 21, 12, 20]},

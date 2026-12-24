@@ -227,3 +227,25 @@ test("the embedded Collection switch uses the same mode preference as Agent Usag
   flip();
   assert.equal(state["agent-usage.simpleMode"], true);
 });
+
+test("Agent Sleep starts off, and offers its delay only while it is on", () => {
+  const state = {}, controls = new Map();
+  const el = new Proxy({}, { get: () => () => el });
+  const mod = view(new URL("./main.js", import.meta.url), {
+    shared: key => state[key], setShared: (key, value) => { state[key] = value; },
+    layoutOptions: () => ({}), div: () => el, v_flex: () => el, card() {}, caption() {}, heading() {}, row() {},
+    toggle: (_t, id, label, on, click) => controls.set(id, { on, click }),
+    segmented: (_t, id, choices, value, click) => controls.set(id, { choices, value, click }),
+  });
+  mod.available = { agent_sleep: true };
+  mod.platform = "macos";
+  mod.features({});
+  assert.equal(controls.get("feature-agent_sleep").on, false);
+  assert.equal(controls.has("sleep-after"), false);
+  controls.get("feature-agent_sleep").click();
+  mod.features({});
+  assert.equal(controls.get("feature-agent_sleep").on, true);
+  assert.equal(controls.get("sleep-after").value, "12");
+  controls.get("sleep-after").click("24");
+  assert.equal(state["powertools.features"].agent_sleep_hours, "24");
+});

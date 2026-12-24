@@ -404,6 +404,22 @@ s_panes() {
   h tab.close "{\"id\":\"$tab\",\"confirmed\":true}"
 }
 
+# A sleeping agent's tab: the label agent-sleep writes and the screen it leaves, with the feature
+# off so that showing the tab doesn't resume it.
+s_sleep() {
+  zoom 1.5
+  h layout.hide '{"id":"panel"}'; h layout.show '{"id":"sidebar"}'
+  local created tab terminal id=11111111-2222-4333-8444-555555555555 name="Keep drafts after a restart"
+  created=$(herdr-app do tab.new "{\"space\":\"$S1\",\"folder\":\"$R\"}")
+  read -r tab terminal < <(printf '%s\n' "$created" | py -c 'import json, sys; d = json.load(sys.stdin); print(d["tab"], d["terminal"])')
+  nap 2
+  hc label "$terminal" "powertools.sleep=$(py -c 'import json, sys; r, i, n = sys.argv[1:]; print(json.dumps({"app":"claude-code", "id":i, "cwd":r, "argv":["claude", "--resume", i], "since":0, "name":n}))' "$R" "$id" "$name")" >/dev/null
+  hc send "$terminal" " sh '$A/mods/agent-sleep/rest.sh' '$name' '$R' claude --resume $id" >/dev/null
+  h tab.select "{\"id\":\"$tab\"}"; nap 1; draw 3
+  shot agent-sleep
+  h tab.close "{\"id\":\"$tab\",\"confirmed\":true}"; h tab.select "{\"id\":\"$T1\"}"
+}
+
 # Last, so the additional account never appears in the other widget shots.
 s_providers() {
   zoom 1.5
@@ -466,7 +482,7 @@ PY
   h layout.show '{"id":"sidebar"}'; h layout.select '{"stack":"panel-body","child":"files"}'
 }
 
-steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto issues switcher git sidebar stats agents window usage review history ci tools spotify settings panes database providers)
+steps=("$@"); [ ${#steps[@]} -gt 0 ] || steps=(diff images editor guides split files search goto issues switcher git sidebar stats agents window usage review history ci tools spotify settings panes sleep database providers)
 for s in "${steps[@]}"; do
   declare -F "s_$s" >/dev/null || { echo "shoot: no step $s"; exit 1; }
   echo "== $s"; "s_$s"

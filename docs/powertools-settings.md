@@ -12,6 +12,8 @@ Under **File Explorer**, enter the extensions to open in their system default ap
 
 **Features** controls the background work of [Agent Usage](usage.md), [Machine stats](machine-stats.md), [Database Explorer](database-explorer.md), [Docker and DDEV in Spaces](spaces-sidebar.md), [Agent tasks](unread-agents.md#agent-tasks), the [Issues](issues.md) panel and [Spotify Mini](spotify-mini.md). Each starts on when installed and supported. Switch it off to stop new work and hide its controls. An existing command can finish. Turning a feature back on restores your preferences. While Machine stats is on, choose a **Stats refresh** interval of 10, 30 or 60 seconds. **Git state in Spaces** stops the Spaces sidebar's `git` runs and repo watches, and with them the branch and ahead and behind marks.
 
+[Agent Sleep](agent-sleep.md) is the exception: it stops programs, so it starts off. Once on, **Sleep after** sets how long an agent must be idle.
+
 ![Power Tools Settings showing the feature switches and Stats refresh](images/settings-features.webp)
 
 These choices follow you across layouts. On the first use of the updated Power Tools layout, it imports the choices saved for that layout in **Settings → Look**. Look keeps the appearance and sidebar options. The **Docker and DDEV in Spaces** switch controls the sidebar. To skip Docker when collecting agent usage too, turn off **Agent Usage → Collection → Collect devcontainer usage**.

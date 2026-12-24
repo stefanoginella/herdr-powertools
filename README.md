@@ -34,6 +34,7 @@ Each feature has a page with everything it does: every key, limit and edge case.
 | [Quick Actions](docs/quick-actions.md) | Run saved commands for the current project | `quick-actions` |
 | [Spotify Mini](docs/spotify-mini.md) | Control the Mac's Spotify player, open a song to save it and open pinned playlists | `spotify-mini` |
 | [Issues](docs/issues.md) | The project's open GitHub issues: what is ready, what waits, and one copied for an agent | `issues` |
+| [Agent Sleep](docs/agent-sleep.md) | Agents idle for hours stopped to free their memory, and resumed when you come back to their tab | `agent-sleep` |
 | [Go To](docs/go-to.md) | Preview waiting agents and jump to a specific pane | `go-to` |
 | [Go to File](docs/go-to-file.md) | Any file of the project, by some of its name | `go-to-file` |
 | [File Explorer](docs/file-actions.md) | The Files panel with icons, change marks, drag and drop and search shortcuts | `file-explorer` |
@@ -307,6 +308,7 @@ If you use both Agent Usage and Power Tools Settings, update both packages for t
 - `machine-stats` draws nothing itself in the layout: `spaces-sidebar` draws its rows. The layout does without it, as with Spotify Mini: its **Machine stats** switch hides the collector's block. On a Mac, temperature and power need [macmon](https://github.com/vladkens/macmon); GPU figures on Linux and Windows need `nvidia-smi`.
 - `spotify-mini` works on macOS only. Without it, the layout leaves its space free.
 - The layout can load without `issues`. Its **Issues** switch shows and hides the panel's block.
+- `agent-sleep` stops programs, so it is off until you turn on **Agent Sleep** in Power Tools Settings → Features. It needs Node.js, and works on macOS and Linux.
 - The Hide Names package provides the toggle. Agent Usage, Power Tools Settings and other participating mods [disguise names](docs/hide-names.md) when it’s on.
 
 To place an individual mod in your layout, set the `spaces` block to `{ "mod": "spaces-sidebar" }`, the `agents` block to `{ "mod": "mark-agents-unread" }`, the `files` block to `{ "mod": "file-explorer" }`, or the `changes` block to `{ "mod": "git-panel" }`. The usage widget takes a 62 px block with `{ "mod": "agent-usage", "props": { "role": "side" } }`. Machine stats takes a 0 px block with `{ "mod": "machine-stats", "props": { "headless": true } }`, and `spaces-sidebar` draws the rows. As shown in `herdr-powertools.json`, `project-search` needs the panel and an always-visible block with props `{ "keys": true, "show": { ... } }`. That block can be 0 px tall and handles Cmd+Shift+F. Clone a shipped layout before editing it.

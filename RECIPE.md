@@ -20,6 +20,7 @@ Keep Herdr’s 0.1.19 sheet look. The tab, pane header and program share one rou
 - Press Cmd+Shift+E or click Editor just left of Files to open or close the editor pane. Reopening restores the tab’s last active file and drafts. Cmd-click a source path or use Cmd+O to open a file. Cmd+Shift+F searches across the project. The editor keeps unsaved drafts and asks before saving over a change. Search keeps one undo step per project within its memory budget.
 - Toggle the Git Panel with Ctrl+Cmd+G or the Git button beside Files and Search. Select a commit, stash or working-tree file to read its diff. Review an entire branch from its common ancestor, mark a revision reviewed and copy line notes. The next review can start at that revision. Go to a checked-out branch’s open space or inspect a failed CI step from the panel. Stage and commit in the panel. Cmd+Shift+H disguises names around the content for screen sharing.
 - Open Issues in the same panel to see the repository's open GitHub issues by priority, type, area or what waits on what. Copy one for an agent's prompt, or set its priority and labels and edit its title and description. It reads and writes through `gh`.
+- Turn on Agent Sleep in Power Tools Settings → Features to stop agents idle for hours. Their tabs stay, and coming back to one resumes its conversation.
 
 ## Built from
 

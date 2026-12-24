@@ -586,6 +586,17 @@
           "size": {
             "px": 0
           }
+        },
+        {
+          "id": "agent-sleep",
+          "type": "block",
+          "size": {
+            "px": 0
+          },
+          "content": {
+            "mod": "agent-sleep"
+          },
+          "hidden": true
         }
       ]
     }

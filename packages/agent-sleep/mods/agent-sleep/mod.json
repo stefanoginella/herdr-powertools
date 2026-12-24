@@ -1,0 +1,18 @@
+{
+  "place": "none",
+  "title": "Agent Sleep",
+  "palette": [
+    {
+      "title": "Agent Sleep: Sleep this agent",
+      "command": "agent-sleep.sleep",
+      "group": "Agents",
+      "words": "stop memory idle moon"
+    },
+    {
+      "title": "Agent Sleep: Resume this agent",
+      "command": "agent-sleep.resume",
+      "group": "Agents",
+      "words": "wake retry conversation"
+    }
+  ]
+}
