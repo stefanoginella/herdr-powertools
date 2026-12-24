@@ -489,6 +489,20 @@ test("WSL launches both limits polls with the installed collector and their own 
   ]);
 });
 
+test("a Mistral check gets time for both sign-ins and the state lock", async () => {
+  const calls = [];
+  const state = { "agent-usage.mistralQuotaNetwork": true };
+  const { mod, cx } = widget(state, { exec: async (_cmd, args, options) => {
+    if (args.includes("--limits")) calls.push([args.includes("--mistral-quota-network"), options.timeout]);
+    return { code: 0, stdout: '{"limits":{}}' };
+  } });
+  await mod.look(cx, true);
+  state["agent-usage.mistralQuotaNetwork"] = false;
+  await mod.look(cx, true);
+  // Two attempts and the lock wait can each take 15 s.
+  assert.deepEqual(calls.map(([online, timeout]) => [online, timeout > 45_000]), [[true, true], [false, false]]);
+});
+
 test("omp's limits ride on the local limits step: on by default, online only by opt-in, never with Agent Usage off", async () => {
   const state = { "agent-usage.claude": false, "agent-usage.codex": false, "agent-usage.copilot": false };
   const calls = [];

@@ -35,7 +35,8 @@ import { sh } from "./sh.js";
 const usageOn = () => (shared("powertools.features") ?? layoutOptions()).agent_usage !== false;
 const CACHE = () => `${home()}/.claude/statusline/.usage-cache.json`;
 // The state lock can take up to 15 s after any online request has finished.
-const LIMITS_TIMEOUT = 20_000, ONLINE_TIMEOUT = 35_000;
+// Mistral can ask twice, with the API key and then with the browser sign-in.
+const LIMITS_TIMEOUT = 20_000, ONLINE_TIMEOUT = 35_000, MISTRAL_TIMEOUT = 50_000;
 const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
 const CODEX_SESSIONS = () => `${home()}/.codex/sessions`;
 const SIDE_ID = "usage-side", SIDE_H = 62, SIDE_H3 = 84, MAX_ROWS = 6;
@@ -382,7 +383,8 @@ export default class Glance {
       }
       flags.push(...ompFlags({ ...prefs, ompNetwork: prefs.ompNetwork && active }));
       // omp is a child of the collector, bounded like the online checks.
-      const r = await runLocal(["--limits", ...flags], onlineCopilot || onlineCodex || onlineMistral || prefs.ompQuotas ? ONLINE_TIMEOUT : LIMITS_TIMEOUT);
+      const r = await runLocal(["--limits", ...flags], finishMistral ? MISTRAL_TIMEOUT
+        : onlineCopilot || onlineCodex || prefs.ompQuotas ? ONLINE_TIMEOUT : LIMITS_TIMEOUT);
       if (r.code === 0) doc = JSON.parse(r.stdout);
     } catch {} finally {
       if (usageOn()) {
