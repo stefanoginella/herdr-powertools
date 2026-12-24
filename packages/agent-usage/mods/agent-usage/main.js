@@ -682,7 +682,8 @@ export default class Usage extends View {
       if (this.partial) {
         this.partial = false;
         this.snap = this.data = null;
-        this.codexViews = {};
+        this.cliViews = {};
+        this.cliSig = null;
         this.memo = null;
         this.version++;
       }

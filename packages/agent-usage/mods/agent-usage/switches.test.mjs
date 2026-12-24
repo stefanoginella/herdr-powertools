@@ -5,12 +5,12 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
-import { AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENTS, QUOTA_AGENT_IDS, agentKey, agentOf, agentsOn, quotaAgentsOn } from "./usage-agents.js";
+import { AGENTS, AGENT_IDS, CLAUDE_QUOTA_NETWORK, COLLECT_DEVCONTAINERS, QUOTA_AGENTS, QUOTA_AGENT_IDS, agentKey, agentOf, agentsOn, quotaAgentsOn } from "./usage-agents.js";
 import * as reduce from "./reduce.js";
 import { HOUR_MS, WEEK_MS } from "./pace.js";
 import { byDanger, limitBlock, verdict, widgetRows } from "./limits.js";
 import * as rules from "./model-rules.js";
-import { beginCheck, hostName, ONLINE_CHECKS, mergeAgy, codexFiveHour, settingsSources, POLL_SOURCES, quotaPrefs, collectionKey, quotaFlags, subscriptionName, visibleAgy, linkedViewAt } from "./subscriptions.js";
+import { beginCheck, beginClaudeCheck, hostName, ONLINE_CHECKS, mergeAgy, codexFiveHour, settingsSources, POLL_SOURCES, quotaPrefs, collectionKey, quotaFlags, subscriptionName, visibleAgy, linkedViewAt } from "./subscriptions.js";
 
 const source = name => new URL(name, import.meta.url);
 const dashboard = "agent-usage.limits";
@@ -431,6 +431,24 @@ test("changing agents wakes a stalled collection and discards the preview", asyn
   assert.equal(mod.busy, false);
   assert.equal(mod.snap, null);
   assert.deepEqual([saved.length, published.length, timers.size], [0, 0, 0]);
+});
+
+test("a price change during a preview discards its online views with its snapshot", async () => {
+  const state = { [CLAUDE_QUOTA_NETWORK]: true };
+  const { mod, cx, settle, calls, shared } = dashboardScan(["stuck"], state, { host: { beginClaudeCheck, verdict } });
+  const job = mod.collect(cx);
+  const now = Date.now();
+  calls[0].resolve({ code: 0, stdout: JSON.stringify({ rows: [],
+    limits: { claudeOnline: { at: now, fable: { pct: 73, resets: now + WEEK_MS / 2 } } } }) });
+  await turn();
+  assert.equal(mod.partial, true);
+  assert.equal(Object.keys(mod.reading().weeks).filter(id => subscriptionName(id) === "Fable").length, 1);
+  state[rules.PRICES] = { example: { in: 1, out: 2 } };
+  mod.followSettings(cx, agentsOn(shared));
+  await settle();
+  await job;
+  assert.equal(mod.snap, null);
+  assert.deepEqual(Object.keys(mod.reading().weeks), []);
 });
 
 test("the deadline includes reading the remote script and a late read cannot start a copy", async () => {
