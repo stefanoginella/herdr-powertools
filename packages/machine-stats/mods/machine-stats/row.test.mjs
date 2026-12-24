@@ -261,3 +261,19 @@ test("the row stays compact and only the card lists the devices", () => {
     }
   }
 });
+
+test("a failed read dims per-GPU temperature and power without dimming their headings", () => {
+  const sample = parseSh("os=linux\ncpu=3\nnvcard=0,41,21,X,300,10,8192,0\nnvcard=80,72,204,Y,900,4096,8192,1");
+  for (const error of [null, "timed out"]) {
+    const colors = new Map();
+    function visit(node) {
+      for (const child of node?.kids ?? []) {
+        if (typeof child === "string") colors.set(child, node.inks.text_color);
+        else visit(child);
+      }
+    }
+    visit(statsRow({ ...sample, error }, THEME).kids[1]);
+    for (const text of ["41°", "21W", "72°", "204W"]) assert.equal(colors.get(text), error ? "dim" : "muted", text);
+    assert.equal(colors.get("°C"), "muted");
+  }
+});

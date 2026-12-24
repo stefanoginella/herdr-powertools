@@ -701,10 +701,20 @@ export function shownKey(s) {
   if (!s) return "";
   const r = (v) => (v == null ? "" : Math.round(v));
   // Track the displayed per-card figures, not clock fluctuations or fractional watts.
-  const cards = s.more?.gpus?.map((g) => [g.index, g.gpuName, r(g.gpu), r(g.gpuTemp),
-    r(g.gpuW), g.vramUsed, g.vramTotal].join(",")).join(";") ?? "";
+  const cards = s.more?.gpus?.map((g) => {
+    const bar = g.vramTotal && g.vramUsed != null ? r(clamp(100 * g.vramUsed / g.vramTotal)) : "";
+    return [g.index, g.gpuName, r(g.gpu), r(g.gpuTemp), r(g.gpuW), vramTextKey(g), bar].join(",");
+  }).join(";") ?? "";
   // The card draws a failed read's message too (not while names are hidden).
   return [s.os, r(s.cpu), r(s.gpu), r(s.ram), r(s.disk), r(s.temp), s.tempFrom, r(s.watts), s.wattsFrom, r(s.cpuW), r(s.gpuW), s.error ?? "", moreKey(s.more), cards].join("|");
+}
+
+// Match gb() and memText() in stats-row.js for both the total and each device.
+function vramTextKey(g) {
+  if (!g.vramTotal || g.vramUsed == null) return "–";
+  const gb = (v) => (v / 2 ** 30).toFixed(v >= 100 * 2 ** 30 ? 0 : 1);
+  const used = gb(g.vramUsed);
+  return (g.vramUsed > 0 && used === "0.0" ? "<0.1" : used) + "/" + gb(g.vramTotal);
 }
 
 // The hover card's figures, as coarse as it draws them (stats-row.js): a core's bar in its 14 px,
@@ -717,11 +727,13 @@ function moreKey(m) {
   const step = (v) => (v == null ? "" : Math.round((Math.min(100, Math.max(0, v)) / 100) * 14));
   const d = (v, unit = 0.1 * 2 ** 30) => (v == null ? "" : Math.round(v / unit));
   const less = (a, b) => (a == null || b == null ? "" : d(a - b));
+  const vram = m.gpus?.length > 1 ? vramTextKey(m)
+    : [d(m.vramUsed), d(m.vramTotal), less(m.vramTotal, m.vramUsed)].join("/");
   const mhz = (v) => (v == null ? "" : v >= 1000 ? `${Math.round(v / 10)}0` : Math.round(v));
   return [
     m.cpuName, mhz(m.cpuMHz), (m.cores ?? []).map(step).join(","),
     (m.clusters ?? []).map((c) => `${c.label}${mhz(c.mhz)}:${c.cores.map(step).join(",")}`).join(" "),
-    m.gpuName, mhz(m.gpuMHz), d(m.vramUsed), d(m.vramTotal), less(m.vramTotal, m.vramUsed), d(m.gpuMem),
+    m.gpuName, mhz(m.gpuMHz), vram, d(m.gpuMem),
     d(m.ramUsed), d(m.ramTotal), less(m.ramTotal, m.ramUsed), d(m.swapUsed), d(m.swapTotal),
     d(m.diskTotal), d(m.diskFree), less(m.diskTotal, m.diskFree), m.diskKind, m.uptime == null ? "" : Math.floor(m.uptime / 3600),
     (m.disks ?? []).map((x) => `${x.mount}:${x.system ? 1 : 0}:${x.label ?? ""}:${x.kind ?? ""}:${d(x.total)}:${d(x.free)}:${less(x.total, x.free)}:${x.total > 0 ? Math.round((100 * (x.total - x.free)) / x.total) : ""}`).join(","),

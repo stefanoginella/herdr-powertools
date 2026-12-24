@@ -220,6 +220,7 @@ function deviceList(m, t, failed, mod) {
   const cell = (v, w, c = t.muted) => mono(v, c).w(w).text_right();
   const reading = (x, unit) => x == null ? "–" : int(x) + unit;
   const line = (g) => {
+    const sensor = g && failed ? t.dim : t.muted;
     const util = inks(g?.gpu, t, "load", failed);
     const usage = g?.vramTotal && g.vramUsed != null ? 100 * g.vramUsed / g.vramTotal : null;
     const mem = inks(usage, t, "load", failed);
@@ -228,8 +229,8 @@ function deviceList(m, t, failed, mod) {
       .child(cell(g ? pct(g.gpu) : "Load", 40, g ? util.text : t.muted))
       .child(div().flex_1().min_w(0).child(g ? bar(usage, mem.fill, t, 5) : span("VRAM", t.muted)))
       .child(cell(g ? memText(g) : "Used / GiB", 102, g ? mem.text : t.muted))
-      .child(cell(g ? reading(g.gpuTemp, "°") : "°C", 34))
-      .child(cell(g ? reading(g.gpuW, "W") : "Power", 48));
+      .child(cell(g ? reading(g.gpuTemp, "°") : "°C", 34, sensor))
+      .child(cell(g ? reading(g.gpuW, "W") : "Power", 48, sensor));
     return g && mixed ? v_flex().flex_none().child(words(g.gpuName ?? "GPU", t.muted)).child(row) : row;
   };
   // A different model on each line takes twice the height.

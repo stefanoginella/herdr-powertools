@@ -940,3 +940,16 @@ test("the Linux probe keeps all GPU rows in one call", { skip: process.platform 
   assert.equal(result.stderr.trim(), NVIDIA_ARGS.join(" "));
   assert.equal(parseSh(result.stdout).gpu, 50);
 });
+
+test("multi-GPU refreshes follow visible VRAM text and bar changes", () => {
+  const key = (used, total = 8192, other = 0) => shownKey(parseSh(
+    `os=linux\nnvcard=0,40,20,X,300,${used},${total},0\nnvcard=0,40,20,X,300,${other},8192,1`));
+  assert.equal(key(1024), key(1025), "same text and rounded bar");
+  assert.equal(key(1100, 8192), key(1100, 8193), "same capacity text and rounded bar");
+  assert.notEqual(key(1023), key(1024), "12% to 13% with unchanged text");
+  assert.notEqual(key(0), key(1), "zero to a tiny allocation");
+  assert.notEqual(key(1024, 8192, 52), key(1025, 8192, 51), "per-card text changes at fixed total");
+  assert.notEqual(key(26, 8192, 25), key(26, 8192, 26), "only combined text changes");
+  assert.equal(key(110600, 163840), key(110700, 163840), "whole GiB above 100");
+  assert.notEqual(key("N/A"), key(0), "missing to known");
+});
