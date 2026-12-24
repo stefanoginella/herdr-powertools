@@ -133,8 +133,10 @@ json.dump(d, open(sys.argv[2], "w"), indent=2)
 P
 # As after a first start: without it the app says "Updated" in a corner for the whole run.
 printf '{\n  "last_run": "%s",\n  "presented": []\n}\n' "$(herdr-app --version | awk '{ print $2 }')" > "$A/update-notes.json"
+# `holiday_goodies` is off: no picture may show the day's extras on an agent's icon, and a retake on
+# such a day put one in every shot (docs/agents/holiday-goodies.md). The other features stay on.
 cat > "$A/shared.json" <<'X'
-{"layout":"herdr-powertools","workspace.panels":["files","changes","search"],"frame.welcomed":"finished","agents.sort":"priority"}
+{"layout":"herdr-powertools","workspace.panels":["files","changes","search"],"frame.welcomed":"finished","agents.sort":"priority","powertools.features":{"holiday_goodies":false}}
 X
 # 2220x1410 on a display of one pixel a point: pictures.json's boxes are in that window's pixels.
 # It opens with only its corner on screen, at the desktop's bottom right, out of the pointer's way:
@@ -490,13 +492,19 @@ rows = [
     (38, "Keep the caret while a file is reloaded", ["bug", "priority:P2", "blocked: upstream", "area:editor"], 120, 5, None, [], None),
 ]
 titles = {r[0]: r[1] for r in rows}
+# The open pull requests that close an issue: issue → (number, title, review, checks). 42 is the Git panel's.
+pulls = {58: (42, "Editor minimap", None, "FAILURE"), 57: (59, "Show both initials of a one-word name", "APPROVED", "SUCCESS")}
+pull = lambda p: {"number": p[0], "title": p[1], "url": f"https://github.com/example/herdr-app/pull/{p[0]}", "state": "OPEN", "isDraft": False,
+                  "reviewDecision": p[2], "statusCheckRollup": {"state": p[3]}, "repository": {"nameWithOwner": "example/herdr-app"}}
 at = lambda hours: datetime.fromtimestamp(now - hours * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 ref = lambda n: {"number": n, "state": "OPEN", "title": titles[n], "url": f"https://github.com/example/herdr-app/issues/{n}", "repository": {"nameWithOwner": "example/herdr-app"}}
 nodes = [{"number": n, "title": title, "url": f"https://github.com/example/herdr-app/issues/{n}", "body": "", "createdAt": at(hours + 200), "updatedAt": at(hours),
           "issueType": None, "comments": {"totalCount": comments}, "assignees": {"nodes": [{"login": who}] if who else []},
           "labels": {"nodes": [{"name": l, "color": colors[l]} for l in labels]}, "blockedBy": {"nodes": [ref(w) for w in waits]},
           "blocking": {"nodes": [ref(r[0]) for r in rows if n in r[6]]}, "parent": None,
-          "subIssuesSummary": {"completed": sub[0], "total": sub[1]} if sub else {"completed": 0, "total": 0}}
+          "subIssuesSummary": {"completed": sub[0], "total": sub[1]} if sub else {"completed": 0, "total": 0},
+          "author": {"login": who or "noor"}, "authorAssociation": "MEMBER",
+          "closedByPullRequestsReferences": {"nodes": [pull(pulls[n])] if n in pulls else []}}
          for n, title, labels, hours, comments, who, waits, sub in rows]
 json.dump({"data": {"repository": {"nameWithOwner": "example/herdr-app", "labels": {"nodes": [{"name": l} for l in colors]},
            "issues": {"totalCount": len(nodes), "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}, open(out, "w"))

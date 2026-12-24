@@ -38,3 +38,4 @@ To add a goodie, add an entry to `GOODIES` in calendar order. With `daily: true`
 - The pictures are written before the shared value. Herdr keeps a picture it has loaded and only reloads those under `mods/`, so a changed drawing shows after a restart of the app.
 - One-color icons (`glyph`) become a fixed gray that reads on light and dark themes, since a picture cannot follow the theme's text color.
 - The drawings were checked on all mascots in a picture made outside Herdr, at 14 px high on dark and light. In Herdr, only the goodie of the day it was written was seen.
+- **The picture sandbox turns the switch off** (`docs/screenshots/build.sh` writes `holiday_goodies: false` into its shared `powertools.features`). No picture may show a goodie, and pictures retaken on 24 December had a Santa hat on every agent's icon until it did. The Features picture of the `settings` step then shows that switch off.
