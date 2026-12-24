@@ -91,6 +91,29 @@ test("an empty or missing sensor file prints nothing and the script goes on", { 
   }
 });
 
+test("a suspended NVIDIA GPU is left asleep: nvidia-smi isn't run", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "ms-"));
+  try {
+    const nv = SH.match(/^nv\(\) \{\n[\s\S]*?\n\}$/m)[0].replace("/sys/bus/pci/drivers/nvidia", '"$1"');
+    assert.ok(nv.includes('"$1"/*/power/runtime_status'), "the test reads its own folder, not /sys");
+    const read = (...states) => {
+      const gpus = mkdtempSync(join(dir, "gpus-"));
+      states.forEach((state, i) => {
+        mkdirSync(join(gpus, `gpu${i}`, "power"), { recursive: true });
+        writeFileSync(join(gpus, `gpu${i}`, "power", "runtime_status"), `${state}\n`);
+      });
+      const smi = "nvidia-smi() { echo '12, 45, 20.5, Some GPU, 300, 100, 8192'; }";
+      return execFileSync("sh", ["-c", `${smi}\n${nv}\nnv "$1"; echo done=1`, "sh", gpus]).toString();
+    };
+    assert.equal(read("suspended"), "done=1\n");
+    assert.match(read("active"), /^gpu=12\n[\s\S]*done=1\n$/);
+    assert.match(read(), /^gpu=12\n/, "no runtime_status to read: asked as before");
+    assert.equal(read("active", "suspended"), "done=1\n", "one of several asleep: none is read");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("Linux CPU sums print as whole numbers past 2^31 (mawk would print 1.23457e+10)", { skip: process.platform === "win32" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "ms-"));
   try {
