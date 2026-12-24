@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { events, view } from "../../../../docs/tests/mod-view.mjs";
 import { writeModule } from "../../../../docs/tests/writers.mjs";
 import { execFile, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { createServer as createSocketServer } from "node:net";
@@ -575,4 +575,43 @@ test("claude:haiku gets no tools and no file through the real CLI", { skip: !pro
   assert.doesNotMatch(sent, /"type":"image"|iVBORw0KGgo/, "An image named in the diff must not be added");
   // The prompt names the file in the folder three times: a listing of the folder would add one.
   assert.equal(sent.split("inside.txt").length - 1, 3 * requests.length, "A folder named in the diff must not be listed");
+});
+
+// The model lists, from the installed programs: with a fresh home, a hook and an MCP server that
+// must not start.
+test("the real Claude Code lists its models without a request, a hook or an MCP server", { skip: !process.env.CLAUDE_WRITER_TEST_CLI || process.platform === "win32", timeout: 30000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), "writer-models-")), config = join(root, ".claude"), marks = join(root, "marks"), requests = [];
+  const server = createServer((req, res) => { requests.push(req.url); res.writeHead(404).end(); });
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  await mkdir(config);
+  await mkdir(marks);
+  await mkdir(join(root, "bin"));
+  await symlink(process.env.CLAUDE_WRITER_TEST_CLI, join(root, "bin", "claude"));
+  const mark = name => `touch '${join(marks, name)}'`;
+  const hook = name => [{ hooks: [{ type: "command", command: mark(name) }] }];
+  await writeFile(join(config, "settings.json"), JSON.stringify({ hooks: { Setup: hook("setup"), SessionStart: hook("start"), SessionEnd: hook("end") } }));
+  await writeFile(join(config, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, mcpServers: { fixture: { command: "sh", args: ["-c", mark("mcp")] } } }));
+  const env = { PATH: `${join(root, "bin")}:${process.env.PATH}`, HOME: root, CLAUDE_CONFIG_DIR: config, ANTHROPIC_API_KEY: "fixture",
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
+  const run = async args => runCli({ file: "/bin/sh", args: [] }, args, { cwd: root, env, signal: t.signal, timeout: 20000 });
+  const api = writeModule({ sh: run, home: () => root }, ["ask"]);
+  const { claude } = await api.ask(new Set(["claude"]));
+  assert.ok(claude?.some(([id]) => id === "haiku"), "The built-in default must be among them");
+  assert.deepEqual(await readdir(marks), []);
+  assert.deepEqual(requests.filter(url => /\/v1\/messages/.test(url)), []);
+});
+
+test("the real Codex lists models that can go without tools", { skip: !codexCli, timeout: 20000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), "writer-models-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+  await mkdir(join(root, ".codex"));
+  const env = { ...Object.fromEntries(["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP"].filter(key => process.env[key]).map(key => [key, process.env[key]])), HOME: root, USERPROFILE: root, CODEX_HOME: join(root, ".codex") };
+  const exec = (_command, args) => runCli({ file: codexCli, args: [] }, args, { cwd: root, env, signal: t.signal, timeout: 15000 });
+  const { codex } = await writeModule({ exec, home: () => root }, ["ask"]).ask(new Set(["codex"]));
+  for (const id of ["gpt-6-luna", "gpt-6.1-terra"]) assert.ok(codex?.some(([model]) => model === id), id);
 });
