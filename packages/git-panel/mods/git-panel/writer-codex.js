@@ -14,6 +14,10 @@ const CODEX_OFF = ["shell_tool", "view_image", "apps", "plugins", "hooks", "imag
 // off. A model's entry in that list, without tools:
 const NO_TOOLS = { shell_type: "disabled", tool_mode: "direct", apply_patch_tool_type: null, multi_agent_version: "disabled", experimental_supported_tools: [], supports_search_tool: false };
 
+// Codex ignores a field it doesn't know: were one renamed, its tools would be back. And the
+// preview shows the tools only of a "Responses Lite" model: for another, none proves nothing.
+const canLoseTools = (entry) => Object.keys(NO_TOOLS).every((field) => field in entry) && entry.use_responses_lite === true;
+
 // The arguments that start Codex without tools: its own entry for the model, changed and kept in
 // a file, and the person's MCP servers off by name. Their other settings stay: a provider of
 // their own is one. Then, before it gets the diff, Codex says what it would send with all this,
@@ -41,9 +45,7 @@ async function codexWithoutTools(who) {
   if (!names?.every((name) => name && typeof name === "string")) return failed("MCP servers");
   const entry = list.find((model) => model?.slug === who.model);
   if (!entry) return { error: `This version of Codex does not know ${who.model}. Update Codex or choose another writer.` };
-  // Codex ignores a field it doesn't know: were one renamed, its tools would be back. And the
-  // preview shows the tools only of a "Responses Lite" model: for another, none proves nothing.
-  if (!Object.keys(NO_TOOLS).every((field) => field in entry) || entry.use_responses_lite !== true) return { error: "This version of Codex can't be started without tools. Choose another writer." };
+  if (!canLoseTools(entry)) return { error: "This version of Codex can't be started without tools. Choose another writer." };
 
   // One file for each model, written again only when Codex's own entry changed.
   const dir = `${appHome()}/data/git-panel`, file = `${dir}/codex-${who.model}.json`;
@@ -83,6 +85,12 @@ export const codex = {
   tool: "codex",
   name: "Codex",
   models: [["gpt-6-luna", "GPT-6 Luna"], ["gpt-6.1-terra", "GPT-6.1 Terra"]],
+  // The list `run` takes the model's entry from, as far as it can take the tools away. It is the
+  // installed version's own: nothing goes online, and no MCP server starts.
+  async list() {
+    const r = await exec("codex", ["debug", "models", "--bundled"], { cwd: home(), timeout: 8000 });
+    return JSON.parse(r.stdout).models.filter((m) => m.visibility === "list" && canLoseTools(m)).map((m) => [m.slug, m.display_name]);
+  },
   async run(who, text, timeout) {
     const bare = await codexWithoutTools(who);
     if (bare.error) return bare;

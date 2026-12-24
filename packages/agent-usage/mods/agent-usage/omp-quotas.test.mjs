@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { subscriptionReadings } from './subscriptions.js';
 
 const collector = fileURLToPath(new URL('./collect.mjs', import.meta.url));
 const now = Date.parse('2026-11-24T10:00:00Z');
@@ -477,4 +478,201 @@ test('values a quota file would refuse are left out, never the rest of the readi
   assert.deepEqual(files(), [omp('claude', claude1)]);
   assert.deepEqual(read(omp('claude', claude1)).week, undefined);
   assert.deepEqual(read(omp('claude', claude1)).fiveHour, { pct: 10, resets: now + 2 * hour });
+});
+
+// Two Claude plans on one email: one accountId, told apart by the organization alone.
+const ID = 'made-up-claude-1', TEAM = 'made-up-org-team', OWN = 'made-up-org-own';
+const plan = (org) => digest('claude', `${ID}|org:${org}`);
+const planFile = (org) => `omp-claude-${claude1.slice(0, 12)}-${plan(org).slice(0, 12)}.json`;
+const orgReport = (org, at, used, resets = now + 3 * day) => ({ provider: 'anthropic', fetchedAt: at,
+  metadata: { accountId: ID, email: 'someone@example.invalid', ...(org && { orgId: org }) }, limits: used === null ? [] : [limit(WEEK_MS, resets, used)] });
+const orgEntry = (org, at, used, resets = now + 3 * day) => ({ ...entry('anthropic', ID, 'anthropic:7d', '7 Day', at, used, resets),
+  accountKey: ['oauth', `account:${ID}`, 'email:someone@example.invalid', ...(org ? [`org:${org}`] : [])].join('|') });
+const recordedOnly = ['--limits', '--omp-quotas'], online = [...recordedOnly, '--omp-quota-network'];
+const shown = (doc) => Object.fromEntries(doc.quotas.map((q) => [q.account, q.week.pct]));
+const slug = (org) => plan(org).slice(0, 12);
+
+test('live: two plans on one account id are two sources that join nothing by themselves', t => {
+  const { run, files, read, private_ } = fixture(t);
+  const reports = [orgReport(TEAM, now - minute, 0.8), orgReport(OWN, now, 0.1)];
+  for (const [at, order] of [[now, reports], [now + 6 * minute, [...reports].reverse()]]) {
+    const { doc } = run(at, online, { live: { reports: order }, history: { entries: [] } });
+    assert.deepEqual(files(), [planFile(TEAM), planFile(OWN)].sort());
+    assert.deepEqual(shown(doc), { [slug(TEAM)]: 80, [slug(OWN)]: 10 });
+    assert.ok(doc.quotas.every((q) => q.acct === undefined));
+    const native = { claude: { at, acct: claude1, week: { pct: 80, resets: now + 3 * day } } };
+    const rows = subscriptionReadings(native, doc.quotas, {}, at);
+    assert.deepEqual(rows.map((r) => [r.id, r.week.pct]).sort(), [['claude', 80], [`q:claude:omp:${slug(TEAM)}`, 80], [`q:claude:omp:${slug(OWN)}`, 10]].sort());
+  }
+  assert.equal(read(planFile(TEAM)).account, slug(TEAM));
+  private_();
+});
+
+test('recorded: two plans on one account id keep a reading, a trail and earlier weeks of their own', t => {
+  const { run, files, read, private_ } = fixture(t);
+  const first = now + day, second = first + WEEK_MS;
+  const record = [];
+  const poll = (at) => run(at, recordedOnly, { history: { entries: record.filter((e) => e.recordedAt > at - 8 * day) } }).doc;
+  for (let i = 0; i < 4; i++) { // the newest snapshot is now of one plan, now of the other
+    const at = now + i * hour;
+    record.push(i % 2 ? orgEntry(OWN, at, 0.1, first) : orgEntry(TEAM, at, 0.8, first));
+    const doc = poll(at);
+    if (i) assert.deepEqual(shown(doc), { [slug(TEAM)]: 80, [slug(OWN)]: 10 });
+  }
+  assert.deepEqual(files(), [planFile(TEAM), planFile(OWN)].sort());
+  assert.deepEqual(read(planFile(TEAM)).week.trail, [[now, 80], [now + 2 * hour, 80]]);
+  assert.deepEqual(read(planFile(OWN)).week.trail, [[now + hour, 10], [now + 3 * hour, 10]]);
+  record.push(orgEntry(TEAM, first + hour, 0.05, second), orgEntry(OWN, first + 2 * hour, 0.02, second));
+  const weeks = Object.fromEntries(poll(first + 3 * hour).quotas.map((q) => [q.account, q.weeks]));
+  assert.deepEqual(weeks, { [slug(TEAM)]: [{ resets: first, peak: 80 }], [slug(OWN)]: [{ resets: first, peak: 10 }] });
+  private_();
+});
+
+test('one plan joins its account\'s row; a second one ends that and keeps the history, until it goes', t => {
+  const { run, files, read } = fixture(t);
+  const first = now + day, second = first + WEEK_MS, at = first + hour;
+  const live = (time, ...orgs) => run(time, online, { history: { entries: [] },
+    live: { reports: orgs.map((org) => orgReport(org, time, org === TEAM ? 0.3 : 0.1, time < first ? first : second)) } }).doc;
+  live(now, TEAM);
+  const alone = live(at, TEAM).quotas;
+  assert.deepEqual(alone.map((q) => [q.acct, q.account, q.weeks]), [[claude1, slug(TEAM), [{ resets: first, peak: 30 }]]]);
+  const both = live(at + 6 * minute, OWN, TEAM).quotas;
+  assert.deepEqual(both.map((q) => q.acct), [undefined, undefined]);
+  assert.deepEqual(both.find((q) => q.account === slug(TEAM)).weeks, [{ resets: first, peak: 30 }]);
+  assert.deepEqual(both.find((q) => q.account === slug(OWN)).weeks, []);
+  const after = live(at + 12 * minute, TEAM).quotas;
+  assert.deepEqual(after.map((q) => [q.acct, q.account, q.weeks]), [[claude1, slug(TEAM), [{ resets: first, peak: 30 }]]]);
+  assert.deepEqual(files(), [planFile(TEAM)]);
+  assert.equal(read(planFile(TEAM)).acct, claude1);
+});
+
+test('a plan signed in without a reading still counts, and the file it left behind names no account', t => {
+  const { run, files, read } = fixture(t);
+  const empty = { entries: [] };
+  run(now, online, { live: { reports: [orgReport(TEAM, now, 0.8)] }, history: empty });
+  assert.equal(read(planFile(TEAM)).acct, claude1);
+  // The Team plan's report has no limits this time, and the other plan is new.
+  run(now + 6 * minute, online, { live: { reports: [orgReport(TEAM, now, null), orgReport(OWN, now + 6 * minute, 0.1)] }, history: empty });
+  assert.deepEqual(files(), [planFile(TEAM), planFile(OWN)].sort());
+  assert.deepEqual([read(planFile(TEAM)).week.pct, read(planFile(TEAM)).acct, read(planFile(OWN)).acct], [80, undefined, undefined]);
+  // Signed in without any report.
+  const without = { reports: [orgReport(OWN, now + 12 * minute, 0.1)], accountsWithoutUsage: [{ provider: 'anthropic', type: 'oauth', accountId: ID, orgId: TEAM }] };
+  run(now + 12 * minute, online, { live: without, history: { entries: [orgEntry(TEAM, now + 7 * minute, 0.82)] } });
+  assert.deepEqual([read(planFile(TEAM)).week.pct, read(planFile(TEAM)).acct, read(planFile(OWN)).acct], [82, undefined, undefined]);
+  // Gone: the plan left is its account's only one again.
+  run(now + 18 * minute, online, { live: { reports: [orgReport(OWN, now + 18 * minute, null)] }, history: empty });
+  assert.deepEqual([files(), read(planFile(OWN)).acct], [[planFile(OWN)], claude1]);
+});
+
+test('a plan the last live report found signed out doesn\'t count from the record, a later one does', t => {
+  const { run, files, read } = fixture(t);
+  const old = [orgEntry(TEAM, now - 2 * hour, 0.8), orgEntry(OWN, now - hour, 0.1)];
+  run(now, recordedOnly, { history: { entries: old } });
+  assert.deepEqual(files(), [planFile(TEAM), planFile(OWN)].sort());
+  run(now + minute, online, { live: { reports: [orgReport(OWN, now + minute, 0.11)] }, history: { entries: old } });
+  run(now + 6 * minute, recordedOnly, { history: { entries: old } }); // Herdr inactive
+  assert.deepEqual([files(), read(planFile(OWN)).acct], [[planFile(OWN)], claude1]);
+  run(now + 12 * minute, recordedOnly, { history: { entries: [...old, orgEntry(TEAM, now + 10 * minute, 0.81)] } });
+  assert.deepEqual([files(), read(planFile(OWN)).acct, read(planFile(TEAM)).week.pct], [[planFile(TEAM), planFile(OWN)].sort(), undefined, 81]);
+});
+
+test('snapshots of a replaced login without an organization could be of either plan, and are left out', t => {
+  const { run, files, read } = fixture(t);
+  // omp replaces a login that named none by the next one that does, whichever plan that is of.
+  const before = orgEntry(null, now - 3 * hour, 0.2), after = orgEntry(TEAM, now - hour, 0.3);
+  run(now, recordedOnly, { history: { entries: [before] } });
+  assert.deepEqual(files(), [omp('claude', claude1)]);
+  run(now + 6 * minute, recordedOnly, { history: { entries: [before, after] } });
+  assert.deepEqual(files(), [planFile(TEAM)]);
+  assert.deepEqual([read(planFile(TEAM)).acct, read(planFile(TEAM)).week.trail], [claude1, [[now - hour, 30]]]);
+  run(now + 12 * minute, recordedOnly, { history: { entries: [before, after, orgEntry(OWN, now, 0.1)] } });
+  assert.deepEqual(files(), [planFile(TEAM), planFile(OWN)].sort());
+  assert.deepEqual([read(planFile(TEAM)).week.trail, read(planFile(OWN)).week.trail], [[[now - hour, 30]], [[now, 10]]]);
+});
+
+test('a login without an organization keeps its name when a live report looks one up', t => {
+  const { run, files, read } = fixture(t);
+  // omp looks it up only while the account has saved resets. It records the login as it is stored.
+  const record = [orgEntry(null, now - hour, 0.2)], name = omp('claude', claude1);
+  const step = (at, args, used, live) => {
+    record.push(orgEntry(null, at - 1000, used));
+    run(at, args, { live, history: { entries: record } });
+    assert.deepEqual([files(), read(name).acct, read(name).week.pct], [[name], claude1, used * 100]);
+  };
+  step(now, online, 0.22, { reports: [orgReport(TEAM, now - 1000, 0.22)] });
+  step(now + 6 * minute, online, 0.23, { reports: [orgReport(null, now + 6 * minute - 1000, 0.23)] });
+  step(now + 12 * minute, online, 0.24, { reports: [], accountsWithoutUsage: [{ provider: 'anthropic', type: 'oauth', accountId: ID }] });
+  step(now + 18 * minute, recordedOnly, 0.25);
+  step(now + 24 * minute, online, 0.26, { reports: [orgReport(TEAM, now + 24 * minute - 1000, 0.26)] });
+  assert.deepEqual(read(name).week.trail.at(-1), [now + 24 * minute - 1000, 26]);
+});
+
+test('recorded: a login without an organization that goes on beside a plan is a plan of its own', t => {
+  const { run, files, read } = fixture(t);
+  const entries = [0, 1, 2].flatMap((h) => [orgEntry(TEAM, now - (3 - h) * hour, 0.8), orgEntry(null, now - (3 - h) * hour + 1000, 0.1)]);
+  run(now, recordedOnly, { history: { entries } });
+  assert.deepEqual(files(), [omp('claude', claude1), planFile(TEAM)].sort());
+  const [bare, team] = [read(omp('claude', claude1)), read(planFile(TEAM))];
+  assert.deepEqual([bare, team].map((q) => [q.week.pct, q.acct]), [[10, undefined], [80, undefined]]);
+  assert.ok(bare.week.trail.every((p) => p[1] === 10) && team.week.trail.every((p) => p[1] === 80));
+});
+
+test('a login replaced since the last live report is the plan that replaced it', t => {
+  const { dir, run, files, read } = fixture(t);
+  const before = orgEntry(null, now - minute, 0.2);
+  run(now, online, { live: { reports: [orgReport(null, now - minute, 0.2)] }, history: { entries: [before] } });
+  assert.deepEqual(files(), [omp('claude', claude1)]);
+  // Online limits turned off, then signed in again.
+  run(now + hour, recordedOnly, { history: { entries: [before, orgEntry(TEAM, now + 30 * minute, 0.3)] } });
+  assert.deepEqual([files(), read(planFile(TEAM)).acct, read(planFile(TEAM)).week.pct], [[planFile(TEAM)], claude1, 30]);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, '.omp-published'), 'utf8'), RAW);
+});
+
+test('an older snapshot never stands in for a plan\'s newest one, whichever login it is of', t => {
+  const { run, files, read } = fixture(t);
+  const at = now - hour;
+  const entries = [orgEntry(null, now - 3 * hour, 0.2), orgEntry(TEAM, at, 0.3, at - minute), // already reset
+    { ...orgEntry(TEAM, at, 0.05, now + 3 * hour), limitId: 'anthropic:5h', windowLabel: '5 Hour' }];
+  run(now, recordedOnly, { history: { entries } });
+  assert.deepEqual(files(), [planFile(TEAM)]);
+  assert.deepEqual([read(planFile(TEAM)).week, read(planFile(TEAM)).fiveHour.pct], [undefined, 5]);
+});
+
+test('a login beside it that names no organization is a plan of its own, and never mixed in', t => {
+  const { run, files, read } = fixture(t);
+  run(now, online, { live: { reports: [orgReport(TEAM, now - minute, 0.8), orgReport(null, now, 0.1)] }, history: { entries: [] } });
+  assert.deepEqual(files(), [omp('claude', claude1), planFile(TEAM)].sort());
+  assert.deepEqual([read(omp('claude', claude1)), read(planFile(TEAM))].map((q) => [q.week.pct, q.acct]), [[10, undefined], [80, undefined]]);
+});
+
+test('turning omp off removes the files of both plans', t => {
+  const { run, files } = fixture(t);
+  run(now, recordedOnly, { history: { entries: [orgEntry(TEAM, now - hour, 0.8), orgEntry(OWN, now, 0.1)] } });
+  assert.equal(files().length, 2);
+  run(now + minute, ['--limits', '--no-omp-quotas']);
+  assert.deepEqual(files(), []);
+});
+
+test('a live report counts for as long as the record goes back: 8 days', t => {
+  const { run, files, read } = fixture(t);
+  run(now, online, { live: { reports: [orgReport(TEAM, now, 0.8), orgReport(OWN, now, 0.1)] }, history: { entries: [] } });
+  // Online limits turned off since, and one plan signed out: only the record is read.
+  const poll = (at) => run(at, recordedOnly, { history: { entries: [orgEntry(TEAM, at - minute, 0.2, at + 3 * day)] } });
+  poll(now + 7 * day);
+  assert.deepEqual([files(), read(planFile(TEAM)).acct], [[planFile(TEAM)], undefined]);
+  poll(now + 8 * day + hour);
+  assert.deepEqual([files(), read(planFile(TEAM)).acct], [[planFile(TEAM)], claude1]);
+});
+
+test('a file named by the account alone gives way to its plan\'s, also beside a login without an id', t => {
+  for (const extra of [[], [{ ...orgReport(null, now, 0.5), metadata: {} }]]) {
+    const { dir, run, files, read } = fixture(t);
+    fs.mkdirSync(dir, { recursive: true });
+    const old = { v: 1, source: 'omp', provider: 'claude', account: claude1.slice(0, 12), acct: claude1, at: now - hour, week: { pct: 80, resets: now + 3 * day } };
+    fs.writeFileSync(path.join(dir, omp('claude', claude1)), JSON.stringify(old));
+    // What the build before kept of its live report says nothing about plans.
+    fs.writeFileSync(path.join(dir, '.omp-published'), JSON.stringify({ at: now - hour, live: { at: now - hour, named: [`claude:${claude1}`] } }));
+    run(now, online, { live: { reports: [orgReport(TEAM, now, 0.81), ...extra] }, history: { entries: [] } });
+    assert.deepEqual([files(), read(planFile(TEAM)).acct, read(planFile(TEAM)).week.pct], [[planFile(TEAM)], claude1, 81]);
+  }
 });

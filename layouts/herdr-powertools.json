@@ -588,6 +588,19 @@
           }
         },
         {
+          "id": "holiday-goodies",
+          "type": "block",
+          "content": {
+            "mod": "holiday-goodies",
+            "props": {
+              "headless": true
+            }
+          },
+          "size": {
+            "px": 0
+          }
+        },
+        {
           "id": "agent-sleep",
           "type": "block",
           "size": {

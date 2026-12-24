@@ -249,7 +249,7 @@ test("the work menu opens a confirmation that opts into untracked files per requ
     return el;
   };
   const cx = { focus_handle: () => ({ focus() {} }), stop_propagation() {}, notify() {} };
-  const host = { div: make, h_flex: make, v_flex: make, svg: make, Checkbox: { new: make },
+  const host = { ScrollHandle: { new: () => ({ scroll_to_item() {} }) }, div: make, h_flex: make, v_flex: make, svg: make, Checkbox: { new: make },
     theme: () => ({}), closeOverlay() {}, openOverlay: data => { overlay = data; },
     ops: { request: data => { requested = data; } }, forgeOf: () => ({}) };
   const menu = view(source("menu"), { ...host, props: () => ({ menu: {

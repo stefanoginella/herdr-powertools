@@ -72,6 +72,8 @@ const PEEK_EVERY = 30000, PEEK_MOST = 12, PEEK_AT_ONCE = 4, STRIP_MOST = 6;
 // No request runs longer than this (ops.js waits two minutes for the network). One still
 // marked as running after it was cut off (the mod was reloaded under it), and is let go.
 const BUSY_MOST = 135000;
+// How long the writers' lists of models are good for before opening the picker asks again.
+const ASK_AGAIN = 10 * 60_000;
 
 const short = (sha) => sha.slice(0, 7);
 const base = (path) => path.slice(path.lastIndexOf("/") + 1);
@@ -189,6 +191,8 @@ export default class GitPanel extends View {
     // { folder's key: top folder }. And who writes commit messages.
     try { this.choice = JSON.parse(localStorage.getItem("choice") ?? "{}") ?? {}; } catch { this.choice = {}; }
     this.writer = localStorage.getItem("writer");
+    // The models each writer's program listed last.
+    this.models = write.kept(localStorage.getItem("writerModels"));
     const split = Number(localStorage.getItem("split"));
     this.split = split > 0 && split < 1 ? split : null;
     this.surveys = new Map();
@@ -229,7 +233,7 @@ export default class GitPanel extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        if (c === "refresh") { this.checkWriters(cx); this.stale = true; this.refresh(cx); }
+        if (c === "refresh") { this.checkWriters(cx, true); this.stale = true; this.refresh(cx); }
         else if (c === "fetch") this.ask({ op: "fetch" }, cx);
         else if (c === "pull") this.pull(cx);
         else if (c === "push") this.push(cx);
@@ -689,7 +693,7 @@ export default class GitPanel extends View {
     if (r.op === "repo") { this.choose(r.to); this.refresh(cx); return; }
     if (r.op === "open-checkout") { await this.openCheckout(r, cx); return; }
     if (r.op === "writer") {
-      if (!write.writer(r.id)) return;
+      if (!write.writer(r.id, null, this.models)) return;
       this.writer = r.id;
       this.remember("writer", r.id);
       if (this.note?.writer) this.note = null;
@@ -822,8 +826,12 @@ export default class GitPanel extends View {
     if (h && to) this.ask({ op: "push", branch: h.name, remote: to.remote, remoteBranch: to.remoteBranch, track: to.track, expect: { refs: [[`refs/heads/${h.name}`, h.sha]] } }, cx);
   }
 
-  // Only a picker selection is saved. A choice made while the check runs still wins.
-  checkWriters(cx) {
+  get chosenWriter() { return write.writer(this.writer, this.writerTools, this.models); }
+
+  // Only a picker selection is saved. A choice made while the check runs still wins. `ask`: then
+  // ask the programs found for their models, which starts them.
+  checkWriters(cx, ask = false) {
+    this.askNext ||= ask;
     if (this.checkingWriters) return;
     this.checkingWriters = true;
     this.displayedWriter = null;
@@ -838,15 +846,39 @@ export default class GitPanel extends View {
       }
       this.checkingWriters = false;
       if (this.note?.writer && !this.note.error) this.note = null;
+      if (this.askNext) { this.askNext = false; this.askModels(cx); }
       cx.notify();
     });
   }
 
-  chooseWriter() {
-    const writers = write.WRITERS.map(({ id, label, tool }) => ({
-      id, label: this.writerTools && !this.writerCheckError && !this.writerTools.has(tool) ? `${label} (missing)` : label,
-    }));
-    this.menu({ kind: "writer", writers, writer: write.writer(this.writer, this.writerTools)?.id });
+  // Never on opening the panel: this starts the writers' programs. One that doesn't answer
+  // keeps the list it gave before.
+  askModels(cx) {
+    if (this.askingModels || !this.writerTools?.size) return;
+    this.askingModels = true;
+    this.askedAt = Date.now();
+    cx.spawn(async (cx) => {
+      const lists = await write.ask(this.writerTools);
+      this.models = { ...this.models, ...lists };
+      this.remember("writerModels", JSON.stringify(this.models));
+      this.askingModels = false;
+      if (this.picking) { this.picking = false; this.showWriters(); }
+      cx.notify();
+    });
+  }
+
+  // Opens the picker. It waits for the lists only while an installed program has given none yet;
+  // else it shows the last ones, and newer ones are there the next time.
+  chooseWriter(cx) {
+    const lacking = [...this.writerTools ?? []].some((tool) => !this.models[tool]);
+    if (!(Date.now() - this.askedAt < ASK_AGAIN)) this.askModels(cx);
+    if (this.askingModels && lacking) this.picking = true;
+    else this.showWriters();
+  }
+
+  showWriters() {
+    const chosen = this.chosenWriter, tools = this.writerCheckError ? null : this.writerTools ?? null;
+    this.menu({ kind: "writer", groups: write.choices(tools, this.models, chosen), writer: chosen?.id });
   }
 
   writerProblem(who) {
@@ -862,7 +894,7 @@ export default class GitPanel extends View {
   generate(cx) {
     const st = this.status, root = this.root, on = this.on;
     if (this.writing || !root || !(st.staged.length + st.unstaged.length)) return;
-    const who = write.writer(this.writer, this.writerTools), key = this.draftKey;
+    const who = this.chosenWriter, key = this.draftKey;
     const problem = this.writerProblem(who);
     if (problem) {
       this.note = this.checkingWriters ? { text: problem, writer: true, at: Date.now() } : { error: problem, writer: true, at: Date.now() };
@@ -1299,7 +1331,7 @@ export default class GitPanel extends View {
           .when(Boolean(note.refresh), (x) => x.child(this.button(t, "git-note-refresh", ICON("fetch"), "Reload this repository",
             (cx) => { if (this.note === note) { this.note = null; this.refresh(cx); } }, { label: "Refresh" })))
           .when(Boolean(note.writer && note.error), (x) => x.child(this.button(t, "git-note-writer", ICON("write"), "Choose commit-message writer",
-            () => this.chooseWriter(), { label: "Choose writer…" }))))
+            (cx) => this.chooseWriter(cx), { label: "Choose writer…" }))))
         .when(Boolean(note.error), (x) => x.child(div().id("git-note-x").flex_none().cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { this.note = null; cx.notify(); }).child("✕")))));
   }
@@ -1504,7 +1536,7 @@ export default class GitPanel extends View {
   }
 
   writerButton(t, total) {
-    const who = this.writing?.who ?? write.writer(this.writer, this.writerTools);
+    const who = this.writing?.who ?? this.chosenWriter;
     this.displayedWriter = this.checkingWriters ? null : who?.id;
     const problem = this.writing ? null : this.writerProblem(who);
     const label = this.checkingWriters && !this.writing ? "Checking writers…" : who?.label ?? "Set up writer…";
@@ -1514,12 +1546,12 @@ export default class GitPanel extends View {
         .text_color(this.writing ? t.accent : total ? t.muted : t.dim).tooltip(tip)
         .when(Boolean(total) && !this.writing && !this.checkingWriters, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
         .on_click((_e, cx) => { cx.stop_propagation(); this.generate(cx); cx.notify(); })
-        .on_mouse_down("right", () => this.chooseWriter())
+        .on_mouse_down("right", (_e, cx) => { this.chooseWriter(cx); cx.notify(); })
         .child(this.writing ? svg(CHROME("spinner")).size(13).spin(900) : svg(ICON("write")).size(13).flex_none())
         .when(Boolean(who), (e) => e.child(svg(who.icon ?? ICON(who.tool)).size(11).flex_none()
           .when(Boolean(who.color), (icon) => icon.text_color(who.color))))
         .child(div().min_w(0).truncate().child(label)))
-      .child(this.button(t, "git-choose-writer", CHROME("chevron-down"), "Choose commit-message writer", () => this.chooseWriter()));
+      .child(this.button(t, "git-choose-writer", CHROME("chevron-down"), this.picking ? "Asking for models…" : "Choose commit-message writer", (cx) => this.chooseWriter(cx), { spin: this.picking }));
   }
 
   work(t) {

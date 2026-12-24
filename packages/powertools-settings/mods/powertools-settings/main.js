@@ -2,8 +2,10 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, TextareaState } from "gpui-base";
 import { layoutOptions, appHome, checking, closeOverlay, pickFolder, props, readTextFile, settings, shared, setShared, theme, window, writeTextFile } from "herdr";
 import * as apps from "./apps.js";
+import { readBirthday, showBirthday } from "./birthday.js";
 import { segmented } from "./settings-ui.js";
 import UsageSettings from "./settings.js";
+import { supportsMistral } from "./usage-agents.js";
 import { button, caption, card, heading, icon, input, row, toggle } from "./ui.js";
 
 const FILE = "external-apps.json";
@@ -15,6 +17,8 @@ const savedExtensions = () => {
 const DIR = "quick-actions.scriptDir", TIMEOUT = "quick-actions.timeoutMin";
 // Whether tabs-names labels its Editor, Files, Search and Git buttons: off unless true.
 const TOOLBAR_LABELS = "tabs-names.toolbarLabels";
+// "MM-DD", for the cake of holiday-goodies.
+const BIRTHDAY = "holiday-goodies.birthday";
 const DEFAULT_DIR = "~/.config/herdr-app/data/quick-actions/scripts";
 const FEATURES = "powertools.features";
 const featurePrefs = () => shared(FEATURES) ?? layoutOptions();
@@ -39,9 +43,12 @@ export default class PowerToolsSettings extends View {
     this.timeout = InputState.new({ value: String(effectiveTimeout()) });
     this.timeoutBase = shared(TIMEOUT);
     this.timeout.on("submit", (_e, cx) => this.saveTimeout(cx));
+    this.birthdayBase = showBirthday(shared(BIRTHDAY));
+    this.birthday = InputState.new({ value: this.birthdayBase, placeholder: "17 May" });
+    this.birthday.on("submit", (_e, cx) => this.saveBirthday(cx));
     this.usage = new UsageSettings();
     this.usage.init(this.section === "usage" ? p : {}, cx, this.handle);
-    this.usage.helpers = { claude: false, pi: false, simple: false, forecast: false };
+    this.usage.helpers = { claude: false, pi: false, simple: false, forecast: false, mistral: false };
     this.doc = apps.readApps(null);
     if (!checking()) {
       this.load(cx);
@@ -240,11 +247,12 @@ export default class PowerToolsSettings extends View {
   findUsage(cx) {
     const present = (file, mod = "agent-usage") => readTextFile(`${appHome()}/mods/${mod}/${file}`).then(text => text != null, () => false);
     cx.spawn(async cx => {
-      const [installed, claude, pi, spotify, stats, spaces, simple, forecast, database, list, issues, sleep] = await Promise.all([
+      const [installed, claude, pi, spotify, stats, spaces, simple, forecast, database, list, issues, goodies, mistral, sleep] = await Promise.all([
         present("mod.json"), present("claude-statusline.mjs"), present("pi-quotas.js"),
         present("mod.json", "spotify-mini"), present("mod.json", "machine-stats"), present("mod.json", "spaces-sidebar"), present("compact.js"),
         present("forecast-schedule.js"), present("mod.json", "database-explorer"), present("mod.json", "mark-agents-unread"),
-        present("mod.json", "issues"), present("mod.json", "agent-sleep"),
+        present("mod.json", "issues"), present("mod.json", "holiday-goodies"), supportsMistral(readTextFile, `${appHome()}/mods/agent-usage`),
+          present("mod.json", "agent-sleep"),
       ]);
       // Agent tasks are drawn by the agents list, or by the spaces sidebar under its spaces.
       this.available = {
@@ -256,10 +264,11 @@ export default class PowerToolsSettings extends View {
         database_explorer: database,
         agent_tasks: list || spaces,
         issues,
+        holiday_goodies: goodies,
         agent_sleep: sleep,
       };
       this.hasUsage = installed;
-      this.usage.helpers = { claude, pi, simple, forecast };
+      this.usage.helpers = { claude, pi, simple, forecast, mistral };
       if (!installed && this.section === "usage") this.section = "apps";
       cx.notify();
     });
@@ -268,6 +277,22 @@ export default class PowerToolsSettings extends View {
   setFeature(key, value) {
     // Merge with the current choices in case two settings dialogs are open.
     setShared(FEATURES, { ...shared(FEATURES), [key]: value });
+  }
+
+  saveBirthday(cx) {
+    const value = readBirthday(this.birthday.value()), current = showBirthday(shared(BIRTHDAY));
+    if (value === null) this.birthdayError = "Enter a day and a month, such as 17 May.";
+    else if (current !== this.birthdayBase) {
+      this.birthdayBase = current;
+      this.birthday.set_value(current);
+      this.birthdayError = "The birthday changed elsewhere. The current one is shown.";
+    } else {
+      setShared(BIRTHDAY, value || null);
+      this.birthdayBase = showBirthday(value);
+      this.birthday.set_value(this.birthdayBase);
+      this.birthdayError = "";
+    }
+    cx.notify();
   }
 
   features(t) {
@@ -295,6 +320,13 @@ export default class PowerToolsSettings extends View {
       sleep.push(row(t, "Sleep after", "How long an agent must be idle. Pinned and unread agents stay running.",
         segmented(t, "sleep-after", sleepHours, after, value => this.setFeature("agent_sleep_hours", value))));
     }
+    const goodies = [feature("holiday_goodies", "Holiday Goodies", "Small surprises on the agents' icons, on certain days and now and then.")];
+    const festive = Boolean(this.available?.holiday_goodies) && prefs.holiday_goodies !== false;
+    if (festive) {
+      goodies.push(row(t, "Your birthday", "A day and a month, for a cake on that day. Leave it empty for no cake.",
+        h_flex().gap(6).items_center().child(div().w(130).child(input(t, this.birthday)))
+          .child(button(t, "save-birthday", "Apply", cx => this.saveBirthday(cx)))));
+    }
     return v_flex().w_full().gap(22)
       .child(v_flex().w_full().child(heading(t, "Sidebar")).child(card(t, [
         feature("agent_usage", "Agent Usage", "Show the widget and check usage limits."),
@@ -308,6 +340,8 @@ export default class PowerToolsSettings extends View {
       .child(v_flex().w_full().child(heading(t, "Right panel")).child(card(t, [
         feature("issues", "Issues", "Show the open GitHub issues of the focused repository. Needs gh."),
       ])))
+      .child(v_flex().w_full().child(heading(t, "Tabs and pane headers")).child(card(t, goodies))
+        .when(festive && Boolean(this.birthdayError), el => el.child(caption(t, this.birthdayError, t.blocked))))
       .child(v_flex().w_full().child(heading(t, "Status bar")).child(card(t, [
         feature("spotify_mini", "Spotify Mini", "Show playback controls and enable the player and its shortcuts."),
       ])).child(caption(t, "Turning a feature off stops its background work across layouts. Commands already running can finish.")));

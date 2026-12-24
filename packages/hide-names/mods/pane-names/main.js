@@ -17,6 +17,8 @@ import { h_flex } from "gpui-base";
 import { panes, props, run, theme, home, layout, shared, spaces } from "herdr";
 // names: a made-up folder, branch and name while shared `names.hidden` is on.
 import * as alias from "./alias.js";
+// names: seasonal pictures in place of the icons.
+import { goodie } from "./goodie.js";
 
 // names: where the layout puts the header, for the side-button target below. Match the first
 // visible tab frame, including the active child of a stack.
@@ -119,7 +121,9 @@ export default class Pane extends View {
     const where = hidden ? alias.path(p.cwd, home(), spaces().find((s) => s.tabs?.some((c) => c.id === p.tab))?.name) : folder(p.cwd);
     const branch = hidden ? alias.branch(p.branch) : p.branch;
     const bottom = paneFrame(layout())?.header?.position === "bottom";
-    const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim);
+    // names: a goodie's picture, if there is one.
+    const picture = goodie(p);
+    const pic = picture ? image(picture.path).w(picture.width).h(picture.height) : icon(p.program, 14, p.focused ? t.foreground : t.dim);
     const st = p.status;
     return h_flex()
       .id(`pane-head-${pane}`)

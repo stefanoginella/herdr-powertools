@@ -63,7 +63,7 @@ export default class UsageSettings {
       return this.forecast.render(t);
     }
     return this.tab === "models" ? this.models.render(t)
-      : this.tab === "collection" ? collectionSettings(t, this.setup, this.helpers?.simple !== false) : subscriptionSettings(this, t, cx);
+      : this.tab === "collection" ? collectionSettings(t, this.setup, this.helpers) : subscriptionSettings(this, t, cx);
   }
 
   render(cx) {

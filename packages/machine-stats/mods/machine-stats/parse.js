@@ -27,6 +27,7 @@ disk() { df -kP "$1" 2>/dev/null | awk 'NR==2{gsub("%","",$5); if ($5 != "") pri
 milli() { [ -r "$2" ] && awk -v k="$1" 'NF && $1 ~ /^-?[0-9]+$/ {printf "%s=%.1f\n", k, $1/1000; exit}' "$2" 2>/dev/null; }
 nv() {
   command -v nvidia-smi >/dev/null 2>&1 || return 0
+  grep -qsx suspended /sys/bus/pci/drivers/nvidia/*/power/runtime_status && return 0
   nvidia-smi --query-gpu=utilization.gpu,temperature.gpu,power.draw,name,clocks.gr,memory.used,memory.total,index --format=csv,noheader,nounits 2>/dev/null \
     | awk -F', *' 'NF>=8 && $NF ~ /^[0-9]+[ \r]*$/ {print "nvcard="$0}'
 }

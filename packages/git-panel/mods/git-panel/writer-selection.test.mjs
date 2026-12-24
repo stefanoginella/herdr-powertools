@@ -25,8 +25,8 @@ test("the local probe only finds executables and never runs them", { skip: proce
 });
 
 // Exercise the real nextCommand loop and the rendered sparkle against a remote worktree.
-function setup(installed, saved = null, failure = null) {
-  const calls = [], probes = [], labels = [];
+function setup(installed, saved = null, failure = null, { lists = null, ask = async () => ({}) } = {}) {
+  const asked = [], calls = [], probes = [], labels = [];
   let command, click, field = "";
   const write = writeModule({
     needsGit: () => false, home: () => "/local",
@@ -34,7 +34,8 @@ function setup(installed, saved = null, failure = null) {
       probes.push({ args, opts });
       return { code: 0, stdout: (await installed).join("\r\n") };
     },
-  }, ["WRITERS", "available", "writer"]);
+  }, ["WRITERS", "available", "writer", "kept", "choices"]);
+  write.ask = async tools => { asked.push([...tools]); return ask(tools); };
   write.gather = async ({ root, on }) => { calls.push([root, on]); return {}; };
   write.prompt = () => "project data";
   write.write = async who => { calls.push(who.id); return failure ? { error: failure } : { message: "Generated" }; };
@@ -52,7 +53,7 @@ function setup(installed, saved = null, failure = null) {
   const state = { new: () => ({ value: () => field, set_value: text => { field = text; }, set_auto_grow() {}, on() {} }) };
   const panel = view(source("main"), {
     write, nextCommand: () => new Promise(resolve => { command = resolve; }),
-    localStorage: { getItem: key => key === "writer" ? saved : null },
+    localStorage: { getItem: key => key === "writer" ? saved : key === "writerModels" ? lists : null },
     props: () => ({}), checking: () => false, keys: () => [], app: () => null, git: { parseStatus: () => ({}) },
     TextareaState: state, InputState: state, VirtualListScrollHandle: { new() {} },
     div: make, h_flex: make, svg: make,
@@ -68,7 +69,7 @@ function setup(installed, saved = null, failure = null) {
     else command(action);
     await turn();
   };
-  return { panel, calls, probes, label, run, cx };
+  return { panel, calls, probes, label, run, cx, asked };
 }
 
 for (const action of ["sparkle", "write"]) {
@@ -110,7 +111,7 @@ for (const action of ["sparkle", "write"]) {
 
   for (const missing of [true, false]) {
     test(`${action} keeps a ${missing ? "missing" : "failing"} saved writer and offers the picker`, async () => {
-      const { panel, calls, run, label } = setup(missing ? ["claude"] : ["claude", "codex"], "codex:gpt-6.1-terra", "Login required");
+      const { panel, calls, run, label, cx } = setup(missing ? ["claude"] : ["claude", "codex"], "codex:gpt-6.1-terra", "Login required");
       await turn();
       assert.equal(label(), "Codex · GPT-6.1 Terra");
       await run(action);
@@ -120,7 +121,8 @@ for (const action of ["sparkle", "write"]) {
       assert.match(panel.note.error, missing ? /unavailable/ : /Login required/);
       let menu;
       panel.menu = m => { menu = m; };
-      panel.chooseWriter();
+      panel.chooseWriter(cx);
+      await turn();
       assert.equal(menu.writer, "codex:gpt-6.1-terra");
       assert.equal(panel.pending.writer, undefined);
     });
@@ -178,4 +180,79 @@ test("a failed check leaves the draft and does not guess a writer", async () => 
   assert.match(panel.note.error, /PATH unavailable/);
   assert.deepEqual(calls, []);
   assert.equal(panel.message, "Draft");
+});
+
+const LISTS = { claude: [["haiku", "Haiku 5.5"], ["opus", "Opus 5.6"]] };
+
+test("opening the panel and writing start no program for its models", async () => {
+  const { asked, run, label } = setup(["claude", "codex"]);
+  await turn();
+  label();
+  await run("write");
+  assert.deepEqual(asked, []);
+});
+
+test("Git: Refresh asks the installed programs, also when a check is already running", async () => {
+  let finish;
+  const { panel, asked, run } = setup(new Promise(resolve => { finish = resolve; }), null, null, { ask: async () => LISTS });
+  panel.refresh = () => {};
+  await run("refresh");
+  assert.deepEqual(asked, [], "not before it is known what is installed");
+  finish(["claude"]);
+  await turn();
+  assert.deepEqual(asked, [["claude"]]);
+  assert.deepEqual(JSON.parse(panel.pending.writerModels), LISTS);
+});
+
+test("the first picker waits for the lists, and the next ones open at once", async () => {
+  let answer;
+  const { panel, asked, cx } = setup(["claude", "codex"], null, null, { ask: () => new Promise(resolve => { answer = resolve; }) });
+  const menus = [];
+  panel.menu = m => menus.push(m);
+  await turn();
+  panel.chooseWriter(cx);
+  panel.chooseWriter(cx);
+  await turn();
+  assert.equal(menus.length, 0);
+  // Codex didn't say: its built-in models are offered.
+  answer(LISTS);
+  await turn();
+  assert.equal(menus.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(menus[0].groups)), [
+    { name: "Claude", missing: false, writers: [{ id: "claude:haiku", title: "Haiku 5.5" }, { id: "claude:opus", title: "Opus 5.6" }] },
+    { name: "Codex", missing: false, writers: [{ id: "codex:gpt-6-luna", title: "GPT-6 Luna" }, { id: "codex:gpt-6.1-terra", title: "GPT-6.1 Terra" }] },
+  ]);
+  panel.chooseWriter(cx);
+  assert.equal(menus.length, 2);
+  assert.equal(asked.length, 1);
+});
+
+test("a kept list opens the picker at once, and is asked for again behind it", async () => {
+  const { panel, asked, cx } = setup(["claude"], null, null, { lists: JSON.stringify(LISTS), ask: async () => ({ claude: [["opus", "Opus 6"]] }) });
+  let menu;
+  panel.menu = m => { menu = m; };
+  await turn();
+  panel.chooseWriter(cx);
+  assert.equal(menu.groups[0].writers[1].title, "Opus 5.6");
+  await turn();
+  assert.equal(asked.length, 1);
+  panel.chooseWriter(cx);
+  // The writer in use stays among them, though the program no longer lists it.
+  assert.deepEqual(Array.from(menu.groups[0].writers, w => w.id), ["claude:opus", "claude:haiku"]);
+});
+
+test("a live list never changes the default writer", async () => {
+  const { panel, label } = setup(["claude"], null, null, { lists: JSON.stringify({ claude: [["opus", "Opus 5.6"], ["haiku", "Haiku 5.5"]] }) });
+  await turn();
+  assert.equal(panel.chosenWriter.id, "claude:haiku");
+  assert.match(label(), /Haiku/);
+});
+
+test("a saved model that no list has is still used", async () => {
+  const { panel, calls, run, label } = setup(["claude"], "claude:claude-opus-5-5", null, { lists: JSON.stringify(LISTS) });
+  await turn();
+  assert.equal(label(), "Claude · claude-opus-5-5");
+  await run("write");
+  assert.equal(calls[1], "claude:claude-opus-5-5");
+  assert.equal(panel.message, "Generated");
 });

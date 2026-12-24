@@ -636,7 +636,7 @@ fixture('OpenCode contributes to every usage breakdown while each quota and its 
   for (const id of agents) assert.deepEqual(weekView(full, now, id), weekView(quotas, now, id));
   const widget = d => widgetRows(d.claude?.week, d.codex, now, { ...d.copilot?.month, at: d.copilot?.at });
   assert.deepEqual(widget(full), widget(quotas));
-  assert.deepEqual(widget(full).map(r => r.agent), agents.filter(id => id !== 'agy'));
+  assert.deepEqual(widget(full).map(r => r.agent), ['claude', 'codex', 'copilot']);
   assert.deepEqual(burning(full.recent, 3, agents), burning(quotas.recent, 3, agents));
   assert.deepEqual(full.models, quotas.models);
   assert.ok(full.recent.some(s => s.agent === 'opencode'));

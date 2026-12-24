@@ -145,6 +145,15 @@ function location() {
 const key = () => JSON.stringify(location());
 const PER_FOLDER = 500, TOTAL = 5000;
 
+// The code both listing scripts end with when the folder isn't there.
+const MISSING = 20;
+// What a listing that failed throws. `missing`: the folder isn't there, or is no folder.
+function unlisted(r) {
+  const error = new Error(r.stderr || "Cannot list this folder");
+  error.missing = r.code === MISSING;
+  return error;
+}
+
 async function directory(path, on) {
   const windowsDirectory = async () => {
     // Windows PowerShell otherwise uses the console code page; exec decodes UTF-8.
@@ -153,13 +162,14 @@ async function directory(path, on) {
     // PowerShell reads curly single quotes as quotes too, so they're doubled like '.
     const script = `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
       & { param($p)
+        if (-not (Test-Path -LiteralPath $p -PathType Container)) { exit ${MISSING} }
         @(Get-ChildItem -LiteralPath $p -Force -ErrorAction Stop | Where-Object Name -ne '.git' | Select-Object -First 501 | ForEach-Object {
           $dir = $_.PSIsContainer -and (-not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $_.LinkType -or ($_.Target -and [IO.Directory]::Exists(([IO.Path]::Combine([IO.Path]::GetDirectoryName($_.FullName), $_.Target[0])))))
           @{ name=$_.Name; dir=$dir; gitMarker=($dir -and (Test-Path -LiteralPath (Join-Path $_.FullName '.git'))) }
         }) | ConvertTo-Json -Compress
       } '${path.replace(/['‘’‚‛]/g, "$&$&")}'`;
     const r = await exec("powershell", ["-NoProfile", "-Command", script], { on });
-    if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
+    if (r.code !== 0) throw unlisted(r);
     const result = JSON.parse(r.stdout || "[]");
     return Array.isArray(result) ? result : [result];
   };
@@ -177,14 +187,14 @@ async function directory(path, on) {
       printf "%s\\0%s\\0" "$kind" "$name"
       n=$((n+1)); [ "$n" -gt 500 ] && break
     done
-    test -d "$1"`;
+    [ -d "$1" ] || exit ${MISSING}`;
   let r;
   try { r = await sh(["-c", script, "files", path], { on }); }
   catch (e) {
     if (on && String(e).includes("cannot start sh: program not found")) return windowsDirectory();
     throw e;
   }
-  if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
+  if (r.code !== 0) throw unlisted(r);
   const fields = r.stdout.split("\0"), out = [];
   for (let i = 0; i + 1 < fields.length; i += 2) out.push({ name: fields[i + 1], dir: fields[i] !== "f", gitMarker: fields[i] === "g" });
   return out;
@@ -366,7 +376,17 @@ export default class Files extends View {
   async loadFolder(path, context) {
     const { on, cwd: root } = context;
     const cwd = path ? ops.under(root, path) : root;
-    const entries = await directory(cwd, on);
+    let entries;
+    try { entries = await directory(cwd, on); }
+    catch (e) {
+      // An open folder that something else deleted (a branch switch, a build) is forgotten: it
+      // has no row left to close it with, and must not end every load before git is read.
+      if (!path || !e.missing) throw e;
+      if (!this.current(context) || !this.folders.has(path)) return;
+      // A file may have taken its name: that one keeps its row.
+      if (this.entry(path)?.dir === false) this.fold(path); else this.gone(path);
+      return;
+    }
     for (const entry of entries) {
       if (!entry.gitMarker) continue;
       if (!this.current(context) || (path && !this.folders.has(path))) return;
@@ -729,6 +749,11 @@ export default class Files extends View {
     if (this.cursor && ops.within(this.cursor, path)) this.cursor = ops.parent(path);
     if (this.selection?.size) this.selection = new Set([...this.selection].filter(p => !ops.within(p, path)));
     this.take(path);
+    this.fold(path);
+  }
+
+  // Closes a folder and every folder open in it.
+  fold(path) {
     for (const folder of [...this.folders]) if (ops.within(folder, path)) { this.folders.delete(folder); this.entries.delete(folder); }
   }
 
@@ -871,12 +896,8 @@ export default class Files extends View {
   }
 
   toggle(path, cx) {
-    if (this.folders.has(path)) {
-      for (const folder of [...this.folders]) if (folder === path || folder.startsWith(path + "/")) {
-        this.folders.delete(folder);
-        this.entries.delete(folder);
-      }
-    } else {
+    if (this.folders.has(path)) this.fold(path);
+    else {
       this.folders.add(path);
       if (this.entry(path)?.repo) this.refresh(cx);
       else if (!this.entries.has(path) && !this.pending.has(path)) {

@@ -91,6 +91,31 @@ test("an empty or missing sensor file prints nothing and the script goes on", { 
   }
 });
 
+test("a suspended NVIDIA GPU is left asleep: nvidia-smi isn't run", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "ms-"));
+  try {
+    // Not every sh takes a function name with a hyphen (dash doesn't).
+    const nv = SH.match(/^nv\(\) \{\n[\s\S]*?\n\}$/m)[0].replaceAll("nvidia-smi", "mockgpu")
+      .replace("/sys/bus/pci/drivers/nvidia", '"$1"');
+    assert.ok(nv.includes('"$1"/*/power/runtime_status'), "the test reads its own folder, not /sys");
+    const read = (...states) => {
+      const gpus = mkdtempSync(join(dir, "gpus-"));
+      states.forEach((state, i) => {
+        mkdirSync(join(gpus, `gpu${i}`, "power"), { recursive: true });
+        writeFileSync(join(gpus, `gpu${i}`, "power", "runtime_status"), `${state}\n`);
+      });
+      const smi = "mockgpu() { echo '12, 45, 20.5, Some GPU, 300, 100, 8192, 0'; }";
+      return execFileSync("sh", ["-c", `${smi}\n${nv}\nnv "$1"; echo done=1`, "sh", gpus]).toString();
+    };
+    assert.equal(read("suspended"), "done=1\n");
+    assert.match(read("active"), /^nvcard=12, .*\ndone=1\n$/);
+    assert.match(read(), /^nvcard=12, /, "no runtime_status to read: asked as before");
+    assert.equal(read("active", "suspended"), "done=1\n", "one of several asleep: none is read");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("Linux CPU sums print as whole numbers past 2^31 (mawk would print 1.23457e+10)", { skip: process.platform === "win32" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "ms-"));
   try {
@@ -945,7 +970,9 @@ test("a change can move between GPUs while the average stays the same", () => {
 });
 
 test("the Linux probe keeps all GPU rows in one call", { skip: process.platform === "win32" }, () => {
-  const probe = SH.slice(SH.indexOf("nv() {"), SH.indexOf('case "$(uname')).replaceAll("nvidia-smi", "mockgpu");
+  // No real GPU's state: a suspended one on this computer would end the probe early.
+  const probe = SH.slice(SH.indexOf("nv() {"), SH.indexOf('case "$(uname')).replaceAll("nvidia-smi", "mockgpu")
+    .replace("/sys/bus/pci/drivers/nvidia", "/nonexistent");
   const script = 'exec 3>&2\nmockgpu() { echo "$@" >&3; cat; }\n' + probe + "\nnv";
   const input = "0, 40, 10, X, 300, 10, 2048, 0\n100, 75, 90, X, 900, 200, 2048, 1\n";
   const result = spawnSync("sh", ["-c", script], { input, encoding: "utf8" });

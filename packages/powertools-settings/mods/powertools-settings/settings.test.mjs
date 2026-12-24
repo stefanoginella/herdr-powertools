@@ -1,8 +1,10 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import * as apps from "./apps.js";
 import * as registry from "./usage-agents.js";
 import * as rules from "./model-rules.js";
+import { readBirthday, showBirthday } from "./birthday.js";
 import { config } from "./app-config.js";
 import { view, events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
@@ -29,7 +31,7 @@ test("Agent Usage renders inside the existing dialog with the saved preferences 
     return el;
   };
   const h = {
-    ...rules, ...registry, seenList: rules.seen, apps, shared: key => state[key], checking: () => false,
+    ...rules, ...registry, showBirthday, seenList: rules.seen, apps, shared: key => state[key], checking: () => false,
     theme: () => ({}), settings: () => ({}), window: () => null, appHome: () => "/demo",
     props: () => ({ overlay: "o1", section: "usage", tab: "models", agent: "claude", model: "local-chat" }),
     div: node, h_flex: node, v_flex: node, icon: node, button: node, caption: node, segmented: node, input: node, row: node, section: node,
@@ -51,6 +53,7 @@ test("Agent Usage renders inside the existing dialog with the saved preferences 
   assert.ok(paths.includes("/demo/mods/agent-usage/mod.json"));
   assert.equal(mod.usage.helpers.simple, false);
   assert.equal(mod.usage.helpers.forecast, false);
+  assert.equal(mod.usage.helpers.mistral, false);
   assert.ok(paths.includes("/demo/mods/agent-usage/forecast-schedule.js"));
   assert.ok(paths.includes("/demo/mods/agent-usage/compact.js"));
   mod.render();
@@ -63,8 +66,24 @@ test("Agent Usage renders inside the existing dialog with the saved preferences 
   assert.equal(JSON.stringify(state), initial);
 });
 
+test("Settings checks the installed registry even when an old installation has a Vibe icon", async () => {
+  const registryPath = "/demo/mods/agent-usage/usage-agents.js";
+  let text = "";
+  const mod = view(new URL("./main.js", import.meta.url), { ...registry, appHome: () => "/demo",
+    readTextFile: async path => path === registryPath ? text : "installed" });
+  const { cx, settle } = events();
+  mod.usage = {};
+  mod.findUsage(cx);
+  await settle();
+  assert.equal(mod.usage.helpers.mistral, false);
+  text = readFileSync(new URL("./usage-agents.js", import.meta.url), "utf8");
+  mod.findUsage(cx);
+  await settle();
+  assert.equal(mod.usage.helpers.mistral, true);
+});
+
 test("Settings without Agent Usage falls back to External Apps on an old section link", async () => {
-  const mod = view(new URL("./main.js", import.meta.url), { appHome: () => "/demo", readTextFile: async () => null });
+  const mod = view(new URL("./main.js", import.meta.url), { ...registry, appHome: () => "/demo", readTextFile: async () => null });
   const { cx, settle } = events();
   mod.section = "usage";
   mod.usage = {};
@@ -175,22 +194,48 @@ test("double-click extensions can be applied, corrected and cleared", () => {
   assert.equal(mod.extensionsError, "");
 });
 
+test("a birthday is typed with the month's name, saved as MM-DD and cleared", () => {
+  assert.deepEqual(["17 May", "May 17", "17th of may", "3 sept", "29 February", " "].map(readBirthday), ["05-17", "05-17", "05-17", "09-03", "02-29", ""]);
+  for (const wrong of ["05-17", "17/5", "17", "May", "31 April", "0 May", "17 May 1990", "17 ma", "17 Mayo", "17 May June"]) assert.equal(readBirthday(wrong), null, wrong);
+  assert.deepEqual(["05-17", "12-01", null, undefined, "", "13-01", "soon"].map(showBirthday), ["17 May", "1 December", "", "", "", "", ""]);
+
+  const state = new Map(), key = "holiday-goodies.birthday";
+  const mod = view(new URL("./main.js", import.meta.url), { readBirthday, showBirthday, shared: k => state.get(k), setShared: (k, v) => state.set(k, v) });
+  const { cx } = events();
+  let value = "may 17";
+  mod.birthdayBase = "";
+  mod.birthday = { value: () => value, set_value: v => { value = v; } };
+  mod.saveBirthday(cx);
+  assert.deepEqual([state.get(key), value, mod.birthdayError], ["05-17", "17 May", ""]);
+  value = "tomorrow"; mod.saveBirthday(cx);
+  assert.deepEqual([state.get(key), value], ["05-17", "tomorrow"]);
+  assert.match(mod.birthdayError, /such as 17 May/);
+  state.set(key, "06-02");
+  value = "3 June"; mod.saveBirthday(cx);
+  assert.deepEqual([state.get(key), value], ["06-02", "2 June"]);
+  assert.match(mod.birthdayError, /changed elsewhere/);
+  value = ""; mod.saveBirthday(cx);
+  assert.deepEqual([state.get(key), mod.birthdayError], [null, ""]);
+});
+
 test("Features switches share choices across layouts and keep the interval through off/on", () => {
   const state = {}, controls = new Map();
-  const el = { w_full: () => el, child: () => el, gap: () => el, text_size: () => el, text_color: () => el };
+  const el = new Proxy({}, { get: () => () => el });
   const mod = view(new URL("./main.js", import.meta.url), {
     shared: key => state[key], setShared: (key, value) => { state[key] = value; },
-    layoutOptions: () => ({}), div: () => el, v_flex: () => el, card() {}, caption() {}, heading() {}, row() {},
+    layoutOptions: () => ({}), div: () => el, v_flex: () => el, h_flex: () => el, card() {}, caption() {}, heading() {}, row() {}, input() {},
+    button: (_t, id) => controls.set(id, {}),
     toggle: (_t, id, label, on, click) => controls.set(id, { on, click }),
     segmented: (_t, id, choices, value, click) => controls.set(id, { choices, value, click }),
   });
-  const keys = ["machine_stats", "spotify_mini", "agent_usage", "container_discovery", "agent_tasks", "issues"];
+  const keys = ["machine_stats", "spotify_mini", "agent_usage", "container_discovery", "agent_tasks", "issues", "holiday_goodies"];
   mod.available = Object.fromEntries(keys.map(k => [k, true]));
   mod.platform = "macos";
   mod.features({});
   const refresh = controls.get("stats-refresh");
   assert.deepEqual(Array.from(refresh.choices, c => c[0]), ["10", "30", "60"]);
   assert.equal(refresh.value, "10");
+  assert.ok(controls.has("save-birthday"));
   refresh.click("30");
   for (const k of keys) {
     const control = controls.get("feature-" + k);
@@ -200,6 +245,7 @@ test("Features switches share choices across layouts and keep the interval throu
   controls.clear();
   mod.features({});
   assert.equal(controls.has("stats-refresh"), false);
+  assert.equal(controls.has("save-birthday"), false);
   for (const k of keys) assert.equal(controls.get("feature-" + k).on, false);
   controls.get("feature-machine_stats").click();
   controls.clear();

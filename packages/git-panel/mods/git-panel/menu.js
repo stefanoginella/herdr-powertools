@@ -15,7 +15,7 @@
 //   "repos":  { repos: [{ root, kind }], base, states }  the repositories to choose from; kind
 //                                               is "around", "here" or "inside" (of `base`);
 //                                               states: { root: how it stands } (main.js `stands`)
-//   "writer": { writers: [{ id, label }], writer }   who writes commit messages
+//   "writer": { groups, writer }   who writes commit messages: choices() in write.js, and the chosen id
 //   "checkouts": { name, places }   choose a space using this local branch
 // ↑/↓ move, Enter runs, Esc closes. Drawn like Herdr's own menu.
 //
@@ -23,7 +23,7 @@
 // that will.
 
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { props, closeOverlay, openOverlay, theme } from "herdr";
 import * as ops from "./ops.js";
 import { forgeOf } from "./forge.js";
@@ -203,7 +203,10 @@ function rows(m) {
     if (inside.length) out.push({ section: `Inside ${name(m.base ?? "")}`, rule: out.length > 0 }, ...inside.map((r) => row(r, r.root.startsWith(`${m.base}/`) ? r.root.slice(m.base.length + 1) : r.root)));
   } else if (m.kind === "writer") {
     out.push({ section: "Commit messages are written by" });
-    for (const w of m.writers ?? []) out.push({ label: w.label, icon: w.id === m.writer ? "check" : "none", act: ask({ op: "writer", id: w.id }) });
+    (m.groups ?? []).forEach((g, i) => {
+      out.push({ section: g.missing ? `${g.name} (missing)` : g.name, rule: i > 0 });
+      for (const w of g.writers) out.push({ label: w.title, icon: w.id === m.writer ? "check" : "none", act: ask({ op: "writer", id: w.id }) });
+    });
   } else if (m.kind === "repo") {
     out.push({ section: m.name ?? "Repository" });
     out.push({ label: "Fetch", icon: "fetch", act: ask({ op: "fetch" }) });
@@ -225,8 +228,12 @@ export const height = (m) => Math.min(TALLEST, tall(rows(m)));
 export default class Menu {
   init(cx) {
     this.at = 0;
+    this.scroll = ScrollHandle.new();
     this.handle = cx.focus_handle();
     this.handle.focus();
+    // The writers can be many: the list opens at the chosen one.
+    const m = props()?.menu, list = m?.kind === "writer" ? rows(m) : [], chosen = list.findIndex((r) => r.icon === "check");
+    if (chosen > 0) { this.at = list.filter((r) => r.act).indexOf(list[chosen]); this.scroll.scroll_to_item(chosen); }
   }
 
   render() {
@@ -245,7 +252,7 @@ export default class Menu {
       .id("menu")
       .track_focus(this.handle)
       .w_full()
-      .when(long, (el) => el.h(TALLEST).overflow_y_scroll())
+      .when(long, (el) => el.h(TALLEST).track_scroll(this.scroll).overflow_y_scroll())
       .when(!long, (el) => el.min_h(0))
       .p(5)
       .bg(t.popover)
@@ -256,6 +263,7 @@ export default class Menu {
         else if (e.key === "enter") { if (choices[this.at]) choose(choices[this.at]); }
         else if (e.key === "escape") closeOverlay(p.overlay);
         else return;
+        if (long && choices[this.at]) this.scroll.scroll_to_item(list.indexOf(choices[this.at]));
         cx.notify();
       })
       .children(list.map((r, i) =>
