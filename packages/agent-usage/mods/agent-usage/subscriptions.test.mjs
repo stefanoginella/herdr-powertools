@@ -1398,8 +1398,8 @@ test("Settings shows a same-account source as merged, keeps it apart on request,
   const masked = [...details].find(([, detail]) => /^Same account as Claude/.test(detail))[0];
   assert.doesNotMatch(masked, /example/);
   // omp's card: recorded limits on by default, online only once turned on.
-  assert.match(details.get("Recorded limits"), /up to an hour old/);
-  assert.match(details.get("Online limits"), /Anthropic or OpenAI/);
+  assert.match(details.get("Recorded limits"), /up to an hour old. Contacts no service, only your omp login server/);
+  assert.match(details.get("Online limits"), /every service it has a login or API key for, not only Anthropic and OpenAI/);
   click("omp-quotas");
   assert.equal(state[registry.OMP_QUOTAS], false);
   assert.match(details.get("Online limits"), /Turn on recorded limits/);

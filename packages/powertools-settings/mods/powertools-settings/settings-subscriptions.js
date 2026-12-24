@@ -268,9 +268,9 @@ export function subscriptionSettings(view, t, cx) {
 function ompCard(t) {
   const recorded = shared(OMP_QUOTAS) !== false, online = shared(OMP_QUOTA_NETWORK) === true;
   return section(t, "omp", "Limits omp keeps for its Claude and ChatGPT logins, from this computer. Each joins the subscription of the same account.")
-    .child(row(t, "Recorded limits", "Reads the snapshots omp already keeps, up to an hour old. Nothing goes online.",
+    .child(row(t, "Recorded limits", "Reads the snapshots omp already keeps, up to an hour old. Contacts no service, only your omp login server if you have one.",
       labeledSwitch(t, "omp-quotas", "Read", "Read omp's recorded limits", recorded, () => setShared(OMP_QUOTAS, !recorded))))
-    .child(row(t, "Online limits", "Asks omp for fresh limits. omp may contact Anthropic or OpenAI with its own login." +
+    .child(row(t, "Online limits", "Asks omp for fresh limits. omp then contacts every service it has a login or API key for, not only Anthropic and OpenAI." +
       (recorded ? "" : "\nTurn on recorded limits to use it."),
       labeledSwitch(t, "omp-network", "Check online", "Allow omp to check limits online", online, () => setShared(OMP_QUOTA_NETWORK, !online))));
 }

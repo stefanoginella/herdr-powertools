@@ -22,7 +22,8 @@
 //   --agy-quota-network  allow `agy usage --json` to refresh quotas (may contact its backend)
 //   --agy-limits    only Agy's limits and limits.json: the sidebar's 5-minute poll
 //   --omp-quotas    write omp's recorded limits as quota files first (ompQuotas, at most every 5 minutes)
-//   --omp-quota-network  with --omp-quotas, ask omp for live limits (may contact the providers)
+//   --omp-quota-network  with --omp-quotas, ask omp for live limits (omp may contact every service
+//                   it has a login or an API key for)
 //   --no-omp-quotas  remove the quota files --omp-quotas wrote (ompOff)
 //
 // Environment:
@@ -982,15 +983,18 @@ async function refreshQuota(provider, home, customHome, fixedTime) {
 // ---------------------------------------------------------------- omp (oh-my-pi)
 
 // omp keeps its own limits per provider and account: its readings become quota files,
-// quotas/omp-<provider>-<acct12>.json, which readQuotas() then reads like any other. Live
-// (`omp usage --json`, which may ask the providers) only with --omp-quota-network, else the
-// hourly snapshots omp has recorded (`--history`), which never leave the machine. A failed live
-// read falls back to them in the same run.
+// quotas/omp-<provider>-<acct12>[-<plan12>].json, which readQuotas() then reads like any other. Live
+// (`omp usage --json`) only with --omp-quota-network, else the hourly snapshots omp has recorded
+// (`--history`), which asks no service, only omp's own login server (its auth broker) when it uses
+// one. A failed live read falls back to them in the same run. For a live read omp loads the
+// person's extensions and asks every service it has a login or an API key for, not only the two
+// used here. Its `--provider` filters the answers, not the requests (omp 19.8.14).
 const OMP_MS = 15_000;
 const OMP_BYTES = 16 << 20; // 8 days of hourly snapshots of one account can take half a MiB
 const OMP_EVERY = 5 * 60_000; // both views poll more often: omp runs at most this often per mode
+const OMP_DAYS = 8; // how far back the record is read, and a live report counts
 const OMP_PROVIDERS = { anthropic: 'claude', 'openai-codex': 'codex' };
-const OMP_FILE = /^omp-(claude|codex)-[0-9a-f]{12}\.json$/;
+const OMP_FILE = /^omp-((claude|codex)-[0-9a-f]{12})(-[0-9a-f]{12})?\.json$/; // 1: the account, 2: its provider, 3: the plan
 const WINDOW_MS = { week: 168 * 3600_000, fiveHour: 5 * 3600_000 };
 
 function ompRun(cmd, args) {
@@ -1014,25 +1018,39 @@ function ompRun(cmd, args) {
   });
 }
 
-// One account's reading, by `${provider}:${acct}`, checked as quotaObservation() checks a file: a
-// window that would fail it is left out, not the reading.
-function ompPut(out, provider, id, at, name, fraction, resets, now) {
+// What a reading is of: `${provider}:${acct}`, with `:${plan}` for a Claude login that names its
+// organization. One email can have a Team seat and a plan of its own: two limits under one
+// accountId, which omp tells apart by the organization. Like the account, it is kept as a digest only.
+function ompKey(provider, id, org) {
+  const key = `${provider}:${accountDigest(provider, id)}`;
+  const o = provider === 'claude' && typeof org === 'string' ? org.trim().toLowerCase() : '';
+  return o ? `${key}:${accountDigest(provider, `${id}|org:${o}`)}` : key;
+}
+const ompAccount = (key) => key.split(':').slice(0, 2).join(':');
+const ompName = (key) => `omp-${key.split(':').map((d, i) => (i ? d.slice(0, 12) : d)).join('-')}.json`;
+
+// A recorded snapshot names the organization only inside its accountKey, parts joined with "|"
+// (`oauth|account:…|email:…|org:…`). It holds the email: nothing else of it is ever read or kept.
+const ompOrg = (e) => (typeof e.accountKey === 'string' ? e.accountKey.split('|').find((p) => p.startsWith('org:'))?.slice(4) : undefined);
+
+// One plan's reading, by its ompKey(), checked as quotaObservation() checks a file: a window that
+// would fail it is left out, not the reading.
+function ompPut(out, key, at, name, fraction, resets, now) {
   if (!Number.isSafeInteger(at) || at < 1e12 || at > now) return;
   const pct = Number.isFinite(fraction) ? Math.round(fraction * 10000) / 100 : NaN;
   if (!(pct >= 0 && pct <= 100) || !Number.isSafeInteger(resets) || resets <= at || resets > at + WINDOW_MS[name] + 5 * 60_000) return;
-  const acct = accountDigest(provider, id);
-  const r = out.get(`${provider}:${acct}`) ?? { provider, acct, windows: {} };
+  const r = out.get(key) ?? { windows: {} };
   r.windows[name] = { pct, resets, at };
-  out.set(`${provider}:${acct}`, r);
+  out.set(key, r);
 }
 
-// What a run read: the readings, the accounts it names (`seen`) and the providers with a report
-// of no account (`unsure`), whose files a run must not take for signed out.
+// What a run read, by ompKey(): the readings, what it names (`seen`) and the providers with a
+// report of no account (`unsure`), whose files a run must not take for signed out.
 const ompRead = () => ({ readings: new Map(), seen: new Set(), unsure: new Set() });
 
-// `omp usage --json`: reports[] of { provider, fetchedAt, metadata.accountId, limits[] }. A limit
-// with a tier is one model's, not the account's; a window is known by its length alone.
-// accountsWithoutUsage[] of { provider, type, accountId } are signed in too, without a report.
+// `omp usage --json`: reports[] of { provider, fetchedAt, metadata: { accountId, orgId }, limits[] }.
+// A limit with a tier is one model's, not the account's; a window is known by its length alone.
+// accountsWithoutUsage[] of { provider, type, accountId, orgId } are signed in too, without a report.
 function ompLive(doc, now) {
   if (!Array.isArray(doc?.reports)) return null;
   const got = ompRead();
@@ -1040,24 +1058,25 @@ function ompLive(doc, now) {
     const provider = OMP_PROVIDERS[r?.provider], id = r?.metadata?.accountId;
     if (!provider) continue;
     if (typeof id !== 'string' || !id) { got.unsure.add(provider); continue; }
-    got.seen.add(`${provider}:${accountDigest(provider, id)}`);
+    const key = ompKey(provider, id, r.metadata.orgId);
+    got.seen.add(key);
     for (const l of Array.isArray(r.limits) ? r.limits : []) {
       if (l?.scope?.tier || l?.amount?.unit !== 'percent') continue;
       const name = l.window?.durationMs === WINDOW_MS.week ? 'week' : l.window?.durationMs === WINDOW_MS.fiveHour ? 'fiveHour' : null;
-      if (name) ompPut(got.readings, provider, id, r.fetchedAt, name, l.amount.usedFraction, l.window.resetsAt, now);
+      if (name) ompPut(got.readings, key, r.fetchedAt, name, l.amount.usedFraction, l.window.resetsAt, now);
     }
   }
   for (const a of Array.isArray(doc.accountsWithoutUsage) ? doc.accountsWithoutUsage : []) {
     const provider = OMP_PROVIDERS[a?.provider], id = a?.accountId;
     if (!provider) continue;
-    if (typeof id === 'string' && id) got.seen.add(`${provider}:${accountDigest(provider, id)}`);
+    if (typeof id === 'string' && id) got.seen.add(ompKey(provider, id, a.orgId));
     else if (a.type === 'oauth') got.unsure.add(provider); // an API key has no limits of its own
   }
   return got;
 }
 
-// `omp usage --history --json`: entries[] of hourly snapshots. The newest of each account's
-// window wins. Claude's windows are named by their limit id; Codex's slots by their label. Any
+// `omp usage --history --json`: entries[] of hourly snapshots. The newest of each plan's window
+// wins. Claude's windows are named by their limit id; Codex's slots by their label. Any
 // other id or label is no window of ours: never guess one.
 function ompWindow(provider, e) {
   const label = typeof e.windowLabel === 'string' ? e.windowLabel.trim() : '';
@@ -1067,37 +1086,72 @@ function ompWindow(provider, e) {
       ? (/^7 days?$/i.test(label) ? 'week' : /^5 hours?$/i.test(label) ? 'fiveHour' : null) : null;
 }
 
-function ompHistory(doc, now) {
+// The record's snapshots, each with the ompKey() of its login (null without an account id).
+function ompEntries(doc) {
   if (!Array.isArray(doc?.entries)) return null;
-  const got = ompRead(), newest = new Map();
-  for (const e of doc.entries) {
+  return doc.entries.flatMap((e) => {
     const provider = OMP_PROVIDERS[e?.provider], id = e?.accountId;
-    if (!provider) continue;
-    if (typeof id !== 'string' || !id) { got.unsure.add(provider); continue; }
-    got.seen.add(`${provider}:${accountDigest(provider, id)}`);
-    const name = ompWindow(provider, e);
+    return provider ? [{ e, provider, key: typeof id === 'string' && id ? ompKey(provider, id, ompOrg(e)) : null }] : [];
+  });
+}
+
+// Which plan a login is, where its own key doesn't say: key → the plan's key, or null for snapshots
+// to leave out. An older Claude login names no organization ("bare"). omp keeps at most one an
+// account, and records every login as it is stored.
+// - A live report (`got`) can name the bare login by an organization omp looked up, which it does
+//   only while the account has saved resets: the one organization the record doesn't know.
+// - The next login that names its organization replaces the bare one, also when it is of the other
+//   plan. So bare snapshots that all end before the first of an organization could be of either,
+//   and are left out. Not when the last live report (`live`) named the bare login beside or after
+//   the other: then both were signed in.
+function ompLogins(entries, now, got, live) {
+  const times = new Map(), is = new Map();
+  for (const { key, e } of entries ?? []) {
+    if (!key || !Number.isSafeInteger(e.recordedAt) || e.recordedAt > now) continue;
+    const t = times.get(key) ?? { first: Infinity, last: 0 };
+    times.set(key, { first: Math.min(t.first, e.recordedAt), last: Math.max(t.last, e.recordedAt) });
+  }
+  for (const bare of [...times.keys()].filter((k) => ompAccount(k) === k)) {
+    const plans = (keys) => [...keys].filter((k) => k !== bare && ompAccount(k) === bare);
+    if (got) {
+      const unknown = got.seen.has(bare) ? [] : plans(got.seen).filter((k) => !times.has(k));
+      if (unknown.length === 1) is.set(unknown[0], bare);
+      continue;
+    }
+    const recorded = plans(times.keys()), since = Math.min(...recorded.map((k) => times.get(k).first));
+    const beside = live?.plans.includes(bare) && (plans(live.plans).length > 0 || since <= live.at);
+    if (recorded.length && times.get(bare).last < since && !beside) is.set(bare, null);
+  }
+  return (key) => (is.has(key) ? is.get(key) : key);
+}
+
+function ompHistory(entries, now, plan) {
+  const got = ompRead(), newest = new Map();
+  for (const { e, provider, key: login } of entries) {
+    if (!login) { got.unsure.add(provider); continue; }
+    const key = plan(login), name = ompWindow(provider, e);
+    if (!key) continue;
+    got.seen.add(key);
     if (!name || !Number.isSafeInteger(e.recordedAt) || e.recordedAt > now) continue;
     // The newest snapshot of the window is its reading, checked only then: an older one is of a
     // moment since gone, never a stand-in.
-    const k = JSON.stringify([provider, id, name]);
-    if (!(newest.get(k)?.recordedAt >= e.recordedAt)) newest.set(k, { ...e, provider, name });
+    const k = `${key} ${name}`;
+    if (!(newest.get(k)?.e.recordedAt >= e.recordedAt)) newest.set(k, { key, name, e });
   }
-  for (const e of newest.values()) ompPut(got.readings, e.provider, e.accountId, e.recordedAt, e.name, e.usedFraction, e.resetsAt, now);
+  for (const { key, name, e } of newest.values()) ompPut(got.readings, key, e.recordedAt, name, e.usedFraction, e.resetsAt, now);
   return got;
 }
 
-// Each account's recorded weekly snapshots, by `${provider}:${acct}`: [ms, pct, resets], the
-// trail a first reading alone can't tell (22% may be a week's use, not an hour's).
-function ompTrails(doc, now) {
+// Each plan's recorded weekly snapshots, by its ompKey(): [ms, pct, resets], the trail a first
+// reading alone can't tell (22% may be a week's use, not an hour's).
+function ompTrails(entries, now, plan) {
   const out = new Map();
-  for (const e of Array.isArray(doc?.entries) ? doc.entries : []) {
-    const provider = OMP_PROVIDERS[e?.provider], id = e?.accountId;
-    if (!provider || typeof id !== 'string' || !id || ompWindow(provider, e) !== 'week') continue;
+  for (const { e, provider, key: login } of entries ?? []) {
+    const key = login && ompWindow(provider, e) === 'week' ? plan(login) : null;
     const pct = Number.isFinite(e.usedFraction) ? Math.round(e.usedFraction * 10000) / 100 : NaN;
-    if (!Number.isSafeInteger(e.recordedAt) || e.recordedAt > now || !(pct >= 0 && pct <= 100) || !Number.isSafeInteger(e.resetsAt)) continue;
-    const k = `${provider}:${accountDigest(provider, id)}`;
-    if (!out.has(k)) out.set(k, []);
-    out.get(k).push([e.recordedAt, pct, e.resetsAt]);
+    if (!key || !Number.isSafeInteger(e.recordedAt) || e.recordedAt > now || !(pct >= 0 && pct <= 100) || !Number.isSafeInteger(e.resetsAt)) continue;
+    if (!out.has(key)) out.set(key, []);
+    out.get(key).push([e.recordedAt, pct, e.resetsAt]);
   }
   return out;
 }
@@ -1115,11 +1169,14 @@ function windowTrail(points, week, at) {
   return [...by].sort((a, b) => a[0] - b[0]).slice(-TRAIL_MOST);
 }
 
-// One file per account: dated by its newest window, and a window then no longer live (a five-hour
-// one recorded hours before the week) left out, as quotaObservation() would refuse the file.
-function ompFile(r, trail) {
+// One file per plan: dated by its newest window, and a window then no longer live (a five-hour
+// one recorded hours before the week) left out, as quotaObservation() would refuse the file. The
+// source is named by its plan, so its history, links and visibility stay when another plan of the
+// account comes or goes. ompPublish() takes `acct` out while the account has two.
+function ompFile(key, r, trail) {
   const at = Math.max(...Object.values(r.windows).map(w => w.at));
-  const file = { v: 1, source: 'omp', provider: r.provider, account: r.acct.slice(0, 12), acct: r.acct, at };
+  const [provider, acct, plan] = key.split(':');
+  const file = { v: 1, source: 'omp', provider, account: (plan ?? acct).slice(0, 12), acct, at };
   for (const name of ['week', 'fiveHour']) {
     const w = r.windows[name];
     if (w && w.resets > at) file[name] = { pct: w.pct, resets: w.resets };
@@ -1138,8 +1195,8 @@ function ompFile(r, trail) {
 // After a run that read omp, the files of accounts it no longer reports go; a failed run deletes
 // nothing. The live report leaves out an account that signed out. The record names it until its
 // snapshots are over 8 days old, so with recorded readings alone its file stays that long; after a
-// live report (`live` in .omp-published: when its run started and the accounts it named, a provider
-// for one without an id) only a later snapshot brings back one it didn't name.
+// live report (`live` in .omp-published: when its run started and the `plans` it named by ompKey(), a
+// provider for an account without an id) only a later snapshot brings back one it didn't name.
 // `clock`: the time now, read again after each command, since a live report is fetched while omp runs.
 async function ompQuotas(dir, home, customHome, network, clock) {
   const cmd = quotaCommand('omp', home, customHome);
@@ -1163,25 +1220,31 @@ async function ompQuotas(dir, home, customHome, network, clock) {
   });
   if (now === null) return;
   const live = network ? await ompRun(cmd, ['usage', '--json']) : null;
-  let got = ompLive(live, clock());
-  const told = got && { at: now, named: [...got.seen, ...got.unsure] };
+  const got = ompLive(live, clock());
   // Live readings take their trail from the recorded ones too: one more bounded read, whose
   // failure only leaves the trail out.
-  const doc = await ompRun(cmd, ['usage', '--history', '--json', '--days', '8']);
-  const past = ompHistory(doc, clock());
-  // An account the live report names without a reading it can use takes its recorded one. An
-  // account it doesn't name is signed out: this run doesn't bring it back from the record.
-  if (got && past) for (const k of got.seen) if (!got.readings.has(k) && past.readings.has(k)) got.readings.set(k, past.readings.get(k));
-  got ??= past;
-  if (!got) return;
-  const trails = ompTrails(doc, clock());
+  const doc = await ompRun(cmd, ['usage', '--history', '--json', '--days', String(OMP_DAYS)]);
+  const entries = ompEntries(doc);
+  if (!got && !entries) return;
   withLock(dir, () => {
     if (readJson(marker)?.[mode] !== now) return; // turned off meanwhile (ompOff()), maybe on again since
     const published = path.join(dir, '.omp-published'), last = readJson(published);
     if (last?.at > now && last.at <= clock()) return;
-    const known = told ?? (last?.live?.at <= now && Array.isArray(last.live.named) ? last.live : null);
+    // By OMP_DAYS every snapshot is later than the live report: it has nothing left to say.
+    const said = got ? { at: now, plans: [...got.seen, ...got.unsure] }
+      : last?.live?.at <= now && now - last.live.at < OMP_DAYS * 24 * 3600_000 && Array.isArray(last.live.plans) ? last.live : null;
+    const plan = ompLogins(entries, clock(), got, said);
+    const known = said && { at: said.at, plans: [...new Set(said.plans.map(plan).filter(Boolean))] };
     writeAtomic(published, { at: now, ...(known && { live: known }) });
-    ompPublish(dir, got, trails, clock, known);
+    const past = entries && ompHistory(entries, clock(), plan), trails = ompTrails(entries, clock(), plan);
+    if (got) {
+      got.seen = new Set([...got.seen].map(plan));
+      got.readings = new Map([...got.readings].map(([k, r]) => [plan(k), r]));
+      // An account the live report names without a reading it can use takes its recorded one. An
+      // account it doesn't name is signed out: this run doesn't bring it back from the record.
+      for (const k of got.seen) if (!got.readings.has(k) && past?.readings.has(k)) got.readings.set(k, past.readings.get(k));
+    }
+    ompPublish(dir, got ?? past, trails, clock, known);
   });
 }
 
@@ -1198,27 +1261,41 @@ function ompOff(dir) {
 // `live`: omp's last live report of who is signed in. An account it didn't name gets no file from
 // the record unless omp has recorded it later.
 function ompPublish(dir, got, trails, clock, live) {
-  const keep = new Set();
-  for (const [k, r] of got.readings) {
-    const file = ompFile(r, trails.get(k));
-    if (!file) continue;
-    const name = `omp-${r.provider}-${file.account}.json`;
-    keep.add(name);
-    const p = path.join(dir, name);
-    // A recorded snapshot never replaces a newer live reading.
-    const old = readJson(p);
-    if (!old && live && file.at <= live.at && !live.named.includes(k) && !live.named.includes(r.provider)) continue;
-    const newer = old?.at > file.at && old.at <= clock();
-    if (!newer && JSON.stringify(old) !== JSON.stringify(file)) writeAtomic(p, file);
-  }
+  const saved = (name) => readJson(path.join(dir, name));
+  const files = new Map(); // by name: what each is to hold, undefined for one there isn't
+  const accts = new Map(); // by name: its account's digest
   // An account omp still names, with no reading this time, keeps its last file.
   for (const k of got.seen) {
-    const [provider, acct] = k.split(':');
-    keep.add(`omp-${provider}-${acct.slice(0, 12)}.json`);
+    files.set(ompName(k), saved(ompName(k)));
+    accts.set(ompName(k), k.split(':')[1]);
   }
+  for (const [k, r] of got.readings) {
+    const file = ompFile(k, r, trails.get(k)), old = files.get(ompName(k));
+    if (!file) continue;
+    if (!old && live && file.at <= live.at && !live.plans.includes(k) && !live.plans.includes(k.split(':')[0])) continue;
+    // A recorded snapshot never replaces a newer live reading.
+    if (!(old?.at > file.at && old.at <= clock())) files.set(ompName(k), file);
+  }
+  const signedIn = (live ? live.plans : [...got.seen]).filter((k) => k.includes(':')).map(ompName);
   for (const name of fs.readdirSync(dir)) {
     const m = OMP_FILE.exec(name);
-    if (m && !keep.has(name) && !got.unsure.has(m[1])) try { fs.rmSync(path.join(dir, name), { force: true }); } catch {}
+    if (!m || files.has(name)) continue;
+    // From before the account's login named its organization: that plan's file has taken its place.
+    const replaced = !m[3] && !signedIn.includes(name) && [...files].some(([n, file]) => file && OMP_FILE.exec(n)[1] === m[1]);
+    if (got.unsure.has(m[2]) && !replaced) files.set(name, saved(name));
+    else try { fs.rmSync(path.join(dir, name), { force: true }); } catch {}
+  }
+  // Two plans of one account: `acct` can't say which of them a row of that account is, so neither
+  // names it, and neither joins a row by itself. A plan omp names counts before it has a file.
+  const plans = new Map();
+  for (const name of new Set([...signedIn, ...[...files.keys()].filter((n) => files.get(n))])) {
+    const account = OMP_FILE.exec(name)[1];
+    plans.set(account, (plans.get(account) ?? 0) + 1);
+  }
+  for (const [name, file] of files) {
+    if (!file) continue;
+    const text = JSON.stringify({ ...file, acct: plans.get(OMP_FILE.exec(name)[1]) > 1 ? undefined : accts.get(name) ?? file.acct });
+    if (JSON.stringify(saved(name)) !== text) writeAtomic(path.join(dir, name), JSON.parse(text));
   }
 }
 
