@@ -38,7 +38,8 @@ export const exec = (...args) => a.exec(...args);
 export const shared = name => a.shared[name], layoutOptions = () => ({});
 export const theme = () => new Proxy({}, { get: () => "#000000" }), props = () => a.props ?? null;
 export const setShared = (name, value) => { a.shared[name] = value; }, closeOverlay = id => { a.commands.push(["close", id]); };
-export const window = () => ({ visible: a.visible, active: a.active, platform: "macos" }), layout = () => a.layout;
+export const window = () => ({ visible: a.visible, active: a.active, platform: a.platform }), layout = () => a.layout;
+export const notify = spec => { a.commands.push(["notify", spec]); };
 export const nextCommand = () => new Promise(done => { a.command = done; }), checking = () => false, keys = () => a.keymap;
 `);
 writeFileSync(join(dir, "kit.mjs"), `
@@ -77,7 +78,8 @@ export const node = (number, { title = `t${number}`, names = [], ...more } = {})
 
 // A panel in a fresh window, whose folder `/a` is the repository `me/a` (on `app.host`), on this computer
 // unless `app.machine` names another. `app.agents` is what the machine's agents are said to be, and
-// `app.asked` the machines asked for them. A folder's git root is itself, or what `app.roots` says. `ran()` lists the programs
+// `app.asked` the machines asked for them. `app.platform` is this computer's system, and `app.uname`
+// what `uname -s` says on any machine. A folder's git root is itself, or what `app.roots` says. `ran()` lists the programs
 // run since it was last asked, `draw()` renders and `tick()` is the panel's timer.
 export async function open({ kept = {}, ...state } = {}) {
   stored.data.clear();
@@ -85,9 +87,11 @@ export async function open({ kept = {}, ...state } = {}) {
   Object.assign(app, { folder: "/a", machine: null, host: "github.com", roots: {}, repos: {}, visible: true, active: true, layout: tree(), refs: "1", issues: [], labels: ["P1"], shared: {},
     commands: [], calls: [], texts: null, total: null, more: false, bars: 0, panes: [], pane: null, copied: undefined, focus: null, programs: [], urls: [], sleeping: null, drawn: null, command: null, keymap: [], bound: [],
     agents: [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true }, { key: "agy", name: "Antigravity", run: ["agy"], installed: true }, { key: "codex", name: "Codex", run: ["codex"], installed: false }],
-    asked: [], agentsError: null, props: null }, state);
+    asked: [], agentsError: null, props: null, platform: "macos", uname: "Linux" }, state);
   app.exec = async (cmd, args, { cwd, on } = {}) => {
     app.programs.push(`${cmd} ${args[0]}`); app.calls.push(Object.assign([...args], { cwd, on }));
+    // What a machine's system says it is: `app.uname`, or no such program when that is null.
+    if (cmd === "uname") { if (app.uname === null) throw new Error("uname: no such program"); return { code: 0, stdout: `${app.uname}\n`, stderr: "" }; }
     // The repository's labels, which an unfolded card reads, are one JSON object a line.
     const out = args[0] === "rev-parse" ? app.roots[cwd] ?? cwd : args[0] === "for-each-ref" ? app.refs : args[0] === "repo" ? `https://${app.host}/${app.repos[cwd] ?? `me${cwd}`}`
       : args.some(a => /^repos\/[^/]+\/[^/]+\/labels\?/.test(a)) ? app.labels.map(name => JSON.stringify({ name, color: "000000" })).join("\n")

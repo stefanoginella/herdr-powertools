@@ -427,17 +427,56 @@ export const isWaiting = i => isBlocked(i) || hasOpenSubIssues(i) || inProgress(
 // is pasted into a terminal: control characters go, since an escape sequence could end the paste
 // early and have the rest taken as typed.
 // With `most`, a longer description is cut there and says so: an agent is started with this text as
-// one argument of its command, and a system takes a command only so long (Windows about 32,000
-// characters). The agent can read the rest at the address.
+// one argument of its command, and a system takes a command only so long. The agent can read the
+// rest at the address.
+//
+// The agent must get what the person can read, and no more. So what a Markdown view hides or
+// can't draw goes too: HTML comments (`uncomment`) and the characters of UNSEEN.
 export function forAgent(repo, i, most = Infinity) {
-  const clean = s => s.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
-  const body = clean(i.body).trim();
+  const clean = s => s.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").replace(UNSEEN, "");
+  const body = uncomment(clean(i.body)).replace(/\n{3,}/g, "\n\n").trim();
   const text = body.length > most ? `${body.slice(0, most).trimEnd()}\n\n(The description is cut here. Read the rest at the address above.)` : body;
   return [`GitHub issue ${repo}#${i.number}: ${clean(i.title)}\n${i.url}`, text || "(No description.)"].join("\n\n");
 }
 
+// Characters that draw nothing, and so can carry text that a person doesn't see and an agent
+// reads: the soft hyphen, the zero-width space, the direction marks and controls, the word joiner
+// and the invisible operators, the byte order mark, the annotation marks, the variation selectors
+// but the emoji one, and the tag characters, which spell ASCII. The zero-width joiner and
+// non-joiner stay: emoji and some scripts are written with them.
+const UNSEEN = /[\u00ad\u034f\u061c\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0e\ufeff\ufff9-\ufffb\u{e0000}-\u{e0fff}]/gu;
+
+// A text without its HTML comments, which a Markdown view hides: also one that is never closed,
+// which hides the rest. Inside a fenced code block `<!--` is text that shows, and stays.
+function uncomment(text) {
+  const out = [];
+  let fence = null, hidden = false;
+  for (const line of text.split("\n")) {
+    const mark = hidden ? null : /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (mark && (!fence || (mark[0] === fence[0] && mark.length >= fence.length))) { fence = fence ? null : mark; out.push(line); continue; }
+    if (fence) { out.push(line); continue; }
+    let rest = line, kept = "";
+    for (;;) {
+      if (hidden) {
+        const end = rest.indexOf("-->");
+        if (end < 0) break;
+        rest = rest.slice(end + 3); hidden = false;
+      }
+      const start = rest.indexOf("<!--");
+      if (start < 0) { kept += rest; break; }
+      kept += rest.slice(0, start); rest = rest.slice(start + 4); hidden = true;
+    }
+    out.push(kept);
+  }
+  return out.join("\n");
+}
+
 // Most characters of a description an agent is started with (`forAgent`).
 export const START_TEXT = 6000;
+
+// What `uname -s` says on a system where Herdr hands a program its arguments as they are. Git for
+// Windows says MINGW64_NT…, which is not one of them.
+export const UNIX = /^(Linux|Darwin|FreeBSD|OpenBSD|NetBSD|DragonFly|SunOS)$/;
 
 // The branch of a worktree made for an issue: `issue-12-fix-the-clock`, the title's words cut at
 // a word after 40 characters. A title without Latin letters or digits gives `issue-12`.
@@ -453,7 +492,11 @@ export function branchFor(i) {
 const PROMPT_FLAG = { agy: "-i" };
 
 // The command that starts an agent (`run`, from knownAgents()) with `text` as its first message:
-// the text is its last argument, as Herdr itself passes a `task`.
+// the text is its last argument, as Herdr itself passes a `task`. It stays one argument, as it is:
+// nothing here makes a shell's command line of it. Only for a system where Herdr hands a program
+// its arguments as they are (UNIX): on Windows an agent may be a batch file, and cmd.exe reads its
+// arguments again as a command line, where a quote, `&` or a line break of an issue could run a
+// command. The panel puts no issue text on a command line there (`launch` in main.js).
 export function startArgs(run, text) {
   const program = String(run?.[0] ?? "").split(/[\\/]/).pop().replace(/\.(exe|cmd|bat|ps1)$/i, "").toLowerCase();
   return [...run, ...(PROMPT_FLAG[program] ? [PROMPT_FLAG[program]] : []), text];

@@ -127,6 +127,21 @@ test("the text an agent is started with is cut after a long description, and say
   assert.ok(forAgent("me/a", i, 61).endsWith("y".repeat(50)), "one that fits is whole");
 });
 
+test("the text for an agent leaves out what a person can't see: HTML comments and characters that draw nothing", () => {
+  const text = body => forAgent("me/a", { number: 7, title: "Fix\u202e it\u{e0041}", url: "u", body }).split("\n\n").slice(1).join("\n\n");
+  assert.equal(forAgent("me/a", { number: 7, title: "Fix\u202e it\u{e0041}", url: "u", body: "" }).split("\n")[0], "GitHub issue me/a#7: Fix it");
+  assert.equal(text("One <!-- hidden --> two\n<!--\nmany\nlines\n-->\nThree"), "One  two\n\nThree");
+  assert.equal(text("Kept\n<!-- never closed\nhides the rest"), "Kept");
+  assert.equal(text("a<!--x-->b<!--y-->c"), "abc");
+  // In a fenced code block the marks are text that shows.
+  assert.equal(text("```html\n<!-- shown -->\n```\nafter <!-- gone -->"), "```html\n<!-- shown -->\n```\nafter");
+  assert.equal(text("~~~~\n```\n<!-- shown -->\n~~~~\n<!-- gone -->end"), "~~~~\n```\n<!-- shown -->\n~~~~\nend");
+  // Zero-width and direction marks, the tag characters that spell ASCII, variation selectors.
+  assert.equal(text("a\u200bb\u00adc\u2066d\u2069e\ufefff\u{e0049}\u{e0067}g\ufe00h\u{e0100}"), "abcdefgh");
+  // What emoji and scripts are written with stays.
+  assert.equal(text("👨\u200d👩\u200d👧 ❤\ufe0f می\u200cخواهم"), "👨\u200d👩\u200d👧 ❤\ufe0f می\u200cخواهم");
+});
+
 test("a worktree's branch is named after the issue, in letters and digits git and a folder take", () => {
   const branch = (number, title) => data.branchFor({ number, title });
   assert.equal(branch(12, "Fix the 12 hour clock!"), "issue-12-fix-the-12-hour-clock");
@@ -141,6 +156,11 @@ test("an agent is started with the text as its last argument, after the flag som
   assert.deepEqual(data.startArgs(["codex", "--no-daemon"], "t"), ["codex", "--no-daemon", "t"]);
   assert.deepEqual(data.startArgs(["/opt/bin/agy"], "t"), ["/opt/bin/agy", "-i", "t"]);
   assert.deepEqual(data.startArgs(["C:\\Tools\\AGY.exe"], "t"), ["C:\\Tools\\AGY.exe", "-i", "t"]);
+  // The text stays one argument, as it is: no shell's command line is made of it here.
+  const nasty = 'a "b" & c | d %PATH% $(e) `f` \'g\'\n; rm -rf ~';
+  assert.deepEqual(data.startArgs(["claude"], nasty), ["claude", nasty]);
+  assert.doesNotMatch("MINGW64_NT-10.0-19045", data.UNIX);
+  for (const system of ["Linux", "Darwin", "FreeBSD"]) assert.match(system, data.UNIX);
 });
 
 test("the mod writes nothing to GitHub but an issue's labels, title and body, and only through `gh api`", async () => {

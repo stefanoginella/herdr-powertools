@@ -20,10 +20,10 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, Scrollbar, ScrollHandle, TextView, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { spaces, panes, focused, exec, theme, props, window, layout, layoutOptions, shared, nextCommand, openOverlay, run, checking, keys, knownAgents } from "herdr";
+import { spaces, panes, focused, exec, theme, props, window, layout, layoutOptions, shared, nextCommand, openOverlay, run, checking, keys, knownAgents, notify } from "herdr";
 import { repoOf, fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, age, setPriority, editIssue, isPriority, isBlocked, isWaiting, classify, areaOf, typeOf,
   priorityLabel, priorityLevels, listLabels, createLabel, addLabel, addListed, addPriority, removeLabel, tidyBody, branchFor, startArgs, START_TEXT,
-  inProgress, PULL_WORDS } from "./data.js";
+  inProgress, PULL_WORDS, UNIX } from "./data.js";
 import Menu, { token, waiting, take } from "./menu.js";
 
 const MOD = "issues";
@@ -160,11 +160,13 @@ export default class Issues extends View {
     this.picking = null; this.repoLabels = new Map(); this.labelsOwed = false;
     // Starting an agent on an issue. `startWith`: the agent and the place chosen last ({ agent: its
     // key, place: "tab" | "worktree" }), kept for every repository; null until one is chosen.
-    // `choosing`: the card whose chooser is open ({ number, agent, place }). `wary`: the number of an
-    // issue an outsider wrote, whose card asks before an agent gets its text. `agents`: the agents
-    // of each machine, once asked (machine → list, or a mark while it is asked). `started`: the
-    // issue whose button says so for a moment.
-    this.startWith = load("start", null); this.choosing = null; this.wary = null; this.agents = new Map(); this.started = null;
+    // `choosing`: the card whose chooser is open ({ number, agent, place }). `wary`: an issue an
+    // outsider wrote, whose card asks before an agent gets its text ({ number, text }: `text` is
+    // what the card shows and, after a yes, what the agent gets). `agents`: the agents of each
+    // machine, once asked (machine → list, or a mark while it is asked). `systems`: whether a
+    // machine hands a program its arguments as they are (`literalArgs`). `started`: the issue whose
+    // button says so for a moment.
+    this.startWith = load("start", null); this.choosing = null; this.wary = null; this.agents = new Map(); this.systems = new Map(); this.started = null;
     // Folder (`{cwd, on}`) → { root, repo }, and repository on a machine (source()) → { issues, fetched,
     // ranked, total }, most recent last.
     this.places = load("places", {});
@@ -926,18 +928,36 @@ export default class Issues extends View {
 
   stopStarting(number) {
     if (this.choosing?.number === number) this.choosing = null;
-    if (this.wary === number) this.wary = null;
+    if (this.wary?.number === number) this.wary = null;
+  }
+
+  // Does a machine hand a program its arguments as they are? macOS, Linux and WSL do. On Windows
+  // an agent may be a batch file, whose arguments cmd.exe reads again as a command line (see
+  // `startArgs`). This computer says what it is; another machine, and Windows (which may be WSL),
+  // is asked once with `uname`. No answer means no.
+  literalArgs(on) {
+    const at = on ?? "", here = window()?.platform;
+    if (!on && (here === "macos" || here === "linux")) return Promise.resolve(true);
+    if (!this.systems.has(at)) this.systems.set(at, exec("uname", ["-s"], { on, timeout: 10000 }).then(r => r.code === 0 && UNIX.test(r.stdout.trim()), () => false));
+    return this.systems.get(at);
   }
 
   // The button and the key: start with what was chosen last, or choose first. An issue an outsider
-  // wrote (or one read before the panel knew its author) asks first, and only a click there says yes.
+  // wrote (or one read before the panel knew its author) asks first, and only a click there says
+  // yes. The question shows the text the agent would get, as plain text, and a yes sends that text:
+  // what is read and what is sent must be the same.
   begin(i, cx) {
     if (!this.repo) return;
     this.failed.delete(i.number);
     if (!this.startWith) return this.choose(i, cx);
     this.choosing = null;
-    if (i.outsider !== false) { this.wary = i.number; cx.notify(); return; }
+    if (i.outsider !== false) { this.wary = { number: i.number, text: forAgent(this.repo, i, START_TEXT) }; cx.notify(); return; }
     this.launch(i, cx);
+  }
+
+  // Start anyway: with the text the question showed, also if GitHub was read again since.
+  startAnyway(i, cx) {
+    if (this.wary?.number === i.number) this.launch(i, cx, this.wary.text);
   }
 
   // Open a card's chooser: which agent, and where it starts. What is chosen is the default from then on.
@@ -970,7 +990,12 @@ export default class Issues extends View {
   // Start the agent with the issue as its first message: in a new tab of the shown space, in the
   // repository's folder, or in a new worktree, which Herdr's own dialog makes on a branch named
   // after the issue and opens as a space. Nothing is written to GitHub.
-  launch(i, cx) {
+  //
+  // `text` is what the agent gets: what the question for an outsider's issue showed, else the issue
+  // as it is now. It is the agent's last argument only where arguments stay as they are
+  // (`literalArgs`). Elsewhere, on Windows, no issue text goes on a command line: the agent starts
+  // without it, and the text is on the clipboard to paste.
+  launch(i, cx, text = forAgent(this.repo, i, START_TEXT)) {
     const repo = this.repo, root = this.root, on = this.on, number = i.number, { agent: key, name: called, place } = this.startWith;
     const space = spaces().find(s => s.active);
     this.wary = null;
@@ -979,7 +1004,12 @@ export default class Issues extends View {
         if (!space?.id || (space.machine ?? null) !== on) throw new Error("Show a space on the project's machine, then start the agent again.");
         const agent = (await this.agentsOf(on)).find(a => a.key === key);
         if (!agent) throw new Error(`${called ?? key} isn't installed on this machine. Choose another agent with the arrow beside Start.`);
-        const argv = startArgs(agent.run, forAgent(repo, i, START_TEXT)), name = `#${number} ${i.title}`.slice(0, 40);
+        const literal = await this.literalArgs(on);
+        const argv = literal ? startArgs(agent.run, text) : [...agent.run], name = `#${number} ${i.title}`.slice(0, 40);
+        if (!literal) {
+          cx.write_to_clipboard(text);
+          notify({ title: "Issues", body: `The issue is on the clipboard: paste it into ${agent.name}. On Windows its text is not put on a command line.`, level: "info", timeout: 9000 });
+        }
         if (place === "worktree") openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space.id, folder: root, branch: branchFor(i), tab: name, argv } });
         else run("tab.new", { space: space.id, folder: root, name, argv });
         const mark = this.started = { number };   // its button says so for a moment
@@ -1011,12 +1041,16 @@ export default class Issues extends View {
   }
 
   // Before an agent gets what an outsider wrote. Only a click answers it, as with a new label.
+  // The text is shown as the agent would get it, line by line and not as Markdown: a Markdown view
+  // hides some of what is written, and what is read here is what is sent.
   warning(i, t) {
     const who = i.author ? `@${i.author} is not a member of ${this.repo}.` : "The author of this issue isn't known to be a member of this repository.";
     return v_flex().id(`wary-${i.number}`).p(8).gap(6).rounded(6).border_1().border_color(t.blocked).bg(t.background).text_size(11.5)
-      .child(div().whitespace_normal().child(`${who} The agent takes this text as instructions. Read it first.`))
+      .child(div().whitespace_normal().child(`${who} The agent takes this text as instructions. Read it first: it is all the agent gets.`))
+      .child(v_flex().id(`wary-text-${i.number}`).max_h(220).overflow_y_scroll().p(6).rounded(5).border_1().border_color(t.border).text_size(11).text_color(t.muted)
+        .children(this.wary.text.split("\n").map(line => div().flex_none().whitespace_normal().child(line || " "))))
       .child(h_flex().gap(6)
-        .child(this.chip(`wary-yes-${i.number}`, "Start anyway", t.blocked, t, { strong: true, click: cx => this.launch(i, cx) }))
+        .child(this.chip(`wary-yes-${i.number}`, "Start anyway", t.blocked, t, { strong: true, click: cx => this.startAnyway(i, cx) }))
         .child(this.chip(`wary-no-${i.number}`, "Cancel", t.muted, t, { click: cx => { this.wary = null; cx.notify(); } })));
   }
 
@@ -1209,7 +1243,7 @@ export default class Issues extends View {
         .child(this.chip(`edit-${i.number}`, "Edit", t.muted, t, { tip: "Edit the title and body", click: cx => this.startEditing(i, cx) }))
         .child(this.chip(`gh-${i.number}`, "Open on GitHub ↗", t.muted, t, { tip: "Open in the browser (O)", click: cx => this.open(i.url, cx) }))))
       .when(!editing && this.choosing?.number === i.number, el => el.child(this.chooser(i, t)))
-      .when(!editing && this.wary === i.number, el => el.child(this.warning(i, t)))
+      .when(!editing && this.wary?.number === i.number, el => el.child(this.warning(i, t)))
       .child(h_flex().gap(4).items_center().flex_wrap()
         .child(div().flex_none().w(CAPTION).text_size(10.5).text_color(t.dim).child("Priority"))
         .children(choices)
