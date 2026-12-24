@@ -899,6 +899,11 @@ function requestQuota(cmd, fixedTime, provider, mistralKey) {
           send('account/rateLimits/read', null, ++expected);
           continue;
         }
+        // Vibe reads the stored sign-in here, before it uses the network.
+        if (vibe && !mistralKey && expected === 2 && msg.error?.code === 'unauthorized') {
+          reply = { mistralSignedOut: true };
+          return child.stdin.end();
+        }
         if (msg.error || !msg.result) return stop();
         if (expected === 1) {
           send('initialized', {});
@@ -915,7 +920,8 @@ function requestQuota(cmd, fixedTime, provider, mistralKey) {
           const at = fixedTime ?? Date.now(), resets = Date.parse(budget?.resetAt), pct = budget?.usagePercentage;
           const start = monthBefore(resets);
           reply = Number.isFinite(pct) && pct >= 0 && resets > at && start <= at
-            ? { at, month: { start, resets, pct: Math.min(100, pct) } } : null;
+            ? { mistral: { at, month: { start, resets, pct: Math.min(100, pct) } } }
+            : mistralKey ? null : { mistralSignedOut: false };
           return child.stdin.end();
         } else if (expected === 2) {
           const account = msg.result.account;
@@ -4434,7 +4440,7 @@ async function main(argv) {
   const readCache = on('copilot') && !opt.agyLimits;
   const cacheAt = readCache ? opt.now ?? Date.now() : undefined;
   const cpCache = readCache ? readCopilotCache(copilotCacheFile(home, !customHome)) : [];
-  const online = { ...codexCheck, ...(mistral && { mistral }), ...(freshCopilot && { copilotOnline: freshCopilot }) };
+  const online = { ...codexCheck, ...mistral, ...(freshCopilot && { copilotOnline: freshCopilot }) };
   if (opt.limits || opt.agyLimits) {
     const limits = on('claude') && !opt.agyLimits ? claudeLimits(home) : null;
     // The widget reads Codex's session file itself: `codexLogin` tells it whose a reading is

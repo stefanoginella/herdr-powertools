@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { prepare, rangeView, weekView } from './reduce.js';
-import { quotaFlags, quotaPrefs } from './subscriptions.js';
+import { beginCheck, quotaFlags, quotaPrefs } from './subscriptions.js';
 
 const collector = fileURLToPath(new URL('./collect.mjs', import.meta.url));
 const now = 1800000000000;
@@ -151,6 +151,11 @@ test('Vibe reads only the monthly budget through an opt-in ephemeral session', t
         assert.equal(params.firstTurn, undefined);
         assert.deepEqual(params.agentConfig.disabledTools, ['*']);
       }
+      const failure = (keyed ? keyBudget : budget)?.error;
+      if (failure && method === 'session/start') {
+        console.log(JSON.stringify({ jsonrpc, id, error: { code: failure, message: 'private-message' } }));
+        continue;
+      }
       if (method === 'account/read') assert.equal(params.sessionId, 'private-session');
       const result = method === 'session/start' ? { state: { session: { id: 'private-session' } } }
         : method === 'account/read' ? { account: { name: 'private-name', budget: keyed ? keyBudget : budget } } : {};
@@ -195,4 +200,33 @@ test('Vibe reads only the monthly budget through an opt-in ephemeral session', t
   for (const budget of [null, { usagePercentage: 75, resetAt: new Date(now).toISOString() }]) {
     assert.equal(read([flag], budget).doc.limits.mistral, undefined);
   }
+
+  // Only a missing sign-in marks Mistral as signed out. A check that could not tell keeps the state.
+  const state = { 'agent-usage.mistralQuotaNetwork': true };
+  const shared = key => state[key];
+  const signedOut = () => quotaPrefs(shared).mistralSignedOut;
+  const check = (budget, keyBudget) => {
+    const finish = beginCheck(shared, (key, value) => { state[key] = value; }, 'mistral');
+    const during = signedOut();
+    const { limits } = read([flag, '--limits'], budget, keyBudget).doc;
+    finish(limits.mistral, limits.mistralSignedOut);
+    return [during, signedOut()];
+  };
+  const unauthorized = { error: 'unauthorized' }, failure = { error: 'internal_error' };
+  assert.deepEqual(check(failure), [false, false]);
+  assert.deepEqual(check(failure, unauthorized), [false, false]);
+  assert.deepEqual(check(unauthorized, zero), [false, false]);
+  assert.deepEqual(check(unauthorized), [false, true]);
+  assert.deepEqual(check(failure), [true, true]);
+  assert.deepEqual(check(zero), [true, false]);
+  assert.deepEqual(check(unauthorized, null), [false, true]);
+  assert.deepEqual(check(null), [true, false]); // Signed in, on a plan without a budget.
+});
+
+test('a signed-out Vibe on another machine leaves this computer alone', () => {
+  const state = { 'agent-usage.mistralQuotaNetwork': true };
+  const shared = key => state[key];
+  beginCheck(shared, (key, value) => { state[key] = value; }, 'mistral', 'example-host')(undefined, true);
+  assert.equal(state['agent-usage.onlineChecks'][0].signedOut, true);
+  assert.equal(quotaPrefs(shared).mistralSignedOut, false);
 });

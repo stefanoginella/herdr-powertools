@@ -27,7 +27,7 @@ import { layoutOptions, readTextFile, exec, home, theme, settings, layout, run, 
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, limitRows, widgetForecast, levelColor, dur } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
 import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
-import { quotaPrefs, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour, ompFlags } from "./subscriptions.js";
+import { quotaPrefs, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour, ompFlags, MISTRAL_LOGIN, logInToMistral } from "./subscriptions.js";
 import { WEEK_MS } from "./pace.js";
 import { runLocal } from "./local-run.js";
 import { sh } from "./sh.js";
@@ -44,6 +44,7 @@ const heightFor = rows => rows < 3 ? SIDE_H : SIDE_H3 + (Math.min(MAX_ROWS, rows
 export const DASHBOARD_LIMITS = "agent-usage.limits";
 const TICK = 60_000;
 const SLOW_POLL = 5 * 60_000;
+const LOGIN_WAIT = 10 * 60_000;
 // The newest Codex session file of the last two day folders (<year>/<month>/<day>), and the last
 // lines of its tail with a reading (codexLast picks the newest that is no copy). The folder is the
 // script's argument, never part of its text.
@@ -277,7 +278,7 @@ export default class Glance {
       // Local quota files work even when all agents are disabled. They share the Node poll.
       const onlineCodex = active && on("codex") && this.prefs.codexOnline && (manual || now - this.codexOnlineAt >= SLOW_POLL);
       if (onlineCodex) this.codexOnlineAt = now;
-      const onlineMistral = active && on("mistral") && this.prefs.mistralOnline && (manual || now - this.mistralAt >= SLOW_POLL);
+      const onlineMistral = active && on("mistral") && this.prefs.mistralOnline && (manual || this.waitsForLogin(now) || now - this.mistralAt >= SLOW_POLL);
       if (onlineMistral) this.mistralAt = now;
       // Codex's session file is read before the limits step reads the login (codexLogin): every
       // reading in it is then older than that login, and one from before a switch to it is left out.
@@ -298,7 +299,9 @@ export default class Glance {
         this.acceptAgy(agy, Date.now());
         this.agyAt = Math.max(this.agyAt, now);
       }
-      this.prefs.codexSources = quotaPrefs(shared).codexSources;
+      const sources = quotaPrefs(shared);
+      this.prefs.codexSources = sources.codexSources;
+      this.prefs.mistralSignedOut = sources.mistralSignedOut;
       this.publishSources(doc, now, onlineCopilot);
       if (dashboardAt !== this.dashboardAt) {
         if (this.updateShown(Date.now())) cx.notify();
@@ -342,13 +345,20 @@ export default class Glance {
   }
 
   updateShown(now) {
-    const shown = this.rows(now, this.prefs);
+    let shown = this.rows(now, this.prefs);
+    // A saved reading must not hide that the checks have stopped.
+    if (this.prefs.mistralSignedOut) shown = [...shown.filter(x => x.agent !== "mistral"), { agent: "mistral", label: "Mistral", login: true }];
     this.allHidden = !shown.length && Object.keys(this.prefs.hidden).length > 0 && this.rows(now, { ...this.prefs, showHidden: true }).length > 0;
     const sig = JSON.stringify([shown, this.allHidden]);
     if (sig === this.sig) return false;
     this.sig = sig;
     this.shown = shown;
     return true;
+  }
+
+  // Every tick until the sign-in is there, for the first minutes after it was started.
+  waitsForLogin(now) {
+    return this.prefs.mistralSignedOut && now - (shared(MISTRAL_LOGIN) ?? 0) < LOGIN_WAIT;
   }
 
   // The collector's limits step. Keep the previous local files on failure (e.g. no Node).
@@ -378,7 +388,7 @@ export default class Glance {
       if (usageOn()) {
         finish?.(doc?.limits?.copilotOnline);
         finishCodex?.(doc?.limits);
-        finishMistral?.(doc?.limits?.mistral);
+        finishMistral?.(doc?.limits?.mistral, doc?.limits?.mistralSignedOut);
       }
     }
     return doc;
@@ -573,6 +583,19 @@ export default class Glance {
       .tooltip("Refresh usage").child(svg("mods/agent-usage/refresh.svg").size(12));
   }
 
+  // The widget itself opens the dialog on a click.
+  logIn(cx) {
+    cx.stop_propagation();
+    logInToMistral(run, setShared, home());
+  }
+
+  loginButton(t, h = 15) {
+    return h_flex().id("usage-mistral-login").h(h).px(7).flex_none().items_center().rounded(4)
+      .bg(t.solid).text_color(t.solid_foreground).text_size(10.5).font_semibold()
+      .tab_index(0).role("button").accessibility_label("Log in to Mistral").cursor_pointer()
+      .hover((st) => st.bg(t.accent)).on_click((_e, cx) => this.logIn(cx)).child("Log in");
+  }
+
   track(t, x, h, tickH) {
     const color = x.old ? t.dim : levelColor(x.level, t);
     return div().relative().w_full().h(h).flex_none().rounded(h / 2).bg(t.hover)
@@ -581,6 +604,7 @@ export default class Glance {
   }
 
   tip(x) {
+    if (x.login) return "Mistral Vibe is signed out on this computer. Log in to see its limit.";
     if (x.reset) return `${x.label} · Awaiting reading since the reset`;
     const reading = x.old && x.level !== "out" ? x.words : `${x.pct}% used · ${x.words}`;
     const source = x.source && !x.label.split(" · ").includes(x.source) ? ` · ${x.source}` : "";
@@ -613,8 +637,9 @@ export default class Glance {
       row.child(h_flex().gap(5).items_center()
         .child(agentIcon(x.agent, 12))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.weekly ? `${x.label} week` : x.month ? `${x.label} month` : x.label))
-        .when(!x.reset, (d) => d.child(div().font_family(mono).text_size(13).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`))));
-      if (!x.reset) row.child(this.track(t, x, 4, 8));
+        .when(Boolean(x.login), (d) => d.child(this.loginButton(t)))
+        .when(!x.reset && !x.login, (d) => d.child(div().font_family(mono).text_size(13).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`))));
+      if (!x.reset && !x.login) row.child(this.track(t, x, 4, 8));
       el.child(row);
     } else {
       el.gap(5);
@@ -624,23 +649,25 @@ export default class Glance {
       const nameW = Math.min(Math.round((width - 32) * 0.45), Math.max(width < 210 ? 62 : 74, 17 + Math.ceil(longest * 11.5 * 0.56)));
       const list = this.scrollRows(rows) ? v_flex().id("usage-scroll").flex_1().min_h(0).gap(5).overflow_y_scroll() : el;
       for (const x of rows) {
-        const row = preview(h_flex().h(13).flex_none().gap(width < 210 ? 6 : 10).items_center(), x);
+        const row = preview(h_flex().h(x.login ? 15 : 13).flex_none().gap(width < 210 ? 6 : 10).items_center(), x);
         row.child(h_flex().w(nameW).flex_none().gap(5).items_center()
           .child(agentIcon(x.agent, 12))
           .child(div().min_w(0).truncate().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.label)))
           .when(Boolean(x.reset), (d) => d.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(x.words)))
-          .when(!x.reset, (d) => d.child(div().flex_1().min_w(0).child(this.track(t, x, 4, 8)))
+          .when(Boolean(x.login), (d) => d.child(div().flex_1()).child(this.loginButton(t)))
+          .when(!x.reset && !x.login, (d) => d.child(div().flex_1().min_w(0).child(this.track(t, x, 4, 8)))
             .child(div().w(32).flex_none().text_right().font_family(mono).text_size(12).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`)));
         list.child(row);
       }
       if (list !== el) el.child(list);
     }
 
-    const x = widgetForecast(rows, this.hoverAgent);
+    const read = rows.filter((r) => !r.login);
+    const x = widgetForecast(read, this.hoverAgent);
     const footer = h_flex().id("usage-forecast").gap(6).items_center().text_size(11.5);
     if (x) {
       const color = x.old ? t.dim : x.level === "ok" ? t.muted : levelColor(x.level, t);
-      footer.tooltip(x.agent ? this.tip(x) : rows.map((r) => this.tip(r)).join("\n"));
+      footer.tooltip(x.agent ? this.tip(x) : read.map((r) => this.tip(r)).join("\n"));
       if (x.agent) footer.child(agentIcon(x.agent, 12));
       footer.child(div().flex_1().min_w(0).truncate().text_color(color).child(x.words));
       if (x.rate && width >= 250) footer.child(div().flex_none().font_family(mono).text_size(11).text_color(t.muted).child(x.rate));
@@ -660,6 +687,11 @@ export default class Glance {
     else el.justify_center();
     if (!rows.length) return el.tooltip(this.allHidden ? "Limits hidden" : "No reading yet").child(div().text_size(11.5).text_color(t.dim).child("—"));
     for (const x of rows) {
+      if (x.login) {
+        el.child(v_flex().id("usage-rail-login").flex_none().items_center().gap(1).tooltip(this.tip(x))
+          .child(agentIcon(x.agent, 10)).child(this.loginButton(t, 13)));
+        continue;
+      }
       el.child(v_flex().id(`usage-rail-${x.agent}`).flex_none().items_center().tooltip(this.tip(x))
         .child(h_flex().gap(2).items_center().h(14)
           .child(agentIcon(x.agent, 10))

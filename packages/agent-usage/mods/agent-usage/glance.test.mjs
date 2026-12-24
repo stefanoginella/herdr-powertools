@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { events } from "../../../../docs/tests/mod-view.mjs";
 import { AGENTS, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, OMP_QUOTAS, OMP_QUOTA_NETWORK, quotaAgentsOn } from "./usage-agents.js";
-import { mergeAgy, codexFiveHour, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, ompFlags } from "./subscriptions.js";
+import { mergeAgy, codexFiveHour, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, ompFlags, MISTRAL_LOGIN, logInToMistral } from "./subscriptions.js";
 import { widgetRows, dur, codexPick, codexLast, sampledCodexWeek } from "./limits.js";
 import { WEEK_MS, HOUR_MS } from "./pace.js";
 
@@ -54,6 +54,45 @@ test("Vibe polls publish the monthly reading to Settings and stop when permissio
   assert.deepEqual(mod.render(cx), []);
   await settle();
   assert.equal(calls.at(-1), false);
+});
+
+test("a signed-out Vibe replaces the saved reading and is checked every minute after a login starts", async () => {
+  let now = Date.now(), signedIn = true;
+  const state = { "agent-usage.claude": false, "agent-usage.codex": false, "agent-usage.mistralQuotaNetwork": true };
+  const runs = [], calls = [];
+  const { mod, cx } = widget(state, {
+    Date: class extends Date { static now() { return now; } },
+    MISTRAL_LOGIN, logInToMistral, home: () => "/demo", run: (...args) => runs.push(args),
+    exec: async (_cmd, args) => {
+      const online = args.includes("--mistral-quota-network");
+      calls.push(online);
+      const mistral = { at: now, month: { start: now - WEEK_MS, resets: now + 3 * WEEK_MS, pct: 18 } };
+      return { code: 0, stdout: JSON.stringify({ limits: !online ? {} : signedIn ? { mistral } : { mistralSignedOut: true } }) };
+    },
+  });
+  const poll = async (ms) => {
+    now += ms;
+    calls.length = 0;
+    await mod.look(cx, false);
+    return calls.includes(true);
+  };
+  assert.equal(await poll(0), true);
+  assert.equal(mod.shown[0].pct, 18);
+  signedIn = false;
+  assert.equal(await poll(5 * 60_000), true);
+  assert.deepEqual(Array.from(mod.shown, x => [x.agent, x.login, x.pct]), [["mistral", true, undefined]]);
+  assert.equal(await poll(60_000), false);
+
+  mod.logIn({ stop_propagation() {} });
+  state[MISTRAL_LOGIN] = now; // The helper reads the real clock.
+  assert.equal(runs[0][0], "space.new");
+  assert.equal(runs[0][1].machine, ""); // This computer, also while a remote space is shown.
+  assert.equal(await poll(60_000), true);
+  assert.equal(await poll(60_000), true);
+  signedIn = true;
+  assert.equal(await poll(60_000), true);
+  assert.equal(mod.shown[0].pct, 18);
+  assert.equal(await poll(60_000), false);
 });
 
 test("online polls require each opt-in, respect the five-minute cadence and refresh on demand", async () => {

@@ -1,7 +1,7 @@
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, home, shared, setShared, window as app } from "herdr";
+import { appHome, home, run, shared, setShared, window as app } from "herdr";
 import { QUOTA_AGENTS, ONLINE_QUOTAS, OMP_QUOTAS, OMP_QUOTA_NETWORK, agentOn } from "./usage-agents.js";
-import { settingsSources, ONLINE_CHECKS, copilotTarget, hostName, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, subscriptionName, linkTargets, sourceGroups, cliId, isCli, isCodexCli, pollReadings, pollNative } from "./subscriptions.js";
+import { settingsSources, ONLINE_CHECKS, copilotTarget, hostName, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, subscriptionName, linkTargets, sourceGroups, cliId, isCli, isCodexCli, pollReadings, pollNative, logInToMistral } from "./subscriptions.js";
 import { simpleMode } from "./usage-mode.js";
 import { button, caption, pathRow, row, section, toggle } from "./settings-ui.js";
 
@@ -56,8 +56,8 @@ function checkStatus(online, enabled, masked, now) {
     const host = hostName(c.host, masked);
     if (c.ok) return `${host} · quota received ${age(c.success, now)}`;
     const pending = c.ok == null && now - c.started < CHECK_DEADLINE;
-    if (!pending) retry = true;
-    const status = pending ? "Checking…" : (c.ok == null ? "Check interrupted" : "No quota returned") + " " + age(c.started, now);
+    if (!pending && !c.signedOut) retry = true;
+    const status = pending ? "Checking…" : (c.signedOut ? "Signed out · checked" : c.ok == null ? "Check interrupted" : "No quota returned") + " " + age(c.started, now);
     return `${host} · ${status}${c.success ? " · last success " + age(c.success, now) : ""}`;
   });
   if (retry) lines.push(`Check that ${online.id === "agy" ? online.name : online.name + " CLI"} is installed and signed in. Press R in Agent Usage to retry.`);
@@ -201,6 +201,12 @@ export function subscriptionSettings(view, t, cx) {
         detail = `${cacheTarget ? "Cache" : "Session reading"} · ${hostName(cache.cacheMachine, prefs.masked)}`;
       }
       detail += "\n" + checkStatus(online, enabled, prefs.masked, now);
+      if (a.id === "mistral" && prefs.mistralSignedOut) {
+        actions.push(button(t, "mistral-login", "Log in", () => {
+          run("overlay.close"); // This dialog would cover the sign-in.
+          logInToMistral(run, setShared, home());
+        }));
+      }
       actions.push(labeledSwitch(t, "online-" + a.id, "Check online", "Allow online " + name + " quota checks via " + online.method,
         allowed, () => setShared(key, shared(key) !== true)));
     }

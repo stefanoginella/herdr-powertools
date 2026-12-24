@@ -10,6 +10,7 @@ export const CODEX_SOURCES = "agent-usage.codexSources";
 const codexEnabled = shared => shared(CODEX_QUOTA_NETWORK) === true && agentOn(shared, "codex");
 export function quotaPrefs(shared) {
   const codexOnline = codexEnabled(shared);
+  const mistralOnline = shared(MISTRAL_QUOTA_NETWORK) === true && agentOn(shared, "mistral");
   return {
     schedule: readSchedule(shared),
     codexOnline,
@@ -17,7 +18,9 @@ export function quotaPrefs(shared) {
     codexSources: codexOnline ? [...(shared(CODEX_SOURCES) ?? [])].sort((a, b) =>
       (a.machine ?? "") < (b.machine ?? "") ? -1 : (a.machine ?? "") > (b.machine ?? "") ? 1 : 0) : [],
     online: shared(AGY_QUOTA_NETWORK) === true,
-    mistralOnline: shared(MISTRAL_QUOTA_NETWORK) === true && agentOn(shared, "mistral"),
+    mistralOnline,
+    mistralSignedOut: mistralOnline && shared(HIDDEN_QUOTAS)?.mistral !== true &&
+      (shared(ONLINE_CHECKS) ?? []).some(c => c.id === "mistral" && c.host == null && c.signedOut === true),
     copilotOnline: shared(COPILOT_QUOTA_NETWORK) === true,
     // omp's limits are local quota files: no agent switch, and on unless turned off.
     ompQuotas: shared(OMP_QUOTAS) !== false,
@@ -525,17 +528,28 @@ export function beginCodexCheck(shared, setShared, machine = null) {
   };
 }
 
+// The time of the last sign-in started here. The sidebar then checks more often for a while.
+export const MISTRAL_LOGIN = "agent-usage.mistralLogin";
+
+// "exec" closes the tab when Vibe exits. An empty machine name is this computer, also while a
+// remote space is shown.
+export function logInToMistral(run, setShared, folder) {
+  setShared(MISTRAL_LOGIN, Date.now());
+  run("space.new", { name: "Mistral sign-in", machine: "", folder, argv: ["exec", "vibe", "--setup"] });
+}
+
 // Status is about the actual attempt, independent of any previous quota the
 // widget still displays. Never persist command output or error text. A slower
 // collector must not complete a newer check, even in the same millisecond.
+// `signedOut` is undefined when the check could not tell: what was known then stands.
 export function beginCheck(shared, setShared, id, host = null) {
   const read = () => shared(ONLINE_CHECKS) ?? [];
   const matches = c => c.id === id && c.host === host;
   const previous = read().find(matches);
   const started = Math.max(Date.now(), (previous?.started ?? 0) + 1);
-  const entry = { id, host, started, success: previous?.success ?? null };
+  const entry = { id, host, started, success: previous?.success ?? null, ...(previous?.signedOut && { signedOut: true }) };
   setShared(ONLINE_CHECKS, [entry, ...read().filter(c => !matches(c))].slice(0, 64));
-  return reading => {
+  return (reading, signedOut) => {
     const list = read();
     const current = list.find(matches);
     if (current?.started !== started) return false;
@@ -548,6 +562,8 @@ export function beginCheck(shared, setShared, id, host = null) {
       }
     }
     const done = { ...entry, ok, success: ok ? at ?? started : entry.success };
+    if (ok || signedOut === false) delete done.signedOut;
+    else if (signedOut) done.signedOut = true;
     setShared(ONLINE_CHECKS, list.map(c => matches(c) ? done : c));
     return true;
   };

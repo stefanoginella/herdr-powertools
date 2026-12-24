@@ -160,6 +160,8 @@ On Windows the optional online checks use Windows PowerShell to keep each comman
 
 **Mistral Vibe.** Turn on **Check online** to see how much of your monthly allowance you’ve used and when it resets. Agent Usage asks `vibe-app-server` through a temporary session. It tries `MISTRAL_API_KEY` first. If the key is missing or provides no monthly allowance, Vibe can use your saved browser sign-in. It sends no prompt and keeps only the percentage, reset time and time of the reading. The dashboard uses the newest reading across machines and picks up newer checks from the sidebar between scans. Turning off checks hides the allowance and keeps local token counts available.
 
+If Vibe is signed out on this computer and the key gives no allowance, the sidebar and **Subscriptions** show a **Log in** button instead. It opens a space that runs `vibe --setup`. The allowance appears within about a minute of signing in. An API plan billed by use has no monthly allowance to show. A failed connection doesn’t show the button.
+
 **Antigravity.** Agent Usage runs `agy usage --json` and shows a separate limit and forecast for each model group. Agy Gemini comes first, then Agy Claude/GPT, then other groups by name. Each group uses its own latest live weekly and five-hour readings across machines. Groups at 0% in both windows still save history but stay hidden. If all groups are at 0%, you see Gemini or the first available group. One Agy switch controls all groups. Switching off online checks hides the built-in limits. Transcript collection works offline.
 
 **Burning now** shows one project list for all Agy groups. Agy transcripts give token counts but do not say which limit each reply used. The list shows tokens for the last hour and leaves out the hourly percentage.

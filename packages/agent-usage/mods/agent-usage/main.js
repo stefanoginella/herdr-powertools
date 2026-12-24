@@ -295,7 +295,7 @@ function startCollection(cx, view) {
     const codex = prefs.codexOnline && beginCodexCheck(shared, setShared, machine);
     const mistral = prefs.mistralOnline && on.includes("mistral") && beginCheck(shared, setShared, "mistral", machine);
     if (agy || copilot || codex || mistral) checks.set(machine, limits => {
-      if (mistral) mistral(limits?.mistral);
+      if (mistral) mistral(limits?.mistral, limits?.mistralSignedOut);
       if (codex) codex(limits);
       if (agy) agy(limits?.agy);
       if (copilot) copilot(limits?.copilotOnline);
