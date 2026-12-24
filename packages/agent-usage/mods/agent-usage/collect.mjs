@@ -916,12 +916,15 @@ function requestQuota(cmd, fixedTime, provider, mistralKey) {
           if (!sessionId) return stop();
           send('account/read', { sessionId }, ++expected);
         } else if (vibe) {
-          const budget = msg.result.account?.budget;
+          const { budget, status } = msg.result.account ?? {};
           const at = fixedTime ?? Date.now(), resets = Date.parse(budget?.resetAt), pct = budget?.usagePercentage;
           const start = monthBefore(resets);
           reply = Number.isFinite(pct) && pct >= 0 && resets > at && start <= at
             ? { mistral: { at, month: { start, resets, pct: Math.min(100, pct) } } }
-            : mistralKey ? null : { mistralSignedOut: false };
+            // Vibe also answers when the sign-in was rejected or the request failed.
+            : mistralKey ? null
+            : status === 'ready' ? { mistralSignedOut: false }
+            : status === 'unauthorized' || status === 'missing_key' ? { mistralSignedOut: true } : null;
           return child.stdin.end();
         } else if (expected === 2) {
           const account = msg.result.account;

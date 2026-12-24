@@ -186,14 +186,14 @@ test('Vibe reads only the monthly budget through an opt-in ephemeral session', t
         assert.equal(params.firstTurn, undefined);
         assert.deepEqual(params.agentConfig.disabledTools, ['*']);
       }
-      const failure = (keyed ? keyBudget : budget)?.error;
+      const { error: failure, status = 'ready', ...reading } = (keyed ? keyBudget : budget) ?? {};
       if (failure && method === 'session/start') {
         console.log(JSON.stringify({ jsonrpc, id, error: { code: failure, message: 'private-message' } }));
         continue;
       }
       if (method === 'account/read') assert.equal(params.sessionId, 'private-session');
       const result = method === 'session/start' ? { state: { session: { id: 'private-session' } } }
-        : method === 'account/read' ? { account: { name: 'private-name', budget: keyed ? keyBudget : budget } } : {};
+        : method === 'account/read' ? { account: { name: 'private-name', status, budget: reading.resetAt ? reading : null } } : {};
       console.log(JSON.stringify({ jsonrpc, id, result }));
     }
     if (keyed) process.exitCode = keyExit;
@@ -256,6 +256,13 @@ test('Vibe reads only the monthly budget through an opt-in ephemeral session', t
   assert.deepEqual(check(zero), [true, false]);
   assert.deepEqual(check(unauthorized, null), [false, true]);
   assert.deepEqual(check(null), [true, false]); // Signed in, on a plan without a budget.
+  // The session can start on a sign-in that the account request then finds rejected or gone.
+  assert.deepEqual(check({ status: 'unavailable' }), [false, false]);
+  assert.deepEqual(check({ status: 'unauthorized' }), [false, true]);
+  assert.deepEqual(check({ status: 'unavailable' }), [true, true]);
+  assert.deepEqual(check(null), [true, false]);
+  assert.deepEqual(check({ status: 'missing_key' }), [false, true]);
+  assert.deepEqual(check(zero, { status: 'unauthorized' }), [true, false]);
 });
 
 test('a signed-out Vibe on another machine leaves this computer alone', () => {
