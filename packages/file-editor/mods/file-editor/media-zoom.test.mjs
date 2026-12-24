@@ -168,6 +168,8 @@ function editorView(host = {}) {
   const editor = view(new URL("./main.js", import.meta.url), {
     mediaZoom, edit, div: element, h_flex: element, v_flex: element, image: element,
     Editor: { new: element }, Input: { new: element }, TextView: { markdown: element },
+    VirtualListScrollHandle: { new: () => ({ scroll_to_item() {}, release() {} }) },
+    Scrollbar: { vertical: element }, v_virtual_list: (_id, count, _size, _key, rows) => element().children(rows({ start: 0, end: count })),
     InputState: state, ScrollHandle: state, fieldKeys: { watch() {} }, shared: () => null, panes: () => [],
     keys: () => [], app: () => null, theme: () => ({ selected: "selected" }), settings: () => ({ zoom: appZoom }),
     localStorage: { setItem: (_k, v) => { stored = JSON.parse(v); } },
@@ -902,4 +904,212 @@ test("an in-flight page redraws after a cached jump, but not after the file chan
     assert.equal(d.media.cache.get(2).asset, sameRevision ? "loaded" : "page2");
     assert.equal(d.page, 3);
   }
+});
+
+test("Find highlights only the active occurrence and keeps the editor mounted", () => {
+  const { editor, open, draw, nodes, fire } = editorView({ formatShortcut, theme: () => ({ selection: "match" }) });
+  const d = open("text", null);
+  d.text = "first\n검색 🍀 검색";
+  let selected = { start: 0, end: 0 };
+  d.state.selected_range = () => selected;
+  d.state.set_selected_range = range => { selected = range; };
+  d.side.find.open = true;
+  d.side.find.focused = "query";
+  d.side.query.set_value("검색");
+  editor.search(true);
+  editor.step(1);
+  draw();
+  assert.ok(nodes.has("fe-text-1"));
+  assert.equal(nodes.has("fe-source-1-1"), false);
+  assert.match(texts(nodes.get("fe-source-1-cell")).join(""), /^2+$/);
+  fire("fe-source-1-cell", "on_size_change", windowSize(texts(nodes.get("fe-source-1-cell"))[0].length * 8, 21));
+  fire("fe-source-1-body", "on_size_change", windowSize(400, 300));
+  draw();
+  const row = nodes.get("fe-source-1-1");
+  const hits = row.items.filter(item => item.props.bg === "match");
+  assert.equal(hits.length, 1);
+  assert.equal(texts(hits[0]).join(""), "검색");
+  assert.equal(selected.start, d.text.lastIndexOf("검색"));
+  assert.equal(texts(row.items[1]).join("").replaceAll("\u00a0", " "), "검색 🍀 ");
+  d.side.find.focused = null;
+  draw();
+  assert.ok(!nodes.has("fe-source-1-body"));
+});
+
+test("Find scrolls to wrapped matches, keeps source line numbers and reflows on resize", () => {
+  const { editor, open, draw, nodes, fire } = editorView({ formatShortcut, theme: () => ({ selection: "match" }) });
+  const d = open("text", null), f = d.side.find;
+  d.wrap = true;
+  d.text = "top\nhit123456hit1234567890hit\nend";
+  let selected = { start: 0, end: 0 }, scrolled;
+  d.state.selected_range = () => selected;
+  d.state.set_selected_range = range => { selected = range; };
+  f.open = true;
+  f.focused = "query";
+  f.scroll = { scroll_to_item(i) { scrolled = i; } };
+  d.side.query.set_value("hit");
+  editor.search(true);
+  draw();
+  fire("fe-source-1-body", "on_size_change", windowSize(128, 300));
+  assert.equal(f.source.rows, undefined);
+  fire("fe-source-1-cell", "on_size_change", windowSize(texts(nodes.get("fe-source-1-cell"))[0].length * 8, 21)); // ten columns
+  const rows = f.source.rows;
+  editor.step(1);
+  draw();
+  const row = i => nodes.get("fe-source-1-" + i);
+  const hits = i => row(i).items.filter(el => el.props.bg === "match").flatMap(texts);
+  assert.deepEqual(hits(1), ["h"]);
+  assert.deepEqual(hits(2), ["it"]);
+  assert.deepEqual(texts(row(2).items[0]), [""]);
+  assert.deepEqual(texts(row(4).items[0]), ["3"]);
+  assert.ok(texts(nodes.get("fe-find-line-1")).includes("Go to line 2"));
+  editor.step(1);
+  assert.equal(scrolled, 3);
+  assert.equal(f.source.rows, rows);
+  editor.step(-1);
+  assert.equal(scrolled, 1);
+  editor.step(1);
+  fire("fe-source-1-body", "on_size_change", windowSize(400, 300));
+  draw();
+  assert.equal(scrolled, 1);
+  assert.deepEqual(hits(1), ["hit"]);
+  assert.equal(selected.start, d.text.lastIndexOf("hit"));
+  fire("fe-source-1-body", "on_size_change", windowSize(128, 300));
+  editor.step(-1);
+  d.state.replace = value => { d.text = d.text.slice(0, selected.start) + value + d.text.slice(selected.end); };
+  d.side.to.set_value("new");
+  editor.replaceOne();
+  assert.equal(d.text, "top\nhit123456new1234567890hit\nend");
+  assert.equal(selected.start, d.text.lastIndexOf("hit"));
+  d.state.set_soft_wrap = () => {};
+  editor.command("wrap");
+  assert.equal(f.source.rows, f.source.starts);
+});
+
+test("Find rows keep UTF-16 offsets through tabs, Korean, emoji and blank lines", () => {
+  const text = "\t검색🍀x\n\nend", starts = [0, 7, 8];
+  const rows = edit.findRows(text, starts, 4, 2);
+  assert.deepEqual(rows, [0, 2, 5, 7, 8]);
+  assert.equal(edit.rowAt(rows, 3), 1);
+  assert.deepEqual(edit.findRows("one two three", [0], 5, 2), [0, 4, 8]);
+  const long = "🍀".repeat(50001);
+  assert.ok(edit.findRows(long, [0], 42, 2).every(offset => offset % 2 === 0));
+});
+
+test("Find keeps the change strip outside its overlay and hits text after scrolling at 2x zoom", () => {
+  const { editor, open, draw, fire, nodes } = editorView({ formatShortcut, diff: { say: () => "Changed" } });
+  const d = open("text", null), f = d.side.find;
+  d.text = "top\n0123456789abcdefghij\nend";
+  d.head = "before";
+  d.diff = { lines: 3, marks: [{ line: 1, count: 1, kind: "changed" }] };
+  d.wrap = true;
+  let selection = { start: 0, end: 0 };
+  d.state.selected_range = () => selection;
+  d.state.set_selected_range = r => { selection = r; };
+  editor.bring = (_, r) => { selection = r; };
+  f.focused = "query";
+  f.open = true;
+  f.scroll = { scroll_to_item() {}, offset: () => ({ y: 42 }) };
+  d.side.query.set_value("ef");
+  editor.search(true);
+  draw();
+  const body = "fe-source-1-body";
+  fire(body, "on_size_change", windowSize(128, 300));
+  fire("fe-source-1-cell", "on_size_change", windowSize(texts(nodes.get("fe-source-1-cell"))[0].length * 8, 21));
+  draw();
+  assert.equal(f.source.columns, 10);
+  assert.ok(nodes.get("fe-text-1").items.includes(nodes.get(body)));
+  assert.ok(nodes.has("fe-mark-1-0"));
+  assert.ok(!nodes.get("fe-text-1").items.includes(nodes.get("fe-ruler-1")));
+  assert.equal(fire("fe-find-bar-1", "press-left").stopped, 1);
+  const point = col => ({ local_position: { x: (f.source.gutter + col * 8) * appZoom, y: 12 } });
+  const select = (a, b = a) => {
+    fire(body, "press-left", point(a));
+    fire(body, "on_mouse_up", point(b));
+    return [selection.start, selection.end];
+  };
+  assert.deepEqual(select(2), [16, 16]); // c on the continuation, outside the match
+  assert.deepEqual(select(4.25), [18, 20]); // the match
+  assert.deepEqual(select(8, 1), [15, 22]); // backwards drag
+  assert.deepEqual(select(11), [15, 22]); // scrollbar
+});
+
+test("Find handles whitespace at wrap boundaries, emoji widths and newline-only matches", () => {
+  assert.deepEqual(edit.findRows("hello world", [0], 5, 2), [0, 6]);
+  assert.deepEqual(edit.findRows("✅✅✅", [0], 4, 2), [0, 2]);
+  const s = { text: "\t한🍀\nnext", tab: 2, columns: 10, rows: [0, 5], starts: [0, 5] };
+  const row = edit.findRow(s, 0, { start: 4, end: 5 });
+  assert.ok(row.hit && row.newline);
+  assert.equal(edit.findPoint(s, row, 16, 8).at, 1);
+  assert.equal(edit.findPoint(s, row, 32, 8).at, 2);
+  assert.equal(edit.findPoint(s, row, 44, 8).at, 4);
+  assert.equal(edit.findPoint(s, row, 50, 8).glyph, 4);
+});
+
+test("Find limits long unwrapped rows while keeping matches and click offsets in the original text", () => {
+  const s = { text: "🍀".repeat(199998) + "last", tab: 2, columns: 0, capacity: 41, rows: [0], starts: [0] };
+  const row = edit.findRow(s, 0, { start: 399996, end: 400000 });
+  assert.equal(row.start % 2, 0);
+  assert.ok(row.end - row.start <= 82);
+  assert.equal(s.text.slice(row.a, row.b), "last");
+  assert.equal(edit.findPoint(s, row, (row.a - row.start) * 8, 8).glyph, 399996);
+});
+
+test("Find uses the same columns to draw, wrap, clip and hit mixed scripts", () => {
+  for (const glyph of ["界", "あ", "글", "🍀", "✅"]) {
+    const text = "a" + glyph + "bc";
+    const s = { text, starts: [0], rows: [0], tab: 4, capacity: 4, columns: 0 };
+    const b = text.indexOf("b"), c = text.indexOf("c");
+    assert.deepEqual(edit.findRows(text, [0], 4, 4), [0, c]);
+    assert.deepEqual(edit.findRuns(text, 4).map(r => r.width), [1, 2, 2]);
+    const row = edit.findRow(s, 0, { start: c, end: c + 1 });
+    assert.equal(row.start, 1);
+    assert.equal(edit.findPoint(s, row, 16, 8).glyph, b);
+    assert.equal(edit.findPoint(s, row, 24, 8).glyph, c);
+  }
+  const text = "e\u0301x";
+  assert.equal(edit.findPoint({ text, tab: 2 }, { start: 0, end: text.length }, 6, 8).at, 2);
+});
+
+test("Find keeps code colors and changes only the active match background in Find and Replace", () => {
+  const theme = { ansi5: "keyword", ansi4: "fn", ansi2: "string", ansi1: "number", dim: "comment", selection: "active" };
+  const { editor, open, draw, nodes } = editorView({ formatShortcut, theme: () => theme });
+  const d = open("text", null), f = d.side.find;
+  d.name = "example.js";
+  d.text = 'function total() { return 12; }\nconst s = "total"; // total';
+  let selection = { start: 0, end: 0 };
+  d.state.selected_range = () => selection;
+  d.state.set_selected_range = r => { selection = r; };
+  f.open = true;
+  f.focused = "query";
+  f.width = 400;
+  f.cell = 8;
+  d.side.query.set_value("total");
+  editor.search(true);
+  const colors = () => {
+    draw();
+    const tokens = [0, 1].flatMap(i => nodes.get("fe-source-1-" + i).items.slice(1));
+    const named = word => tokens.filter(el => texts(el).join("") === word);
+    assert.equal(named("return")[0].props.text_color, "keyword");
+    assert.equal(named("12")[0].props.text_color, "number");
+    return tokens.filter(el => el.props.bg === "active").map(el => [texts(el).join(""), el.props.text_color]);
+  };
+  assert.deepEqual(colors(), [["total", "fn"]]);
+  editor.step(1);
+  assert.deepEqual(colors(), [["total", "string"]]);
+  f.focused = "to";
+  editor.step(1);
+  assert.deepEqual(colors(), [["total", "comment"]]);
+});
+
+test("Find clips tokens at wrapped row boundaries and leaves large and unknown files readable", () => {
+  const text = 'const s = "abc🍀def";';
+  const styles = edit.findStyles("example.ts", text, [0]);
+  const start = text.indexOf("🍀");
+  const row = { line: 0, start, end: start + 5, a: start + 2, b: start + 4, hit: true };
+  assert.deepEqual(styles(row).map(p => [p.text, p.tone, p.marked]), [
+    ["🍀", "string", false], ["de", "string", true], ["f", "string", false],
+  ]);
+  assert.equal(edit.findStyles("sample.txt", text, [0]), null);
+  assert.equal(edit.findStyles("huge.js", text.repeat(20000), [0])(row), null);
 });

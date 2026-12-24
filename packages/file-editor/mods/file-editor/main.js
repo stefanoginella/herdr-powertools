@@ -79,6 +79,7 @@ const STASH_AFTER = 800;
 const MARK_AFTER = 200, HEAD_EVERY = 2000;
 // The strip of marks: its width, and the least height of a mark.
 const RULER = 8, MARK = 4;
+const NUMBER_PAD = 12, SCROLLBAR_SPACE = 12;
 // The text's size: the terminals' (as Herdr's own Files preview has it since 0.1.17), else SIZE.
 // And how tall a row of it is for that size (GPUI's line height, the golden ratio, on whole
 // pixels of the zoomed window).
@@ -167,6 +168,9 @@ const veilOf = node => (node?.content?.tab ? Number(node.content.pane?.veil) || 
 const tint = (color, alpha) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color + alpha : color);
 // The editor's indent for a text (edit.indent()).
 const indentOf = d => edit.indent(d.text, d.name);
+const codeColors = t => ({
+  keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6,
+});
 
 // A key as Herdr's own labels write it ("cmd-shift-z": "⇧⌘Z" on a Mac, "Super ⇧ Z" elsewhere).
 const keyLabel = chord => formatShortcut(chord, app()?.platform === "macos");
@@ -260,7 +264,7 @@ export default class FileEditor extends View {
     side.query.on("submit", (e, cx) => { if (e.secondary) this.goTo(cx, side); else this.step(e.shift ? -1 : 1, side); cx.notify(); });
     side.to.on("submit", (_e, cx) => { this.replaceOne(side); cx.notify(); });
     for (const [name, input] of [["query", side.query], ["to", side.to]]) {
-      input.on("focus", (_e, cx) => { side.find.focused = name; this.enter(side); cx.notify(); });
+      input.on("focus", (_e, cx) => { side.find.focused = name; this.enter(side); this.locateMatch(this.doc(side)); cx.notify(); });
       input.on("blur", (_e, cx) => { if (side.find.focused === name) side.find.focused = null; cx.notify(); });
     }
     return side;
@@ -462,7 +466,7 @@ export default class FileEditor extends View {
           // Markdown's own as code's: headings and list marks as keywords, code as strings,
           // quotes as comments, links as functions; bold and italic as types and constants.
           syntax: {
-            keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6,
+            ...codeColors(t),
             heading: t.ansi5, list: t.ansi5, code: t.ansi2, quote: t.dim, link: t.ansi4, strong: t.ansi3, emphasis: t.ansi6,
           },
         });
@@ -1012,6 +1016,7 @@ export default class FileEditor extends View {
     empty.query?.release();
     empty.to?.release();
     empty.scroll?.release();
+    empty.find.scroll?.release();
   }
 
   // After tabs went or changed sides: an empty side goes, and a side that shows another file
@@ -1237,6 +1242,7 @@ export default class FileEditor extends View {
   indexPreviewMatches(d) {
     if (!d || !this.shown(d)) return;
     const f = d.side.find;
+    this.locateMatch(d);
     f.highlights = null;
     if (!f.open || !f.matches.length || (!d.preview && !this.pageBeside(d))) return;
     const preview = d.markdownPreview?.source === d.text ? d.markdownPreview : null;
@@ -1315,6 +1321,7 @@ export default class FileEditor extends View {
 
   closeFind(side = this.cur) {
     side.find.open = false;
+    side.find.source = null;
     side.find.replacing = false;
     this.enter(side);
     this.focus();
@@ -1410,6 +1417,7 @@ export default class FileEditor extends View {
       if (!d?.state) return;
       d.wrap = !d.wrap;
       d.state.set_soft_wrap(d.wrap);
+      this.locateMatch(d);
       this.store();
       return this.focus();
     }
@@ -1750,31 +1758,129 @@ export default class FileEditor extends View {
       .child(b("tasks", "☐ Tasks", "Task list: again ticks them"));
   }
 
+  // Editor hides its selection while Find owns the keyboard. Keep it mounted
+  // underneath a scrollable source view so returning to editing preserves undo.
+  locateMatch(d) {
+    if (!d) return;
+    const f = d.side.find, m = f.matches[f.at];
+    if (!f.open || !m || d.preview || !d.state) { f.source = null; return; }
+    if (f.source?.text !== d.text || f.source.doc !== d.n || f.source.name !== d.name) {
+      const starts = [0];
+      for (let i = d.text.indexOf("\n"); i >= 0; i = d.text.indexOf("\n", i + 1)) starts.push(i + 1);
+      f.source = { doc: d.n, name: d.name, text: d.text, starts, tab: indentOf(d).size,
+        styles: edit.findStyles(d.name, d.text, starts) };
+    }
+    if (!f.cell || !f.width) return; // Keep the editor visible until the first measurement.
+    const s = f.source;
+    s.gutter = 2 * NUMBER_PAD + String(s.starts.length).length * f.cell;
+    s.capacity = Math.max(1, Math.floor((f.width - s.gutter - SCROLLBAR_SPACE) / f.cell));
+    const columns = d.wrap ? s.capacity : 0;
+    if (s.columns !== columns) {
+      s.columns = columns;
+      s.rows = edit.findRows(s.text, s.starts, columns, s.tab);
+    }
+    f.scroll ??= VirtualListScrollHandle.new();
+    f.scroll.scroll_to_item(edit.rowAt(s.rows, m.start), "center");
+  }
+
+  findSource(t, d) {
+    const f = d.side.find, m = f.matches[f.at], source = f.source;
+    const { text, starts, rows, tab, gutter } = source;
+    const id = `fe-source-${d.n}`, size = textSize(), zoom = settings().zoom || 1, height = rowHeight(zoom, size);
+    const bounds = i => edit.findRow(source, i, m);
+    // Herdr's default operator color on dark backgrounds. Use theme cyan on light ones.
+    const palette = { ...codeColors(t), operator: settings().dark === false ? t.ansi6 : "#56b6c2" };
+    const span = value => {
+      const runs = edit.findRuns(value, tab);
+      const part = r => div().flex_none().whitespace_nowrap().w(r.width * f.cell)
+        .child(r.text.replace(/\t/g, " ".repeat(tab)).replace(/ /g, "\u00a0"));
+      return runs.length === 1 ? part(runs[0]) : h_flex().flex_none().children(runs.map(part));
+    };
+    const row = i => {
+      const range = bounds(i), { start, line, end, a, b, hit, newline } = range;
+      const el = h_flex().id(`${id}-${i}`).h(height).items_center().overflow_hidden()
+        .child(div().w(gutter).pr(NUMBER_PAD).flex_none().text_right()
+          .text_color(hit ? t.accent : t.dim).child(rows[i] === starts[line] ? String(line + 1) : ""));
+      const pieces = source.styles?.(range);
+      if (pieces) return el.children(pieces.map(p => span(p.text).text_color(palette[p.tone] ?? t.foreground)
+        .when(p.marked, part => part.bg(t.selection))));
+      const before = text.slice(start, hit ? a : end);
+      return el
+        .child(h_flex().min_w(0).flex_shrink_1().overflow_hidden().child(span(before)))
+        .when(hit, el => el.child(span(newline ? " " : text.slice(a, b)).bg(t.selection))
+          .child(span(text.slice(b, end)).flex_1().min_w(0).overflow_hidden()));
+    };
+    const measure = (key, count = 1) => ({ width }, cx) => {
+      const value = width / zoom / count;
+      if (value <= 0 || value === f[key] || !this.shown(d) || d.side.find !== f) return;
+      f[key] = value;
+      this.locateMatch(d);
+      cx.notify();
+    };
+    // Virtual rows cannot own handlers. Use the same coordinates as the CSV grid.
+    const point = e => {
+      if (!e.local_position || f.source !== source || !this.shown(d) || d.text !== text) return;
+      const x = e.local_position.x / zoom - gutter;
+      const i = Math.floor((e.local_position.y / zoom + f.scroll.offset().y) / height);
+      if (i < 0 || i >= rows.length || x < 0 || x + gutter >= f.width - SCROLLBAR_SPACE) return;
+      return edit.findPoint(source, bounds(i), x, f.cell);
+    };
+    // Average several line numbers so rounding a single digit to pixels
+    // doesn't shift the caret near the far edge of a long row.
+    const label = String(starts.length).repeat(8);
+    const body = v_flex().id(id + "-body").absolute().inset_0().size_full()
+      .font_family(settings().font_family).text_size(size).overflow_hidden()
+      .on_size_change(measure("width"))
+      .child(div().id(id + "-cell").absolute().top(0).left(0).opacity(0).whitespace_nowrap()
+        .child(label).on_size_change(measure("cell", label.length)));
+    if (!rows) return body;
+    return body.bg(t.background).text_color(t.foreground)
+      .on_mouse_down("left", (e, cx) => {
+        source.press = point(e);
+        if (source.press) cx.stop_propagation();
+      })
+      .on_mouse_up("left", (e, cx) => {
+        const from = source.press, to = point(e);
+        source.press = null;
+        if (!from || !to) return;
+        cx.stop_propagation();
+        if (from.at === to.at && to.glyph >= m.start && to.glyph < m.end) this.goTo(cx, d.side);
+        else this.bring(d, { start: Math.min(from.at, to.at), end: Math.max(from.at, to.at) }, cx);
+        cx.notify();
+      })
+      .child(v_virtual_list(id, rows.length, height, i => String(i),
+        range => Array.from({ length: range.end - range.start }, (_, i) => row(range.start + i)))
+        .track_scroll(f.scroll).flex_1().min_h(0))
+      .child(Scrollbar.vertical(id).absolute().inset_0());
+  }
+
   finder(t, side, d) {
     const f = side.find, k = side.k, n = f.matches.length, has = Boolean(side.query.value());
     const count = f.error ? "Not a pattern" : !has ? "" : !n ? "No results" : f.at >= 0 ? `${f.at + 1} of ${n}` : `${n} found`;
     const field = (state, name) => Input.new(state).h(26).flex_1().min_w(60).px(8).rounded(6).border_1()
       .border_color(name === "query" && (f.error || (has && !n)) ? t.blocked : f.focused === name ? t.accent : t.input).bg(t.background).text_size(12.5).text_color(t.foreground);
     const can = !d.readonly && !d.preview;
-    // Where the match is: the text shows a selection only while it has the keyboard, and here
-    // the field has it. So the bar says the line, and shows the match in it.
+    // The line shortcut returns the keyboard to the native selection.
     const m = f.at >= 0 ? f.matches[f.at] : null;
-    const at = m ? edit.position(d.text, m.start) : null;
+    const at = m ? edit.position(d.text, m.start, f.source?.starts) : null;
     const lineEnd = m ? (d.text.indexOf("\n", m.end) < 0 ? d.text.length : d.text.indexOf("\n", m.end)) : 0;
     const part = m ? {
       before: d.text.slice(Math.max(m.start - at.column + 1, m.start - 32), m.start).trimStart(),
       hit: d.text.slice(m.start, Math.min(m.end, m.start + 80)).split("\n")[0],
       after: d.text.slice(m.end, Math.max(m.end, Math.min(lineEnd, m.end + 80))),
     } : null;
+    const move = by => { if (!f.focused) side.query.focus(); this.step(by, side); };
     return v_flex().id(`fe-find-bar-${k}`).flex_none().px(8).py(6).gap(6).border_b(1).border_color(t.border).bg(t.surface)
+      // The pane's track_focus would take the keyboard on a button press.
+      .on_mouse_down("left", (_e, cx) => { if (f.focused) cx.stop_propagation(); })
       .child(h_flex().gap(4).items_center()
         .child(this.button(t, `fe-find-more-${k}`, f.replacing ? "▾" : "▸", hint("Replace", "replace"), () => { f.replacing = !f.replacing; }, { off: !can }))
         .child(field(side.query, "query"))
         .child(div().w(74).flex_none().text_right().text_size(11.5).text_color(f.error || (has && !n) ? t.blocked : t.dim).child(count))
         .child(this.button(t, `fe-find-cs-${k}`, "Aa", "Match case", () => { f.cs = !f.cs; this.search(true, side); }, { on: f.cs }))
         .child(this.button(t, `fe-find-re-${k}`, ".*", "Regular expression", () => { f.regex = !f.regex; this.search(true, side); }, { on: f.regex }))
-        .child(this.button(t, `fe-find-prev-${k}`, "↑", hint("Previous match", "find-prev"), () => this.step(-1, side), { off: !n }))
-        .child(this.button(t, `fe-find-next-${k}`, "↓", hint("Next match", "find-next"), () => this.step(1, side), { off: !n }))
+        .child(this.button(t, `fe-find-prev-${k}`, "↑", hint("Previous match", "find-prev"), () => move(-1), { off: !n }))
+        .child(this.button(t, `fe-find-next-${k}`, "↓", hint("Next match", "find-next"), () => move(1), { off: !n }))
         .child(this.button(t, `fe-find-shut-${k}`, "×", hint("Close", "escape"), () => this.closeFind(side))))
       .when(Boolean(part), el => el.child(h_flex().id(`fe-find-line-${k}`).ml(26).pl(4).pr(4).h(22).gap(10).items_center().rounded(5).cursor_pointer().text_size(11.5)
         .hover(s => s.bg(t.hover))
@@ -2543,12 +2649,14 @@ export default class FileEditor extends View {
             .on_mouse_down("left", () => this.handle.focus())
             .child(div().w_full().max_w(820).child(this.page(t, d)))
         : h_flex().flex_1().min_h(0).items_stretch()
-            .child(v_flex().id(`fe-text-${d.n}`).flex_1().min_w(0).min_h(0).on_key_down((e, cx) => this.typed(d, e, cx))
+            .child(v_flex().id(`fe-text-${d.n}`).relative().flex_1().min_w(0).min_h(0).on_key_down((e, cx) => this.typed(d, e, cx))
               .on_mouse_down("left", e => {
                 this.linkPress = linkModifier(e) && e.click_count === 1 ? { doc: d, x: e.position.x, y: e.position.y } : null;
               })
               .on_mouse_up("left", (e, cx) => this.sourceLink(d, e, cx))
-              .child(Editor.new(d.state).font_family(settings().font_family).text_size(textSize()).flex_1().min_h(0)))
+              .child(Editor.new(d.state).font_family(settings().font_family).text_size(textSize()).flex_1().min_h(0))
+              .when(Boolean(side.find.open && side.find.focused && side.find.source?.text === d.text && side.find.matches[side.find.at]),
+                el => el.child(this.findSource(t, d))))
             .when(d.head !== null, el => el.child(this.ruler(t, d))))
       .when(Boolean(d), el => el.child(this.statusBar(t, d.of ?? d, d.n)))
       // No id: presses go through it to the side.

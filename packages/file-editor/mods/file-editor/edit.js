@@ -4,6 +4,8 @@
 //   { range, insert, select }   replace `range` with `insert`, then select `select`
 //   { select }                  only move the selection
 // main.js applies an edit as one change, so one undo takes it back.
+import * as syntax from "./syntax.js";
+import { widen } from "./wrap.js";
 
 const WORD = /[\p{L}\p{N}_]/u;
 
@@ -339,6 +341,182 @@ export function find(text, query, o) {
   return { matches };
 }
 
+// Use the same column widths for wrapping, clipping, drawing and hit testing.
+// Cache only Unicode widths, which are independent of the current font and tab size.
+const widths = new Map();
+function cells(code, tab) {
+  if (code < 128) return code === 9 ? tab : 1;
+  if (!widths.has(code)) {
+    if (widths.size >= 2048) widths.clear();
+    widths.set(code, widen(0, String.fromCodePoint(code)));
+  }
+  return widths.get(code);
+}
+
+// Keep single-width text together for shaping. Give wide glyphs their own
+// space so a fallback font cannot shift every column that follows.
+export function findRuns(value, tab) {
+  const runs = [];
+  let start = 0, width = 0, separate = false, join = false;
+  for (let at = 0; at < value.length;) {
+    const code = value.codePointAt(at), count = cells(code, tab);
+    if (width && count && !join && (separate || count > 1)) {
+      runs.push({ text: value.slice(start, at), width });
+      start = at;
+      width = 0;
+    }
+    if (count) separate = count > 1;
+    width += count;
+    join = code === 0x200d;
+    at += code > 0xffff ? 2 : 1;
+  }
+  if (start < value.length) runs.push({ text: value.slice(start), width });
+  return runs;
+}
+
+export function findRows(text, starts, columns, tab) {
+  if (!columns) return starts;
+  const rows = [];
+  let measured = 0;
+  for (let i = 0; i < starts.length; i++) {
+    const start = starts[i], end = (starts[i + 1] ?? text.length + 1) - 1;
+    rows.push(start);
+    if ((end - start) * Math.max(2, tab) <= columns) continue;
+    const line = text.slice(start, end), plain = !/[^\x20-\x7e]/.test(line);
+    // Stay inside Herdr's event budget on large inputs. Past the scan limit,
+    // reserve the widest cell count and keep surrogate pairs on the same row.
+    if (!plain) measured += line.length;
+    const wide = !plain && measured > 100000;
+    const stride = wide ? Math.max(1, Math.floor(columns / (line.includes("\t") ? Math.max(tab, 2) : 2))) : columns;
+    for (let at = start; at < end;) {
+      let next = at + stride;
+      if (wide && next < end && /[\udc00-\udfff]/.test(text[next])) next++;
+      if (!plain && !wide) {
+        next = at;
+        let used = 0;
+        while (next < end) {
+          const code = text.codePointAt(next);
+          const width = cells(code, tab);
+          if (width && used && used + width > columns) break;
+          used += width;
+          next += code > 0xffff ? 2 : 1;
+        }
+      }
+      if (next >= end) break;
+      // Prefer a space, but split a token wider than the pane.
+      const space = text.slice(at, next).lastIndexOf(" ");
+      at = text[next] === " " ? next + 1 : space > 0 ? at + space + 1 : next;
+      if (at >= end) break;
+      rows.push(at);
+    }
+  }
+  return rows;
+}
+
+export function rowAt(starts, offset) {
+  let lo = 0, hi = starts.length;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (starts[mid] <= offset) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// A row and its hit test must start at the same source offset. With Wrap off,
+// keep a bounded window around a distant match instead of shaping a whole file.
+export function findRow({ text, rows, starts, columns, tab, capacity }, i, m) {
+  const line = rowAt(starts, rows[i]);
+  let start = rows[i], end = Math.min(rows[i + 1] ?? text.length, (starts[line + 1] ?? text.length + 1) - 1);
+  const a = Math.max(start, m.start), b = Math.min(end, m.end);
+  const newline = a === end && text[end] === "\n" && m.end > end;
+  const hit = a < b || newline;
+  if (!columns) {
+    if (hit && end - start > capacity / Math.max(tab, 2)) {
+      let left = capacity - (newline ? 1 : 0);
+      for (let j = a; j < b && left > 0 && j - a < capacity * 2;) {
+        const code = text.codePointAt(j);
+        left -= cells(code, tab);
+        j += code > 0xffff ? 2 : 1;
+      }
+      let p = a;
+      while (p > start && left > 0 && a - p < capacity * 2) {
+        const prev = p - (p > start + 1 && /[\udc00-\udfff]/.test(text[p - 1]) ? 2 : 1);
+        left -= cells(text.codePointAt(prev), tab);
+        if (left >= 0) p = prev;
+      }
+      start = p;
+    }
+    end = Math.min(end, start + capacity * 2);
+    if (end < text.length && /[\udc00-\udfff]/.test(text[end])) end++;
+  }
+  return { line, start, end, a, b: Math.min(b, end), hit, newline };
+}
+
+// The editor doesn't expose its tokens. Start with Git Diff's line grammar and
+// add declarations and operators outside its strings, comments and numbers.
+const SYMBOLS = /[a-zA-Z_$][\w$]*|[-+*/=<>!%&|^~]+/g;
+function sourceColors(text, grammar) {
+  const colors = syntax.spans(text, grammar);
+  const extra = [];
+  let i = 0, declaration = null;
+  for (const match of text.matchAll(SYMBOLS)) {
+    const word = match[0], start = match.index, end = start + word.length;
+    while (colors[i]?.end <= start) i++;
+    if (colors[i]?.start < end) {
+      declaration = colors[i].tone === "keyword" && /^(function|fn|func|def|fun)$/.test(word) ? "function" : null;
+      continue;
+    }
+    const tone = /^[-+*/=<>!%&|^~]/.test(word) ? "operator"
+      : declaration || (text[start - 1] === "." && text[end] === "(" ? "function"
+      : /^[A-Z][A-Z_0-9]+$/.test(word) ? "constant" : /^([A-Z]|console$)/.test(word) ? "type" : null);
+    if (tone) extra.push({ start, end, tone });
+    declaration = null;
+  }
+  return colors.concat(extra).sort((a, b) => a.start - b.start);
+}
+
+// Cache logical lines, never a match or a theme. A wrapped continuation must
+// inherit the string or comment that started on the first row of its line.
+export function findStyles(name, text, starts) {
+  const grammar = syntax.language(name);
+  if (!grammar) return null;
+  const cache = new Map();
+  return ({ line, start, end, a, b, hit, newline }) => {
+    const from = starts[line], until = (starts[line + 1] ?? text.length + 1) - 1;
+    // Bound work in the virtual list callback, including on minified files.
+    if (newline || until - from > 4096) return null;
+    if (!cache.has(line)) {
+      if (cache.size >= 256) cache.clear();
+      cache.set(line, sourceColors(text.slice(from, until), grammar));
+    }
+    const colors = [];
+    for (const token of cache.get(line)) {
+      if (from + token.start >= end) break;
+      if (from + token.end <= start) continue;
+      colors.push({ start: Math.max(start, from + token.start) - start,
+        end: Math.min(end, from + token.end) - start, tone: token.tone });
+    }
+    if (!colors.length) return null;
+    return syntax.colorPieces(text.slice(start, end), hit ? [[a - start, b - start]] : null, colors);
+  };
+}
+
+// Pointer x is relative to the first visible character. Return both the glyph
+// under it and the nearest caret boundary, in the editor's UTF-16 offsets.
+export function findPoint({ text, tab }, row, x, cell) {
+  let at = row.start;
+  while (at < row.end) {
+    const code = text.codePointAt(at), width = cells(code, tab) * cell;
+    let next = at + (code > 0xffff ? 2 : 1);
+    while (next < row.end && !cells(text.codePointAt(next), tab)) next += text.codePointAt(next) > 0xffff ? 2 : 1;
+    if (x < width) return { glyph: at, at: x < width / 2 ? at : next };
+    x -= width;
+    at = next;
+  }
+  return { glyph: row.newline && x < cell ? at : -1, at };
+}
+
 // Both the blocks and the non-overlapping matches are in source order. Walk each once.
 export function previewHighlights(blocks, matches, active, limit, links) {
   const byBlock = new Map();
@@ -414,7 +592,11 @@ export function indent(text, name = "", fallback = { size: 2, hard: false }) {
 }
 
 // Where the cursor is, for the status line: { line, column }, both from 1.
-export function position(text, at) {
+export function position(text, at, starts) {
+  if (starts) {
+    const i = rowAt(starts, at);
+    return { line: i + 1, column: at - starts[i] + 1 };
+  }
   let line = 1, from = 0;
   for (let i = text.indexOf("\n"); i >= 0 && i < at; i = text.indexOf("\n", i + 1)) { line++; from = i + 1; }
   return { line, column: at - from + 1 };
