@@ -1201,6 +1201,25 @@ test("opened as a menu, the mod reads nothing and starts no timer", async () => 
   assert.deepEqual([p.ran(), app.tick, stored.data.size], [[], undefined, 0]);
 });
 
+test("Start agent's questions show while the issue is edited, and its marks stay with their repository", async () => {
+  const p = await editable({ labels: ["bug"] });
+  const { panel, cx, issue, draw } = p;
+  const says = async () => { app.texts = []; await draw(); const t = app.texts; app.texts = null; return t; };
+  panel.expand(1, cx); await settle();
+  panel.startEditing(issue(), cx);
+  // No agent chosen yet: the chooser. Then, for an issue whose author isn't known to belong: the question.
+  panel.begin(issue(), cx); await settle();
+  assert.ok((await says()).includes("New worktree"), "the chooser, with the fields open");
+  panel.chosen(issue(), cx); await settle();
+  assert.ok((await says()).includes("Start anyway"), "the question, with the fields open");
+  panel.startAnyway(issue(), cx); await settle();
+  assert.deepEqual([app.commands.filter(c => c[0] === "tab.new").length, panel.started?.number], [1, 1]);
+  // Another repository has an issue 1 of its own: it is not the one just started, or just copied.
+  panel.copyForAgent(issue(), cx);
+  app.folder = "/b"; await draw();
+  assert.deepEqual([panel.repo, panel.started, panel.copied], ["me/b", null, null]);
+});
+
 test("S starts an agent on the row's issue, in its unfolded card", async () => {
   const { panel, press } = await keyboard();
   panel.handle.focus();

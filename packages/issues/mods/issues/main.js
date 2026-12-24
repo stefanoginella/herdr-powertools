@@ -341,7 +341,8 @@ export default class Issues extends View {
   // folder's isn't known yet, after a lookup that failed, or outside a checkout: what is typed and
   // unfolded waits then, unseen, and goes only once another repository shows.
   show(repo, root, on) {
-    if (repo !== this.repo) { this.flash = null; this.menu = null; }
+    // Marks of a moment are the repository's they were made in: its issue 1 is not another's.
+    if (repo !== this.repo) { this.flash = null; this.menu = null; this.started = null; this.copied = null; }
     if (repo) {
       if (repo !== this.last.repo) { this.expanded.clear(); this.clearSearch(); this.start = null; }
       // A draft or a question belongs to the machine too: its `gh` login is the one that would write.
@@ -1012,8 +1013,11 @@ export default class Issues extends View {
         }
         if (place === "worktree") openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space.id, folder: root, branch: branchFor(i), tab: name, argv } });
         else run("tab.new", { space: space.id, folder: root, name, argv });
-        const mark = this.started = { number };   // its button says so for a moment
-        cx.timer.after(1500, cx => { if (this.started === mark) { this.started = null; cx.notify(); } });
+        // Its button says so for a moment, unless the panel went to another repository meanwhile.
+        if (this.here(repo, on)) {
+          const mark = this.started = { number };
+          cx.timer.after(1500, cx => { if (this.started === mark) { this.started = null; cx.notify(); } });
+        }
       } catch (e) {
         if (this.visited(repo, on)) this.failed.set(number, String(e?.message ?? e));
       }
@@ -1242,8 +1246,9 @@ export default class Issues extends View {
           { tip: "Copy the title, description and URL, to paste into an agent's prompt (C)", click: cx => this.copyForAgent(i, cx) }))
         .child(this.chip(`edit-${i.number}`, "Edit", t.muted, t, { tip: "Edit the title and body", click: cx => this.startEditing(i, cx) }))
         .child(this.chip(`gh-${i.number}`, "Open on GitHub ↗", t.muted, t, { tip: "Open in the browser (O)", click: cx => this.open(i.url, cx) }))))
-      .when(!editing && this.choosing?.number === i.number, el => el.child(this.chooser(i, t)))
-      .when(!editing && this.wary?.number === i.number, el => el.child(this.warning(i, t)))
+      // Also while the issue is edited: the buttons are away then, but `S` and the menu still start.
+      .when(this.choosing?.number === i.number, el => el.child(this.chooser(i, t)))
+      .when(this.wary?.number === i.number, el => el.child(this.warning(i, t)))
       .child(h_flex().gap(4).items_center().flex_wrap()
         .child(div().flex_none().w(CAPTION).text_size(10.5).text_color(t.dim).child("Priority"))
         .children(choices)
