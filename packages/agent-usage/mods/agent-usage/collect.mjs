@@ -876,7 +876,8 @@ function requestQuota(cmd, fixedTime, provider, mistralKey) {
       : spawnQuota(cmd, ['-s', 'read-only', '-a', 'never', 'app-server'], 'pipe');
     if (!child) return resolve(null);
     let reply;
-    const stop = watchQuota(child, 15_000, ok => resolve(ok ? reply : null));
+    // A Vibe budget stands however the process ends: without it, the browser login's would replace it.
+    const stop = watchQuota(child, 15_000, ok => resolve(ok || vibe ? reply : null));
     const send = (method, params, id) => child.stdin.write(JSON.stringify({ ...(vibe && { jsonrpc: '2.0' }), method, params, id }) + '\n');
     const bytes = Buffer.alloc(256 * 1024);
     let offset = 0, size = 0, expected = 1;

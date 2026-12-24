@@ -138,7 +138,7 @@ test('Vibe reads only the monthly budget through an opt-in ephemeral session', t
     import assert from 'node:assert/strict';
     import { appendFileSync } from 'node:fs';
     import { createInterface } from 'node:readline';
-    const { log, budget, keyBudget } = JSON.parse(process.env.FAKE_DATA);
+    const { log, budget, keyBudget, keyExit } = JSON.parse(process.env.FAKE_DATA);
     const keyed = process.env.MISTRAL_API_KEY === 'private-test-key';
     for await (const line of createInterface({ input: process.stdin })) {
       const { jsonrpc, id, method, params } = JSON.parse(line);
@@ -156,13 +156,14 @@ test('Vibe reads only the monthly budget through an opt-in ephemeral session', t
         : method === 'account/read' ? { account: { name: 'private-name', budget: keyed ? keyBudget : budget } } : {};
       console.log(JSON.stringify({ jsonrpc, id, result }));
     }
+    if (keyed) process.exitCode = keyExit;
   `);
   const resets = now + 86400000;
-  const read = (args, budget = { usagePercentage: 23, resetAt: new Date(resets).toISOString() }, keyBudget) => {
+  const read = (args, budget = { usagePercentage: 23, resetAt: new Date(resets).toISOString() }, keyBudget, keyExit = 0) => {
     fs.writeFileSync(log, '');
     const doc = run(args, { HERDR_USAGE_VIBE_APP_SERVER: JSON.stringify([process.execPath, cli]),
       MISTRAL_API_KEY: keyBudget === undefined ? undefined : 'private-test-key',
-      FAKE_DATA: JSON.stringify({ log, budget, keyBudget }) });
+      FAKE_DATA: JSON.stringify({ log, budget, keyBudget, keyExit }) });
     return { doc, calls: fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) };
   };
   const prefs = quotaPrefs(key => key === 'agent-usage.mistralQuotaNetwork' ? true : undefined);
@@ -177,6 +178,10 @@ test('Vibe reads only the monthly budget through an opt-in ephemeral session', t
   const keyed = read([flag, '--limits'], undefined, zero);
   assert.equal(keyed.doc.limits.mistral.month.pct, 0);
   assert.deepEqual(keyed.calls, ['initialize-key', 'initialized', 'session/start', 'account/read']);
+  // A failed shutdown must not replace the key's budget with the browser login's.
+  const failedExit = read([flag, '--limits'], undefined, zero, 1);
+  assert.deepEqual(failedExit.doc.limits.mistral, keyed.doc.limits.mistral);
+  assert.deepEqual(failedExit.calls, keyed.calls);
   const fallback = read([flag], undefined, null);
   assert.deepEqual(fallback.calls, [...keyed.calls, ...poll.calls]);
   assert.deepEqual(fallback.doc.limits.mistral, poll.doc.limits.mistral);
