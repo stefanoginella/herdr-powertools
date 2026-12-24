@@ -28,12 +28,12 @@ An agent is also left running, by hand too, when anything is in doubt:
 | A scheduled task | A Claude Code conversation that ever scheduled one. |
 | Its conversation | Claude Code: its session file for that process. Codex: the log it holds open, else the one conversation with its title and folder. Antigravity: the conversation it holds open. Exactly one must match. |
 | Its options | The model, permissions and other known options are used again. An option it doesn't know, or a prompt on the command line, keeps it running. |
-| Its environment variables | They must be the ones a new shell sets. One given only to that command, by a shell function or typed in that shell, such as `ANTHROPIC_BASE_URL=... claude`, keeps it running: the resumed agent wouldn't have it. Those that differ from one terminal to the next, such as `PWD`, and `PATH` aren't compared. |
+| Its environment variables | They must be the ones a new shell sets. The notification doesn't name the one that differs, since a piece of a key could be taken for a name. One given only to that command, by a shell function or typed in that shell, such as `ANTHROPIC_BASE_URL=... claude`, keeps it running: the resumed agent wouldn't have it. Those that differ from one terminal to the next, such as `PWD`, and `PATH` aren't compared. |
 | Its shell | The agent must have been started from a shell in its terminal. |
 
 ## When a resume fails
 
-The conversation is written in the terminal's label before the agent stops, and removed only once the resumed agent has been running for some seconds. A failed resume, Ctrl+C or a restart of the computer doesn't lose it. A notification says what went wrong. Use **Resume agent**, or leave the tab and come back, to try again. Nothing is typed while another program runs in that terminal. A command left half-typed in its shell is cleared.
+The conversation is written in the terminal's label before the agent stops, and removed only once that same conversation has been running again for some seconds. A failed resume, Ctrl+C or a restart of the computer doesn't lose it. A notification says what went wrong. Use **Resume agent**, or leave the tab and come back, to try again. Nothing is typed while another program runs in that terminal. If you start another conversation there, it isn't put to sleep, and the sleeping one is kept until you end the other and use **Resume agent**. A command left half-typed in its shell is cleared.
 
 Turning the feature off wakes nothing: press Enter in a sleeping tab to resume it.
 

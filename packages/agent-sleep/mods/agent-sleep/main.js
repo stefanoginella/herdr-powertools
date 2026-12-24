@@ -21,6 +21,7 @@ export default class AgentSleep extends View {
   init(_props, cx) {
     this.busy = new Set(); // addresses sleep.mjs is working on
     this.stay = new Set(); // on screen and not to be resumed by itself until the tab is left
+    this.unsure = new Set(); // running, but not seen in the saved conversation: next look with the next sweep
     this.tab = null;
     if (checking()) return;
     cx.spawn(async (cx) => {
@@ -48,7 +49,8 @@ export default class AgentSleep extends View {
 
   // One agent, asked for by hand or by coming back to its tab. Says why when it can't.
   act(cx, action, address) {
-    if (!enabled() || !local(address) || this.busy.has(address)) return;
+    // What sleeps can be resumed with the feature off too.
+    if ((action === "sleep" && !enabled()) || !local(address) || this.busy.has(address)) return;
     this.stay.add(address);
     cx.spawn(async () => {
       const why = (await this.helper([address], action)).kept[address];
@@ -57,23 +59,32 @@ export default class AgentSleep extends View {
   }
 
   // Agents that may sleep as far as Herdr shows. "done" is a reply not seen yet: it stays.
-  sweep(cx) {
-    if (!enabled() || this.sweeping) return;
+  candidates() {
     const all = terminals(), unread = shared("agents.unread") ?? {};
     const shown = spaces().find((s) => s.active)?.tabs.find((t) => t.active)?.id;
     const parents = new Set(all.filter((t) => t.parent && t.state === "live").map((t) => t.parent));
-    const list = agents().filter((a) => a.pane && local(a.address) && a.status === "idle" && !a.pinned && !a.focused
+    return agents().filter((a) => a.pane && local(a.address) && a.status === "idle" && !a.pinned && !a.focused
       && a.tab !== shown && !unread[a.address] && !parents.has(a.address) && !this.busy.has(a.address)).map((a) => a.address);
+  }
+
+  // The checks take a while: a dry run makes them all, then each agent is looked at again right
+  // before its stop. Its tab may have been opened, it may have been pinned, or the feature turned off.
+  sweep(cx) {
+    this.unsure.clear();
+    if (!enabled() || this.sweeping) return;
+    const list = this.candidates();
     if (!list.length) return;
     this.sweeping = true;
     cx.spawn(async () => {
-      await this.helper(list, "sleep", "--hours", String(hours()), "--max", String(AT_ONCE));
+      const { done } = await this.helper(list, "sleep", "--dry", "--hours", String(hours()), "--max", String(AT_ONCE));
+      for (const a of done) {
+        if (enabled() && this.candidates().includes(a)) await this.helper([a], "sleep", "--hours", String(hours()));
+      }
       this.sweeping = false;
     });
   }
 
   tick(cx) {
-    if (!enabled()) return;
     const tab = window()?.visible === false ? null : spaces().find((s) => s.active)?.tabs.find((t) => t.active)?.id ?? null;
     const still = tab !== null && tab === this.tab; // going through tabs resumes none
     this.tab = tab;
@@ -83,9 +94,15 @@ export default class AgentSleep extends View {
     const running = new Set(agents().map((a) => a.address));
     for (const a of sleepers()) {
       if (this.busy.has(a)) continue;
-      // Resumed with Enter: this clears its label once the agent has proved to stay.
-      if (running.has(a)) cx.spawn(async () => { await this.helper([a], "resume"); });
-      else if (still && here.has(a) && !this.stay.has(a)) this.act(cx, "resume", a);
+      // Resumed with Enter, the feature off or not: this clears its label once the conversation has
+      // proved to stay. When another one runs there, its end doesn't resume this one under the person.
+      if (running.has(a)) {
+        if (here.has(a)) this.stay.add(a);
+        if (!this.unsure.has(a)) cx.spawn(async () => { if ((await this.helper([a], "resume")).kept[a]) this.unsure.add(a); });
+        continue;
+      }
+      this.unsure.delete(a);
+      if (enabled() && still && here.has(a) && !this.stay.has(a)) this.act(cx, "resume", a);
     }
   }
 

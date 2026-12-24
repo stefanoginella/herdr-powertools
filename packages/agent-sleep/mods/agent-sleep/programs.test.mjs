@@ -10,6 +10,7 @@ test("a resumed agent keeps its options, and one with an argument not known here
   assert.deepEqual(carried(claude, ["/opt/bin/claude", "--model", "opus", "--resume", id, "--verbose"]), ["--model", "opus", "--verbose"]);
   assert.deepEqual(carried(claude, ["claude", "--resume", "--model=opus"]), ["--model=opus"]);
   assert.deepEqual(carried(claude, ["claude", "-c"]), []);
+  assert.equal(carried(claude, ["claude", "--continue", "fix the bug"]), null, "a prompt, not a conversation");
   assert.deepEqual(carried(codex, ["codex", "--no-daemon", "-c", "a=b", "resume", id]), ["--no-daemon", "-c", "a=b"]);
   assert.deepEqual(carried(agy, ["agy", "--conversation", id]), []);
   for (const argv of [["claude", "fix the bug"], ["claude", "--mcp-config", "x.json"], ["claude", "--model"], ["claude", "--verbose=1"], ["node", "cli.js"], []]) {

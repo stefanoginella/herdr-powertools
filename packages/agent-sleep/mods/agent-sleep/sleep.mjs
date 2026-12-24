@@ -5,7 +5,7 @@
 //
 // Prints { done: [address], kept: { address: why } }. To sleep, an agent's program is stopped and
 // rest.sh waits in its shell. The conversation is in the terminal's label before the program
-// stops, and leaves it only once the resumed agent has been seen running.
+// stops, and leaves it only once that same conversation has been seen running.
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -49,14 +49,14 @@ const only = (list) => {
   return list[0];
 };
 
-// Each finds the conversation a running program is in: { id, name, cwd }.
+// Each finds the conversation a running program is in: { id, name, cwd }, with `busy` when it can't
+// be stopped now.
 const FIND = {
   "claude-code"(t, pid) {
     const s = JSON.parse(readFileSync(join(CLAUDE, "sessions", `${pid}.json`), "utf8"));
     const file = join(CLAUDE, "projects", String(s.cwd).replace(/[^A-Za-z0-9]/g, "-"), `${s.sessionId}.jsonl`);
     only(s.pid === pid && existsSync(file) ? [file] : []);
-    if (readFileSync(file, "utf8").includes('"name":"CronCreate"')) throw new Kept("it has a scheduled task");
-    return { id: s.sessionId, name: s.name, cwd: s.cwd };
+    return { id: s.sessionId, name: s.name, cwd: s.cwd, busy: readFileSync(file, "utf8").includes('"name":"CronCreate"') && "it has a scheduled task" };
   },
 
   // Codex holds its conversation's log open. Under its shared daemon it doesn't: then the
@@ -76,17 +76,20 @@ const FIND = {
     const open = openIds(pid, /\/antigravity-cli\/brain\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/g);
     const known = rows(join(AGY, "conversation_summaries.db"),
       `select conversation_id, title, parent_conversation_id, not_fully_idle from conversation_summaries where conversation_id in (${open.map(text)})`);
-    if (known.some((k) => k.not_fully_idle)) throw new Kept("it works in the background");
     // Its sub-agents' conversations are open too: theirs have a parent.
     const root = only(known.length === open.length ? known.filter((k) => !k.parent_conversation_id) : []);
     only(existsSync(join(AGY, "conversations", `${root.conversation_id}.db`)) ? [root] : []);
-    return { id: root.conversation_id, name: root.title, cwd: t.foreground.cwd };
+    return { id: root.conversation_id, name: root.title, cwd: t.foreground.cwd, busy: known.some((k) => k.not_fully_idle) && "it works in the background" };
   },
 };
 
 const isFolder = (path) => { try { return statSync(path).isDirectory(); } catch { return false; } };
 const bareShell = (t) => t.foreground?.pid === t.pid && SHELLS.includes(basename(t.argv[0]).replace(/^-/, ""));
-const resting = (t) => Boolean(t.foreground?.argv?.some((a) => basename(a) === "rest.sh"));
+// The waiting script itself, for this conversation: `vim rest.sh` must never get the Enter.
+const resting = (t, saved) => {
+  const [shell, script, ...args] = t.foreground?.argv ?? [];
+  return basename(shell ?? "") === "sh" && script === REST && args.includes(saved.id);
+};
 // Out of the alternate screen, the keyboard and mouse modes and bracketed paste, cursor shown.
 const RESET = "\x1b[?1049l\x1b[<99u\x1b[>4;0m\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?25h";
 
@@ -108,7 +111,7 @@ async function rest(address, s) {
   try { appendFileSync(`/dev/${run("ps", ["-o", "tty=", "-p", String(get(address).pid)]).trim()}`, RESET); } catch { /* the wait below tells */ }
   hc("keys", address, "ctrl+c"); // a half-typed command would run with this one as its arguments
   hc("send", address, ` ${["sh", REST, s.name, s.cwd, ...s.argv].map(quote).join(" ")}`);
-  return until(STOP_MS, () => resting(get(address)));
+  return until(STOP_MS, () => resting(get(address), s));
 }
 
 async function sleep(address, { hours, dry }) {
@@ -121,8 +124,12 @@ async function sleep(address, { hours, dry }) {
   if (pid === t.pid || !SHELLS.includes(basename(t.argv[0]).replace(/^-/, ""))) throw new Kept("no shell behind it to come back to");
   const options = carried(program, t.foreground.argv);
   if (!options) throw new Kept("its options can't be carried over");
-  const { id, name, cwd } = FIND[app](t, pid);
+  const { id, name, cwd, busy } = FIND[app](t, pid);
+  if (busy) throw new Kept(busy);
   if (!UUID.test(id)) throw new Kept("its conversation can't be identified");
+  // The label holds one conversation: this one would replace it.
+  const asleep = savedSleep(t.labels);
+  if (asleep && asleep.id !== id) throw new Kept("another conversation is asleep in its terminal");
   const argv = [t.foreground.argv[0], ...program.start(id, options)];
   if (!isFolder(cwd)) throw new Kept("its folder is gone");
   if ([REST, cwd, ...argv].some((a) => /[\\\x00-\x1f\x7f]/.test(a))) throw new Kept("a path or option can't be typed safely");
@@ -131,10 +138,8 @@ async function sleep(address, { hours, dry }) {
   // Never saved: a variable can hold a key, and anyone can read a label.
   const both = [variables(pid).replace(t.foreground.argv.join(" "), ""), shellVariables(t.argv)];
   if (!both.every((v) => v.includes(" PATH="))) throw new Kept("its environment variables can't be read");
-  const variable = ownVariable(...both);
-  // `ps` doesn't show where a value ends: this can be a piece of one, such as the key after
-  // "Authorization: Basic ". Only capitals around an underscore, which such a key can't have, are shown.
-  if (variable) throw new Kept(`${/^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/.test(variable) ? `its environment variable ${variable}` : "one of its environment variables"} isn't the one a new shell has`);
+  // Never named: `ps` doesn't show where a value ends, so the name found can be a piece of a key.
+  if (ownVariable(...both)) throw new Kept("one of its environment variables isn't the one a new shell has");
 
   // Last, as close to the stop as can be: what the person or the agent may have changed since.
   if (stillRunning(processes(run("ps", ["-Ao", "pid=,ppid=,command="])), pid)) throw new Kept("something it started is still running");
@@ -154,15 +159,25 @@ async function resume(address) {
   if (!saved) throw new Kept("not asleep");
   const awake = () => get(address).status?.app === saved.app;
   if (!awake()) {
-    if (!resting(t) && !bareShell(t)) throw new Kept("another program is running in its terminal");
+    if (!resting(t, saved) && !bareShell(t)) throw new Kept("another program is running in its terminal");
     if (!isFolder(saved.cwd)) throw new Kept("its folder is gone");
     // After a restart, or a resume that failed, only the shell is left.
-    if (!resting(t) && !await rest(address, saved)) throw new Kept("its shell didn't answer");
-    hc("keys", address, "enter");
+    if (!resting(t, saved) && !await rest(address, saved)) throw new Kept("its shell didn't answer");
+    // The person may just have pressed it: a second one would go to the agent.
+    if (resting(get(address), saved)) hc("keys", address, "enter");
     if (!await until(START_MS, awake)) throw new Kept("it didn't start");
   }
   await pause(SETTLED_MS);
   if (!awake()) throw new Kept("it ended right after it started");
+  // The same program can be in another conversation, started by hand after Ctrl+C.
+  const same = () => {
+    const now = get(address);
+    let id;
+    try { id = FIND[saved.app](now, now.foreground.pid).id; } catch { return false; }
+    if (id !== saved.id) throw new Kept("another conversation is open in its terminal");
+    return true;
+  };
+  if (!await until(START_MS, same)) throw new Kept("its conversation can't be identified");
   hc("label", address, `${LABEL}=`);
 }
 

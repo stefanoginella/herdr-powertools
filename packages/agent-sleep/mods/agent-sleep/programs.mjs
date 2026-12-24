@@ -8,13 +8,14 @@ export const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 // command: the program's name. mark: how its input line starts. hint: what an empty input shows.
 // flags and values: the options a resumed conversation is started with again, without and with a
-// value. resume: the options (and Codex's subcommand) that chose the old conversation, dropped.
+// value. resume: the options (and Codex's subcommand) that chose the old conversation, dropped with
+// its name or id. latest: those that chose the last one: what follows is a prompt.
 export const PROGRAMS = {
   "claude-code": {
     name: "Claude Code", command: "claude", mark: "❯", hint: "",
     flags: ["--dangerously-skip-permissions", "--verbose", "--ide", "--chrome"],
     values: ["--model", "--permission-mode", "--effort", "--settings"],
-    resume: ["--resume", "-r", "--continue", "-c"],
+    resume: ["--resume", "-r"], latest: ["--continue", "-c"],
     start: (id, options) => [...options, "--resume", id],
   },
   codex: {
@@ -41,7 +42,8 @@ export function carried(program, argv) {
     const joined = option !== argv[i];
     if (program.resume.includes(option)) {
       if (!joined && argv[i + 1] && !argv[i + 1].startsWith("-")) i++;
-    } else if (program.flags.includes(argv[i])) kept.push(argv[i]);
+    } else if (program.latest?.includes(argv[i])) continue;
+    else if (program.flags.includes(argv[i])) kept.push(argv[i]);
     else if (program.values.includes(option) && joined) kept.push(argv[i]);
     else if (program.values.includes(option) && i + 1 < argv.length) kept.push(argv[i], argv[++i]);
     else return null;
