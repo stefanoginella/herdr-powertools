@@ -1,6 +1,6 @@
 // A subscription can be reported by several apps. A source joins another only by the owner's
 // link or by the same account digest (`acct`), never by a guess. Never add account percentages together.
-import { agentOn, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
+import { agentOn, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, OMP_QUOTAS, OMP_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
 import { readSchedule } from "./forecast-schedule.js";
 import { project, machine } from "./alias.js";
 
@@ -18,6 +18,9 @@ export function quotaPrefs(shared) {
       (a.machine ?? "") < (b.machine ?? "") ? -1 : (a.machine ?? "") > (b.machine ?? "") ? 1 : 0) : [],
     online: shared(AGY_QUOTA_NETWORK) === true,
     copilotOnline: shared(COPILOT_QUOTA_NETWORK) === true,
+    // omp's limits are local quota files: no agent switch, and on unless turned off.
+    ompQuotas: shared(OMP_QUOTAS) !== false,
+    ompNetwork: shared(OMP_QUOTA_NETWORK) === true,
     hidden: shared(HIDDEN_QUOTAS) ?? {},
     links: shared(QUOTA_LINKS) ?? {},
     masked: shared("names.hidden") === true,
@@ -168,12 +171,17 @@ export function joinWeek(own, other) {
   const held = drop >= RESET_POINTS && newer.at - older.at < CONFIRM_MS;
   const reset = drop >= RESET_POINTS && !held;
   const from = held ? older : newer;
+  // The linked source's own history is more readings of the window, up to its reading. Points from
+  // before a restart either row recorded are of the limit before it, as its reading would be.
+  const restarts = [...pairs(own.week.restarts), ...pairs(other.week.restarts)].filter(Array.isArray).map(r => r[0]);
+  const theirs = pairs(other.week.trail).filter(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) &&
+    p[0] <= other.at && !restarts.some(r => r > p[0]));
   const week = {
     // The earlier reset: the chart then starts no later than the built-in trail does, and the
     // join is looked at again when the first of the two readings runs out.
     ...own.week, resets: Math.min(own.week.resets, other.week.resets),
     pct: reset ? newer.week.pct : Math.max(older.week.pct, newer.week.pct),
-    trail: [...pairs(own.week.trail), ...(held ? [] : [[older.at, older.week.pct]])],
+    trail: [...pairs(own.week.trail), ...theirs, ...(held ? [] : [[older.at, older.week.pct]])].sort((a, b) => a[0] - b[0]),
     restarts: [...pairs(own.week.restarts), ...(reset ? [[newer.at, older.week.pct]] : [])],
     // Readings from before a reset the linked source saw are of the limit before it.
     samples: reset && newer === other ? [] : pairs(own.week.samples),
@@ -325,14 +333,24 @@ export function subscriptionReadings(native, quotas = [], prefs = {}, now = Date
     // per linked row: the fallbacks below tell a change of window by the week's identity.
     const own = rows[0].source ? null : rows[0];
     const usable = r => r.week?.pct != null && r.week.resets > 0;
+    // Without a built-in reading, the source with the most history of the window stands in for
+    // it, so a newer reading with none (an online check) doesn't drop the trail another source
+    // recorded (omp's snapshots): Codex without session files charts its week from the start.
+    // Sources without a trail keep the old rule, the newest wins.
+    const history = r => pairs(r.week?.trail).length;
+    const baseFor = (long, at) => own ?? (long && rows.filter(r => usable(r) && r.week.resets > at && history(r) > 0 &&
+      sameWindow(r.week, long.week)).sort((a, b) => history(b) - history(a) || (quotaId(a) < quotaId(b) ? -1 : 1))[0]);
     const joins = new Map();
     const join = (long, at) => {
-      if (!own || !usable(own) || own.week.resets <= at) return null;
-      const other = long !== own ? long
-        : freshest(rows.filter(r => r !== own && usable(r) && r.week.resets > at && sameWindow(r.week, own.week)), "week", at);
-      if (!other || !usable(other) || !sameWindow(other.week, own.week)) return null;
-      if (!joins.has(other)) joins.set(other, joinWeek(own, other));
-      return joins.get(other);
+      const base = baseFor(long, at);
+      if (!base || !usable(base) || base.week.resets <= at) return null;
+      const other = long !== base ? long
+        : freshest(rows.filter(r => r !== base && usable(r) && r.week.resets > at && sameWindow(r.week, base.week)), "week", at);
+      if (!other || !usable(other) || !sameWindow(other.week, base.week)) return null;
+      if (!joins.has(base)) joins.set(base, new Map());
+      const mine = joins.get(base);
+      if (!mine.has(other)) mine.set(other, joinWeek(base, other));
+      return mine.get(other);
     };
     const select = at => {
       const long = freshest(rows, "week", at), short = freshest(rows, "fiveHour", at);
@@ -347,12 +365,16 @@ export function subscriptionReadings(native, quotas = [], prefs = {}, now = Date
     const selected = select(now);
     if (!selected) continue;
     // Past peaks belong to windows. Linking a new source must not drop earlier
-    // weeks from the previous source, nor count the same week twice.
-    const earlier = new Map();
+    // weeks from the previous source, nor count the same week twice: each
+    // source gives its reset a little differently. Compare with the first
+    // one of a week, never its replacement, so matches can't chain.
+    const earlier = [];
     for (const r of rows) for (const w of r.weeks ?? []) {
-      if (!earlier.has(w.resets) || earlier.get(w.resets).peak < w.peak) earlier.set(w.resets, w);
+      const same = earlier.find(x => sameWindow(x.first, w));
+      if (!same) earlier.push({ first: w, best: w });
+      else if (same.best.peak < w.peak) same.best = w;
     }
-    const reading = { id, name, ...selected, weeks: [...earlier.values()] };
+    const reading = { id, name, ...selected, weeks: earlier.map(x => x.best) };
     // Prepare alternate choices during collection, never build a chart in render().
     // Only the chosen window expiring can change a choice between collections.
     if (withFallbacks && rows.length > 1) {
@@ -412,14 +434,18 @@ export function linkedViewAt(view, now) {
 // Online permission is independent of visibility. If a collector was started with
 // different permissions or links, its answer must not replace the current one.
 export function collectionKey(agents, prefs) {
-  return JSON.stringify([agents, prefs.online, prefs.copilotOnline, prefs.codexOnline, prefs.links]);
+  return JSON.stringify([agents, prefs.online, prefs.copilotOnline, prefs.codexOnline, prefs.links, prefs.ompQuotas, prefs.ompNetwork]);
 }
 
-export function quotaFlags(agents, prefs) {
+// omp writes quota files on this computer only: never on a connected machine (`local` false).
+// Turned off, the files it wrote go.
+export const ompFlags = prefs => prefs.ompQuotas ? ["--omp-quotas", ...(prefs.ompNetwork ? ["--omp-quota-network"] : [])] : ["--no-omp-quotas"];
+export function quotaFlags(agents, prefs, local = true) {
   return [
     ...(prefs.codexOnline && agents.includes("codex") ? ["--codex-quota-network"] : []),
     ...(prefs.online && agents.includes("agy") ? ["--agy-quota-network"] : []),
     ...(prefs.copilotOnline && agents.includes("copilot") ? ["--copilot-quota-network"] : []),
+    ...(local ? ompFlags(prefs) : []),
   ];
 }
 

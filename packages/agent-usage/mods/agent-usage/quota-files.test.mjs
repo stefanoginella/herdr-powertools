@@ -162,6 +162,46 @@ test('another known account under the same slugs starts the imported history ove
   assert.equal(read(30, 3).week.pct, 5);
 });
 
+test('a file\'s week.trail joins its history by the trail rules; a bad one drops only itself', t => {
+  const { put, run } = fixture(t);
+  const hour = 60 * minute, resets = now + 5 * day; // the window started two days ago
+  const reading = (account, trail) => ({ ...quota, account, week: { pct: 40, resets, ...(trail !== undefined && { trail }) } });
+  // 8 is noise under 10 (fewer than 3 points), and a trail only rises.
+  put('good.json', reading('good', [[now - 40 * hour, 10], [now - 30 * hour, 8], [now - 20 * hour, 25], [now - 2 * hour, 38]]));
+  const bad = {
+    unsorted: [[now - 2 * hour, 38], [now - 20 * hour, 25]],
+    many: Array.from({ length: 201 }, (_, i) => [now - (201 - i) * minute, 10]),
+    future: [[now - hour, 10], [now + 1, 20]],
+    early: [[resets - 7 * day - 6 * minute, 1], [now - hour, 10]],
+    high: [[now - hour, 101]],
+    low: [[now - hour, -1]],
+    text: [[now - hour, '10']],
+    shape: [[now - hour, 10, 1]],
+    none: 'trail',
+  };
+  for (const [name, trail] of Object.entries(bad)) put(name + '.json', reading(name, trail));
+  // Without history the reading is printed as before, trail or not.
+  const plain = run(now, '--limits', '--no-state').quotas;
+  assert.equal(plain.length, 1 + Object.keys(bad).length);
+  for (const q of plain) assert.deepEqual(q.week, { pct: 40, resets });
+  for (const flags of [['--limits'], []]) {
+    const byAccount = Object.fromEntries(run(now, ...flags).quotas.map((q) => [q.account, q.week]));
+    assert.deepEqual(Object.keys(byAccount).sort(), ['good', ...Object.keys(bad)].sort());
+    assert.deepEqual(byAccount.good.trail, [[now - 40 * hour, 10], [now - 20 * hour, 25], [now - 2 * hour, 38], [now, 40]], flags.join(' '));
+    assert.deepEqual(Object.keys(byAccount.good).sort(), ['pct', 'resets', 'restarts', 'samples', 'trail']);
+    for (const name of Object.keys(bad)) assert.deepEqual(byAccount[name].trail, [[now, 40]], name);
+  }
+  // Kept: the next file without a trail still shows the points, and a reset seen by the producer is
+  // a restart once a later point confirms it.
+  put('good.json', { ...reading('good'), at: now + hour, week: { pct: 41, resets } });
+  assert.deepEqual(run(now + hour, '--limits').quotas.find((q) => q.account === 'good').week.trail,
+    [[now - 40 * hour, 10], [now - 20 * hour, 25], [now - 2 * hour, 38], [now, 40], [now + hour, 41]]);
+  put('reset.json', { ...reading('reset'), at: now + hour, week: { pct: 5, resets, trail: [[now - 3 * hour, 30], [now - 2 * hour, 4]] } });
+  const reset = run(now + hour, '--limits').quotas.find((q) => q.account === 'reset').week;
+  assert.deepEqual(reset.restarts, [[now - 2 * hour, 30]]);
+  assert.equal(reset.pct, 5);
+});
+
 test('ignores symlinks to files and directories', { skip: process.platform === 'win32' }, t => {
   const { home, dir, run } = fixture(t);
   const other = path.join(home, 'elsewhere');

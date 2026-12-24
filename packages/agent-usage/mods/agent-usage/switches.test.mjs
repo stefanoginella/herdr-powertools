@@ -159,7 +159,7 @@ test("every host runs the collector from a file locally and through runRemote on
     await mod.collect(events().cx);
     assert.equal(mod.failed, null, platform);
     const flags = ["--no-devcontainers", "--no-opencode"];
-    assert.deepEqual(local, [["node", ["/fixture/mods/agent-usage/collect.mjs", ...flags], 120_000]]);
+    assert.deepEqual(local, [["node", ["/fixture/mods/agent-usage/collect.mjs", ...flags, "--omp-quotas"], 120_000]]);
     assert.deepEqual(remote, [[exec, "box", "collector source", [...flags, "--no-quotas"], "Asia/Seoul", 120_000]]);
     assert.deepEqual(Array.from(mod.snap.machines, m => [m.name, m.ok]), [["box", true], ["offline", false]]);
   }
@@ -592,7 +592,7 @@ test("WSL runs only the local dashboard in Linux and reads the remote source fro
   const job = mod.collect(cx);
   await turn();
   assert.deepEqual(paths, ["D:\\Demo App/mods/agent-usage/collect.mjs"]);
-  assert.deepEqual(launches, [[["D:\\Demo App\\mods\\agent-usage\\collect.mjs", "--no-devcontainers"], 120_000]]);
+  assert.deepEqual(launches, [[["D:\\Demo App\\mods\\agent-usage\\collect.mjs", "--no-devcontainers", "--omp-quotas"], 120_000]]);
   assert.deepEqual(calls.map(c => c.machine), ["box"]);
   calls[0].resolve(usage(20));
   await job;

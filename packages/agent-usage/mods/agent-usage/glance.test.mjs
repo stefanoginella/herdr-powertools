@@ -2,8 +2,8 @@ import { usageView as view } from "../../../../docs/tests/usage-host.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { events } from "../../../../docs/tests/mod-view.mjs";
-import { AGENTS, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, quotaAgentsOn } from "./usage-agents.js";
-import { mergeAgy, codexFiveHour, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId } from "./subscriptions.js";
+import { AGENTS, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, OMP_QUOTAS, OMP_QUOTA_NETWORK, quotaAgentsOn } from "./usage-agents.js";
+import { mergeAgy, codexFiveHour, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, ompFlags } from "./subscriptions.js";
 import { widgetRows, dur, codexPick, codexLast, sampledCodexWeek } from "./limits.js";
 import { WEEK_MS, HOUR_MS } from "./pace.js";
 
@@ -12,7 +12,7 @@ const dashboard = "agent-usage.limits";
 
 function widget(state, host = {}) {
   const { cx, settle } = events();
-  const mod = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, beginCodexCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, dur, shared: key => state[key],
+  const mod = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, beginCodexCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, ompFlags, widgetRows, dur, shared: key => state[key],
     appHome: () => "/fixture", checking: () => true, app: () => ({ active: true }), theme: () => ({}), layout: () => null, ...host });
   mod.init(cx, "side");
   mod.side = (_t, rows) => rows;
@@ -42,7 +42,8 @@ test("online polls require each opt-in, respect the five-minute cadence and refr
       return { code: 0, stdout: JSON.stringify({ limits: args.includes("--agy-limits") ? { agy } : {} }) };
     },
   });
-  const local = "--limits --no-claude --no-codex", online = local + " --copilot-quota-network", agy = "--agy-limits --agy-quota-network";
+  // omp's recorded limits are on by default and ride on every local limits step.
+  const local = "--limits --no-claude --no-codex --omp-quotas", online = "--limits --no-claude --no-codex --copilot-quota-network --omp-quotas", agy = "--agy-limits --agy-quota-network";
   await mod.look(cx, true);
   assert.deepEqual(calls.splice(0), [local]);
   state[AGY_QUOTA_NETWORK] = true;
@@ -66,7 +67,7 @@ test("online polls require each opt-in, respect the five-minute cadence and refr
   state["agent-usage.copilot"] = false;
   assert.deepEqual(mod.render(cx), []);
   await settle();
-  assert.deepEqual(calls, [local + " --no-copilot"]);
+  assert.deepEqual(calls, ["--limits --no-claude --no-codex --no-copilot --omp-quotas"]);
 });
 
 test("revoking Agy permission hides its snapshot and ignores an in-flight reply", async () => {
@@ -153,7 +154,7 @@ test("inactive init and settings changes only read local data and leave both che
   const { cx, settle } = events();
   cx.timer = { every() { return { cancel() {} }; } };
   // Use the real init path, including its initial automatic poll.
-  const real = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, beginCodexCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, widgetRows, shared: k => state[k],
+  const real = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, beginCodexCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, ompFlags, widgetRows, shared: k => state[k],
     appHome: () => "/fixture", checking: () => false, app: () => ({ active }), theme: () => ({}), layout: () => null,
     exec: async (_, args) => { calls.push(...args.filter(x => x.endsWith("-quota-network"))); return { code: 0, stdout: '{"limits":{}}' }; } });
   real.side = () => [];
@@ -384,7 +385,7 @@ test("Codex online is opt-in, local, active-only and independent of the session 
     },
   });
   mod.readCodex = async () => null;
-  const local = "--limits --no-claude --no-copilot", online = local + " --codex-quota-network";
+  const local = "--limits --no-claude --no-copilot --omp-quotas", online = "--limits --no-claude --no-copilot --codex-quota-network --omp-quotas";
   await mod.look(cx, true);
   state[CODEX_QUOTA_NETWORK] = true;
   mod.render(cx);
@@ -417,9 +418,35 @@ test("WSL launches both limits polls with the installed collector and their own 
   await mod.look(cx, true);
   const file = "D:\\Demo App\\mods\\agent-usage\\collect.mjs";
   assert.deepEqual(calls, [
-    [[file, "--limits", "--no-claude", "--no-codex"], 20_000],
+    [[file, "--limits", "--no-claude", "--no-codex", "--omp-quotas"], 35_000],
     [[file, "--agy-limits", "--agy-quota-network"], 35_000],
   ]);
+});
+
+test("omp's limits ride on the local limits step: on by default, online only by opt-in, never with Agent Usage off", async () => {
+  const state = { "agent-usage.claude": false, "agent-usage.codex": false, "agent-usage.copilot": false };
+  const calls = [];
+  let active = true;
+  const { mod, cx } = widget(state, { app: () => ({ active }), exec: async (_cmd, args, options) => {
+    calls.push([args.slice(1).join(" "), options.timeout]);
+    return { code: 0, stdout: '{"limits":{}}' };
+  } });
+  const poll = async () => { await mod.look(cx, true, true); return calls.splice(0); };
+  assert.deepEqual(await poll(), [["--limits --no-claude --no-codex --no-copilot --omp-quotas", 35_000]]);
+  state[OMP_QUOTA_NETWORK] = true;
+  assert.deepEqual(await poll(), [["--limits --no-claude --no-codex --no-copilot --omp-quotas --omp-quota-network", 35_000]]);
+  // An automatic poll goes online only while Herdr is active; a manual refresh always may.
+  active = false;
+  await mod.look(cx, true);
+  assert.deepEqual(calls.splice(0), [["--limits --no-claude --no-codex --no-copilot --omp-quotas", 35_000]]);
+  assert.deepEqual(await poll(), [["--limits --no-claude --no-codex --no-copilot --omp-quotas --omp-quota-network", 35_000]]);
+  active = true;
+  // The online switch alone reads nothing: it only says how omp reads. Off, omp's files go.
+  state[OMP_QUOTAS] = false;
+  assert.deepEqual(await poll(), [["--limits --no-claude --no-codex --no-copilot --no-omp-quotas", 20_000]]);
+  state[OMP_QUOTAS] = true;
+  state["powertools.features"] = { agent_usage: false };
+  assert.deepEqual(await poll(), []);
 });
 
 test("the poll keeps each built-in reading's account: Claude's from the limits step, Codex's from the last collection", async () => {
@@ -427,7 +454,7 @@ test("the poll keeps each built-in reading's account: Claude's from the limits s
   const week = { pct: 30, resets: now + WEEK_MS };
   const pi = { provider: "claude", source: "pi", account: "a", acct: acct(1), at: now, week: { pct: 34, resets: now + WEEK_MS } };
   const cli = { provider: "codex", source: "CLI", key: "k", machine: null, acct: acct(2), at: now, week: { pct: 50, resets: now + WEEK_MS } };
-  const state = { [CODEX_QUOTA_NETWORK]: true, "agent-usage.codexSources": [cli],
+  const state = { [OMP_QUOTAS]: false, [CODEX_QUOTA_NETWORK]: true, "agent-usage.codexSources": [cli],
     [dashboard]: { at: now - 1000, codex: { at: now - 1000, week: { ...week, at: now - 1000, windowMs: WEEK_MS }, shorts: [], acct: acct(2) } } };
   const { mod, cx } = widget(state, { exec: async (_cmd, args) => ({ code: 0, stdout: JSON.stringify(args.includes("--limits")
     ? { at: now, quotasAt: now, quotas: [pi], limits: { claude: { at: now, week, acct: acct(1) } } } : {}) }),
@@ -489,7 +516,7 @@ test("after a Codex login switch the session file's reading is the new login's, 
 
 test("the cache file alone keeps the collected peak of the same week only for the same account", async () => {
   const now = Date.now(), acct = n => String(n).repeat(64), resets = now + WEEK_MS;
-  const state = { [dashboard]: { at: now - 1000, claude: { pct: 60, resets, at: now - 1000, acct: acct(1) } } };
+  const state = { [OMP_QUOTAS]: false, [dashboard]: { at: now - 1000, claude: { pct: 60, resets, at: now - 1000, acct: acct(1) } } };
   const { mod, cx } = widget(state, { exec: async () => ({ code: 1, stdout: "" }), sh: async () => ({ code: 0, stdout: "" }) });
   const file = (n) => async () => ({ pct: 10, resets, samples: [], fiveHour: null, at: null, acct: acct(n) });
   mod.readClaude = file(2);

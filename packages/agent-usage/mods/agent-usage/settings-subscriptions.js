@@ -1,6 +1,6 @@
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, home, shared, setShared, window as app } from "herdr";
-import { QUOTA_AGENTS, ONLINE_QUOTAS, agentOn } from "./usage-agents.js";
+import { QUOTA_AGENTS, ONLINE_QUOTAS, OMP_QUOTAS, OMP_QUOTA_NETWORK, agentOn } from "./usage-agents.js";
 import { settingsSources, ONLINE_CHECKS, copilotTarget, hostName, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, subscriptionName, linkTargets, sourceGroups, cliId, isCli, isCodexCli, pollReadings, pollNative } from "./subscriptions.js";
 import { simpleMode } from "./usage-mode.js";
 import { button, caption, pathRow, row, section, toggle } from "./settings-ui.js";
@@ -249,7 +249,19 @@ export function subscriptionSettings(view, t, cx) {
       : isCli(id) ? "CLI unavailable · saved Copilot link" : `Unavailable · linked to ${name(target)}`;
     accounts.child(row(t, name(id), detail, button(t, "unlink-" + id, "Unlink", () => change(QUOTA_LINKS, id, null)), id));
   }
-  return content.child(subs).child(accounts).child(localSetup(view, t));
+  return content.child(subs).child(ompCard(t)).child(accounts).child(localSetup(view, t));
+}
+
+// omp records the limits of its own Claude and ChatGPT logins. The collector writes them as
+// quota files on this computer, which merge with the subscription of the same account.
+function ompCard(t) {
+  const recorded = shared(OMP_QUOTAS) !== false, online = shared(OMP_QUOTA_NETWORK) === true;
+  return section(t, "omp", "Limits omp keeps for its Claude and ChatGPT logins, from this computer. Each joins the subscription of the same account.")
+    .child(row(t, "Recorded limits", "Reads the snapshots omp already keeps, up to an hour old. Nothing goes online.",
+      labeledSwitch(t, "omp-quotas", "Read", "Read omp's recorded limits", recorded, () => setShared(OMP_QUOTAS, !recorded))))
+    .child(row(t, "Online limits", "Asks omp for fresh limits. omp may contact Anthropic or OpenAI with its own login." +
+      (recorded ? "" : "\nTurn on recorded limits to use it."),
+      labeledSwitch(t, "omp-network", "Check online", "Allow omp to check limits online", online, () => setShared(OMP_QUOTA_NETWORK, !online))));
 }
 
 // Keep the real file names for copying. During screen sharing hide both the

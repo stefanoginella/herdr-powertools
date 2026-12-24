@@ -10,8 +10,9 @@
 // session file, and without one the dialog's snapshot stands in. Every dashboard collection
 // publishes its limits to the widget. Its refresh button reads every agent immediately using the
 // same light poll. An agent turned off in Agent Usage settings (usage-agents.js) is not read.
-// The limits step also reads independent local quota files. Only explicit opt-ins add
-// online Codex, Agy or Copilot quota commands to the five-minute poll.
+// The limits step also reads independent local quota files, omp's among them (--omp-quotas, which
+// the collector runs at most every 5 minutes). Only explicit opt-ins add online Codex, Agy,
+// Copilot or omp quota commands.
 //
 // Readings carry their account digest (`acct`) for subscriptions.js to merge same-account
 // sources. Claude's comes with the limits step. For Codex that step gives only the login and since
@@ -26,7 +27,7 @@ import { layoutOptions, readTextFile, exec, home, theme, settings, layout, run, 
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, limitRows, widgetForecast, levelColor, dur } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
 import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
-import { quotaPrefs, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour } from "./subscriptions.js";
+import { quotaPrefs, beginCheck, beginCodexCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour, ompFlags } from "./subscriptions.js";
 import { WEEK_MS } from "./pace.js";
 import { runLocal } from "./local-run.js";
 import { sh } from "./sh.js";
@@ -271,7 +272,8 @@ export default class Glance {
       // Codex's session file is read before the limits step reads the login (codexLogin): every
       // reading in it is then older than that login, and one from before a switch to it is left out.
       const tail = on("codex") && checkCodex ? this.readCodexFile() : null;
-      const step = tail ? tail.then(() => this.readLimits(on, onlineCopilot, onlineCodex)) : this.readLimits(on, onlineCopilot, onlineCodex);
+      const limits = () => this.readLimits(on, onlineCopilot, onlineCodex, active);
+      const step = tail ? tail.then(limits) : limits();
       const [doc, local, codex, agy] = await Promise.all([
         step,
         on("claude") ? step.then((d) => usageOn() && id === this.pollId ? this.readClaude(d?.limits) : null) : null,
@@ -340,10 +342,12 @@ export default class Glance {
   }
 
   // The collector's limits step. Keep the previous local files on failure (e.g. no Node).
-  async readLimits(on, onlineCopilot, onlineCodex) {
+  // `active`: whether this poll may go online. omp's recorded limits are read either way.
+  async readLimits(on, onlineCopilot, onlineCodex, active) {
     let finish, finishCodex, doc;
     try {
       const flags = ["claude", "codex", "copilot"].filter((a) => !on(a)).map((a) => `--no-${a}`);
+      const prefs = quotaPrefs(shared);
       if (onlineCopilot && on("copilot") && quotaPrefs(shared).copilotOnline) {
         flags.push("--copilot-quota-network");
         finish = beginCheck(shared, setShared, "copilot");
@@ -352,7 +356,9 @@ export default class Glance {
         flags.push("--codex-quota-network");
         finishCodex = beginCodexCheck(shared, setShared);
       }
-      const r = await runLocal(["--limits", ...flags], onlineCopilot || onlineCodex ? ONLINE_TIMEOUT : LIMITS_TIMEOUT);
+      flags.push(...ompFlags({ ...prefs, ompNetwork: prefs.ompNetwork && active }));
+      // omp is a child of the collector, bounded like the online checks.
+      const r = await runLocal(["--limits", ...flags], onlineCopilot || onlineCodex || prefs.ompQuotas ? ONLINE_TIMEOUT : LIMITS_TIMEOUT);
       if (r.code === 0) doc = JSON.parse(r.stdout);
     } catch {} finally {
       if (usageOn()) {
@@ -492,7 +498,7 @@ export default class Glance {
     const enabled = quotaAgentsOn(shared);
     const prefs = quotaPrefs(shared);
     const repoll = this.enabled.join() !== enabled.join() || this.prefs.online !== prefs.online || this.prefs.copilotOnline !== prefs.copilotOnline ||
-      this.prefs.codexOnline !== prefs.codexOnline;
+      this.prefs.codexOnline !== prefs.codexOnline || this.prefs.ompQuotas !== prefs.ompQuotas || this.prefs.ompNetwork !== prefs.ompNetwork;
     if (repoll || JSON.stringify(this.prefs) !== JSON.stringify(prefs)) {
       this.enabled = enabled;
       this.prefs = prefs;

@@ -4,7 +4,8 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
+import { view } from "../../../../docs/tests/mod-view.mjs";
+import { writeModule } from "../../../../docs/tests/writers.mjs";
 
 const source = name => new URL(`./${name}.js`, import.meta.url);
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -17,7 +18,7 @@ test("the local probe only finds executables and never runs them", { skip: proce
   }
   for (const windows of [false, true]) {
     const sh = args => ({ code: 0, stdout: execFileSync("/bin/sh", args, { cwd: dir, env: { PATH: dir }, encoding: "utf8" }) });
-    const api = functionsFrom(source("write"), { sh, home: () => dir, needsGit: () => windows }, ["available"]);
+    const api = writeModule({ sh, home: () => dir, needsGit: () => windows }, ["available"]);
     assert.deepEqual([...await api.available()], [windows ? "copilot" : "codex"]);
   }
   assert.ok(!(await readdir(dir)).includes("marker"));
@@ -27,7 +28,7 @@ test("the local probe only finds executables and never runs them", { skip: proce
 function setup(installed, saved = null, failure = null) {
   const calls = [], probes = [], labels = [];
   let command, click, field = "";
-  const write = functionsFrom(source("write"), {
+  const write = writeModule({
     needsGit: () => false, home: () => "/local",
     sh: async (args, opts) => {
       probes.push({ args, opts });

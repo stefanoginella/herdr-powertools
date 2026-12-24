@@ -38,6 +38,17 @@ test("source, account and provider are separate until explicitly linked", () => 
   assert.equal(subscriptionReadings({ claude }, [pi], { ...prefs, hidden: { claude: true } }, now).length, 0);
 });
 
+test("sources of one subscription share an earlier week when their resets differ a little, with the higher peak", () => {
+  const before = resets - WEEK_MS;
+  const linked = weeks => subscriptionReadings({ claude }, [{ ...pi, weeks }], prefs, now)[0].weeks;
+  assert.deepEqual(linked([{ resets: before + 185, peak: 80 }]), claude.weeks);
+  assert.deepEqual(linked([{ resets: before - 1000, peak: 90 }, { resets: before - WEEK_MS + 7, peak: 30 }]),
+    [{ resets: before - 1000, peak: 90 }, { resets: before - WEEK_MS + 7, peak: 30 }]);
+  // A higher peak doesn't move the week it stands for: one 4 hours from the first stays its own.
+  assert.deepEqual(linked([{ resets: before + 2 * HOUR_MS, peak: 86 }, { resets: before + 4 * HOUR_MS, peak: 90 }]),
+    [{ resets: before + 2 * HOUR_MS, peak: 86 }, { resets: before + 4 * HOUR_MS, peak: 90 }]);
+});
+
 test("same-provider files can link without a native agent, keeping the live reading over an expired one", () => {
   const alt = { ...pi, source: "other", at: now - 100, week: { pct: 100, resets: now } };
   const links = { [quotaId(alt)]: id };
@@ -296,7 +307,8 @@ test("online permissions are independent, revocable and gated by the agent on ev
   const collect = async flags => {
     await mod.collect(events().cx);
     assert.equal(mod.failed, null);
-    assert.deepEqual(calls.splice(0).map(args => Array.from(args)), [flags, [...flags, "--no-quotas"]]);
+    // omp's limits are on by default and local only: a connected machine gets --no-quotas.
+    assert.deepEqual(calls.splice(0).map(args => Array.from(args)), [[...flags, "--omp-quotas"], [...flags, "--no-quotas"]]);
   };
   await collect([]);
   assert.deepEqual(Array.from(mod.weekly()), [id]);
@@ -871,7 +883,7 @@ test("Codex CLI reads each machine separately and replaces stale session windows
   const localId = quotaId(local), remoteId = quotaId({ ...local, machine: "workstation" });
   await mod.collect(events().cx);
   assert.equal(mod.failed, null);
-  assert.deepEqual(calls.map(a => Array.from(a)), [["--codex-quota-network"], ["--codex-quota-network", "--no-quotas"]]);
+  assert.deepEqual(calls.map(a => Array.from(a)), [["--codex-quota-network", "--omp-quotas"], ["--codex-quota-network", "--no-quotas"]]);
   assert.equal(mod.reading().weeks.codex.pct, 11);
   assert.equal(mod.reading().weeks[localId].pct, 21);
   assert.equal(mod.reading().weeks[remoteId].pct, 90);
@@ -1213,8 +1225,24 @@ test("a built-in row with nothing of its own is the subscription of its provider
   assert.deepEqual(ids({}, [omp], { links: { [quotaId(omp)]: quotaId(omp) } }), [quotaId(omp)]);
 });
 
+test("without a built-in reading, the source with history keeps the week's trail under a newer reading", () => {
+  const trail = [[now - 20 * HOUR_MS, 0], [now - 10 * HOUR_MS, 10], [now - 2 * HOUR_MS, 24]];
+  const omp = { provider: "codex", source: "omp", account: acct(9).slice(0, 12), acct: acct(9), at: now - 2 * HOUR_MS, week: { pct: 24, resets, trail } };
+  const cli = { provider: "codex", source: "CLI", key: "login", machine: null, acct: acct(9), at: now - 60_000, week: { pct: 29, resets } };
+  const [codex] = subscriptionReadings({}, [omp, cli], {}, now);
+  assert.deepEqual([codex.id, codex.week.pct, codex.source], ["codex", 29, "CLI"]);
+  assert.deepEqual(codex.week.trail.slice(0, 3), trail);
+  // The dashboard's view charts it from the trail's start, not from the online reading.
+  const view = reduce.importedViews({ rows: [] }, [omp, cli], {}, now).codex;
+  assert.deepEqual([view.pct, view.readings[0]], [29, trail[0]]);
+  // Without any trail, the newest still wins alone, as before.
+  const bare = { ...omp, week: { pct: 24, resets } };
+  const [plain] = subscriptionReadings({}, [bare, cli], {}, now);
+  assert.deepEqual([plain.week.pct, plain.week.trail], [29, undefined]);
+});
+
 test("the dashboard draws an online reading and a file of one account once, as Codex", () => {
-  // The owner's case: no Codex sessions, Codex CLI and a quota file read one account, no links.
+  // The owner's case: no Codex sessions, Codex CLI and omp read one account, no links.
   const omp = { v: 1, provider: "codex", source: "omp", account: acct(9).slice(0, 12), acct: acct(9), at: now - 4 * 60_000, week: { pct: 28, resets } };
   const cli = { provider: "codex", source: "CLI", key: "login", machine: null, acct: acct(9), at: now, week: { pct: 29, resets } };
   const state = { [registry.CODEX_QUOTA_NETWORK]: true, [subscriptions.CODEX_SOURCES]: [cli] };
@@ -1257,9 +1285,24 @@ test("the owner's word wins: a link, a self-link to keep a source apart, and a h
   assert.deepEqual(subscriptionReadings({ claude: own }, [same], { hidden, showHidden: true }, now).map(x => x.id), ["claude", id]);
 });
 
+test("omp's switches: recorded limits on unless false, online only for literal true, both local and part of the collection key", () => {
+  const prefs = state => quotaPrefs(k => state[k]);
+  const { OMP_QUOTAS, OMP_QUOTA_NETWORK } = registry;
+  const on = prefs({}), network = prefs({ [OMP_QUOTA_NETWORK]: true });
+  assert.deepEqual([on.ompQuotas, on.ompNetwork], [true, false]);
+  assert.equal(prefs({ [OMP_QUOTA_NETWORK]: "true" }).ompNetwork, false);
+  assert.deepEqual(subscriptions.quotaFlags([], on), ["--omp-quotas"]);
+  assert.deepEqual(subscriptions.quotaFlags([], network), ["--omp-quotas", "--omp-quota-network"]);
+  assert.deepEqual(subscriptions.quotaFlags([], prefs({ [OMP_QUOTAS]: false, [OMP_QUOTA_NETWORK]: true })), ["--no-omp-quotas"]);
+  assert.deepEqual(subscriptions.quotaFlags([], prefs({ [OMP_QUOTAS]: false }), false), []);
+  assert.deepEqual(subscriptions.quotaFlags([], network, false), []);
+  const keys = [on, network, prefs({ [OMP_QUOTAS]: false })].map(p => subscriptions.collectionKey(["claude"], p));
+  assert.equal(new Set(keys).size, 3);
+});
+
 test("the built-in accounts survive the dashboard's scan, its snapshot and its publication", async () => {
   const cli = { provider: "codex", source: "CLI", key: "login", machine: null, acct: acct(3), at: now, week: { pct: 21, resets } };
-  const state = { [registry.CODEX_QUOTA_NETWORK]: true, [subscriptions.CODEX_SOURCES]: [cli] };
+  const state = { [registry.CODEX_QUOTA_NETWORK]: true, [subscriptions.CODEX_SOURCES]: [cli], [registry.OMP_QUOTAS]: false };
   const doc = { rows: [], quotas: [{ ...pi, acct: acct(1) }],
     limits: { claude: { ...claude, acct: acct(1) }, codex: { at: now - HOUR_MS, week: { pct: 11, resets }, acct: acct(3) } } };
   const mod = panel(state, { exec: async () => ({ code: 0, stdout: JSON.stringify(doc) }) });
@@ -1286,7 +1329,7 @@ test("the built-in accounts survive the dashboard's scan, its snapshot and its p
   assert.deepEqual([published.claude.acct, published.codex.acct], [acct(1), acct(3)]);
 });
 
-test("Settings shows a same-account source as merged and keeps it apart on request", () => {
+test("Settings shows a same-account source as merged, keeps it apart on request, and switches omp's limits", () => {
   const dashboard = "agent-usage.limits";
   const same = { ...pi, acct: acct(1) };
   const first = { ...pi, source: "omp", account: "first", acct: acct(2) }, second = { ...pi, account: "second", acct: acct(2) };
@@ -1324,6 +1367,43 @@ test("Settings shows a same-account source as merged and keeps it apart on reque
   draw();
   const masked = [...details].find(([, detail]) => /^Same account as Claude/.test(detail))[0];
   assert.doesNotMatch(masked, /example/);
+  // omp's card: recorded limits on by default, online only once turned on.
+  assert.match(details.get("Recorded limits"), /up to an hour old/);
+  assert.match(details.get("Online limits"), /Anthropic or OpenAI/);
+  click("omp-quotas");
+  assert.equal(state[registry.OMP_QUOTAS], false);
+  assert.match(details.get("Online limits"), /Turn on recorded limits/);
+  click("omp-quotas");
+  click("omp-network");
+  assert.deepEqual([state[registry.OMP_QUOTAS], state[registry.OMP_QUOTA_NETWORK]], [true, true]);
+});
+
+test("a source's own trail reaches its chart, alone and joined to the built-in week", () => {
+  const minute = 60_000, start = resets - WEEK_MS;
+  const trail = [[start + 2 * HOUR_MS, 5], [start + 20 * HOUR_MS, 12], [now - 2 * HOUR_MS, 20]];
+  const omp = { provider: "codex", source: "omp", account: "abc", at: now - minute, week: { pct: 22, resets, trail } };
+  // Alone: every point of its history is a reading of the chart.
+  const alone = reduce.importedViews({ rows: [] }, [omp], {}, now)[quotaId(omp)];
+  assert.deepEqual(alone.readings, [...trail, [omp.at, 22]]);
+  // Joined to a built-in week, manually or by account: both trails, in time order.
+  const own = [[start + 10 * HOUR_MS, 9]];
+  const native = { at: now - 30 * minute, week: { pct: 21, resets, trail: own, samples: [], restarts: [] }, acct: acct(6) };
+  const links = { [quotaId(omp)]: "codex" };
+  const joined = subscriptionReadings({ codex: native }, [omp], { links }, now)[0];
+  assert.deepEqual(joined.week.trail, [trail[0], own[0], trail[1], trail[2], [native.at, 21]]);
+  assert.equal(joined.week.pct, 22);
+  assert.deepEqual(subscriptionReadings({ codex: native }, [{ ...omp, acct: acct(6) }], {}, now)[0].week, joined.week);
+  const chart = reduce.importedViews({ rows: [], codex: native }, [omp], { links }, now).codex;
+  assert.deepEqual(chart.readings, [trail[0], own[0], trail[1], trail[2], [native.at, 21], [omp.at, 22]]);
+  // Points from before a restart either side recorded are of the limit before it.
+  const restart = start + 30 * HOUR_MS;
+  const after = { ...native, week: { ...native.week, restarts: [[restart, 15]] } };
+  assert.deepEqual(subscriptionReadings({ codex: after }, [omp], { links }, now)[0].week.trail, [own[0], trail[2], [native.at, 21]]);
+  const fell = { ...omp, week: { ...omp.week, restarts: [[restart, 30]] } };
+  assert.deepEqual(subscriptionReadings({ codex: native }, [fell], { links }, now)[0].week.trail, [own[0], trail[2], [native.at, 21]]);
+  // A held drop leaves its trail in the history, under the built-in reading.
+  const held = subscriptionReadings({ codex: native }, [{ ...omp, at: native.at + minute, week: { ...omp.week, pct: 10 } }], { links }, now)[0];
+  assert.deepEqual([held.week.pct, held.week.trail], [21, [trail[0], own[0], trail[1], trail[2]]]);
 });
 
 test("a hidden destination takes no part in the automatic merge either; a link into it still holds", () => {

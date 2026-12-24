@@ -301,7 +301,8 @@ function startCollection(cx, view) {
   const pending = new Set([null]);
   // Align remote days and hours with the local history.
   const tz = view.localTz ?? null;
-  const flags = [...(withDevcontainers ? [] : ["--no-devcontainers"]), ...AGENT_IDS.filter((a) => !on.includes(a)).map((a) => `--no-${a}`), ...quotaFlags(on, prefs)];
+  const base = [...(withDevcontainers ? [] : ["--no-devcontainers"]), ...AGENT_IDS.filter((a) => !on.includes(a)).map((a) => `--no-${a}`)];
+  const flags = [...base, ...quotaFlags(on, prefs)];
   const others = machines().filter(m => m.name !== null);
   const answers = new Map();
   const ready = [];
@@ -333,7 +334,7 @@ function startCollection(cx, view) {
         // All launches resume in one Herdr task. Repeated hashing can exhaust its 500 ms budget.
         collector ??= prepareRemote(text);
         startChecks(machine);
-        r = await runRemote(exec, machine, collector, [...flags, "--no-quotas"], {
+        r = await runRemote(exec, machine, collector, [...base, ...quotaFlags(on, prefs, false), "--no-quotas"], {
           tz, timeout: COLLECT_TIMEOUT, current: live,
         });
       }

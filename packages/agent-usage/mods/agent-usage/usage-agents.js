@@ -18,6 +18,10 @@ export const COLLECT_DEVCONTAINERS = "agent-usage.collectDevcontainers";
 export const AGY_QUOTA_NETWORK = "agent-usage.agyQuotaNetwork";
 export const CODEX_QUOTA_NETWORK = "agent-usage.codexQuotaNetwork";
 export const COPILOT_QUOTA_NETWORK = "agent-usage.copilotQuotaNetwork";
+// omp's limits, written as local quota files by the collector: its recorded snapshots (on unless
+// false), and with the second switch (literal true only) fresh ones it may ask the providers for.
+export const OMP_QUOTAS = "agent-usage.ompQuotas";
+export const OMP_QUOTA_NETWORK = "agent-usage.ompQuotaNetwork";
 
 export const AGENTS = [
   { id: "claude", name: "Claude", long: "Claude Code", icon: "icons/claude.svg", files: "~/.claude/projects",

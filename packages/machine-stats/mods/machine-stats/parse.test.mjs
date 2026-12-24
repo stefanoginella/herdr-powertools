@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  SH, WIN_ONCE, WIN_EXTRA, EXTRA_PARTS, TYPEPERF_TAIL, WIN_COUNTERS, winCounters, osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats, parts, shownKey,
+  SH, NVIDIA_ARGS, WIN_ONCE, WIN_EXTRA, EXTRA_PARTS, TYPEPERF_TAIL, WIN_COUNTERS, winCounters, osFromUname, parseSh, parseWinOnce, parseTypeperf, parseNvidia, windowsStats, parts, shownKey,
 } from "./parse.js";
 
 test("osFromUname", () => {
@@ -102,12 +102,12 @@ test("a suspended NVIDIA GPU is left asleep: nvidia-smi isn't run", { skip: proc
         mkdirSync(join(gpus, `gpu${i}`, "power"), { recursive: true });
         writeFileSync(join(gpus, `gpu${i}`, "power", "runtime_status"), `${state}\n`);
       });
-      const smi = "nvidia-smi() { echo '12, 45, 20.5, Some GPU, 300, 100, 8192'; }";
+      const smi = "nvidia-smi() { echo '12, 45, 20.5, Some GPU, 300, 100, 8192, 0'; }";
       return execFileSync("sh", ["-c", `${smi}\n${nv}\nnv "$1"; echo done=1`, "sh", gpus]).toString();
     };
     assert.equal(read("suspended"), "done=1\n");
-    assert.match(read("active"), /^gpu=12\n[\s\S]*done=1\n$/);
-    assert.match(read(), /^gpu=12\n/, "no runtime_status to read: asked as before");
+    assert.match(read("active"), /^nvcard=12, .*\ndone=1\n$/);
+    assert.match(read(), /^nvcard=12, /, "no runtime_status to read: asked as before");
     assert.equal(read("active", "suspended"), "done=1\n", "one of several asleep: none is read");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -917,4 +917,64 @@ test("on Windows: typeperf's own header is read by the names WIN_ONCE told", { s
   assert.ok(p.availBytes > 0, `available memory, from: ${text(perf).slice(0, 2000)}`);
   // On a Windows whose names are all ASCII (English), the names change nothing.
   if (answer.counters.every((c) => !c || /^[\x20-\x7e]*$/.test(c))) assert.deepEqual(p, parseTypeperf(text(perf), answer.drive));
+});
+
+test("Linux and Windows count each NVIDIA index once, including a busy GPU after an idle one", () => {
+  const rows = [
+    '100, 74, 230.5, "Model A, OEM", 1410, 4096, 8192, 7',
+    "0, 42, 20.5, Model B, 210, 0, 24576, 2",
+  ];
+  const lines = ["warning,bad,data,device,foo,bar,0,7", ...rows, rows[0]];
+  const linux = parseSh("os=linux\n" + lines.map((line) => "nvcard=" + line).join("\n"));
+  const windows = windowsStats({}, parseNvidia(lines.join("\r\n")), {});
+  for (const s of [linux, windows]) {
+    assert.deepEqual(s.more.gpus.map((g) => [g.index, g.gpuName]), [[2, "Model B"], [7, "Model A, OEM"]]);
+    assert.equal(s.gpu, 50);
+    assert.equal(s.temp, 74);
+    assert.equal(s.gpuW, 251);
+    assert.equal(s.more.vramUsed, 4 * 2 ** 30);
+    assert.equal(s.more.vramTotal, 32 * 2 ** 30);
+  }
+});
+
+test("missing GPU readings do not lower the mean or give partial totals", () => {
+  const g = parseNvidia("N/A, 41, [N/A], X, 210, N/A, 8192, 0\n80, N/A, 100, X, 900, 2048, 8192, 1");
+  assert.equal(g.gpu, 80);
+  assert.equal(g.gpuTemp, 41);
+  assert.equal(g.gpuW, null);
+  assert.equal(g.vramUsed, null);
+  assert.equal(g.vramTotal, 16 * 2 ** 30);
+  assert.equal(g.gpuName, "X");
+});
+
+test("a change can move between GPUs while the average stays the same", () => {
+  const key = (a, b, power) => shownKey(parseSh(
+    `os=linux\nnvcard=${a},40,${power},X,300,0,8192,0\nnvcard=${b},40,20,X,300,0,8192,1`));
+  assert.notEqual(key(100, 0, 24), key(0, 100, 24));
+  assert.equal(key(100, 0, 24.01), key(100, 0, 24.02));
+});
+
+test("the Linux probe keeps all GPU rows in one call", { skip: process.platform === "win32" }, () => {
+  // No real GPU's state: a suspended one on this computer would end the probe early.
+  const probe = SH.slice(SH.indexOf("nv() {"), SH.indexOf('case "$(uname')).replaceAll("nvidia-smi", "mockgpu")
+    .replace("/sys/bus/pci/drivers/nvidia", "/nonexistent");
+  const script = 'exec 3>&2\nmockgpu() { echo "$@" >&3; cat; }\n' + probe + "\nnv";
+  const input = "0, 40, 10, X, 300, 10, 2048, 0\n100, 75, 90, X, 900, 200, 2048, 1\n";
+  const result = spawnSync("sh", ["-c", script], { input, encoding: "utf8" });
+  assert.equal(result.status, 0);
+  assert.equal(result.stderr.trim(), NVIDIA_ARGS.join(" "));
+  assert.equal(parseSh(result.stdout).gpu, 50);
+});
+
+test("multi-GPU refreshes follow visible VRAM text and bar changes", () => {
+  const key = (used, total = 8192, other = 0) => shownKey(parseSh(
+    `os=linux\nnvcard=0,40,20,X,300,${used},${total},0\nnvcard=0,40,20,X,300,${other},8192,1`));
+  assert.equal(key(1024), key(1025), "same text and rounded bar");
+  assert.equal(key(1100, 8192), key(1100, 8193), "same capacity text and rounded bar");
+  assert.notEqual(key(1023), key(1024), "12% to 13% with unchanged text");
+  assert.notEqual(key(0), key(1), "zero to a tiny allocation");
+  assert.notEqual(key(1024, 8192, 52), key(1025, 8192, 51), "per-card text changes at fixed total");
+  assert.notEqual(key(26, 8192, 25), key(26, 8192, 26), "only combined text changes");
+  assert.equal(key(110600, 163840), key(110700, 163840), "whole GiB above 100");
+  assert.notEqual(key("N/A"), key(0), "missing to known");
 });
