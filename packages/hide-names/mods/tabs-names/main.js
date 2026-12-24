@@ -10,6 +10,8 @@ import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarM
 import * as alias from "./alias.js";
 // names: seasonal pictures in place of the icons.
 import { goodie } from "./goodie.js";
+// names: a sleeping agent's moon and name.
+import { leadPane } from "./asleep.js";
 // names: panel buttons in toolbar order.
 import { panelTools } from "./panels.js";
 
@@ -29,15 +31,6 @@ function label(tab, lead) {
   const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
   const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
   return (tab.name === prog || !tab.named) && telling ? live : base;
-}
-
-// An agent put to sleep (the agent-sleep mod's label) keeps its name, with a moon for an icon.
-function withSleep(lead) {
-  const saved = terminals().find(x => x.address === lead?.terminal)?.labels?.["powertools.sleep"];
-  if (!saved || lead.program?.agent) return lead;
-  let title = lead.title;
-  try { title = JSON.parse(saved).name; } catch {}
-  return { ...lead, title, program: { ...lead.program, agent: true, icon: "mods/tabs-names/moon.svg", tint: true } };
 }
 
 // Black or white text, whichever reads better on a program's background.
@@ -353,7 +346,7 @@ export default class Tabs extends View {
         cx.notify();
       })
       .children(tabs.map((tab, i) => {
-        const lead = withSleep(allPanes.find(p => p.tab === tab.id && p.program?.agent) ?? allPanes.find(p => p.tab === tab.id));
+        const lead = leadPane(allPanes.filter(p => p.tab === tab.id), terminals()); // names: with sleeping agents
         const program = lead?.program;
         // names: the same made-up name as the tab in the row.
         const name = hidden ? alias.label(label(tab, lead), program?.name) : label(tab, lead);
@@ -431,7 +424,7 @@ export default class Tabs extends View {
     const landing = moving ? this.drag.gap : null;
     const marker = () => div().absolute().top(6).w(2).h(TAB_HEIGHT - 12).rounded(1).bg(t.accent);
     const item = (c, i) => {
-      const lead = withSleep(allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id));
+      const lead = leadPane(allPanes.filter(p => p.tab === c.id), terminals()); // names: with sleeping agents
       const program = lead?.program;
       // names: a tab's number and a bare program's name stay; the rest is made up.
       const name = hidden ? alias.label(label(c, lead), program?.name) : label(c, lead);

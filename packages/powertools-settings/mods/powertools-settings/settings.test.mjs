@@ -294,4 +294,9 @@ test("Agent Sleep starts off, and offers its delay only while it is on", () => {
   assert.equal(controls.get("sleep-after").value, "12");
   controls.get("sleep-after").click("24");
   assert.equal(state["powertools.features"].agent_sleep_hours, "24");
+  // A value that isn't a boolean, from a hand edit: only true turns Agent Sleep on, only false turns the others off.
+  state["powertools.features"] = { agent_sleep: "false", machine_stats: 0 };
+  mod.available.machine_stats = true;
+  mod.features({});
+  assert.deepEqual([controls.get("feature-agent_sleep").on, controls.get("feature-machine_stats").on], [false, true]);
 });

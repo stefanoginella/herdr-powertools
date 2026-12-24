@@ -14,7 +14,7 @@ const blocks = [
 ];
 
 // Agent Sleep stops programs, so it is the one feature that starts off.
-const wanted = (prefs, key) => prefs?.[key] ?? key !== "agent_sleep";
+const wanted = (prefs, key) => key === "agent_sleep" ? prefs?.[key] === true : prefs?.[key] !== false;
 
 function find(node, id) {
   if (node?.id === id) return node;

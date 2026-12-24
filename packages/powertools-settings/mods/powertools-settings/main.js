@@ -305,7 +305,7 @@ export default class PowerToolsSettings extends View {
         return row(t, title, detail, div().text_size(12).text_color(t.dim).child(why));
       }
       // Agent Sleep stops programs: off until it is turned on.
-      const on = prefs[key] ?? key !== "agent_sleep";
+      const on = key === "agent_sleep" ? prefs[key] === true : prefs[key] !== false;
       return row(t, title, detail, toggle(t, "feature-" + key, title, on, () => this.setFeature(key, !on)));
     };
     const seconds = intervals.some(([value]) => value === prefs.stats_interval) ? prefs.stats_interval : "10";
