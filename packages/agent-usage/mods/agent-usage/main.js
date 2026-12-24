@@ -49,8 +49,8 @@ import * as alias from "./alias.js";
 import { collectorPath, runLocal } from "./local-run.js";
 import { prepareRemote, runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
-import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, COLLECT_DEVCONTAINERS } from "./usage-agents.js";
-import { beginCheck, beginClaudeCheck, beginCodexCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt, visibleAgy } from "./subscriptions.js";
+import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, COLLECT_DEVCONTAINERS, supportsMistral } from "./usage-agents.js";
+import { beginCheck, beginClaudeCheck, beginCodexCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt, visibleAgy, POLL_SOURCES } from "./subscriptions.js";
 import { simpleMode, modeRevision } from "./usage-mode.js";
 import { compactView } from "./compact.js";
 import UsageSettings from "./settings.js";
@@ -200,6 +200,7 @@ const kindOf = (a) => {
   const key = a?.program?.key;
   if (AGENT_IDS.includes(key)) return key;
   const name = (a?.app ?? "").toLowerCase();
+  if (key === "vibe" || /\bvibe\b/.test(name)) return "mistral";
   if (key === "antigravity" || /\b(agy|antigravity)\b/.test(name)) return "agy";
   return AGENT_IDS.find((id) => id !== "agy" && name.includes(id)) ?? null;
 };
@@ -293,8 +294,10 @@ function startCollection(cx, view) {
     const copilot = prefs.copilotOnline && on.includes("copilot") && beginCheck(shared, setShared, "copilot", machine);
     const claude = prefs.claudeOnline && beginClaudeCheck(shared, setShared, machine);
     const codex = prefs.codexOnline && beginCodexCheck(shared, setShared, machine);
-    if (agy || copilot || claude || codex) checks.set(machine, limits => {
+    const mistral = prefs.mistralOnline && on.includes("mistral") && beginCheck(shared, setShared, "mistral", machine);
+    if (agy || copilot || claude || codex || mistral) checks.set(machine, limits => {
       if (claude) claude(limits?.claudeOnline);
+      if (mistral) mistral(limits?.mistral, limits?.mistralSignedOut);
       if (codex) codex(limits);
       if (agy) agy(limits?.agy);
       if (copilot) copilot(limits?.copilotOnline);
@@ -598,7 +601,7 @@ export default class Usage extends View {
       // Before cacheAt, snapshots could contain a different login’s trail.
       if (s.weeks.copilot?.cacheKey && !s.cacheAt) return;
       if (s.accounts?.copilot && !s.weeks.copilot?.cacheKey) return;
-      this.buildCliViews(s, quotaPrefs(shared));
+      this.buildOnlineViews(s, quotaPrefs(shared));
       this.snap = s;
       this.version++;
       this.rising(cx);
@@ -684,6 +687,7 @@ export default class Usage extends View {
         this.snap = this.data = null;
         this.cliViews = {};
         this.cliSig = null;
+        this.mistralView = null;
         this.memo = null;
         this.version++;
       }
@@ -694,12 +698,19 @@ export default class Usage extends View {
     }
   }
 
+  mistralPoll(snap, prefs) {
+    const poll = prefs.mistralOnline && shared(POLL_SOURCES)?.mistral;
+    return poll?.at > (snap.weeks.mistral?.at ?? 0) ? poll : null;
+  }
+
   // Keep the snapshot's offline views intact. CLI readings live in shared
   // state and can change between collections, including from a sidebar poll.
-  buildCliViews(snap, prefs) {
+  buildOnlineViews(snap, prefs) {
+    const now = Date.now();
+    const poll = this.mistralPoll(snap, prefs);
+    this.mistralView = poll && weekView({ rows: this.data?.rows ?? [], mistral: { at: poll.at, month: poll } }, now, "mistral");
     this.cliSig = cliKey(prefs);
     this.cliViews = {};
-    const now = Date.now();
     for (const source of prefs.claudeSources) {
       const id = source.id;
       // The CLI gives no account id. Never mix its week with a statusline or linked reading.
@@ -728,21 +739,22 @@ export default class Usage extends View {
 
   // Also when a visibility changed: the file imports are grouped again from the collection in
   // memory (a restored snapshot's wait for one: reading() leaves them out meanwhile).
-  followCli(cx) {
+  followOnline(cx) {
+    if (!this.snap || this.onlinePending) return;
     const prefs = quotaPrefs(shared);
     const stale = this.data && !sameHidden(this.snap, prefs);
-    if (!this.snap || this.cliPending || (this.cliSig === cliKey(prefs) && !stale)) return;
-    this.cliPending = true;
+    if (!stale && this.cliSig === cliKey(prefs) && this.mistralView?.at === this.mistralPoll(this.snap, prefs)?.at) return;
+    this.onlinePending = true;
     cx.spawn(async task => {
       await task.sleep(0);
-      this.cliPending = false;
+      this.onlinePending = false;
       // A cancelled preview drops its snapshot while this task sleeps.
       if (!this.snap) return;
       const live = quotaPrefs(shared);
       if (this.data && !sameHidden(this.snap, live)) {
         this.snap = { ...this.snap, hidden: live.hidden, imports: importedViews(this.data, this.snap.quotas ?? [], live, this.snap.at) };
       }
-      this.buildCliViews(this.snap, live);
+      this.buildOnlineViews(this.snap, live);
       this.version++;
       this.shapes.clear();
       task.notify();
@@ -783,7 +795,7 @@ export default class Usage extends View {
     if (!current()) return;
     // A reading linked to a built-in agent is drawn in that agent's place, with its projects:
     // the colors go by what is drawn. Codex's online readings are linked at each rebuild
-    // (buildCliViews()), from the rows kept in the snapshot.
+    // (buildOnlineViews()), from the rows kept in the snapshot.
     // A source of Codex's account joins it without a link, an online one maybe after this scan. With
     // no reading of its own (no session files), the Codex row takes the account of its sources
     // when they name one (sourceGroups()).
@@ -846,7 +858,7 @@ export default class Usage extends View {
       this.hoverBar = null;
     }
     this.data = data;
-    this.buildCliViews(snap, quotaPrefs(shared));
+    this.buildOnlineViews(snap, quotaPrefs(shared));
     this.localTz = data.tz;
     this.cache = new Map(RANGES.map((r) => [`${r.id}|`, ranges[r.id]]));
     this.pending.clear();
@@ -1088,8 +1100,7 @@ export default class Usage extends View {
 
   zoom() { return Number(settings()?.zoom) || 1; }
 
-  // The verdict, the rulers and the default focus, at the snapshot's own moment: the chart is of
-  // that moment too, so all say the same until the next collection.
+  // Each forecast uses the time of its chart, including views rebuilt after a poll.
   reading() {
     const prefs = quotaPrefs(shared);
     const key = `${this.version}|${JSON.stringify(prefs)}`;
@@ -1101,7 +1112,9 @@ export default class Usage extends View {
     const saved = sameHidden(s, prefs) ? s?.imports : null;
     const imports = cli && prefs.codexSources.length ? withoutCodex(saved) : saved;
     const weeks = { ...dashboardWeeks(s?.weeks, prefs.online), ...imports, ...cli, ...(prefs.copilotOnline && s?.accounts) };
+    if (this.mistralView) weeks.mistral = this.mistralView;
     for (const id of Object.keys(weeks)) {
+      if (id === "mistral" && !prefs.mistralOnline) { delete weeks[id]; continue; }
       weeks[id] = linkedViewAt(weeks[id], wallTime);
     }
     const ids = Object.keys(weeks);
@@ -1195,7 +1208,8 @@ export default class Usage extends View {
     try {
       return (await readTextFile(dir + "/mod.json")) != null && (await readTextFile(dir + "/settings.js")) != null
         && (await readTextFile(dir + "/usage-mode.js")) != null
-        && (await readTextFile(dir + "/settings-forecast.js")) != null;
+        && (await readTextFile(dir + "/settings-forecast.js")) != null
+        && await supportsMistral(readTextFile, dir);
     } catch { return false; }
   }
 
@@ -2615,7 +2629,7 @@ export default class Usage extends View {
     const t = theme();
     const enabled = agentsOn(shared);
     this.followSettings(cx, enabled);
-    this.followCli(cx);
+    this.followOnline(cx);
     const root = v_flex().id("usage").size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(BODY)
       .track_focus(this.handle).tab_index(0).tab_stop(false)
       .on_key_down((e, cx) => this.key(e, cx))
@@ -2643,7 +2657,7 @@ export default class Usage extends View {
     if (!matching && (this.snap || shared(DASHBOARD_LIMITS))) {
       const limits = shared(DASHBOARD_LIMITS) ?? {};
       const value = id => enabled.includes(id) ? limits[id] : null;
-      const rows = widgetRows(value("claude"), value("codex"), Date.now(), value("copilot"), value("agy"), limits.quotas, prefs, enabled.includes("copilot") ? limits.online : []);
+      const rows = widgetRows(value("claude"), value("codex"), Date.now(), value("copilot"), value("agy"), limits.quotas, prefs, enabled.includes("copilot") ? limits.online : [], value("mistral"));
       const list = v_flex().px(PAD).py(10);
       for (const row of rows) {
         list.child(this.quotaRow(t, row.agent, row.reset ? row.words : `${row.pct}%`, row.label));

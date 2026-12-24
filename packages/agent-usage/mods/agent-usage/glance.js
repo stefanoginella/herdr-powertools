@@ -27,7 +27,7 @@ import { layoutOptions, readTextFile, exec, home, theme, settings, layout, run, 
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, limitRows, widgetForecast, levelColor, dur } from "./limits.js";
 import { agentIcon } from "./usage-icon.js";
 import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
-import { quotaPrefs, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour, ompFlags } from "./subscriptions.js";
+import { quotaPrefs, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour, ompFlags, MISTRAL_LOGIN, logInToMistral } from "./subscriptions.js";
 import { WEEK_MS } from "./pace.js";
 import { runLocal } from "./local-run.js";
 import { sh } from "./sh.js";
@@ -35,7 +35,8 @@ import { sh } from "./sh.js";
 const usageOn = () => (shared("powertools.features") ?? layoutOptions()).agent_usage !== false;
 const CACHE = () => `${home()}/.claude/statusline/.usage-cache.json`;
 // The state lock can take up to 15 s after any online request has finished.
-const LIMITS_TIMEOUT = 20_000, ONLINE_TIMEOUT = 35_000;
+// Mistral can ask twice, with the API key and then with the browser sign-in.
+const LIMITS_TIMEOUT = 20_000, ONLINE_TIMEOUT = 35_000, MISTRAL_TIMEOUT = 50_000;
 const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
 const CODEX_SESSIONS = () => `${home()}/.codex/sessions`;
 const SIDE_ID = "usage-side", SIDE_H = 62, SIDE_H3 = 84, MAX_ROWS = 6;
@@ -44,6 +45,7 @@ const heightFor = rows => rows < 3 ? SIDE_H : SIDE_H3 + (Math.min(MAX_ROWS, rows
 export const DASHBOARD_LIMITS = "agent-usage.limits";
 const TICK = 60_000;
 const SLOW_POLL = 5 * 60_000;
+const LOGIN_WAIT = 10 * 60_000;
 // The newest Codex session file of the last two day folders (<year>/<month>/<day>), and the last
 // lines of its tail with a reading (codexLast picks the newest that is no copy). The folder is the
 // script's argument, never part of its text.
@@ -77,10 +79,8 @@ function snapshotCodex(s) {
   };
 }
 
-// Copilot's month in the dialog's snapshot, as the limits step gives it. A dated unlimited
-// reading is kept: newer than a finite one, it takes the row away.
-function snapshotCopilot(s) {
-  const w = s?.weeks?.copilot;
+// Keep a dated unlimited Copilot reading so it can retire an older finite one.
+function snapshotMonth(w) {
   if (!w || w.at == null) return null;
   if (w.none && !w.stale && !w.free && !w.unlimited && w.entitlement !== 0) return null;
   return { at: w.at, cacheMachine: w.cacheMachine, cacheKey: w.cacheKey, pct: w.pct ?? null, resets: w.end ?? w.stale ?? null, start: w.start ?? null,
@@ -116,7 +116,7 @@ function snapshotLimits(s) {
   const claude = snapshotWeek(s.weeks.claude);
   if (claude && s.acct?.claude) claude.acct = s.acct.claude;
   return { at: s.at, agents: s.agents, scanAt: s.scanAt, cacheAt: s.cacheAt, claude, codex: snapshotCodex(s),
-    copilot: snapshotCopilot(s), agy: snapshotAgy(s.weeks.agy), quotas, quotasAt: s.quotasAt, online: s.online ?? [] };
+    copilot: snapshotMonth(s.weeks.copilot), mistral: snapshotMonth(s.weeks.mistral), agy: snapshotAgy(s.weeks.agy), quotas, quotasAt: s.quotasAt, online: s.online ?? [] };
 }
 
 export function publishLimits(s) {
@@ -146,6 +146,8 @@ export default class Glance {
     this.codexKeep = {}; // codexPick's held readings and resets, keyed by "week" or duration in ms
     this.codexAt = 0;
     this.copilot = null;   // its month: the limits step's or the snapshot's, the newer
+    this.mistral = null;
+    this.mistralAt = 0;
     this.agy = null;
     this.agyAt = 0;
     this.claudeOnlineAt = 0;
@@ -209,6 +211,10 @@ export default class Glance {
       const cli = doc?.limits?.copilotOnline;
       next.cli = cli ? { ...cli, machine: null } : null;
     }
+    const mistral = doc?.limits?.mistral;
+    if (mistral?.at > (next.mistral?.at ?? 0) && quotaPrefs(shared).mistralOnline) {
+      next.mistral = { at: mistral.at, ...mistral.month };
+    }
     if (doc || onlineCopilot) setShared(POLL_SOURCES, next);
     this.syncSources(settingsSources(shared));
   }
@@ -216,6 +222,10 @@ export default class Glance {
   syncSources(update) {
     this.quotas = update.quotas ?? [];
     this.copilot = update.copilot ?? null;
+    if (this.prefs.mistralOnline && update.mistral?.at > (this.mistral?.at ?? 0)) {
+      this.mistral = update.mistral;
+      this.mistralAt = Math.max(this.mistralAt, Math.min(update.mistral.at, Date.now()));
+    }
     this.online = this.prefs.copilotOnline ? update.online ?? [] : [];
   }
 
@@ -272,10 +282,12 @@ export default class Glance {
       // Local quota files work even when all agents are disabled. They share the Node poll.
       const onlineCodex = active && on("codex") && this.prefs.codexOnline && (manual || now - this.codexOnlineAt >= SLOW_POLL);
       if (onlineCodex) this.codexOnlineAt = now;
+      const onlineMistral = active && on("mistral") && this.prefs.mistralOnline && (manual || this.waitsForLogin(now) || now - this.mistralAt >= SLOW_POLL);
+      if (onlineMistral) this.mistralAt = now;
       // Codex's session file is read before the limits step reads the login (codexLogin): every
       // reading in it is then older than that login, and one from before a switch to it is left out.
       const tail = on("codex") && checkCodex ? this.readCodexFile() : null;
-      const limits = () => this.readLimits(on, onlineCopilot, onlineCodex, onlineClaude, active);
+      const limits = () => this.readLimits(on, onlineCopilot, onlineCodex, onlineClaude, onlineMistral, active);
       const step = tail ? tail.then(limits) : limits();
       const [doc, local, codex, agy] = await Promise.all([
         step,
@@ -294,6 +306,7 @@ export default class Glance {
       const sources = quotaPrefs(shared);
       this.prefs.claudeSources = sources.claudeSources;
       this.prefs.codexSources = sources.codexSources;
+      this.prefs.mistralSignedOut = sources.mistralSignedOut;
       this.publishSources(doc, now, onlineCopilot);
       if (dashboardAt !== this.dashboardAt) {
         if (this.updateShown(Date.now())) cx.notify();
@@ -333,11 +346,13 @@ export default class Glance {
   rows(now, prefs, makeRows = widgetRows, enabled = this.enabled) {
     const on = (id) => enabled.includes(id);
     return makeRows(on("claude") ? this.reading : null, on("codex") ? this.codex : null, now, on("copilot") ? this.copilot : null,
-      on("agy") && prefs.online ? this.agy : null, this.quotas, prefs, on("copilot") ? this.online : []);
+      on("agy") && prefs.online ? this.agy : null, this.quotas, prefs, on("copilot") ? this.online : [], on("mistral") ? this.mistral : null);
   }
 
   updateShown(now) {
-    const shown = this.rows(now, this.prefs);
+    let shown = this.rows(now, this.prefs);
+    // A saved reading must not hide that the checks have stopped.
+    if (this.prefs.mistralSignedOut) shown = [...shown.filter(x => x.agent !== "mistral"), { agent: "mistral", label: "Mistral", login: true }];
     this.allHidden = !shown.length && Object.keys(this.prefs.hidden).length > 0 && this.rows(now, { ...this.prefs, showHidden: true }).length > 0;
     const sig = JSON.stringify([shown, this.allHidden]);
     if (sig === this.sig) return false;
@@ -346,10 +361,15 @@ export default class Glance {
     return true;
   }
 
+  // Every tick until the sign-in is there, for the first minutes after it was started.
+  waitsForLogin(now) {
+    return this.prefs.mistralSignedOut && now - (shared(MISTRAL_LOGIN) ?? 0) < LOGIN_WAIT;
+  }
+
   // The collector's limits step. Keep the previous local files on failure (e.g. no Node).
   // `active`: whether this poll may go online. omp's recorded limits are read either way.
-  async readLimits(on, onlineCopilot, onlineCodex, onlineClaude, active) {
-    let finish, finishClaude, finishCodex, doc;
+  async readLimits(on, onlineCopilot, onlineCodex, onlineClaude, onlineMistral, active) {
+    let finish, finishClaude, finishCodex, finishMistral, doc;
     try {
       const flags = ["claude", "codex", "copilot"].filter((a) => !on(a)).map((a) => `--no-${a}`);
       const prefs = quotaPrefs(shared);
@@ -365,15 +385,21 @@ export default class Glance {
         flags.push("--codex-quota-network");
         finishCodex = beginCodexCheck(shared, setShared);
       }
+      if (onlineMistral && quotaPrefs(shared).mistralOnline) {
+        flags.push("--mistral-quota-network");
+        finishMistral = beginCheck(shared, setShared, "mistral");
+      }
       flags.push(...ompFlags({ ...prefs, ompNetwork: prefs.ompNetwork && active }));
       // omp is a child of the collector, bounded like the online checks.
-      const r = await runLocal(["--limits", ...flags], onlineCopilot || onlineCodex || onlineClaude || prefs.ompQuotas ? ONLINE_TIMEOUT : LIMITS_TIMEOUT);
+      const r = await runLocal(["--limits", ...flags], finishMistral ? MISTRAL_TIMEOUT
+        : onlineCopilot || onlineCodex || onlineClaude || prefs.ompQuotas ? ONLINE_TIMEOUT : LIMITS_TIMEOUT);
       if (r.code === 0) doc = JSON.parse(r.stdout);
     } catch {} finally {
       if (usageOn()) {
         finish?.(doc?.limits?.copilotOnline);
         finishClaude?.(doc?.limits?.claudeOnline);
         finishCodex?.(doc?.limits);
+        finishMistral?.(doc?.limits?.mistral, doc?.limits?.mistralSignedOut);
       }
     }
     return doc;
@@ -509,6 +535,7 @@ export default class Glance {
     const prefs = quotaPrefs(shared);
     const repoll = this.enabled.join() !== enabled.join() || this.prefs.online !== prefs.online || this.prefs.copilotOnline !== prefs.copilotOnline ||
       this.prefs.codexOnline !== prefs.codexOnline || this.prefs.claudeOnline !== prefs.claudeOnline ||
+      this.prefs.mistralOnline !== prefs.mistralOnline ||
       this.prefs.ompQuotas !== prefs.ompQuotas || this.prefs.ompNetwork !== prefs.ompNetwork;
     if (repoll || JSON.stringify(this.prefs) !== JSON.stringify(prefs)) {
       this.enabled = enabled;
@@ -516,6 +543,10 @@ export default class Glance {
       if (!prefs.claudeOnline) this.claudeOnlineAt = 0;
       if (!prefs.codexOnline) this.codexOnlineAt = 0;
       if (!prefs.online) this.agy = null;
+      if (!prefs.mistralOnline) {
+        this.mistral = null;
+        this.mistralAt = 0;
+      }
       if (!prefs.online || !enabled.includes("agy")) this.agyAt = 0;
       if (!prefs.copilotOnline || !enabled.includes("copilot")) {
         this.copilotOnlineAt = 0;
@@ -565,6 +596,19 @@ export default class Glance {
       .tooltip("Refresh usage").child(svg("mods/agent-usage/refresh.svg").size(12));
   }
 
+  // The widget itself opens the dialog on a click.
+  logIn(cx) {
+    cx.stop_propagation();
+    logInToMistral(run, setShared, home());
+  }
+
+  loginButton(t, h = 15) {
+    return h_flex().id("usage-mistral-login").h(h).px(7).flex_none().items_center().rounded(4)
+      .bg(t.solid).text_color(t.solid_foreground).text_size(10.5).font_semibold()
+      .tab_index(0).role("button").accessibility_label("Log in to Mistral").cursor_pointer()
+      .hover((st) => st.bg(t.accent)).on_click((_e, cx) => this.logIn(cx)).child("Log in");
+  }
+
   track(t, x, h, tickH) {
     const color = x.old ? t.dim : levelColor(x.level, t);
     return div().relative().w_full().h(h).flex_none().rounded(h / 2).bg(t.hover)
@@ -573,6 +617,7 @@ export default class Glance {
   }
 
   tip(x) {
+    if (x.login) return "Mistral Vibe is signed out on this computer. Log in to see its limit.";
     if (x.reset) return `${x.label} · Awaiting reading since the reset`;
     const reading = x.old && x.level !== "out" ? x.words : `${x.pct}% used · ${x.words}`;
     const source = x.source && !x.label.split(" · ").includes(x.source) ? ` · ${x.source}` : "";
@@ -605,8 +650,9 @@ export default class Glance {
       row.child(h_flex().gap(5).items_center()
         .child(agentIcon(x.agent, 12))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.weekly ? `${x.label} week` : x.month ? `${x.label} month` : x.label))
-        .when(!x.reset, (d) => d.child(div().font_family(mono).text_size(13).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`))));
-      if (!x.reset) row.child(this.track(t, x, 4, 8));
+        .when(Boolean(x.login), (d) => d.child(this.loginButton(t)))
+        .when(!x.reset && !x.login, (d) => d.child(div().font_family(mono).text_size(13).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`))));
+      if (!x.reset && !x.login) row.child(this.track(t, x, 4, 8));
       el.child(row);
     } else {
       el.gap(5);
@@ -616,23 +662,25 @@ export default class Glance {
       const nameW = Math.min(Math.round((width - 32) * 0.45), Math.max(width < 210 ? 62 : 74, 17 + Math.ceil(longest * 11.5 * 0.56)));
       const list = this.scrollRows(rows) ? v_flex().id("usage-scroll").flex_1().min_h(0).gap(5).overflow_y_scroll() : el;
       for (const x of rows) {
-        const row = preview(h_flex().h(13).flex_none().gap(width < 210 ? 6 : 10).items_center(), x);
+        const row = preview(h_flex().h(x.login ? 15 : 13).flex_none().gap(width < 210 ? 6 : 10).items_center(), x);
         row.child(h_flex().w(nameW).flex_none().gap(5).items_center()
           .child(agentIcon(x.agent, 12))
           .child(div().min_w(0).truncate().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.label)))
           .when(Boolean(x.reset), (d) => d.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(x.words)))
-          .when(!x.reset, (d) => d.child(div().flex_1().min_w(0).child(this.track(t, x, 4, 8)))
+          .when(Boolean(x.login), (d) => d.child(div().flex_1()).child(this.loginButton(t)))
+          .when(!x.reset && !x.login, (d) => d.child(div().flex_1().min_w(0).child(this.track(t, x, 4, 8)))
             .child(div().w(32).flex_none().text_right().font_family(mono).text_size(12).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`)));
         list.child(row);
       }
       if (list !== el) el.child(list);
     }
 
-    const x = widgetForecast(rows, this.hoverAgent);
+    const read = rows.filter((r) => !r.login);
+    const x = widgetForecast(read, this.hoverAgent);
     const footer = h_flex().id("usage-forecast").gap(6).items_center().text_size(11.5);
     if (x) {
       const color = x.old ? t.dim : x.level === "ok" ? t.muted : levelColor(x.level, t);
-      footer.tooltip(x.agent ? this.tip(x) : rows.map((r) => this.tip(r)).join("\n"));
+      footer.tooltip(x.agent ? this.tip(x) : read.map((r) => this.tip(r)).join("\n"));
       if (x.agent) footer.child(agentIcon(x.agent, 12));
       footer.child(div().flex_1().min_w(0).truncate().text_color(color).child(x.words));
       if (x.rate && width >= 250) footer.child(div().flex_none().font_family(mono).text_size(11).text_color(t.muted).child(x.rate));
@@ -652,6 +700,11 @@ export default class Glance {
     else el.justify_center();
     if (!rows.length) return el.tooltip(this.allHidden ? "Limits hidden" : "No reading yet").child(div().text_size(11.5).text_color(t.dim).child("—"));
     for (const x of rows) {
+      if (x.login) {
+        el.child(v_flex().id("usage-rail-login").flex_none().items_center().gap(1).tooltip(this.tip(x))
+          .child(agentIcon(x.agent, 10)).child(this.loginButton(t, 13)));
+        continue;
+      }
       el.child(v_flex().id(`usage-rail-${x.agent}`).flex_none().items_center().tooltip(this.tip(x))
         .child(h_flex().gap(2).items_center().h(14)
           .child(agentIcon(x.agent, 10))

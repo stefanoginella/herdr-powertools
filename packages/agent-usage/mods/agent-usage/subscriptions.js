@@ -1,6 +1,6 @@
 // A subscription can be reported by several apps. A source joins another only by the owner's
 // link or by the same account digest (`acct`), never by a guess. Never add account percentages together.
-import { agentOn, CLAUDE_QUOTA_NETWORK, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, OMP_QUOTAS, OMP_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
+import { agentOn, CLAUDE_QUOTA_NETWORK, MISTRAL_QUOTA_NETWORK, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, OMP_QUOTAS, OMP_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
 import { readSchedule } from "./forecast-schedule.js";
 import { project, machine } from "./alias.js";
 
@@ -22,12 +22,16 @@ export function quotaPrefs(shared) {
     if (fable) claudeSources.push({ id: FABLE + (machine ?? ""), source: "CLI", at: fable.at ?? at, week: fable });
   }
   const codexOnline = codexEnabled(shared);
+  const mistralOnline = shared(MISTRAL_QUOTA_NETWORK) === true && agentOn(shared, "mistral");
   return {
     schedule: readSchedule(shared),
     claudeOnline, claudeSources,
     codexOnline,
     codexSources: codexOnline ? byHost(shared(CODEX_SOURCES)) : [],
     online: shared(AGY_QUOTA_NETWORK) === true,
+    mistralOnline,
+    mistralSignedOut: mistralOnline && shared(HIDDEN_QUOTAS)?.mistral !== true &&
+      (shared(ONLINE_CHECKS) ?? []).some(c => c.id === "mistral" && c.host == null && c.signedOut === true),
     copilotOnline: shared(COPILOT_QUOTA_NETWORK) === true,
     // omp's limits are local quota files: no agent switch, and on unless turned off.
     ompQuotas: shared(OMP_QUOTAS) !== false,
@@ -423,9 +427,10 @@ export function pollNative(claude, codex, now, copilot, agy) {
 
 // Readings shared by the widget and the settings panel. Keep forecasts and
 // chart calculations out of the settings package.
-export function pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online) {
+export function pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online, mistral) {
   const fiveHours = 300 * 60_000;
-  const native = pollNative(claude, codex, now, copilot, agy);
+  const native = { ...pollNative(claude, codex, now, copilot, agy),
+    mistral: prefs?.mistralOnline && mistral && { ...mistral, monthly: true } };
   const rows = subscriptionReadings(native, [...quotas, ...(prefs?.codexSources ?? [])], prefs, now);
   const claudeIndex = rows.findIndex(row => row.id === "claude");
   const extra = (prefs?.claudeSources ?? [])
@@ -454,7 +459,7 @@ export function linkedViewAt(view, now) {
 // Online permission is independent of visibility. If a collector was started with
 // different permissions or links, its answer must not replace the current one.
 export function collectionKey(agents, prefs) {
-  return JSON.stringify([agents, prefs.online, prefs.copilotOnline, prefs.codexOnline, prefs.claudeOnline, prefs.links, prefs.ompQuotas, prefs.ompNetwork]);
+  return JSON.stringify([agents, prefs.online, prefs.mistralOnline, prefs.copilotOnline, prefs.codexOnline, prefs.claudeOnline, prefs.links, prefs.ompQuotas, prefs.ompNetwork]);
 }
 
 // omp writes quota files on this computer only: never on a connected machine (`local` false).
@@ -465,6 +470,7 @@ export function quotaFlags(agents, prefs, local = true) {
     ...(prefs.claudeOnline && agents.includes("claude") ? ["--claude-quota-network"] : []),
     ...(prefs.codexOnline && agents.includes("codex") ? ["--codex-quota-network"] : []),
     ...(prefs.online && agents.includes("agy") ? ["--agy-quota-network"] : []),
+    ...(prefs.mistralOnline && agents.includes("mistral") ? ["--mistral-quota-network"] : []),
     ...(prefs.copilotOnline && agents.includes("copilot") ? ["--copilot-quota-network"] : []),
     ...(local ? ompFlags(prefs) : []),
   ];
@@ -478,6 +484,7 @@ export function settingsSources(shared) {
   const limits = { ...shared("agent-usage.limits") };
   const poll = shared(POLL_SOURCES);
   if (!poll) return limits;
+  if (poll.mistral?.at > (limits.mistral?.at ?? 0)) limits.mistral = poll.mistral;
   if (poll.quotasAt > (limits.quotasAt ?? limits.at ?? 0)) {
     limits.quotasAt = poll.quotasAt;
     limits.quotas = poll.quotas;
@@ -559,17 +566,28 @@ export function beginCodexCheck(shared, setShared, machine = null) {
   };
 }
 
+// The time of the last sign-in started here. The sidebar then checks more often for a while.
+export const MISTRAL_LOGIN = "agent-usage.mistralLogin";
+
+// "exec" closes the tab when Vibe exits. An empty machine name is this computer, also while a
+// remote space is shown.
+export function logInToMistral(run, setShared, folder) {
+  setShared(MISTRAL_LOGIN, Date.now());
+  run("space.new", { name: "Mistral sign-in", machine: "", folder, argv: ["exec", "vibe", "--setup"] });
+}
+
 // Status is about the actual attempt, independent of any previous quota the
 // widget still displays. Never persist command output or error text. A slower
 // collector must not complete a newer check, even in the same millisecond.
+// `signedOut` is undefined when the check could not tell: what was known then stands.
 export function beginCheck(shared, setShared, id, host = null) {
   const read = () => shared(ONLINE_CHECKS) ?? [];
   const matches = c => c.id === id && c.host === host;
   const previous = read().find(matches);
   const started = Math.max(Date.now(), (previous?.started ?? 0) + 1);
-  const entry = { id, host, started, success: previous?.success ?? null };
+  const entry = { id, host, started, success: previous?.success ?? null, ...(previous?.signedOut && { signedOut: true }) };
   setShared(ONLINE_CHECKS, [entry, ...read().filter(c => !matches(c))].slice(0, 64));
-  return reading => {
+  return (reading, signedOut) => {
     const list = read();
     const current = list.find(matches);
     if (current?.started !== started) return false;
@@ -582,6 +600,8 @@ export function beginCheck(shared, setShared, id, host = null) {
       }
     }
     const done = { ...entry, ok, success: ok ? at ?? started : entry.success };
+    if (ok || signedOut === false) delete done.signedOut;
+    else if (signedOut) done.signedOut = true;
     setShared(ONLINE_CHECKS, list.map(c => matches(c) ? done : c));
     return true;
   };

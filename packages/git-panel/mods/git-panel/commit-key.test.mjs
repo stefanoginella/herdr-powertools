@@ -29,7 +29,7 @@ async function start(platform = "macos") {
     props: () => null, checking: () => false, keys: () => app.keymap, app: () => ({ platform }),
     localStorage: { getItem: () => null, setItem() {} }, nextCommand: () => new Promise(done => { arrive = done; }),
     VirtualListScrollHandle: { new: () => ({}) }, TextareaState: { new: () => input }, InputState: { new: field },
-    git: { parseStatus: () => ({ staged: [], unstaged: [] }) }, write: { available: async () => { throw new Error("no writer"); } },
+    git: { parseStatus: () => ({ staged: [], unstaged: [] }) }, write: { kept: () => ({}), available: async () => { throw new Error("no writer"); } },
   });
   Object.assign(cx, { focus_handle: () => ({}), bind_keys(list) { bound.push(...list.map(b => ({ ...b }))); } });
   cx.timer.every = () => {};

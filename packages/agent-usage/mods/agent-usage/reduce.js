@@ -38,7 +38,7 @@
 import { activeTime, chartForecast, burn, WEEK_MS, HOUR_MS, MONTH_MAX_DAYS } from "./pace.js";
 import { isOther, priceFor, priceOf } from "./model-rules.js";
 import { subscriptionReadings, copilotReadings, mergeAgy, codexFiveHour } from "./subscriptions.js";
-import { AGENT_IDS, QUOTA_AGENT_IDS, usesOtherRules } from "./usage-agents.js";
+import { agentOf, AGENT_IDS, QUOTA_AGENT_IDS, usesOtherRules } from "./usage-agents.js";
 
 export const DAY_MS = 86_400_000;
 // Colored projects of a weekly limit: the rest are one band.
@@ -434,7 +434,7 @@ function rank(rows, w) {
 // AI Credits, not premium requests) and `tb` (the plan's entitlement is: its cache says it is
 // billed by tokens).
 export function weekView(data, now, agent = "claude") {
-  const month = agent === "copilot";
+  const month = agentOf(agent)?.window === "month";
   const lim = data[agent];
   const week = month ? lim?.month : lim?.week;
   const origin = agent === "agy" && lim ? { label: lim.label, shortAt: lim.shortAt, weekMachine: lim.weekMachine, shortMachine: lim.shortMachine } : {};

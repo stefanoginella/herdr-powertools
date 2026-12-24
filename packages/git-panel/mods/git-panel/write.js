@@ -14,14 +14,60 @@ import { claude } from "./writer-claude.js";
 import { codex } from "./writer-codex.js";
 import { copilot } from "./writer-copilot.js";
 
-// A writer is { tool, name, models, run(who, text, timeout), icon?, color? }. `tool` is also
-// the program's name, and a model's id is the program's own. `run` must start the program with
-// no tools, and resolves with what `exec` gave, or { error } when it didn't start it. Without
-// `icon`, this folder's `<tool>.svg` is drawn. With no saved choice, the first model in this
-// order whose program is installed writes.
-export const WRITERS = [claude, codex, copilot].flatMap(({ models, name, ...adapter }) =>
-  models.map(([model, title]) => ({ ...adapter, id: `${adapter.tool}:${model}`, model, label: `${name} · ${title}` })));
-export const writer = (id, tools) => WRITERS.find((w) => id ? w.id === id : tools?.has(w.tool));
+// A writer is { tool, name, models, list(), run(who, text, timeout), icon?, color? }. `tool` is
+// also the program's name. A model is [id, title, more?]: the id is the program's own, and `more`
+// goes to `run` with it. `list` asks the program for the models it has now, without a prompt and
+// without starting MCP servers or hooks, and rejects when it can't. `run` must start the program
+// with no tools, and resolves with what `exec` gave, or { error } when it didn't start it. Without
+// `icon`, this folder's `<tool>.svg` is drawn.
+const ADAPTERS = [claude, codex, copilot];
+const entry = ({ models, list, name, ...adapter }, [model, title, more]) => ({ ...more, ...adapter, id: `${adapter.tool}:${model}`, model, title, label: `${name} · ${title}` });
+
+// The built-in models. With no saved choice, the first one here whose program is installed
+// writes, whatever the programs list: the default is a small model.
+export const WRITERS = ADAPTERS.flatMap((adapter) => adapter.models.map((model) => entry(adapter, model)));
+
+// A model's id is an argument of its program and part of a file's name (writer-codex.js).
+const usable = (model) => Array.isArray(model) && typeof model[0] === "string" && /^[A-Za-z0-9][\w.:[\]-]*$/.test(model[0]) && typeof model[1] === "string" && model[1] !== "";
+
+// The lists the programs gave earlier, { tool: models }, from what was kept of them.
+export function kept(text) {
+  let all;
+  try { all = JSON.parse(text); } catch {}
+  return Object.fromEntries(ADAPTERS.flatMap(({ tool }) => {
+    const models = Array.isArray(all?.[tool]) ? all[tool].filter(usable) : [];
+    return models.length ? [[tool, models]] : [];
+  }));
+}
+
+// Asks each installed program for its models. One that can't say is left out. This starts the
+// programs: only on Git: Refresh and for the picker.
+export async function ask(tools) {
+  const given = await Promise.all(ADAPTERS.filter((adapter) => tools.has(adapter.tool)).map(async (adapter) => {
+    try { return [adapter.tool, await adapter.list()]; } catch { return [adapter.tool, null]; }
+  }));
+  return kept(JSON.stringify(Object.fromEntries(given)));
+}
+
+// The writer of an id, else the default. A saved model that is in no list is still the
+// person's choice: its program says whether it has it.
+export function writer(id, tools, lists = {}) {
+  if (!id) return WRITERS.find((w) => tools?.has(w.tool));
+  const at = id.indexOf(":"), model = id.slice(at + 1), adapter = ADAPTERS.find((a) => a.tool === id.slice(0, at));
+  if (!adapter || !usable([model, model])) return undefined;
+  return entry(adapter, [...(lists[adapter.tool] ?? []), ...adapter.models].find(([m]) => m === model) ?? [model, model]);
+}
+
+// What the picker offers: { name, missing, writers: [{ id, title }] } for each installed program,
+// and for one that is missing when it is the chosen one's or when none is installed. `tools` is
+// null while it isn't known what is installed. The chosen writer is always among them.
+export function choices(tools, lists, chosen) {
+  return ADAPTERS.filter(({ tool }) => !tools?.size || tools.has(tool) || chosen?.tool === tool).map((adapter) => {
+    const writers = (lists[adapter.tool] ?? adapter.models).map((model) => entry(adapter, model));
+    if (chosen?.tool === adapter.tool && !writers.some((w) => w.id === chosen.id)) writers.push(chosen);
+    return { name: adapter.name, missing: Boolean(tools && !tools.has(adapter.tool)), writers: writers.map(({ id, title }) => ({ id, title })) };
+  });
+}
 
 // Check the local PATH from the same folder as write(), even for remote worktrees.
 // Never run a writer to detect it. Native Windows exec needs an .exe, not an npm .cmd shim.

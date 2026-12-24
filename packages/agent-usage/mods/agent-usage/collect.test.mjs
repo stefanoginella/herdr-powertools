@@ -1365,6 +1365,8 @@ test('limits.codex after a login switch: only the new account\'s readings, under
   const switched = h.saved();
   assert.deepEqual([switched.codexAcct, switched.codexSince], [h.digest('made-up-2'), two]);
   assert.equal(Object.values(switched.codexWeeks).flat().some(([, pct]) => pct === 80), false);
+  // Account 1's week is kept under it, for a switch back.
+  assert.deepEqual(Object.entries(switched.codexOthers).map(([a, o]) => [a, Object.values(o.weeks).flat().map(([, pct]) => pct)]), [[h.digest('made-up-1'), [80]]]);
   // A token refresh moves auth.json, not the account: the reading from before it is still the login's.
   const refresh = h.signIn('made-up-2');
   assert.deepEqual(codex(refresh + 60_000), [5, h.digest('made-up-2')]);
@@ -1566,6 +1568,83 @@ test('of a Codex sign-in file nothing but the account\'s digest is printed, logg
     container(i % 2 === 0);
     assert.doesNotMatch(all(at + (i + 2) * 60_000), secret, String(i));
   });
+});
+
+test('Codex weeks: a switch back to an account goes on with its own history', (t) => {
+  const h = codexSwitchHome(t);
+  const codex = (at) => run(h.home, ['--state', h.state, '--no-devcontainers', '--no-claude', '--no-copilot', '--now', String(Math.ceil(at))]).limits.codex;
+  const one = h.signIn('made-up-1');
+  h.rollout('a', 40, one - 2 * 3_600_000);
+  codex(one + 10);
+  const two = h.signIn('made-up-2');
+  h.rollout('b', 5, Math.ceil(two) + 5);
+  assert.deepEqual(codex(two + 60_000).week.trail.map((p) => p[1]), [5]);
+  const back = h.signIn('made-up-1');
+  h.rollout('c', 45, Math.ceil(back) + 5);
+  const r = codex(back + 60_000);
+  assert.deepEqual([r.acct, r.week.pct, r.week.trail.map((p) => p[1])], [h.digest('made-up-1'), 45, [40, 45]]);
+  assert.deepEqual(Object.keys(h.saved().codexOthers), [h.digest('made-up-2')]);
+});
+
+// The full collection runs only while the dashboard is open; the sidebar's poll records a switch.
+function codexLateHome(t) {
+  const h = codexSwitchHome(t);
+  const go = (at, ...more) => run(h.home, ['--state', h.state, '--no-devcontainers', '--no-claude', '--no-copilot', '--now', String(Math.ceil(at)), ...more]);
+  const pcts = (weeks) => Object.values(weeks).flat().map((p) => p[1]);
+  return { h, full: (at) => go(at).limits.codex, poll: (at) => go(at, '--limits'),
+    kept: () => ({ now: pcts(h.saved().codexWeeks), others: Object.fromEntries(Object.entries(h.saved().codexOthers).map(([a, o]) => [a, pcts(o.weeks)])) }) };
+}
+
+test('Codex weeks: replies no full collection saw before a switch still reach their own account', (t) => {
+  const { h, full, poll, kept } = codexLateHome(t);
+  const one = h.signIn('made-up-1');
+  h.rollout('a', 20, one - 2 * 3_600_000);
+  full(one + 10);
+  h.rollout('b', 80, one - 3_600_000);
+  const two = h.signIn('made-up-2');
+  poll(two + 1);
+  h.rollout('c', 5, Math.ceil(two) + 5);
+  assert.deepEqual(full(two + 60_000).week.trail.map((p) => p[1]), [5]);
+  assert.deepEqual(kept(), { now: [5], others: { [h.digest('made-up-1')]: [20, 80] } });
+  // Collected again, nothing changes; back on the first account, its week goes on from there.
+  full(two + 120_000);
+  assert.deepEqual(kept(), { now: [5], others: { [h.digest('made-up-1')]: [20, 80] } });
+  const back = h.signIn('made-up-1');
+  h.rollout('d', 85, Math.ceil(back) + 5);
+  assert.deepEqual(full(back + 60_000).week.trail.map((p) => p[1]), [20, 80, 85]);
+});
+
+test('Codex weeks: a switch and back before any full collection loses neither account\'s replies', (t) => {
+  const { h, full, poll, kept } = codexLateHome(t);
+  const one = h.signIn('made-up-1');
+  h.rollout('a', 20, one - 2 * 3_600_000);
+  full(one + 10);
+  h.rollout('b', 80, one - 3_600_000);
+  const two = h.signIn('made-up-2');
+  poll(two + 1);
+  h.rollout('c', 5, Math.ceil(two) + 5);
+  const back = h.signIn('made-up-1');
+  poll(back + 1);
+  full(back + 60_000);
+  assert.deepEqual(kept(), { now: [20, 80], others: { [h.digest('made-up-2')]: [5] } });
+});
+
+test('Codex weeks: a dev container\'s late replies reach the account it is signed in to, not the host\'s new one', (t) => {
+  const h = codexSwitchHome(t), cid = 'c'.repeat(64), docker = path.join(h.home, '.fake-docker');
+  const box = path.join(docker, cid, 'fs', 'home/vscode/.codex');
+  const full = (at) => run(h.home, ['--state', h.state, '--no-claude', '--no-copilot', '--now', String(Math.ceil(at))]);
+  const pcts = (weeks) => Object.values(weeks).flat().map((p) => p[1]);
+  put(path.join(docker, 'containers.json'), JSON.stringify([{ id: cid, name: 'box-c', running: true, user: 'vscode', labels: { 'devcontainer.local_folder': '/fixtures/c' } }]));
+  const one = h.signIn('made-up-1');
+  signCodex(box, 'made-up-1');
+  h.rollout('a', 20, one - 2 * 3_600_000);
+  full(one + 1000);
+  h.rollout('box', 80, one - 3_600_000, path.join(box, 'sessions/2026/12/20'));
+  const two = h.signIn('made-up-2');
+  h.rollout('b', 5, Math.ceil(two) + 5);
+  full(two + 60_000);
+  assert.deepEqual(pcts(h.saved().codexWeeks), [5]);
+  assert.deepEqual(pcts(h.saved().codexOthers[h.digest('made-up-1')].weeks), [20, 80]);
 });
 
 test('the limits step records a Codex login switch and says from when a session reading is the login\'s', (t) => {

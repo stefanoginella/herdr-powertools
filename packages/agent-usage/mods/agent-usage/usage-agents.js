@@ -17,12 +17,18 @@
 export const COLLECT_DEVCONTAINERS = "agent-usage.collectDevcontainers";
 export const AGY_QUOTA_NETWORK = "agent-usage.agyQuotaNetwork";
 export const CLAUDE_QUOTA_NETWORK = "agent-usage.claudeQuotaNetwork";
+export const MISTRAL_QUOTA_NETWORK = "agent-usage.mistralQuotaNetwork";
 export const CODEX_QUOTA_NETWORK = "agent-usage.codexQuotaNetwork";
 export const COPILOT_QUOTA_NETWORK = "agent-usage.copilotQuotaNetwork";
 // omp's limits, written as local quota files by the collector: its recorded snapshots (on unless
 // false), and with the second switch (literal true only) fresh ones it may ask the providers for.
 export const OMP_QUOTAS = "agent-usage.ompQuotas";
 export const OMP_QUOTA_NETWORK = "agent-usage.ompQuotaNetwork";
+
+// Either mod can be upgraded independently. Check the other copy of the registry.
+export function supportsMistral(readTextFile, dir) {
+  return readTextFile(dir + "/usage-agents.js").then(text => text?.includes(MISTRAL_QUOTA_NETWORK) === true, () => false);
+}
 
 export const AGENTS = [
   { id: "claude", name: "Claude", long: "Claude Code", icon: "icons/claude.svg", files: "~/.claude/projects",
@@ -31,6 +37,8 @@ export const AGENTS = [
     limit: "Rate limits from Codex sessions", window: "week", cost: "estimate", otherRules: true },
   { id: "copilot", name: "Copilot", long: "GitHub Copilot CLI", icon: "icons/copilot.svg", tint: true, files: "~/.copilot/session-state",
     limit: "Newest monthly quota across machines", window: "month", cost: "requests" },
+  { id: "mistral", name: "Mistral", long: "Mistral Vibe", icon: "mods/agent-usage/mistral.svg",
+    files: "~/.vibe/logs/session/unified", limit: "Monthly Vibe allowance via online checks", window: "month", cost: "none" },
   { id: "opencode", name: "OpenCode", long: "OpenCode", icon: "icons/opencode.svg", tint: true,
     files: "~/.local/share/opencode", cost: "usd" },
   { id: "agy", name: "Agy", long: "Antigravity CLI", icon: "icons/antigravity.svg", files: "~/.gemini/antigravity-cli/brain",
@@ -60,5 +68,6 @@ export const ONLINE_QUOTAS = [
   { id: "claude", key: CLAUDE_QUOTA_NETWORK, name: "Claude", method: "Claude Code" },
   { id: "codex", key: CODEX_QUOTA_NETWORK, name: "Codex", method: "Codex CLI" },
   { id: "agy", key: AGY_QUOTA_NETWORK, name: "Antigravity CLI", method: "agy usage --json" },
+  { id: "mistral", key: MISTRAL_QUOTA_NETWORK, name: "Mistral Vibe", method: "vibe-app-server" },
   { id: "copilot", key: COPILOT_QUOTA_NETWORK, name: "Copilot", method: "Copilot CLI" },
 ];

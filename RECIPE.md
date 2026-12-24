@@ -13,7 +13,7 @@ Keep Herdr’s 0.1.19 sheet look. The tab, pane header and program share one rou
 - File spaces into a folder, fold it, or start and stop its project's containers.
 - In the [Agents Sidebar](packages/mark-agents-unread/RECIPE.md), group agents by priority or space, follow their tasks and pin agents to the top. Mark an idle agent unread to revisit it later. Blocked, done, working and idle agents retain their distinct indicators and keyboard order.
 - Press Cmd+P to open Go To with the longest waiting agent selected. Preview its message, search across panes or press Enter to go there. Cmd+Alt+P steps through waiting and unread agents directly.
-- Click the usage widget for subscription forecasts and project totals. Agent Usage reads Claude Code, Codex, GitHub Copilot CLI, OpenCode and Antigravity CLI sessions. Pi can supply Claude and Codex limits.
+- Click the usage widget for subscription forecasts and project totals. Agent Usage reads Claude Code, Codex, GitHub Copilot CLI, Mistral Vibe, OpenCode and Antigravity CLI sessions. Pi can supply Claude and Codex limits.
 - Open **Settings** on the dashboard to manage subscriptions, collection and model prices in Power Tools Settings. If that section is unavailable, Agent Usage opens the same controls on its own.
 - The optional commit-message writer supports Claude Code and Codex. File editing, project navigation, Git and the sidebar also work with ordinary terminals.
 - Right-click a terminal and choose **Equalize panes** to share the tab’s space evenly among its panes.
@@ -27,7 +27,7 @@ Install the mod packages under `packages/`, then install `layouts/herdr-powertoo
 
 ## Watch out
 
-Agent Usage needs Node.js 18+ on each machine it reads. Claude Code session history works without a statusline. Offer the bundled statusline helper for limits and keep existing custom displays intact. Read Pi quota files on this computer only. Keep Claude, Codex, Copilot and Antigravity online checks off by default. Each needs its own permission, which covers this computer and connected machines.
+Agent Usage needs Node.js 18+ on each machine it reads. Claude Code session history works without a statusline. Offer the bundled statusline helper for limits and keep existing custom displays intact. Read Pi quota files on this computer only. Keep Claude, Codex, Copilot, Mistral Vibe and Antigravity online checks off by default. Each needs its own permission, which covers this computer and connected machines.
 
 Run Git and ripgrep on the machine holding the project. GitHub marks use an authenticated `gh`. The optional message writer sends the change to the chosen provider when requested. Finder, Trash and the system clipboard integrations are Mac-specific. Spotify Mini works on macOS only. Keep the pane gaps option’s `set` and the optional blocks’ `hidden: true` so Herdr can load the layout without their packages. Keep real identifiers for actions while drawing disguised names. Screenshots use a separate demo workspace.
 
