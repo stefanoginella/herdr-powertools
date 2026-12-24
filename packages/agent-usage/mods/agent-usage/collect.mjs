@@ -854,28 +854,25 @@ function watchQuota(child, timeout, closed) {
   return stop;
 }
 
-function claudeObservation(text, at) {
-  for (const line of text.split('\n')) {
-    let msg;
-    try { msg = JSON.parse(line); } catch { continue; } // Startup diagnostics.
-    const reply = msg?.response;
-    if (msg?.type !== 'control_response' || reply?.request_id !== 'usage' || reply.subtype !== 'success') continue;
-    const limits = reply.response?.rate_limits?.limits;
-    if (!Array.isArray(limits)) return null;
-    const reading = { at };
-    for (const w of limits) {
-      const key = w?.kind === 'weekly_all' ? 'week'
-        : w?.kind === 'weekly_scoped' && w.scope?.model?.display_name === 'Fable' ? 'fable' : null;
-      if (!key) continue;
-      const pct = w.percent, resets = typeof w.resets_at === 'string' ? Date.parse(w.resets_at) : NaN;
-      const valid = Number.isFinite(pct) && pct >= 0 && pct <= 100 && Number.isFinite(resets) &&
-        resets > at && resets <= at + (10080 + 5) * 60_000;
-      // null: reported but unreadable, so the last reading stands (beginClaudeCheck()).
-      reading[key] = valid ? { pct, resets } : reading[key] ?? null;
-    }
-    return reading.week || reading.fable ? reading : null;
-  }
-  return null;
+// The fields the Agent SDK declares in SDKControlGetUsageResponse. A window that is unreadable
+// or unknown is null, so its last reading stands. One that isn't reported is absent, so its
+// last reading goes (beginClaudeCheck()).
+function claudeObservation(result, at) {
+  const { seven_day: week, model_scoped: models } = result?.rate_limits ?? {};
+  const known = Array.isArray(models);
+  if (!week && !known) return null;
+  const read = w => {
+    const pct = w.utilization, resets = typeof w.resets_at === 'string' ? Date.parse(w.resets_at) : NaN;
+    return Number.isFinite(pct) && pct >= 0 && pct <= 100 && resets > at && resets <= at + (10080 + 5) * 60_000
+      ? { pct, resets } : null;
+  };
+  const reading = { at };
+  if (week) reading.week = read(week);
+  // An empty list means no model has a limit. Without a list, nothing is known about them.
+  const fable = known ? models.find(w => w?.display_name === 'Fable') : null;
+  if (fable) reading.fable = read(fable);
+  else if (!known) reading.fable = null;
+  return reading.week === null && reading.fable === null ? null : reading;
 }
 
 // The statusline omits model-specific limits. Send one control request and close
@@ -891,14 +888,26 @@ function refreshClaudeQuota(home, customHome, fixedTime) {
     let child;
     try { child = spawnQuota(cmd, args, 'pipe', env); } catch { return resolve(null); }
     if (!child) return resolve(null);
+    let reply;
+    const stop = watchQuota(child, 15_000, ok => resolve(ok ? reply ?? null : null));
     const bytes = Buffer.alloc(256 * 1024);
-    let size = 0;
-    const stop = watchQuota(child, 15_000, ok => {
-      resolve(ok ? claudeObservation(bytes.toString('utf8', 0, size), fixedTime ?? Date.now()) : null);
-    });
+    let offset = 0, size = 0;
     child.stdout.on('data', chunk => {
+      if (reply !== undefined) return;
       if (size + chunk.length > bytes.length) return stop();
       size += chunk.copy(bytes, size);
+      while (offset < size) {
+        const end = bytes.subarray(0, size).indexOf(10, offset);
+        if (end < 0) return;
+        const line = bytes.toString('utf8', offset, end);
+        offset = end + 1;
+        let msg;
+        try { msg = JSON.parse(line); } catch { continue; } // Startup diagnostics.
+        const r = msg?.type === 'control_response' ? msg.response : null;
+        if (r?.request_id !== 'usage' || r.subtype !== 'success') continue;
+        reply = claudeObservation(r.response, fixedTime ?? Date.now());
+        return;
+      }
     });
     child.stdin.end(JSON.stringify({ type: 'control_request', request_id: 'usage',
       request: { subtype: 'get_usage', skip_behaviors: true } }) + '\n');

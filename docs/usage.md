@@ -148,6 +148,8 @@ On Windows the optional online checks use Windows PowerShell to keep each comman
 
 Your statusline and linked readings keep supplying the Claude row. If neither is available, the local CLI can supply the account-wide week. Turning off online checks hides Fable and that fallback. The check requires a signed-in Claude Code version that supports the `get_usage` control request.
 
+This request is experimental. Anthropic may change or remove it, and the check then stops returning readings. We found no official statement from Anthropic about using it this way.
+
 **Codex.** Each machine uses its own Codex CLI sign-in to ask for five-hour and weekly account limits through [Codex app-server](https://developers.openai.com/codex/app-server/). This requires a ChatGPT login. The check starts no conversation and reads no credentials. Apart from the check, Agent Usage reads the account ID from Codex CLI’s sign-in file, also in dev containers, and saves only a digest of it. That file holds your tokens too: nothing else from it is saved, shown, logged or sent. It keeps the latest readings separate from session history and Pi files.
 
 - Each machine appears as a separate **Codex CLI** source. Remote rows include the machine name. Link a source to the built-in Codex row or an independent Codex file only if both use the same subscription.

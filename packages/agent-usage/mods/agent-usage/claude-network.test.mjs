@@ -9,18 +9,20 @@ import { fileURLToPath } from 'node:url';
 const collector = fileURLToPath(new URL('./collect.mjs', import.meta.url));
 const now = Date.now();
 const resets = now + 24 * 3600_000;
-const weekly = { kind: 'weekly_all', percent: 28, resets_at: new Date(resets).toISOString() };
-const fable = { ...weekly, kind: 'weekly_scoped', scope: { model: { display_name: 'Fable' } }, percent: 0 };
+const weekly = { utilization: 28, utilization_precise: 27.6, resets_at: new Date(resets).toISOString() };
+const fable = { ...weekly, display_name: 'Fable', utilization: 0, utilization_precise: 0 };
+const other = { ...fable, display_name: 'Other', utilization: 90 };
+const both = { five_hour: null, seven_day: weekly, seven_day_opus: null, model_scoped: [other, fable] };
 const flag = '--claude-quota-network';
 
 function fixture(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-quota-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const cli = path.join(home, 'fake claude.mjs'), log = path.join(home, 'calls');
+  const cli = path.join(home, 'fake claude.mjs'), log = path.join(home, 'calls'), exited = path.join(home, 'exited');
   fs.writeFileSync(cli, `
-    import { appendFileSync, readFileSync } from 'node:fs';
+    import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
     import assert from 'node:assert/strict';
-    const { log, limits } = JSON.parse(process.env.FAKE_DATA);
+    const { log, exited, limits, linger } = JSON.parse(process.env.FAKE_DATA);
     appendFileSync(log, 'call');
     assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
     assert.deepEqual(process.argv.slice(2), ['-p', '--safe-mode', '--no-session-persistence',
@@ -31,17 +33,19 @@ function fixture(t) {
     const reply = (id, data) => console.log(JSON.stringify({ type: 'control_response',
       response: { request_id: id, subtype: 'success', response: { rate_limits: data, account: 'private-account' } } }));
     console.log(JSON.stringify({ type: 'system' }));
-    reply('unrelated', { limits: [{ ...limits[0], percent: 99 }] });
-    reply(request_id, { limits });
+    reply('unrelated', { ...limits, seven_day: { ...limits?.seven_day, utilization: 99 } });
+    reply(request_id, limits);
+    if (linger) setTimeout(() => writeFileSync(exited, String(Date.now())), linger);
   `);
-  return (args, limits = [fable, weekly]) => {
+  return (args, limits = both, { at = now, linger = 0 } = {}) => {
     fs.writeFileSync(log, '');
-    const stdout = execFileSync(process.execPath, [collector, '--home', home, '--now', String(now),
+    const stdout = execFileSync(process.execPath, [collector, '--home', home, ...(at ? ['--now', String(at)] : []),
       '--no-devcontainers', '--no-rg', '--no-state', ...args], { encoding: 'utf8',
       env: { ...process.env, HERDR_USAGE_CLAUDE: JSON.stringify([process.execPath, cli]),
-        ANTHROPIC_API_KEY: 'fixture', FAKE_DATA: JSON.stringify({ log, limits }) } });
+        ANTHROPIC_API_KEY: 'fixture', FAKE_DATA: JSON.stringify({ log, exited, limits, linger }) } });
     assert.doesNotMatch(stdout, /private-account/);
-    return { calls: fs.readFileSync(log, 'utf8'), reading: JSON.parse(stdout).limits.claudeOnline };
+    return { calls: fs.readFileSync(log, 'utf8'), reading: JSON.parse(stdout).limits.claudeOnline,
+      exited: linger ? Number(fs.readFileSync(exited, 'utf8')) : null };
   };
 }
 
@@ -57,14 +61,34 @@ test('Claude only receives a usage request when enabled and keeps Fable separate
   }
 });
 
-test('other models, expired windows and invalid percentages never stand in for Fable', t => {
+test('a Claude limit that is unreadable or unknown is null, and one that is not reported is absent', t => {
   const read = fixture(t);
-  const flags = [flag, '--limits'];
-  const other = { ...fable, scope: { model: { display_name: 'Other' } } };
-  assert.deepEqual(read(flags, [weekly, other]).reading, { at: now, week: { pct: 28, resets } });
-  // A limit that is reported but unreadable is null, unlike one Claude Code left out.
-  for (const bad of [{ percent: null }, { resets_at: new Date(now).toISOString() }, { resets_at: null }]) {
-    assert.deepEqual(read(flags, [weekly, other, { ...fable, ...bad }]).reading, { at: now, week: { pct: 28, resets }, fable: null });
+  const reading = limits => read([flag, '--limits'], limits).reading;
+  const week = { pct: 28, resets };
+  for (const bad of [{ utilization: null }, { utilization: 101 }, { resets_at: null }, { resets_at: new Date(now).toISOString() }]) {
+    assert.deepEqual(reading({ seven_day: weekly, model_scoped: [other, { ...fable, ...bad }] }), { at: now, week, fable: null });
+    assert.deepEqual(reading({ seven_day: { ...weekly, ...bad }, model_scoped: [] }), { at: now, week: null });
   }
-  assert.equal(read(flags, [{ ...fable, percent: 101 }]).reading, undefined);
+  // The SDK leaves model_scoped out when it knows nothing about the models' limits.
+  assert.deepEqual(reading({ seven_day: weekly }), { at: now, week, fable: null });
+  for (const model_scoped of [[], [other]]) {
+    assert.deepEqual(reading({ seven_day: weekly, model_scoped }), { at: now, week });
+  }
+  assert.deepEqual(reading({ seven_day: null, model_scoped: [fable] }), { at: now, fable: { pct: 0, resets } });
+  assert.deepEqual(reading({ seven_day: null, model_scoped: [] }), { at: now });
+});
+
+test('a Claude reply without any limit it can read is a failed check', t => {
+  const read = fixture(t);
+  const bad = { utilization: null };
+  for (const limits of [null, {}, { seven_day: null }, { seven_day: { ...weekly, ...bad }, model_scoped: [{ ...fable, ...bad }] }]) {
+    const { calls, reading } = read([flag, '--limits'], limits);
+    assert.equal(calls, 'call');
+    assert.equal(reading, undefined);
+  }
+});
+
+test('a Claude reading is dated when its reply arrives, not when Claude Code exits', t => {
+  const { reading, exited } = fixture(t)([flag, '--limits'], both, { at: null, linger: 1000 });
+  assert.ok(reading.at < exited, `${reading.at} is not before ${exited}`);
 });
