@@ -149,7 +149,7 @@ See what to start next without leaving the window. The panel groups the project'
 
 ![The Issues panel grouped by what is ready to start and what waits, beside an agent at work](docs/images/issues.webp)
 
-Search in any view, unfold an issue to read it, and **Copy for agent** puts it on the clipboard for the prompt. Set its priority and labels, or edit its title and description, through `gh`. [Everything about issues](docs/issues.md)
+Search in any view, and unfold an issue to read it. **Start agent** opens an agent on it, in a new tab or a new worktree, and **Copy for agent** puts it on the clipboard for the prompt. Set its priority and labels, or edit its title and description, through `gh`. [Everything about issues](docs/issues.md)
 
 ### Go To
 

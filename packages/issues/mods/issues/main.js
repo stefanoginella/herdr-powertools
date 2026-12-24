@@ -14,12 +14,17 @@
 //
 // The panel writes to GitHub only when asked to in an unfolded card: its labels (priority among
 // them), and its title and body (data.js). A label the repository lacks is made only after a yes.
+//
+// An agent can be started on an issue, in a new tab or a new worktree (`begin()`), and a
+// right-click on an issue opens a menu, which is this mod again as a popup (menu.js).
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, Scrollbar, ScrollHandle, TextView, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { spaces, panes, focused, exec, theme, props, window, layout, layoutOptions, shared, nextCommand, openOverlay, run, checking, keys } from "herdr";
-import { repoOf, fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, setPriority, editIssue, isPriority, isBlocked, classify, areaOf, typeOf,
-  priorityLabel, priorityLevels, listLabels, createLabel, addLabel, addListed, addPriority, removeLabel, tidyBody } from "./data.js";
+import { spaces, panes, focused, exec, theme, props, window, layout, layoutOptions, shared, nextCommand, openOverlay, run, checking, keys, knownAgents } from "herdr";
+import { repoOf, fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, age, setPriority, editIssue, isPriority, isBlocked, isWaiting, classify, areaOf, typeOf,
+  priorityLabel, priorityLevels, listLabels, createLabel, addLabel, addListed, addPriority, removeLabel, tidyBody, branchFor, startArgs, START_TEXT,
+  inProgress, PULL_WORDS } from "./data.js";
+import Menu, { token, waiting, take } from "./menu.js";
 
 const MOD = "issues";
 const EVERY = 5 * 60 * 1000;
@@ -30,6 +35,9 @@ const KEEP_PLACES = 60;        // folders whose repository is remembered
 const KEEP_REFS = 20;          // checkouts whose branches are remembered, to see them move
 const KEEP_VIEWS = 60;         // repositories whose chosen view is remembered
 const KEEP_BYTES = 900 << 10;  // most UTF-8 bytes the kept issues may take (the store refuses a value over 1 MiB)
+const CAPTION = 46;            // width of "Priority" and "Labels" in a card, so that what follows them lines up
+const AGE = 24;                // width of a row's age ("13h", "3mo"), so that every title ends at the same place
+const INSET = 8;               // where an issue starts: at its group heading's fold mark, not set in under the title
 
 function load(name, fallback) {
   try { return JSON.parse(localStorage.getItem(name) ?? "null") ?? fallback; } catch { return fallback; }
@@ -93,7 +101,7 @@ function bindSave(cx) {
 }
 
 // The letter keys of the list, as a Korean keyboard types them.
-const HANGUL = { "ㅊ": "c", "ㅐ": "o", "ㅎ": "g", "ㄱ": "r" };
+const HANGUL = { "ㅊ": "c", "ㅐ": "o", "ㅎ": "g", "ㄱ": "r", "ㄴ": "s" };
 
 // Is a block showing this mod on screen: nothing hidden around it, and every stack around it on its
 // child? Null when the layout has no block of this mod, so it was opened some other way (a pane, a window).
@@ -125,9 +133,14 @@ function inSheet(node, inside = false) {
 
 export default class Issues extends View {
   init(_props, cx) {
+    // Opened by itself as a popup: an issue's right-click menu (menu.js). It reads nothing and keeps nothing.
+    if (props()?.menu) { this.other = new Menu(); this.other.init(cx); return; }
+    // This panel's name for what its menu asks of it (`act`).
+    this.panelId = token();
     // Repository → the view chosen for it. `view` is the shown repository's (null: none chosen), and
-    // `start` the one it has until then: Type without priority labels, null before they are known.
-    this.views = load("views", {}); this.view = null; this.start = null;
+    // `start` the one it has until then (`startOn`), null before its issues are known. `ranked`:
+    // the shown repository has priority labels.
+    this.views = load("views", {}); this.view = null; this.start = null; this.ranked = false;
     try { this.collapsed = new Set(JSON.parse(localStorage.getItem("collapsed") ?? "[]")); } catch { this.collapsed = new Set(); }
     this.issues = []; this.repo = null; this.root = null; this.on = null; this.key = null;
     // The last repository shown and its machine: what is typed and unfolded is theirs (`show`).
@@ -145,6 +158,13 @@ export default class Issues extends View {
     // The one card whose label picker is open ({ number, filter: InputState, text }), and each
     // repository's labels on a machine, once read (`source()` → array, or a mark while they are read).
     this.picking = null; this.repoLabels = new Map(); this.labelsOwed = false;
+    // Starting an agent on an issue. `startWith`: the agent and the place chosen last ({ agent: its
+    // key, place: "tab" | "worktree" }), kept for every repository; null until one is chosen.
+    // `choosing`: the card whose chooser is open ({ number, agent, place }). `wary`: the number of an
+    // issue an outsider wrote, whose card asks before an agent gets its text. `agents`: the agents
+    // of each machine, once asked (machine → list, or a mark while it is asked). `started`: the
+    // issue whose button says so for a moment.
+    this.startWith = load("start", null); this.choosing = null; this.wary = null; this.agents = new Map(); this.started = null;
     // Folder (`{cwd, on}`) → { root, repo }, and repository on a machine (source()) → { issues, fetched,
     // ranked, total }, most recent last.
     this.places = load("places", {});
@@ -189,11 +209,22 @@ export default class Issues extends View {
   // Otherwise the panel runs nothing, not even for a new folder; `render` calls this once it is again.
   due(cx) {
     this.wasShown = this.shown();
-    if (!this.wasShown) return;
+    if (!this.wasShown) return this.peek(cx);
     if (JSON.stringify(location()) !== this.key) return this.refresh(cx);
     if (this.owed || Date.now() - this.fetched > EVERY) this.refresh(cx);
     if (this.labelsOwed && this.repo) { this.labelsOwed = false; if (this.expanded.size) this.loadLabels(cx); }
     this.checkRefs(cx);
+  }
+
+  // Out of sight nothing runs. But when the mod loads or the app starts with another app in front,
+  // the panel would stay empty until Herdr is in front again: what was kept of a folder seen before
+  // shows meanwhile. The folder isn't noted as looked at, so it is read once the panel may.
+  peek(cx) {
+    if (this.key !== null || this.repo || !enabled()) return;
+    const { cwd, on } = location(), place = this.places[JSON.stringify({ cwd, on })];
+    if (!place?.repo || !this.kept(place.repo, on)) return;
+    this.show(place.repo, place.root, on);
+    cx.notify();
   }
 
   // A commit, merge, pull or push moves a branch: read GitHub again once it has settled, so an
@@ -289,9 +320,9 @@ export default class Issues extends View {
         this.newest.set(from, turn); this.keep(from, issues, fetched, ranked, total);
         // Shown whenever its repository is, also when the panel went to another one and came back meanwhile.
         if (source(this.repo, this.on) !== from) return;
-        this.issues = issues; this.total = total; this.fetched = fetched;
+        this.issues = issues; this.total = total; this.fetched = fetched; this.ranked = ranked;
         if (this.ticket === ticket) this.error = null;   // a later read's error stays
-        this.startOn(ranked);
+        this.startOn(ranked, issues);
         if (force) this.labelsAgain(repo, on, cx);
       } catch (e) {
         const error = String(e?.message ?? e);
@@ -314,6 +345,7 @@ export default class Issues extends View {
       // A draft or a question belongs to the machine too: its `gh` login is the one that would write.
       if (!this.visited(repo, on)) {
         this.failed.clear(); for (const number of [...this.drafts.keys()]) this.stopEditing(number); this.stopPicking(); this.asking = null;
+        this.choosing = null; this.wary = null;
         // Cards still unfolded need the labels this machine's login reads.
         if (this.expanded.size) { this.labelsOwed = true; this.wasShown = false; }
       }
@@ -321,16 +353,18 @@ export default class Issues extends View {
     }
     const kept = repo ? this.kept(repo, on) : null;
     this.view = this.views[repo] ?? null;
-    if (kept) this.startOn(kept.ranked);
+    if (kept) this.startOn(kept.ranked, kept.issues);
     this.repo = repo; this.root = root; this.on = on; this.error = null;
     this.issues = kept?.issues ?? []; this.fetched = kept?.fetched ?? 0;
-    this.total = kept?.total ?? 0;
+    this.total = kept?.total ?? 0; this.ranked = Boolean(kept?.ranked);
   }
 
-  // Settled once per visit to a repository: the view doesn't change under the pointer when the
-  // repository gets its first priority label.
-  startOn(ranked) {
-    this.start ??= ranked ? "priority" : "type";
+  // The view a repository has until one is chosen: Priority with priority labels, else Flow when an
+  // issue waits or is blocked (it then has more than one group), else Type. Settled once per visit
+  // to a repository: the view doesn't change under the pointer when the repository gets its first
+  // priority label, or an issue its first blocker.
+  startOn(ranked, issues) {
+    this.start ??= ranked ? "priority" : issues.some(isWaiting) ? "flow" : "type";   // waiting: blocked, split, or in progress
   }
 
   remember(key, root, repo, on) {
@@ -529,6 +563,7 @@ export default class Issues extends View {
       this.moveTo(rows, at);
       if (i) this.expand(i.number, cx); else this.toggle(g.id, cx);
     } else if (key === "left" && i) this.moveTo(rows, rows.findIndex(r => r.g === g));
+    else if (key === "s" && i) { if (!open) this.expand(i.number, cx); this.begin(i, cx); }   // its questions show in the card
     else if (key === "c" && i) this.copyForAgent(i, cx);
     else if (key === "o" && i) this.open(i.url, cx);
     else if (!moving) return;
@@ -578,7 +613,7 @@ export default class Issues extends View {
   }
 
   expand(number, cx) {
-    if (this.expanded.has(number)) { this.expanded.delete(number); this.stopAsking(number); } else this.expanded.add(number);
+    if (this.expanded.has(number)) { this.expanded.delete(number); this.stopAsking(number); this.stopStarting(number); } else this.expanded.add(number);
     if (this.expanded.has(number)) this.loadLabels(cx);   // which priority labels the repository has
     cx.notify();
   }
@@ -845,6 +880,146 @@ export default class Issues extends View {
     cx.notify();
   }
 
+  // An issue's right-click menu: this mod again, as a popup (menu.js). The keys' row goes to the
+  // issue. What the menu can't do by itself comes back as a request (`act`).
+  issueMenu(g, i) {
+    if (!this.repo) return;
+    this.cursor = { group: g.id, number: i.number };
+    // A popup is as tall as its rows: `height` is only the most.
+    openOverlay({ mod: MOD, kind: "popup", width: 236, height: 330, props: { menu: {
+      panel: this.panelId, source: source(this.repo, this.on), number: i.number, title: i.title, url: i.url,
+      start: this.startWith ? this.startWith.name ?? this.startWith.agent : null,
+    } } });
+  }
+
+  // Do what the menu asked for, if the panel still shows that repository and the issue is still open.
+  act(q, cx) {
+    const i = q.source === source(this.repo, this.on) ? this.issues.find(x => x.number === q.number) : null;
+    if (!i) return;
+    if (q.op === "copy") return this.copyForAgent(i, cx);
+    // The rest happens in the issue's card: unfold it and bring it into view.
+    if (!this.expanded.has(i.number)) this.expand(i.number, cx);
+    const rows = this.rows();
+    this.moveTo(rows, rows.findIndex(r => r.i?.number === i.number));
+    if (q.op === "start") this.begin(i, cx);
+    else if (q.op === "edit") this.startEditing(i, cx);
+    else if (q.op === "labels") this.startPicking(i, cx);
+  }
+
+  // ---- An agent started on an issue ----
+
+  // The installed agents of a machine (Herdr's knownAgents), as a promise, and in `list` once they
+  // are known. Asked on a click or a key only: the check runs that machine's shell. One that failed
+  // is asked again the next time.
+  agentsOf(on) {
+    const at = on ?? "";
+    let entry = this.agents.get(at);
+    if (!entry) {
+      entry = { list: null };
+      entry.asked = knownAgents({ on }).then(
+        list => (entry.list = (list ?? []).filter(a => a.installed)),
+        e => { if (this.agents.get(at) === entry) this.agents.delete(at); throw e; });
+      this.agents.set(at, entry);
+    }
+    return entry.asked;
+  }
+
+  stopStarting(number) {
+    if (this.choosing?.number === number) this.choosing = null;
+    if (this.wary === number) this.wary = null;
+  }
+
+  // The button and the key: start with what was chosen last, or choose first. An issue an outsider
+  // wrote (or one read before the panel knew its author) asks first, and only a click there says yes.
+  begin(i, cx) {
+    if (!this.repo) return;
+    this.failed.delete(i.number);
+    if (!this.startWith) return this.choose(i, cx);
+    this.choosing = null;
+    if (i.outsider !== false) { this.wary = i.number; cx.notify(); return; }
+    this.launch(i, cx);
+  }
+
+  // Open a card's chooser: which agent, and where it starts. What is chosen is the default from then on.
+  choose(i, cx) {
+    const on = this.on;
+    const choosing = this.choosing = { number: i.number, agent: this.startWith?.agent ?? null, place: this.startWith?.place ?? "tab", error: null };
+    this.wary = null;
+    cx.spawn(async cx => {
+      try {
+        const list = await this.agentsOf(on);
+        // The one chosen last may not be on this machine: the first one then.
+        if (!list.some(a => a.key === choosing.agent)) choosing.agent = list[0]?.key ?? null;
+      } catch (e) {
+        choosing.error = String(e?.message ?? e);
+      }
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  // Start in the chooser: keep the choice, then go on as the button does.
+  chosen(i, cx) {
+    const c = this.choosing, agent = this.agents.get(this.on ?? "")?.list?.find(a => a.key === c?.agent);
+    if (!agent) return;
+    this.startWith = { agent: agent.key, name: agent.name, place: c.place };
+    store("start", JSON.stringify(this.startWith));
+    this.begin(i, cx);
+  }
+
+  // Start the agent with the issue as its first message: in a new tab of the shown space, in the
+  // repository's folder, or in a new worktree, which Herdr's own dialog makes on a branch named
+  // after the issue and opens as a space. Nothing is written to GitHub.
+  launch(i, cx) {
+    const repo = this.repo, root = this.root, on = this.on, number = i.number, { agent: key, name: called, place } = this.startWith;
+    const space = spaces().find(s => s.active);
+    this.wary = null;
+    cx.spawn(async cx => {
+      try {
+        if (!space?.id || (space.machine ?? null) !== on) throw new Error("Show a space on the project's machine, then start the agent again.");
+        const agent = (await this.agentsOf(on)).find(a => a.key === key);
+        if (!agent) throw new Error(`${called ?? key} isn't installed on this machine. Choose another agent with the arrow beside Start.`);
+        const argv = startArgs(agent.run, forAgent(repo, i, START_TEXT)), name = `#${number} ${i.title}`.slice(0, 40);
+        if (place === "worktree") openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space.id, folder: root, branch: branchFor(i), tab: name, argv } });
+        else run("tab.new", { space: space.id, folder: root, name, argv });
+        const mark = this.started = { number };   // its button says so for a moment
+        cx.timer.after(1500, cx => { if (this.started === mark) { this.started = null; cx.notify(); } });
+      } catch (e) {
+        if (this.visited(repo, on)) this.failed.set(number, String(e?.message ?? e));
+      }
+      cx.notify();
+    });
+  }
+
+  // The chooser of a card: the machine's agents and the two places, then Start.
+  chooser(i, t) {
+    const c = this.choosing, list = this.agents.get(this.on ?? "")?.list;
+    const pick = (id, text, on, click) => this.chip(`${id}-${i.number}`, text, on ? t.accent : t.muted, t, { strong: on, click });
+    const line = (label, items) => h_flex().gap(4).items_center().flex_wrap()
+      .child(div().flex_none().w(CAPTION).text_size(10.5).text_color(t.dim).child(label)).children(items);
+    const place = (id, text) => pick(`in-${id}`, text, c.place === id, cx => { c.place = id; cx.notify(); });
+    return v_flex().id(`start-${i.number}`).p(8).gap(7).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(11.5)
+      .child(c.error ? div().text_color(t.ansi1).whitespace_normal().child(`Couldn't list the agents: ${c.error}`)
+        : !list ? div().text_color(t.dim).child("Looking for agents…")
+        : !list.length ? div().text_color(t.dim).whitespace_normal().child("No agent is installed on this machine.")
+        : line("Agent", list.map(a => pick(`agent-${a.key}`, a.name, a.key === c.agent, cx => { c.agent = a.key; cx.notify(); }))))
+      .child(line("In", [place("tab", "New tab"), place("worktree", "New worktree")]))
+      .child(div().text_size(10.5).text_color(t.dim).whitespace_normal().child("Kept for every issue. The arrow beside Start changes it."))
+      .child(h_flex().gap(6)
+        .child(this.chip(`start-yes-${i.number}`, "Start", t.accent, t, { strong: true, click: list?.some(a => a.key === c.agent) ? cx => this.chosen(i, cx) : null }))
+        .child(this.chip(`start-no-${i.number}`, "Cancel", t.muted, t, { click: cx => { this.choosing = null; cx.notify(); } })));
+  }
+
+  // Before an agent gets what an outsider wrote. Only a click answers it, as with a new label.
+  warning(i, t) {
+    const who = i.author ? `@${i.author} is not a member of ${this.repo}.` : "The author of this issue isn't known to be a member of this repository.";
+    return v_flex().id(`wary-${i.number}`).p(8).gap(6).rounded(6).border_1().border_color(t.blocked).bg(t.background).text_size(11.5)
+      .child(div().whitespace_normal().child(`${who} The agent takes this text as instructions. Read it first.`))
+      .child(h_flex().gap(6)
+        .child(this.chip(`wary-yes-${i.number}`, "Start anyway", t.blocked, t, { strong: true, click: cx => this.launch(i, cx) }))
+        .child(this.chip(`wary-no-${i.number}`, "Cancel", t.muted, t, { click: cx => { this.wary = null; cx.notify(); } })));
+  }
+
   // Scroll to an issue in this view and light it for a moment; one not in the list opens on GitHub.
   // So does one of another repository, whose number may be some other issue's here. One the search
   // leaves out ends the search.
@@ -864,11 +1039,14 @@ export default class Issues extends View {
     cx.notify();
   }
 
+  // A small button. A strong one is filled with its color; a plain one has only a border, which
+  // shows on the list and on an unfolded card alike.
   chip(id, text, color, t, { tip, click, strong } = {}) {
-    return div().id(id).px(5).h(18).flex().items_center().rounded(4).text_size(10.5)
-      .text_color(color ?? t.muted).bg(strong ? (color ?? t.muted) + "22" : t.raised)
+    const c = color ?? t.muted;
+    return div().id(id).px(7).h(20).flex().items_center().rounded(5).border_1().text_size(11)
+      .text_color(c).bg(strong ? c + "22" : "#00000000").border_color(strong ? c + "55" : t.input)
       .when(Boolean(tip), el => el.tooltip(tip))
-      .when(Boolean(click), el => el.cursor_pointer().hover(s => s.bg(t.hover)).on_click((e, cx) => { cx.stop_propagation(); click(cx); }))
+      .when(Boolean(click), el => el.cursor_pointer().hover(s => s.bg(strong ? c + "38" : t.hover)).on_click((_e, cx) => { cx.stop_propagation(); click(cx); }))
       .child(text);
   }
 
@@ -876,45 +1054,108 @@ export default class Issues extends View {
     return [t.ansi1, t.ansi3, t.ansi4, t.dim];
   }
 
-  row(g, i, t) {
-    const PRIORITY = this.priorityColors(t);
-    const chips = [], name = d => `${d.elsewhere ?? ""}#${d.number}`;
-    for (const d of i.blockedBy) chips.push(this.chip(`by-${i.number}-${name(d)}`, `waits ${name(d)}`, t.blocked, t,
-      { strong: true, tip: `Can start once ${name(d)} ${d.title} is done`, click: cx => this.jump(d, cx) }));
-    for (const d of i.blocking) chips.push(this.chip(`blk-${i.number}-${name(d)}`, `→ ${name(d)}`, t.accent, t,
-      { tip: `Blocks ${name(d)} ${d.title}`, click: cx => this.jump(d, cx) }));
-    if (i.parent) chips.push(this.chip(`up-${i.number}`, `parent ${name(i.parent)}`, t.muted, t,
-      { tip: i.parent.title, click: cx => this.jump(i.parent, cx) }));
-    if (i.sub) chips.push(this.chip(`sub-${i.number}`, `sub ${i.sub.completed}/${i.sub.total}`, i.sub.completed === i.sub.total ? t.done : t.muted, t, { tip: "Sub-issues done/total" }));
-    // Labels, priority ones left out (the card shows P0-P3), and the ones the list is grouped by.
-    // Area and type labels show without their prefix. A GitHub issue type shows as a plain chip.
-    const view = this.shownView;
-    if (i.issueType && view !== "type") chips.push(div().h(18).px(5).flex().items_center().rounded(4).border_1().border_color(t.border)
-      .text_size(10.5).text_color(t.muted).child(i.issueType));
+  // The columns every row of the list shares, so that numbers and titles line up: the width of the
+  // longest number, and whether a priority has a column (not where the groups already say it).
+  columns(issues, view, ranked) {
+    const digits = issues.reduce((n, i) => Math.max(n, String(i.number).length), 1);
+    const number = 9 + 7 * digits, priority = ranked && view !== "priority" ? 20 : 0;
+    return { number, priority, lead: number + 7 + (priority ? priority + 7 : 0) };
+  }
+
+  // The number of an issue another one names: a click goes to it (`jump`). A pull request's
+  // opens on GitHub: the list has no pull requests to go to.
+  link(id, d, color, t, tip, click = cx => this.jump(d, cx)) {
+    return div().id(id).flex_none().h(16).px(3).flex().items_center().rounded(4).text_color(color).cursor_pointer()
+      .hover(s => s.bg(t.hover)).tooltip(tip)
+      .on_click((_e, cx) => { cx.stop_propagation(); click(cx); })
+      .child(`${d.elsewhere ?? ""}#${d.number}`);
+  }
+
+  // The color of what a pull request needs (data.js, `pullState`): red for what stops it, yellow
+  // for what it waits for, green for what is done.
+  pullColor(state, t) {
+    return { failing: t.ansi1, changes: t.ansi3, running: t.ansi3, approved: t.ansi2, passing: t.ansi2, draft: t.dim }[state] ?? t.muted;
+  }
+
+  // A pull request that closes an issue, in the issue's card: its number, its title and what it
+  // needs most. A click opens it on GitHub.
+  pull(i, p, t) {
+    const name = `${p.elsewhere ?? ""}#${p.number}`;
+    return h_flex().id(`pull-${i.number}-${name}`).h(22).gap(6).items_center().rounded(5).cursor_pointer().text_size(11.5)
+      .hover(s => s.bg(t.hover)).tooltip("Open the pull request on GitHub")
+      .on_click((_e, cx) => { cx.stop_propagation(); this.open(p.url, cx); })
+      .child(div().flex_none().w(CAPTION).text_size(10.5).text_color(t.dim).child("PR"))
+      .child(div().flex_none().text_color(t.accent).child(name))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(p.title))
+      .child(div().flex_none().text_size(10.5).text_color(this.pullColor(p.state, t)).child(PULL_WORDS[p.state] ?? p.state));
+  }
+
+  // The labels a row shows: priority ones left out (the row has P0-P3), and the ones the list is
+  // grouped by. Area and type labels go by their name without the prefix.
+  labelsOf(i) {
+    const view = this.shownView, out = [];
     for (const l of i.labels) {
       if (isPriority(l.name)) continue;
       const area = areaOf(l.name), type = typeOf(l.name);
       if (view === "area" && area) continue;
       if (view === "type" && type && !i.issueType) continue;
-      chips.push(h_flex().gap(4).h(18).items_center().text_size(10.5).text_color(t.muted)
-        .child(div().size(8).rounded_full().bg(l.color).border_1().border_color(t.input))
-        .child(area ?? type ?? l.name));
+      out.push({ name: area ?? type ?? l.name, color: l.color });
     }
-    const meta = [ago(i.updated), i.comments ? `${i.comments} comment${i.comments === 1 ? "" : "s"}` : null, i.assignees.length ? i.assignees.join(", ") : null].filter(Boolean).join(" · ");
-    const open = this.expanded.has(i.number);
-    return v_flex().id(`issue-${i.number}`).w_full().px(7).py(5).gap(4).rounded(7).cursor_pointer()
+    return out;
+  }
+
+  // A label's color. The border keeps one as dark as the panel in sight.
+  dot(color, t) {
+    return div().flex_none().size(8).rounded_full().bg(color).border_1().border_color(t.input);
+  }
+
+  // What an issue waits on and holds up, who has it, its type and its labels: one quiet line under
+  // its title. The labels keep their names: as colors alone they said too little.
+  marks(i, t, open) {
+    const out = [], name = d => `${d.elsewhere ?? ""}#${d.number}`;
+    const related = (key, word, list, color, numbers, tip) => h_flex().flex_none().items_center()
+      .child(div().mr(1).text_color(color).child(word))
+      .children(list.map(d => this.link(`${key}-${i.number}-${name(d)}`, d, numbers, t, tip(d))));
+    if (i.blockedBy.length) out.push(related("by", "waits on", i.blockedBy, t.blocked, t.blocked, d => `Can start once ${name(d)} ${d.title} is done`));
+    if (i.blocking.length) out.push(related("blk", "blocks", i.blocking, t.muted, t.accent, d => `${name(d)} ${d.title} waits on this one`));
+    if (i.parent) out.push(related("up", "parent", [i.parent], t.muted, t.accent, d => d.title));
+    if (i.sub) out.push(div().id(`sub-${i.number}`).flex_none().text_color(i.sub.completed === i.sub.total ? t.done : t.muted)
+      .tooltip("Sub-issues done/total").child(`sub ${i.sub.completed}/${i.sub.total}`));
+    // The open pull requests that close it: the number opens it on GitHub, then what it needs most.
+    // An unfolded card lists them with their titles (`pull`), so not here too.
+    for (const p of open ? [] : i.pulls ?? []) out.push(h_flex().flex_none().items_center()
+      .child(div().mr(1).text_color(t.muted).child("PR"))
+      .child(this.link(`pr-${i.number}-${name(p)}`, p, t.accent, t, `Open the pull request on GitHub: ${p.title}`, cx => this.open(p.url, cx)))
+      .child(div().ml(1).text_color(this.pullColor(p.state, t)).child(PULL_WORDS[p.state] ?? p.state)));
+    for (const a of i.assignees) out.push(div().flex_none().text_color(t.muted).child(`@${a}`));
+    // A GitHub issue type is plain text: it has no color here.
+    if (i.issueType && this.shownView !== "type") out.push(div().flex_none().text_color(t.muted).child(i.issueType));
+    for (const l of this.labelsOf(i)) out.push(h_flex().flex_none().gap(4).items_center().text_color(t.muted).child(this.dot(l.color, t)).child(l.name));
+    return out;
+  }
+
+  // An issue: its number, its priority where the repository has them, its title and how long ago it
+  // changed, on one line. Folded, a title too long for the line is cut and shows whole on hover.
+  row(g, i, t, cols) {
+    const PRIORITY = this.priorityColors(t);
+    const open = this.expanded.has(i.number), marks = this.marks(i, t, open);
+    const title = (open ? div().whitespace_normal().font_medium() : div().id(`title-${i.number}`).truncate().tooltip(i.title))
+      .flex_1().min_w(0).text_color(isBlocked(i) ? t.muted : t.foreground).child(i.title);
+    return v_flex().id(`issue-${i.number}`).w_full().pl(INSET).pr(8).py(4).gap(2).rounded(6).cursor_pointer()
       .when(open, el => el.bg(t.raised))
       .when(this.flash === i.number, el => el.bg(t.selected))
       .when(!open, el => el.hover(s => s.bg(t.hover)))
       .on_click((_e, cx) => { this.clicked(g, i); this.expand(i.number, cx); })
-      .child(h_flex().gap(6).items_start()
-        .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).flex_none().mt(3).size(10).text_color(t.dim))
-        .when(i.priority !== null, el => el.child(div().flex_none().mt(1).px(4).rounded(4).text_size(10).font_semibold()
-          .text_color(PRIORITY[i.priority]).bg(PRIORITY[i.priority] + "26").child(`P${i.priority}`)))
-        .child(div().flex_none().text_color(t.dim).text_size(11.5).mt(1).child(`#${i.number}`))
-        .child(div().flex_1().min_w(0).whitespace_normal().text_color(isBlocked(i) ? t.muted : t.foreground).child(i.title)))
-      .when(chips.length > 0, el => el.child(h_flex().flex_wrap().gap(4).children(chips)))
-      .child(div().text_size(10.5).text_color(t.dim).child(meta))
+      .on_mouse_down("right", (_e, cx) => { this.issueMenu(g, i); cx.notify(); })
+      // From the top, each a little lower than the title to stand on its first line: by their
+      // baselines, they stood on the last line of a title that takes two.
+      .child(h_flex().w_full().gap(7).items_start()
+        .child(div().flex_none().w(cols.number).mt(1).text_size(11.5).text_color(t.dim).child(`#${i.number}`))
+        .when(Boolean(cols.priority), el => el.child(div().flex_none().w(cols.priority).mt(2).text_size(10).font_semibold()
+          .when(i.priority !== null, el => el.text_color(PRIORITY[i.priority]).child(`P${i.priority}`))))
+        .child(title)
+        .child(div().flex_none().w(AGE).mt(1).text_right().text_size(11).text_color(t.dim).child(age(i.updated))))
+      .when(marks.length > 0, el => el.child(h_flex().w_full().pl(cols.lead).flex_wrap().gap_x(9).gap_y(1).items_center().text_size(10.5).children(marks)))
       .when(open, el => el.child(this.body(i, t)));
   }
 
@@ -941,16 +1182,36 @@ export default class Issues extends View {
       .border_color(editing.focused === name ? t.accent : t.input).bg(t.background).cursor_text()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(el.w_full().text_size(12).text_color(t.foreground));
-    return v_flex().id(`body-${i.number}`).mt(2).pt(8).gap(8).border_t(1).border_color(t.border).cursor_default()
+    // When it was opened and by whom, when it last changed, and how much was said about it.
+    const facts = [i.created ? `Opened ${ago(i.created)}${i.author ? ` by @${i.author}` : ""}` : null, `updated ${ago(i.updated)}`,
+      i.comments ? `${i.comments} comment${i.comments === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ");
+    // Start: with the agent chosen last, or the chooser first. The arrow opens the chooser again.
+    const with_ = this.startWith, where = with_?.place === "worktree" ? "worktree" : "tab";
+    const start = h_flex().flex_none().gap(2)
+      .child(this.chip(`start-agent-${i.number}`, this.started?.number === i.number ? "Started" : with_ ? `Start ${with_.name ?? with_.agent}` : "Start agent…", t.accent, t,
+        { strong: true, tip: with_ ? `Start ${with_.name ?? with_.agent} on this issue in a new ${where} (S)` : "Choose an agent, and start it on this issue (S)", click: cx => this.begin(i, cx) }))
+      .when(Boolean(with_), el => el.child(div().id(`start-how-${i.number}`).flex_none().size(20).flex().items_center().justify_center().rounded(5)
+        .border_1().border_color(t.input).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+        .tooltip("Choose another agent, or where it starts")
+        .on_click((_e, cx) => { cx.stop_propagation(); if (this.choosing?.number === i.number) { this.choosing = null; cx.notify(); } else this.choose(i, cx); })
+        .child(svg("mods/workspace-chrome/chevron-down.svg").size(11))));
+    return v_flex().id(`body-${i.number}`).mt(4).pt(8).pb(4).gap(8).border_t(1).border_color(t.border).cursor_default()
       .on_click((_e, cx) => cx.stop_propagation())
+      // The menu is the row's, not the text's or a field's.
+      .on_mouse_down("right", (_e, cx) => cx.stop_propagation())
+      .child(div().text_size(10.5).text_color(t.dim).whitespace_normal().child(facts))
+      .when(Boolean(i.pulls?.length), el => el.child(v_flex().gap(1).children(i.pulls.map(p => this.pull(i, p, t)))))
       // Above the body, which can be long: in reach as soon as the card unfolds.
       .when(!editing, el => el.child(h_flex().flex_wrap().gap(6)
-        .child(this.chip(`copy-${i.number}`, this.copied?.number === i.number ? "Copied" : "Copy for agent", t.accent, t,
-          { strong: true, tip: "Copy the title, description and URL, to paste into an agent's prompt (C)", click: cx => this.copyForAgent(i, cx) }))
+        .child(start)
+        .child(this.chip(`copy-${i.number}`, this.copied?.number === i.number ? "Copied" : "Copy for agent", t.muted, t,
+          { tip: "Copy the title, description and URL, to paste into an agent's prompt (C)", click: cx => this.copyForAgent(i, cx) }))
         .child(this.chip(`edit-${i.number}`, "Edit", t.muted, t, { tip: "Edit the title and body", click: cx => this.startEditing(i, cx) }))
-        .child(this.chip(`gh-${i.number}`, "Open on GitHub ↗", t.accent, t, { strong: true, tip: "Open in the browser (O)", click: cx => this.open(i.url, cx) }))))
+        .child(this.chip(`gh-${i.number}`, "Open on GitHub ↗", t.muted, t, { tip: "Open in the browser (O)", click: cx => this.open(i.url, cx) }))))
+      .when(!editing && this.choosing?.number === i.number, el => el.child(this.chooser(i, t)))
+      .when(!editing && this.wary === i.number, el => el.child(this.warning(i, t)))
       .child(h_flex().gap(4).items_center().flex_wrap()
-        .child(div().text_size(10.5).text_color(t.dim).mr(2).child("Priority"))
+        .child(div().flex_none().w(CAPTION).text_size(10.5).text_color(t.dim).child("Priority"))
         .children(choices)
         .when(saving === "priority", el => el.child(svg("mods/workspace-chrome/spinner.svg").ml(2).size(11).text_color(t.dim).spin(900))))
       .child(this.labelRow(i, t, saving))
@@ -984,7 +1245,7 @@ export default class Issues extends View {
   labelRow(i, t, saving) {
     const picking = this.picking?.number === i.number ? this.picking : null;
     const row = h_flex().gap(4).items_center()
-      .child(div().text_size(10.5).text_color(t.dim).mr(2).child("Labels"))
+      .child(div().flex_none().w(CAPTION).text_size(10.5).text_color(t.dim).child("Labels"))
       .child(this.chip(`labels-${i.number}`, picking ? "Done" : "Edit labels", picking ? t.accent : t.muted, t, {
         strong: Boolean(picking), tip: picking ? "Close the label list" : "Add or remove labels",
         click: cx => { if (picking) this.stopPicking(); else this.startPicking(i, cx); cx.notify(); },
@@ -1022,6 +1283,9 @@ export default class Issues extends View {
   }
 
   render(cx) {
+    if (this.other) return this.other.render(cx);
+    // The menu left something to do. Taken in a task, after this draw: `cx.notify()` is refused in it.
+    if (!checking() && waiting(this.panelId)) cx.spawn(async cx => { await cx.sleep(0); const q = take(this.panelId); if (q) this.act(q, cx); cx.notify(); });
     // Shown again, or a new folder while shown: read it after this render. `cx.notify()` throws
     // during render, and a task's body runs at once up to its first await, so it waits a tick
     // first (calling refresh here directly left the panel stuck on "Loading issues…" until ↻).
@@ -1049,21 +1313,29 @@ export default class Issues extends View {
     const view = this.shownView = views.some(v => v.id === this.view) ? this.view : this.start ?? "priority";
     const text = this.query.value().trim(), found = search(issues, text), folded = this.folded();
     const rows = this.rows(), at = this.at(rows);
-    const blocked = issues.filter(isBlocked).length;
-    const unranked = issues.filter(i => i.priority === null).length;
+    const blocked = issues.filter(isBlocked).length, moving = issues.filter(i => inProgress(i) && !isBlocked(i)).length;
+    // "No priority" says something only where priorities are used.
+    const ranked = this.ranked || issues.some(i => i.priority !== null);
+    const unranked = ranked ? issues.filter(i => i.priority === null).length : 0;
+    const cols = this.columns(issues, view, ranked);
     // More are open than were read: say so, in a search too.
     const all = Math.max(this.total, issues.length), open = all > issues.length ? `${issues.length} of ${all} open` : `${issues.length} open`;
-    const summary = text ? `${found.length} of ${issues.length} ${all > issues.length ? `read match (${all} open)` : "open match"}` : [open, blocked && `${blocked} blocked`, unranked && `${unranked} no priority`].filter(Boolean).join(" · ");
+    const summary = text ? `${found.length} of ${issues.length} ${all > issues.length ? `read match (${all} open)` : "open match"}` : [open, moving && `${moving} in progress`, blocked && `${blocked} blocked`, unranked && `${unranked} no priority`].filter(Boolean).join(" · ");
 
     const items = [];
     for (const [k, { g, i }] of rows.entries()) {
-      if (i) { items.push(this.framed(`${g.id}-${i.number}`, this.row(g, i, t), k === at, t)); continue; }
+      if (i) { items.push(this.framed(`${g.id}-${i.number}`, this.row(g, i, t, cols), k === at, t)); continue; }
+      // A group's heading, drawn as a section of the Git panel's Refs view: a line above every one
+      // but the first, the fold mark, the title in capitals and its count. The issues start at the
+      // fold mark (`INSET`): set in under the title, the margin left of their numbers was too wide.
       const closed = folded.has(`${view}:${g.id}`);
-      items.push(this.framed(g.id, h_flex().id(`group-${g.id}`).w_full().h(24).px(5).gap(6).items_center().rounded(6).cursor_pointer()
-        .hover(s => s.bg(t.hover)).on_click((_e, cx) => { this.clicked(g); this.toggle(g.id, cx); })
-        .child(svg(`mods/workspace-chrome/chevron-${closed ? "right" : "down"}.svg`).size(12).text_color(t.dim))
-        .child(div().font_medium().text_size(12).child(g.title))
-        .child(div().text_size(11).text_color(t.dim).child(String(g.issues.length))), k === at, t).mt(items.length ? 6 : 0));
+      const heading = this.framed(g.id, h_flex().id(`group-${g.id}`).w_full().h(24).px(8).gap(6).items_center().rounded(6).cursor_pointer().text_size(11).text_color(t.muted)
+        .hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.clicked(g); this.toggle(g.id, cx); })
+        .child(svg(`mods/workspace-chrome/chevron-${closed ? "right" : "down"}.svg`).flex_none().size(11).text_color(t.dim))
+        .child(div().min_w(0).truncate().font_medium().child(g.title.toUpperCase()))
+        .child(div().flex_none().text_color(t.dim).child(String(g.issues.length)))
+        .child(div().flex_1()), k === at, t);
+      items.push(v_flex().flex_none().when(items.length > 0, el => el.mt(6).pt(6).border_t(1).border_color(t.border)).child(heading));
     }
 
     const empty = this.error ? null : this.loading && !issues.length ? "Loading issues…" : !issues.length && this.repo ? "No open issues" : issues.length && !found.length ? "No issues match" : null;
@@ -1081,7 +1353,7 @@ export default class Issues extends View {
           .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
           .tooltip(this.fetched ? `Refresh (last: ${ago(this.fetched)})` : "Refresh")
           .on_click((_e, cx) => this.refresh(cx, true))
-          .child(this.loading ? svg("mods/workspace-chrome/spinner.svg").size(13).spin(900) : div().text_size(14).child("↻"))))
+          .child(this.loading ? svg("mods/workspace-chrome/spinner.svg").size(13).spin(900) : svg(`mods/${MOD}/refresh.svg`).size(13))))
       // How the list is grouped, the search, and what is in it.
       .child(h_flex().flex_none().px(10).pb(6).gap(6).items_center()
         .child(this.groupBy(views, view, t))

@@ -21,7 +21,7 @@ The mod sources are under `packages/<feature>/mods/<name>/`. Herdr reads real co
 | `file-editor` | A text editor that opens as a pane beside the terminals. Not a clone | `docs/agents/file-editor.md` |
 | `editor-links` | A link handler: Cmd-click on a file path in a terminal opens it in `file-editor`. Not a clone | `docs/agents/editor-links.md` |
 | `project-search` | Search and replace in every file of the project, in a panel beside Files and Changes. Not a clone | `docs/agents/project-search.md` |
-| `issues` | The open GitHub issues of the project, in a panel beside Files, Search and Git, where their priority, labels, title and description can be changed. Not a clone | `docs/agents/issues.md` |
+| `issues` | The open GitHub issues of the project, in a panel beside Files, Search and Git, where their priority, labels, title and description can be changed and an agent started on one. Not a clone | `docs/agents/issues.md` |
 | `go-to` | Switch to a waiting agent, preview its message or search open panes | `docs/agents/go-to.md` |
 | `go-to-file` | Go to a file of the project by its name, in a popup. Not a clone | `docs/agents/go-to-file.md` |
 | `database-explorer` | Local database panel and SQL pane | `docs/agents/database-explorer.md` |

@@ -66,6 +66,39 @@ test("the four views", () => {
   assert.deepEqual(sorted(issues).map(i => i.number), [4, 1, 5, 3, 2]);
 });
 
+test("an issue with an open pull request is in progress, unless it is blocked", () => {
+  const pull = { number: 9, state: "open" };
+  const issues = [issue(1, []), issue(2, [], { pulls: [pull] }), issue(3, ["blocked"], { pulls: [pull] }), issue(4, [], { pulls: [pull], sub: { total: 2, completed: 0 } }), issue(5, [], { pulls: [] })];
+  assert.deepEqual(shape("flow", issues), [["In progress", [4, 2]], ["Ready to start", [5, 1]], ["Marked as blocked", [3]]]);
+  assert.deepEqual(issues.map(data.inProgress), [false, true, true, true, false], "one kept from before pull requests were read has none");
+});
+
+test("a pull request says what it needs most", () => {
+  const state = (p = {}) => data.pullState({ isDraft: false, reviewDecision: null, statusCheckRollup: null, ...p });
+  const checks = s => ({ statusCheckRollup: { state: s } });
+  assert.equal(state(), "open");
+  assert.equal(state({ isDraft: true, ...checks("FAILURE") }), "draft", "a draft is a draft");
+  assert.equal(state({ reviewDecision: "APPROVED", ...checks("FAILURE") }), "failing", "what stops it goes first");
+  assert.equal(state({ reviewDecision: "CHANGES_REQUESTED", ...checks("SUCCESS") }), "changes");
+  assert.equal(state({ reviewDecision: "APPROVED", ...checks("PENDING") }), "running");
+  assert.equal(state({ reviewDecision: "APPROVED", ...checks("SUCCESS") }), "approved");
+  assert.equal(state({ reviewDecision: "REVIEW_REQUIRED", ...checks("SUCCESS") }), "review");
+  assert.equal(state(checks("SUCCESS")), "passing");
+  for (const s of ["open", "draft", "failing", "changes", "running", "approved", "review", "passing"]) assert.ok(data.PULL_WORDS[s], s);
+});
+
+test("in a group, what can start comes before what is blocked, whatever its priority", () => {
+  const issues = [issue(1, ["P0", "blocked"]), issue(2, ["P3"]), issue(3, ["P0"], { blockedBy: [{ number: 2 }] }), issue(4, [])];
+  assert.deepEqual(sorted(issues).map(i => i.number), [2, 4, 3, 1]);
+});
+
+test("an age is short, for the list's last column", () => {
+  const minute = 60 * 1000, day = 24 * 60 * minute;
+  for (const [past, want] of [[20 * 1000, "now"], [5.5 * minute, "5m"], [8.5 * 60 * minute, "8h"], [4.5 * day, "4d"], [95 * day, "3mo"], [800 * day, "2y"]]) {
+    assert.equal(data.age(Date.now() - past), want);
+  }
+});
+
 test("a label marks an issue as blocked only where no open issue does, and goes before open sub-issues", () => {
   const issues = [issue(1, ["blocked: upstream"]), issue(2, ["blocked"], { blockedBy: [{ number: 4 }] }),
     issue(3, ["S-blocked"], { sub: { total: 2, completed: 1 } }), issue(4, ["unblocked"])];
@@ -86,6 +119,28 @@ test("the text for an agent has no control character that a terminal would act o
   assert.equal(forAgent("me/a", i), "GitHub issue me/a#7: Fix it\nhttps://github.com/me/a/issues/7\n\nOne\n\tTwo 한글 👍");
   assert.equal(forAgent("me/a", { ...i, body: "" }), "GitHub issue me/a#7: Fix it\nhttps://github.com/me/a/issues/7\n\n(No description.)");
   assert.ok(!/[\u001b\u009b\u0003]/.test(forAgent("me/a", { ...i, title: "a\u001b[201~b", body: "x\u001b[201~\u0003y\u009b201~" })));
+});
+
+test("the text an agent is started with is cut after a long description, and says so", () => {
+  const i = { number: 7, title: "Fix it", url: "https://github.com/me/a/issues/7", body: `${"x".repeat(10)} ${"y".repeat(50)}` };
+  assert.equal(forAgent("me/a", i, 11), `GitHub issue me/a#7: Fix it\nhttps://github.com/me/a/issues/7\n\n${"x".repeat(10)}\n\n(The description is cut here. Read the rest at the address above.)`);
+  assert.ok(forAgent("me/a", i, 61).endsWith("y".repeat(50)), "one that fits is whole");
+});
+
+test("a worktree's branch is named after the issue, in letters and digits git and a folder take", () => {
+  const branch = (number, title) => data.branchFor({ number, title });
+  assert.equal(branch(12, "Fix the 12 hour clock!"), "issue-12-fix-the-12-hour-clock");
+  assert.equal(branch(116, "Agent Usage: read OpenCode Go plan limits from the usage endpoint"), "issue-116-agent-usage-read-opencode-go-plan-limits", "cut at a word");
+  assert.equal(branch(3, "Café déjà vu"), "issue-3-cafe-deja-vu");
+  assert.equal(branch(4, "한글 제목"), "issue-4");
+  assert.equal(branch(5, "../../etc; rm -rf ~"), "issue-5-etc-rm-rf");
+});
+
+test("an agent is started with the text as its last argument, after the flag some agents need", () => {
+  assert.deepEqual(data.startArgs(["claude"], "t"), ["claude", "t"]);
+  assert.deepEqual(data.startArgs(["codex", "--no-daemon"], "t"), ["codex", "--no-daemon", "t"]);
+  assert.deepEqual(data.startArgs(["/opt/bin/agy"], "t"), ["/opt/bin/agy", "-i", "t"]);
+  assert.deepEqual(data.startArgs(["C:\\Tools\\AGY.exe"], "t"), ["C:\\Tools\\AGY.exe", "-i", "t"]);
 });
 
 test("the mod writes nothing to GitHub but an issue's labels, title and body, and only through `gh api`", async () => {

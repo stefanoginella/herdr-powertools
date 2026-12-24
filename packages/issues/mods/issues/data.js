@@ -23,6 +23,7 @@ labels(first:100){nodes{name}}
 issues(first:100,after:$cursor,states:OPEN,orderBy:{field:UPDATED_AT,direction:DESC}){
 totalCount pageInfo{hasNextPage endCursor}
 nodes{number title url body createdAt updatedAt
+author{login} authorAssociation
 issueType{name}
 comments{totalCount}
 assignees(first:10){nodes{login}}
@@ -31,6 +32,7 @@ blockedBy(first:50){nodes{number state title url repository{nameWithOwner}}}
 blocking(first:50){nodes{number state title url repository{nameWithOwner}}}
 parent{number title state url repository{nameWithOwner}}
 subIssuesSummary{total completed}
+closedByPullRequestsReferences(first:10){nodes{number title url state isDraft reviewDecision statusCheckRollup{state} repository{nameWithOwner}}}
 }}}}`;
 
 // The GitHub repository of a git root: `owner/name`, with the host before it when that isn't github.com
@@ -265,6 +267,10 @@ export async function editIssue(repo, number, change, base, root, on) {
   if (fields.length) await api(repo, ["-X", "PATCH", `${parts(repo).base}/issues/${number}`, ...fields], root, on);
 }
 
+// Who GitHub says belongs to a repository (an issue's `authorAssociation`). Anyone else is an
+// outsider, also someone who once had a commit merged: what they write is read before an agent gets it.
+const INSIDE = ["OWNER", "MEMBER", "COLLABORATOR"];
+
 // `own` is the repository the issues are in, as GitHub names it now (it may have been renamed).
 function normalize(n, own) {
   const open = list => list.nodes.filter(d => d.state === "OPEN").map(d => related(d, own));
@@ -278,6 +284,8 @@ function normalize(n, own) {
     body: tidyBody(n.body),
     created: Date.parse(n.createdAt),
     updated: Date.parse(n.updatedAt),
+    author: n.author?.login ?? null,
+    outsider: !INSIDE.includes(n.authorAssociation),
     comments: n.comments.totalCount,
     assignees: n.assignees.nodes.map(a => a.login),
     labels,
@@ -289,8 +297,26 @@ function normalize(n, own) {
     blocking: open(n.blocking),
     parent: n.parent && related(n.parent, own),
     sub: n.subIssuesSummary?.total ? n.subIssuesSummary : null,
+    // The open pull requests that say they close it, each with what it needs most (`pullState`).
+    pulls: (n.closedByPullRequestsReferences?.nodes ?? []).filter(p => p?.state === "OPEN").map(p => ({ ...related(p, own), state: pullState(p) })),
   };
 }
+
+// What an open pull request needs most, as one of PULL_WORDS' keys: a draft is a draft whatever
+// its checks say, then what stops it (failed checks, changes asked for), then what it waits for.
+export function pullState(p) {
+  const checks = p.statusCheckRollup?.state;
+  if (p.isDraft) return "draft";
+  if (checks === "FAILURE" || checks === "ERROR") return "failing";
+  if (p.reviewDecision === "CHANGES_REQUESTED") return "changes";
+  if (checks === "PENDING" || checks === "EXPECTED") return "running";
+  if (p.reviewDecision === "APPROVED") return "approved";
+  if (p.reviewDecision === "REVIEW_REQUIRED") return "review";
+  return checks === "SUCCESS" ? "passing" : "open";
+}
+
+export const PULL_WORDS = { draft: "draft", failing: "checks fail", changes: "changes requested", running: "checks running",
+  approved: "approved", review: "needs review", passing: "checks pass", open: "open" };
 
 // An issue another one names: { number, title, url, elsewhere }, `elsewhere` its repository when that is
 // not this one, where the number would be some other issue's.
@@ -298,9 +324,11 @@ function related({ number, title, url, repository }, own) {
   return { number, title, url, elsewhere: repository.nameWithOwner === own ? null : repository.nameWithOwner };
 }
 
-// Release work and things that are broken go first, then what holds up the most other work.
+// What can start goes before what is blocked. Then release work and things that are broken go
+// first, then what holds up the most other work.
 function weight(i) {
-  return (i.priority ?? 4) * 100
+  return (isBlocked(i) ? 1000 : 0)
+    + (i.priority ?? 4) * 100
     - (i.names.includes("release") ? 20 : 0)
     - (i.types.some(x => x.toLowerCase() === "bug") ? 10 : 0)
     - Math.min(9, i.blocking.length * 3);
@@ -365,13 +393,16 @@ export function grouped(view, issues) {
     const keys = [...titles.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
     return by(keys, i => [...new Set(i[field].map(x => x.toLowerCase()))], k => titles.get(k), view === "area" ? "No area" : "No type");
   }
-  // flow, from GitHub's own relations: what can start now, what waits on its open sub-issues,
-  // and what waits on the issues blocking it; then what only a label says is blocked.
+  // flow, from GitHub's own relations: what someone is on (an open pull request closes it), what
+  // can start now, what waits on its open sub-issues, and what waits on the issues blocking it;
+  // then what only a label says is blocked. A blocked issue is blocked, also with a pull request.
   const blocked = issues.filter(i => i.blockedBy.length);
   const marked = issues.filter(i => !i.blockedBy.length && isBlocked(i));
-  const split = issues.filter(i => !isBlocked(i) && hasOpenSubIssues(i));
-  const ready = issues.filter(i => !isBlocked(i) && !hasOpenSubIssues(i));
+  const moving = issues.filter(i => !isBlocked(i) && inProgress(i));
+  const split = issues.filter(i => !isBlocked(i) && !inProgress(i) && hasOpenSubIssues(i));
+  const ready = issues.filter(i => !isBlocked(i) && !inProgress(i) && !hasOpenSubIssues(i));
   return [
+    { id: "progress", title: "In progress", issues: sorted(moving) },
     { id: "ready", title: "Ready to start", issues: sorted(ready) },
     { id: "sub", title: "Waiting on sub-issues", issues: sorted(split) },
     { id: "blocked", title: "Waiting on other issues", issues: sorted(blocked) },
@@ -384,12 +415,48 @@ export const isBlocked = i => i.blockedBy.length > 0 || i.names.some(isBlockedLa
 
 const hasOpenSubIssues = i => Boolean(i.sub && i.sub.completed < i.sub.total);
 
+// Someone is on it: an open pull request says it closes the issue. Issues kept from before the
+// panel read pull requests have no `pulls`.
+export const inProgress = i => (i.pulls?.length ?? 0) > 0;
+
+// Not for starting now: blocked, with open sub-issues, or with a pull request already. With one
+// such issue the Flow view has more than one group to show.
+export const isWaiting = i => isBlocked(i) || hasOpenSubIssues(i) || inProgress(i);
+
 // An issue as text for an agent's prompt. Anyone can write an issue on a public repository, and this
 // is pasted into a terminal: control characters go, since an escape sequence could end the paste
 // early and have the rest taken as typed.
-export function forAgent(repo, i) {
+// With `most`, a longer description is cut there and says so: an agent is started with this text as
+// one argument of its command, and a system takes a command only so long (Windows about 32,000
+// characters). The agent can read the rest at the address.
+export function forAgent(repo, i, most = Infinity) {
   const clean = s => s.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
-  return [`GitHub issue ${repo}#${i.number}: ${clean(i.title)}\n${i.url}`, clean(i.body).trim() || "(No description.)"].join("\n\n");
+  const body = clean(i.body).trim();
+  const text = body.length > most ? `${body.slice(0, most).trimEnd()}\n\n(The description is cut here. Read the rest at the address above.)` : body;
+  return [`GitHub issue ${repo}#${i.number}: ${clean(i.title)}\n${i.url}`, text || "(No description.)"].join("\n\n");
+}
+
+// Most characters of a description an agent is started with (`forAgent`).
+export const START_TEXT = 6000;
+
+// The branch of a worktree made for an issue: `issue-12-fix-the-clock`, the title's words cut at
+// a word after 40 characters. A title without Latin letters or digits gives `issue-12`.
+export function branchFor(i) {
+  // An accent goes and its letter stays (NFKD parts them): `déjà` is `deja`.
+  const words = i.title.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const cut = words.length > 40 ? words.slice(0, 41).replace(/-[^-]*$/, "") : words;
+  return `issue-${i.number}${cut ? `-${cut}` : ""}`;
+}
+
+// Some agents don't read a prompt from a bare argument: Antigravity (agy) reads it only after -i.
+// The same table is in quick-actions' core.js.
+const PROMPT_FLAG = { agy: "-i" };
+
+// The command that starts an agent (`run`, from knownAgents()) with `text` as its first message:
+// the text is its last argument, as Herdr itself passes a `task`.
+export function startArgs(run, text) {
+  const program = String(run?.[0] ?? "").split(/[\\/]/).pop().replace(/\.(exe|cmd|bat|ps1)$/i, "").toLowerCase();
+  return [...run, ...(PROMPT_FLAG[program] ? [PROMPT_FLAG[program]] : []), text];
 }
 
 export function ago(ms) {
@@ -399,4 +466,15 @@ export function ago(ms) {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
   return `${Math.floor(s / (86400 * 30))}mo ago`;
+}
+
+// The same, as short as a column of the list allows: "now", "5m", "8h", "4d", "3mo", "2y".
+export function age(ms) {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)}d`;
+  if (s < 86400 * 365) return `${Math.floor(s / (86400 * 30))}mo`;
+  return `${Math.floor(s / (86400 * 365))}y`;
 }

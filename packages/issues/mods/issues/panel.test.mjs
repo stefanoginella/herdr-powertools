@@ -2,7 +2,7 @@
 // When the panel reads, what it remembers, and its keys. The stand-ins are in docs/tests/issues-host.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { app, data, node, open, related, settle, stored, tree } from "../../../../docs/tests/issues-host.mjs";
+import { app, data, menu, node, open, related, settle, stored, tree } from "../../../../docs/tests/issues-host.mjs";
 
 const { NONE } = data;
 const reads = ran => ran.filter(r => r === "gh api").length;
@@ -23,6 +23,21 @@ test("out of sight, turned off or with another app in front, nothing runs; then 
     assert.equal(p.panel.repo, "me/b", `${how}: the current folder is read`);
     assert.equal(reads(p.ran()), 1, `${how}: once`);
   }
+});
+
+test("loaded with another app in front, the panel shows what was kept of a folder seen before, and reads it once in front", async () => {
+  await open({ issues: [node(1)] });
+  const kept = { places: JSON.parse(stored.getItem("places")), cache: JSON.parse(stored.getItem("cache")) };
+  kept.cache[0][1].fetched = 0;   // read long ago
+  const p = await open({ kept, active: false, issues: [node(1), node(2)] });
+  await p.draw(); await p.tick();
+  assert.deepEqual([p.panel.repo, p.panel.issues.map(i => i.number), p.ran()], ["me/a", [1], []], "nothing runs");
+  app.active = true;
+  await p.draw();
+  assert.deepEqual([p.panel.issues.map(i => i.number), reads(p.ran())], [[1, 2], 1]);
+  // A folder not seen before stays empty until then.
+  const fresh = await open({ active: false });
+  assert.deepEqual([fresh.panel.repo, fresh.ran()], [null, []]);
 });
 
 test("a new folder is read on the next draw, and an unchanged one isn't read again", async () => {
@@ -250,7 +265,8 @@ test("an issue of another repository opens there, though one here has its number
   const p = await open({ issues: [node(7), node(8, { parent: related(7, "other/repo"), blockedBy: { nodes: [related(7), related(7, "other/repo")] }, blocking: { nodes: [related(99)] } })] });
   const i = p.panel.issues.find(x => x.number === 8);
   app.texts = []; await p.draw();
-  for (const chip of ["waits #7", "waits other/repo#7", "parent other/repo#7", "→ #99"]) assert.ok(app.texts.includes(chip), chip);
+  // Under issue 8's title: each relation's word, then the numbers it is about.
+  assert.ok(app.texts.join(" ").includes("waits on #7 other/repo#7 blocks #99 parent other/repo#7"), app.texts.join(" "));
   app.texts = null;
   p.panel.jump(i.parent, p.cx);
   assert.deepEqual([app.urls.splice(0), p.panel.flash], [["https://github.com/other/repo/issues/7"], null]);
@@ -325,6 +341,59 @@ test("the view is remembered per repository, and starts on Type without priority
   assert.equal(panel.shownView, "type");
   await go("/b", []);
   assert.equal(await go("/a", ["P1"]), "priority");
+});
+
+test("without priority labels, a repository starts on Flow once an issue waits or is blocked", async () => {
+  const { panel, cx, draw } = await open({ labels: ["bug"], issues: [node(1), node(2, { names: ["blocked: upstream"] })] });
+  await draw();
+  assert.equal(panel.shownView, "flow");
+  assert.deepEqual(panel.rows().filter(r => !r.i).map(r => r.g.title), ["Ready to start", "Marked as blocked"]);
+  // Settled for the visit: the issue no longer blocked leaves the view as it is.
+  app.issues = [node(1), node(2)];
+  panel.refresh(cx, true); await settle(); await draw();
+  assert.equal(panel.shownView, "flow");
+  // With priority labels, Priority goes first.
+  const ranked = await open({ labels: ["P1"], issues: [node(1), node(2, { names: ["blocked"] })] });
+  await ranked.draw();
+  assert.equal(ranked.panel.shownView, "priority");
+});
+
+test("an issue shows the open pull requests that close it, and its number opens one on GitHub", async () => {
+  const pull = (number, more = {}) => ({ number, title: `pr${number}`, url: `https://x/pull/${number}`, state: "OPEN", isDraft: false, reviewDecision: null, statusCheckRollup: null, repository: { nameWithOwner: "me/a" }, ...more });
+  const { panel, cx, draw } = await open({ labels: ["bug"], issues: [node(1), node(2, { closedByPullRequestsReferences: { nodes: [
+    pull(7, { statusCheckRollup: { state: "FAILURE" } }), pull(8, { state: "MERGED" }), pull(9, { repository: { nameWithOwner: "other/fork" } })] } })] });
+  const says = async () => { app.texts = []; await draw(); const t = app.texts.join(" "); app.texts = null; return t; };
+  const two = panel.issues.find(i => i.number === 2);
+  assert.deepEqual(two.pulls.map(p => [p.number, p.state, p.elsewhere]), [[7, "failing", null], [9, "open", "other/fork"]], "only the open ones");
+  const folded = await says();
+  assert.equal(panel.shownView, "flow", "a repository without priority labels starts on Flow for it");
+  assert.deepEqual(panel.rows().filter(r => !r.i).map(r => r.g.title), ["In progress", "Ready to start"]);
+  assert.ok(folded.includes("PR #7 checks fail PR other/fork#9 open"), folded);
+  assert.ok(folded.includes("2 open · 1 in progress"), folded);
+  // Unfolded, each is a line of the card with its title.
+  panel.expand(2, cx);
+  const card = await says();
+  assert.ok(card.includes("PR #7 pr7 checks fail") && !card.includes("PR #7 checks fail"), card);
+  panel.pull(two, two.pulls[0], new Proxy({}, { get: () => "#000000" }));
+  panel.open(two.pulls[0].url, cx);
+  assert.deepEqual(app.urls, ["https://x/pull/7"]);
+});
+
+test("the summary counts issues without a priority only where the repository has priority labels", async () => {
+  const says = async state => { const p = await open(state); app.texts = []; await p.draw(); const t = app.texts; app.texts = null; return t; };
+  assert.ok((await says({ labels: ["bug"], issues: [node(1)] })).includes("1 open"));
+  assert.ok((await says({ labels: ["P1"], issues: [node(1)] })).includes("1 open · 1 no priority"));
+});
+
+test("a folded issue is one line: its number, title and age, and the title is whole once unfolded", async () => {
+  const { panel, cx, draw } = await open({ issues: [node(1, { title: "A long title", comments: { totalCount: 2 } })] });
+  const says = async () => { app.texts = []; await draw(); const t = app.texts; app.texts = null; return t; };
+  const card = /^Opened .* · updated .* · 2 comments$/;
+  const folded = await says();
+  for (const text of ["#1", "A long title", data.age(panel.issues[0].updated)]) assert.ok(folded.includes(text), text);
+  assert.ok(!folded.some(t => /comment/.test(t)), "nothing about its comments");
+  panel.expand(1, cx);
+  assert.ok((await says()).some(t => card.test(t)), "what the folded row leaves out is in the card");
 });
 
 test("the Group by menu: arrows go around, Enter chooses and closes, other keys are left alone", async () => {
@@ -980,4 +1049,122 @@ test("a write that ends out of sight reads nothing until the panel shows", async
     assert.equal(reads(ran()), 1);
     assert.deepEqual(issue().names, fail ? [] : ["bug"]);
   }
+});
+
+// An issue someone of the repository wrote: an agent may be started on it without a question.
+const own = (number, more = {}) => node(number, { author: { login: "me" }, authorAssociation: "OWNER", ...more });
+const claude = { agent: "claude", name: "Claude Code", place: "tab" };
+
+test("Start agent asks once which agent and where, keeps the answer, and the arrow changes it", async () => {
+  const { panel, cx, draw } = await open({ issues: [own(1, { title: "Fix the clock", body: "It is late." }), own(2)] });
+  const [one, two] = panel.issues;
+  panel.expand(1, cx);
+  panel.begin(one, cx); await settle(); await draw();
+  assert.deepEqual([app.commands, app.asked, panel.choosing.agent, panel.choosing.place], [[], [null], "claude", "tab"], "nothing starts before the choice");
+  assert.deepEqual(panel.agents.get("").list.map(a => a.key), ["claude", "agy"], "only what is installed is offered");
+  panel.chosen(one, cx); await settle();
+  assert.deepEqual(app.commands.splice(0), [["tab.new", { space: "s1", folder: "/a", name: "#1 Fix the clock", argv: ["claude", "GitHub issue me/a#1: Fix the clock\nhttps://x/1\n\nIt is late."] }]]);
+  assert.deepEqual([panel.choosing, JSON.parse(stored.getItem("start")), panel.started?.number], [null, claude, 1]);
+  // The next issue starts at once, and the machine isn't asked again.
+  panel.begin(two, cx); await settle();
+  assert.deepEqual([app.commands.splice(0).map(c => c[1].name), app.asked.length], [["#2 t2"], 1]);
+  // Another agent, in a worktree: Herdr's own dialog makes it, on a branch named after the issue.
+  panel.choose(one, cx); await settle();
+  Object.assign(panel.choosing, { agent: "agy", place: "worktree" });
+  panel.chosen(one, cx); await settle();
+  const [[kind, spec]] = app.commands.splice(0);
+  assert.deepEqual([kind, spec.mod, spec.kind, spec.props.space, spec.props.folder, spec.props.branch, spec.props.tab, spec.props.argv.slice(0, 2)],
+    ["overlay", "worktree", "dialog", "s1", "/a", "issue-1-fix-the-clock", "#1 Fix the clock", ["agy", "-i"]]);
+  assert.equal(JSON.parse(stored.getItem("start")).place, "worktree");
+});
+
+test("Start agent: what an outsider wrote goes to an agent only after a click on the question", async () => {
+  const { panel, cx, draw } = await open({ kept: { start: claude }, issues: [node(1, { author: { login: "stranger" }, authorAssociation: "CONTRIBUTOR" }), own(2), node(3)] });
+  const [one, , three] = panel.issues;
+  assert.deepEqual(panel.issues.map(i => i.outsider), [true, false, true], "someone once merged, a member, and an author GitHub says nothing about");
+  panel.expand(1, cx);
+  panel.begin(one, cx); panel.begin(one, cx); await settle();
+  assert.deepEqual([app.commands, panel.wary], [[], 1], "asking twice is not a yes");
+  app.texts = []; await draw();
+  assert.ok(app.texts.some(t => t.startsWith("@stranger is not a member of me/a.")));
+  app.texts = null;
+  panel.expand(1, cx);
+  assert.equal(panel.wary, null, "folding the card takes the question back");
+  panel.begin(three, cx); await settle();
+  assert.deepEqual([app.commands, panel.wary], [[], 3]);
+  panel.launch(three, cx); await settle();
+  assert.deepEqual([app.commands.map(c => c[1].name), panel.wary], [["#3 t3"], null]);
+  // Another repository starts without the question and the chooser.
+  panel.begin(one, cx); panel.choose(one, cx);
+  app.folder = "/b"; await draw();
+  assert.deepEqual([panel.wary, panel.choosing], [null, null]);
+});
+
+test("Start agent says why it can't start, and asks the machine again after a failed check", async () => {
+  // The agent chosen last isn't installed here.
+  const gone = await open({ kept: { start: { agent: "codex", name: "Codex", place: "tab" } }, issues: [own(1)] });
+  gone.panel.begin(gone.panel.issues[0], gone.cx); await settle();
+  assert.deepEqual(app.commands, []);
+  assert.match(gone.panel.failed.get(1), /Codex isn't installed on this machine/);
+  // The machine's agents can't be listed: the chooser says so, and the next time asks again.
+  const { panel, cx } = await open({ issues: [own(1)], agentsError: "no shell" });
+  const [one] = panel.issues;
+  panel.begin(one, cx); await settle();
+  assert.deepEqual([panel.choosing.error, app.commands], ["no shell", []]);
+  app.agentsError = null;
+  panel.choose(one, cx); await settle();
+  assert.deepEqual([app.asked.length, panel.choosing.error, panel.choosing.agent], [2, null, "claude"]);
+  // On another machine, that machine is asked.
+  Object.assign(app, { machine: "box", issues: [own(1)] });
+  panel.render(cx); await settle();
+  panel.choose(panel.issues[0], cx); await settle();
+  assert.deepEqual([app.asked.at(-1), panel.agents.has("box")], ["box", true]);
+});
+
+test("the right-click menu: what it asks for is done by the panel that opened it, on the issue it was opened on", async () => {
+  const { panel, cx, draw } = await open({ kept: { start: claude }, issues: [own(1, { title: "Fix the clock" }), own(2)] });
+  await draw();
+  const [one] = panel.issues, g = panel.rows().find(r => r.i?.number === 1).g;
+  panel.issueMenu(g, one);
+  const [[kind, spec]] = app.commands.splice(0);
+  assert.deepEqual([kind, spec.mod, spec.kind, spec.props.menu.number, spec.props.menu.start, panel.cursor.number], ["overlay", "issues", "popup", 1, "Claude Code", 1]);
+  const rows = menu.rows(spec.props.menu), choose = label => rows.find(r => r.label === label).act(cx);
+  assert.deepEqual(rows.map(r => r.label ?? r.section), ["#1 Fix the clock", "Start Claude Code", "Copy for Agent", "Open on GitHub", "Copy Link", "Copy Number", "Edit Title and Description", "Edit Labels"]);
+  // The clipboard and the browser are the menu's own.
+  choose("Copy Link"); assert.equal(app.copied, "https://x/1");
+  choose("Copy Number"); assert.equal(app.copied, "#1");
+  choose("Open on GitHub"); assert.deepEqual(app.urls.splice(0), ["https://x/1"]);
+  // The rest is left for the panel, which takes it on its next draw.
+  choose("Copy for Agent"); await draw();
+  assert.match(app.copied, /^GitHub issue me\/a#1: Fix the clock/);
+  choose("Start Claude Code"); await draw(); await settle();
+  assert.deepEqual([panel.expanded.has(1), app.commands.splice(0).map(c => c[0])], [true, ["tab.new"]], "in the issue's card, unfolded for it");
+  choose("Edit Title and Description"); await draw();
+  assert.ok(panel.drafts.has(1));
+  choose("Edit Labels"); await draw();
+  assert.equal(panel.picking?.number, 1);
+  // Another panel's request is not this one's, and one for a repository no longer shown does nothing.
+  menu.request({ panel: "another", source: spec.props.menu.source, number: 2, op: "edit" }); await draw();
+  assert.ok(!panel.drafts.has(2));
+  app.folder = "/b"; app.issues = [own(1)]; await draw();
+  choose("Edit Title and Description"); await draw();
+  assert.deepEqual([panel.repo, panel.drafts.size], ["me/b", 0]);
+  // Before an agent is chosen, the menu says so.
+  assert.equal(menu.rows({ ...spec.props.menu, start: null })[1].label, "Start Agent…");
+});
+
+test("opened as a menu, the mod reads nothing and starts no timer", async () => {
+  const p = await open({ tick: undefined, props: { overlay: "o7", menu: { panel: "x", source: "s", number: 1, title: "t", url: "https://x/1", start: null } } });
+  await p.draw();
+  assert.deepEqual([p.ran(), app.tick, stored.data.size], [[], undefined, 0]);
+});
+
+test("S starts an agent on the row's issue, in its unfolded card", async () => {
+  const { panel, press } = await keyboard();
+  panel.handle.focus();
+  press("home"); press("down");
+  press("s"); await settle();
+  assert.deepEqual([panel.expanded.has(3), panel.choosing?.number, app.commands], [true, 3, []]);
+  press("ㄴ", { is_held: true });
+  assert.equal(panel.choosing?.number, 3, "once a press");
 });

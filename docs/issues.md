@@ -1,6 +1,6 @@
 # Issues
 
-The open GitHub issues of the project you are in, in the right panel: what is ready to start, what waits on what, and what each one says. Copy one for an agent without opening a browser. The panel reads with [`gh`](https://cli.github.com), which must be installed and signed in (`gh auth login`). It writes to GitHub only what you change in an unfolded issue: its priority, its labels, and its title and description.
+The open GitHub issues of the project you are in, in the right panel: what is ready to start, what waits on what, and what each one says. Start an agent on one, or copy it for an agent, without opening a browser. The panel reads with [`gh`](https://cli.github.com), which must be installed and signed in (`gh auth login`). It writes to GitHub only what you change in an unfolded issue: its priority, its labels, and its title and description.
 
 ![The Issues panel grouped by what is ready to start and what waits, beside an agent at work](images/issues.webp)
 
@@ -13,17 +13,34 @@ The open GitHub issues of the project you are in, in the right panel: what is re
   | View | Groups |
   |---|---|
   | Priority | P0 to P3, from labels such as `priority:P1`, `P1`, `priority: high`, `high priority` or Kubernetes' `priority/critical-urgent` |
-  | Flow | Ready to start, Waiting on sub-issues, Waiting on other issues ("blocked by" on GitHub) and Marked as blocked (a label such as `blocked`, `blocked: upstream` or `status: blocked`) |
+  | Flow | In progress (an open pull request says it closes the issue), Ready to start, Waiting on sub-issues, Waiting on other issues ("blocked by" on GitHub) and Marked as blocked (a label such as `blocked`, `blocked: upstream` or `status: blocked`). A blocked issue stays under blocked, also with a pull request |
   | Area | `area:*`, `component:*` and `scope:*` labels, also with a `/`. Listed only when an open issue has one |
   | Type | GitHub's issue type, else `type:*` and `kind/*` labels and common ones such as `bug`, `feature` and `documentation` |
 
-  The choice is remembered per repository. Until you make one, a repository without priority labels starts on Type, any other on Priority.
+  The choice is remembered per repository. Until you make one, a repository with priority labels starts on Priority. Without them it starts on Flow when an issue waits, is blocked or has a pull request, else on Type.
+- **A row** is one issue on one line: its number, its title, and how long ago it changed. A title too long for the line is cut: hover it, or unfold the issue, to read it whole. In a repository with priority labels the priority stands before the title, except in the Priority view, where the groups say it. A second line under the title shows what the issue waits on, who it is assigned to, and its labels. An issue that is blocked is dimmed.
 - **Search** narrows every view to the issues that match all the words typed: in the title, the labels, the issue type, the assignees or the start of the number. `#12` is that issue, or the ones whose number starts with 12 when there is no open issue 12 in the list. `@name` is an assignee. Escape or × clears it.
-- **Order in a group:** priority, then issues labelled `release`, bugs, those that hold up the most others, and the last changed.
-- **What waits on what:** `waits #12` must be done first, `→ #12` waits on this one, and `parent #12` and `sub 1/3` are GitHub's sub-issues. Click a number to go to that issue in the list. One that is not in it opens on GitHub, and so does one of another repository, shown as `waits owner/name#12`.
-- **Read an issue:** click it to unfold its description under it.
+- **Order in a group:** what can start comes before what is blocked. Then by priority, then issues labelled `release`, bugs, those that hold up the most others, and the last changed.
+- **What waits on what:** after `waits on` are the issues that must be done first, and after `blocks` the ones that wait on this one. `parent #12` and `sub 1/3` are GitHub's sub-issues. Click a number to go to that issue in the list. One that is not in it opens on GitHub, and so does one of another repository, shown as `owner/name#12`.
+- **Connected pull requests:** after `PR` is each open pull request that says it closes the issue ("Closes #12" in its description, or linked on GitHub), with what it needs most: `draft`, `checks fail`, `changes requested`, `checks running`, `approved`, `needs review`, `checks pass` or `open`. Click its number to open it on GitHub. Merged and closed pull requests are not shown.
+- **Read an issue:** click it to unfold its description under it, with its whole title, who opened it and when, how many comments it has, and its pull requests with their titles.
+- **Start agent** starts an agent on an unfolded issue: see below.
 - **Copy for agent** copies an unfolded issue's title, description and URL, ready to paste into an agent's prompt. Characters that a terminal would act on are left out. On a public repository anyone can write an issue: read one from a stranger before an agent does.
 - **Open on GitHub** shows it in the browser.
+- **Right-click an issue** for a menu, without unfolding it: Start, Copy for Agent, Open on GitHub, Copy Link, Copy Number (`#12`), Edit Title and Description, and Edit Labels. The two edits unfold the issue and open its fields.
+
+## Start an agent on an issue
+
+**Start agent** in an unfolded issue, `S` on its row, or **Start** in its right-click menu starts an agent with the issue as its first message: its title, its address and its description.
+
+- **The first time**, the panel asks which agent, among those installed on the project's machine, and where it starts:
+  - **New tab:** a tab of the shown space, in the project's folder.
+  - **New worktree:** Herdr's own worktree dialog makes a worktree on a branch named after the issue, such as `issue-12-fix-the-clock`, and opens it as a space. Where worktrees go is Herdr's `worktrees.directory` setting.
+- **The choice is kept** for every issue and repository. The button then says **Start** with the agent's name, and starts at once. The arrow beside it opens the choice again.
+- **An issue written by someone outside the repository asks first.** An agent takes the text as instructions, and on a public repository anyone can write an issue. GitHub says who belongs: the owner, the members and the collaborators. Read the issue, then click **Start anyway**. Enter and `S` never answer for you.
+- A description longer than 6,000 characters is cut, and the text says so. The agent can read the rest at the address.
+- The tab is named after the issue (`#12 Fix the clock`).
+- Nothing is written to GitHub: the issue is not assigned, labeled or commented on.
 
 ## Change an issue
 
@@ -46,6 +63,7 @@ With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), 
 | Right, Left | Unfold, fold. Left on a folded issue goes to its group |
 | `/` | Search. Enter there goes to the first result |
 | `G` | Group by |
+| `S` | Start an agent on the issue. It unfolds the issue, where its questions show |
 | `C` | Copy for agent, and back to the pane to paste it |
 | `O` | Open on GitHub |
 | `R` | Refresh |
@@ -53,11 +71,11 @@ With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), 
 
 ## When it reads
 
-While it is on screen and Herdr is the active app: every five minutes, when you go to another project, a few seconds after a commit, merge, pull or push moves a branch, and on the refresh button or **Issues: Refresh** in the command palette. Otherwise it starts nothing by itself, and catches up when you come back. A refresh you asked for is finished even if you hide the panel meanwhile. With **Issues** turned off nothing runs at all, but a change you clicked before that is still finished. Going back to a project seen before shows its issues at once, as that machine's `gh` last read them. Once GitHub says that your login can't see a repository, its issues are gone from the panel too.
+While it is on screen and Herdr is the active app: every five minutes, when you go to another project, a few seconds after a commit, merge, pull or push moves a branch, and on the refresh button or **Issues: Refresh** in the command palette. Otherwise it starts nothing by itself, and catches up when you come back. A refresh you asked for is finished even if you hide the panel meanwhile. With **Issues** turned off nothing runs at all, but a change you clicked before that is still finished. Going back to a project seen before shows its issues at once, as that machine's `gh` last read them. So does starting Herdr with another app in front: the issues kept from the last time show, and are read again once Herdr is in front. Once GitHub says that your login can't see a repository, its issues are gone from the panel too.
 
 After changing a project's remote, refresh once from any folder in the checkout. This updates all its folders on that machine. Until then the panel keeps reading the old repository.
 
-Up to 500 open issues are read, the last changed first. With more, the line above the list says so ("500 of 812 open"), and the views and the search cover those 500.
+Up to 500 open issues are read, the last changed first. With more, the line above the list says so ("500 of 812 open"), and the views and the search cover those 500. That line also counts the issues in progress, the blocked ones and, in a repository with priority labels, the ones without a priority.
 
 To do without it, turn **Issues** off in [Power Tools Settings → Features](powertools-settings.md).
 
