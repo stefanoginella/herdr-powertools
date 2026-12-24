@@ -201,6 +201,8 @@ const CODEX_NEEDLES = ['"type":"session_meta"', '"type":"turn_context"', '"type"
 const COPILOT_NEEDLES = ['"type":"assistant.message"', '"type":"session.model_change"', '"type":"session.shutdown"', '"type":"session.start"', '"type":"session.resume"', '"type":"session.usage_record"', '"premium_interactions":{'];
 const NEEDLES = { claude: CLAUDE_NEEDLES, codex: CODEX_NEEDLES, copilot: COPILOT_NEEDLES, mistral: ['"completion_succeeded"'] };
 const AGENTS = [...Object.keys(NEEDLES), 'opencode', 'agy'];
+// These keep their own state by conversation, so their rows never enter history.json.
+const OWN_HISTORY = new Set(['agy', 'mistral']);
 
 // ---------------------------------------------------------------- arguments
 
@@ -1452,6 +1454,38 @@ function keepAgy(file, transcripts, meta) {
   if (changed) writeAtomic(file, { v: STATE_V, conversations: [...conversations.values()] });
 }
 
+// ---------------------------------------------------------------- Mistral Vibe
+
+// Under the state lock, after the journal scan. Keep the summary's total, never the
+// part of it still without a reply: that part shrinks when a reply is recovered.
+// Adds the saved sessions whose folder is gone to `sessions`.
+function keepVibe(file, sessions) {
+  const kept = new Map(readState(file, () => ({ v: STATE_V, sessions: [] })).sessions.map(s => [s.id, s]));
+  const present = new Set(sessions.map(s => s.id));
+  for (const id of kept.keys()) {
+    if (!present.has(id)) sessions.push({ id, project: null, model: null, sub: null, total: null, steps: new Map() });
+  }
+  let changed = false;
+  for (const s of sessions) {
+    const old = kept.get(s.id);
+    s.project ??= old?.project ?? null;
+    s.model ??= old?.model ?? null;
+    s.sub ??= old?.sub ?? false;
+    if (old?.total && !(s.total && tokSum(s.total) >= tokSum(old.total))) s.total = old.total;
+    for (const [seq, ts, input, out, cr] of old?.steps ?? []) {
+      if (!s.steps.has(seq)) s.steps.set(seq, { ts, in: input, out, cr, cw: 0 });
+    }
+    if (!s.steps.size && !s.total) continue;
+    const steps = Array.from(s.steps, ([seq, m]) => [seq, m.ts, m.in, m.out, m.cr]).sort((a, b) => a[0] - b[0]);
+    const entry = { id: s.id, project: s.project, model: s.model, sub: s.sub, total: s.total, steps };
+    if (JSON.stringify(entry) !== JSON.stringify(old)) {
+      kept.set(s.id, entry);
+      changed = true;
+    }
+  }
+  if (changed) writeAtomic(file, { v: STATE_V, sessions: [...kept.values()] });
+}
+
 // ---------------------------------------------------------------- dev containers, through docker
 //
 // Dev containers are found by the label devcontainer.local_folder, running or not. Their transcripts
@@ -2095,66 +2129,47 @@ class Collector {
       out: usage.output_tokens, cr: cached, cw: 0 });
   }
 
-  // Journal segments overlap and rotate. Keep the numbers by sequence so
-  // the summary can only add tokens we never saw in a reply.
-  keepVibe(stateDir, sessions) {
-    const file = path.join(stateDir, 'mistral.json');
-    const saved = readState(file, () => ({ v: STATE_V, sessions: [] }));
-    const kept = new Map(saved.sessions);
-    let changed = false;
-    for (const dir of sessions) {
-      const id = path.basename(dir);
-      const steps = this.mistral.get(dir) ?? new Map();
-      const old = kept.get(id) ?? [];
-      for (const [seq, ts, input, out, cr] of old) {
-        if (!steps.has(seq)) steps.set(seq, { ts, in: input, out, cr, cw: 0 });
-      }
-      if (steps.size) this.mistral.set(dir, steps);
-      if (steps.size > old.length) {
-        kept.set(id, Array.from(steps, ([seq, m]) => [seq, m.ts, m.in, m.out, m.cr]));
-        changed = true;
-      }
-    }
-    if (changed) writeAtomic(file, { v: STATE_V, sessions: [...kept] });
+  vibeSession(dir) {
+    const entry = readJson(path.join(dir, 'listing-summary.json'))?.entry;
+    const meta = readJson(path.join(dir, 'meta.json'));
+    const project = entry?.metadata?.cwd ?? meta?.environment?.working_directory ?? meta?.repository_root;
+    const model = meta?.config?.model_name ?? entry?.metadata?.active_model ?? meta?.config?.active_model;
+    const usage = entry?.session?.tokenUsage;
+    const cached = usage?.cachedInputTokens ?? 0;
+    const total = { ts: entry?.session?.createdAt, in: usage?.inputTokens - cached, out: usage?.outputTokens, cr: cached };
+    return {
+      id: path.basename(dir),
+      project: typeof project === 'string' ? project : null,
+      model: typeof model === 'string' ? model : null,
+      sub: entry || meta ? Boolean(entry?.metadata?.parent_session_id ?? meta?.parent_session_id) : null,
+      total: total.ts > 0 && Object.values(total).every(n => Number.isSafeInteger(n) && n >= 0) ? total : null,
+      steps: this.mistral.get(dir) ?? new Map(),
+    };
   }
 
   vibeSessions(sources, stateDir) {
-    const sessions = sources.find(s => s.agent === 'mistral')?.sessions;
-    if (!sessions?.length) return [];
-    if (stateDir) {
+    const sessions = (sources.find(s => s.agent === 'mistral')?.sessions ?? []).map(dir => this.vibeSession(dir));
+    const file = stateDir && path.join(stateDir, 'mistral.json');
+    if (file && (sessions.length || exists(file))) {
       try {
         fs.mkdirSync(stateDir, { recursive: true });
-        withLock(stateDir, () => this.keepVibe(stateDir, sessions));
+        withLock(stateDir, () => keepVibe(file, sessions));
       } catch (e) {
         process.stderr.write(`collect: Vibe history not kept: ${e.message}\n`);
       }
     }
-    const records = [];
-    for (const dir of sessions) {
-      const entry = readJson(path.join(dir, 'listing-summary.json'))?.entry;
-      const meta = readJson(path.join(dir, 'meta.json'));
-      const project = entry?.metadata?.cwd ?? meta?.environment?.working_directory ?? meta?.repository_root;
-      const name = meta?.config?.model_name ?? entry?.metadata?.active_model ?? meta?.config?.active_model;
-      const model = typeof name === 'string' ? name : 'unknown';
-      const steps = this.mistral.get(dir) ?? new Map();
+    for (const s of sessions) {
+      const model = s.model ?? 'unknown';
       // Vibe rotates journal segments. Assign only the missing tokens to the
       // session's start, since the original reply times and counts are gone.
-      const usage = entry?.session?.tokenUsage;
-      const cached = usage?.cachedInputTokens ?? 0;
-      const prior = { ts: entry?.session?.createdAt, model, count: 0, in: usage?.inputTokens - cached,
-        out: usage?.outputTokens, cr: cached, cw: 0 };
-      for (const step of steps.values()) {
+      const prior = s.total && { ...s.total, model, count: 0, cw: 0 };
+      for (const step of s.steps.values()) {
         step.model = model;
-        prior.in -= step.in;
-        prior.cr -= step.cr;
-        prior.out -= step.out;
+        if (prior) for (const f of ['in', 'cr', 'out']) prior[f] -= step[f];
       }
-      if (Number.isSafeInteger(prior.ts) && prior.ts > 0 && tokSum(prior) > 0 &&
-          [prior.in, prior.out, prior.cr].every(n => Number.isSafeInteger(n) && n >= 0)) steps.set('prior', prior);
-      if (steps.size) records.push({ id: path.basename(dir), project: typeof project === 'string' ? project : null,
-        sub: Boolean(entry?.metadata?.parent_session_id ?? meta?.parent_session_id), steps });
+      if (prior && tokSum(prior) > 0 && [prior.in, prior.out, prior.cr].every(n => n >= 0)) s.steps.set('prior', prior);
     }
-    return records;
+    return sessions.filter(s => s.steps.size);
   }
 
   claudeFile(src, file) {
@@ -3861,7 +3876,7 @@ function readState(file, empty) {
 // for the days it can still read) is put right again and nothing is counted twice.
 // → whether anything changed.
 function remapHistory(h, res) {
-  const made = new Set(res.rows.filter((r) => r.where === 'host' && r.agent !== 'agy').map((r) => r.project)); // a container's project is its label, not mapped
+  const made = new Set(res.rows.filter((r) => r.where === 'host' && !OWN_HISTORY.has(r.agent)).map((r) => r.project)); // a container's project is its label, not mapped
   const to = (r) => (r.where === 'host' && typeof r.project === 'string' && WIN_PATH.test(r.project) && !made.has(r.project) ? res.mapProject(r.project) : r.project);
   const box = (r) => (r.where === 'container' && typeof r.box === 'string' && WIN_PATH.test(r.box) ? baseName(r.box) : r.box);
   const lists = [h.rows, h.sessions].map((l) => (Array.isArray(l) ? l : []));
@@ -4211,14 +4226,14 @@ function history(stateDir, res, limits, codex, now, copilot, agy, localQuotas, c
   const settled = dayShift(res.today, -SETTLED_DAYS);
   const daily = new Map();
   for (const r of res.splitRows) {
-    if (r.agent === 'agy' || r.d > settled) continue;
+    if (OWN_HISTORY.has(r.agent) || r.d > settled) continue;
     const k = sourceKey(dayKey, r);
     let d = daily.get(k);
     if (!d) { d = { ...r, h: null, n: 0, in: 0, out: 0, cr: 0, cw: 0, cost: null, pr: undefined, aiu: undefined }; daily.set(k, d); }
     sumUsage(d, r);
   }
   const sess = new Map();
-  for (const [k, s] of res.sessRows) if (s.agent !== 'agy' && s.d <= settled) sess.set(k, s);
+  for (const [k, s] of res.sessRows) if (!OWN_HISTORY.has(s.agent) && s.d <= settled) sess.set(k, s);
 
   let rowsOut = null;
   let sessOut = null;
@@ -4254,13 +4269,13 @@ function history(stateDir, res, limits, codex, now, copilot, agy, localQuotas, c
       }
     }
 
-    // Agy has already reconciled its own history by conversation. Fold in any
-    // old aggregate-only records for display without persisting a second copy.
-    for (const r of res.rows) if (r.agent === 'agy' && r.d < res.hourlyFrom) {
+    // Agy and Vibe have already reconciled their own history by conversation. Fold in
+    // any old aggregate-only records for display without persisting a second copy.
+    for (const r of res.rows) if (OWN_HISTORY.has(r.agent) && r.d < res.hourlyFrom) {
       const k = rowKey(r, false);
       if (!hr.has(k) || bigger(r, hr.get(k))) hr.set(k, r);
     }
-    for (const s of res.sessions) if (s.agent === 'agy' && s.d < res.hourlyFrom) {
+    for (const s of res.sessions) if (OWN_HISTORY.has(s.agent) && s.d < res.hourlyFrom) {
       const k = sessKey(s);
       if (!hs.has(k) || s.n > hs.get(k).n) hs.set(k, s);
     }
@@ -4492,7 +4507,7 @@ async function main(argv) {
   const openCode = on('opencode') ? await readOpenCode(openCodeFile(home, !opt.home)) : null;
   const agy = on('agy') ? await readAgy(home, stateDir, now) : null;
   const res = finish(col, sources, home, now, on('claude') ? (folders) => readEvals(folders, stateDir) : null,
-    cpCache, openCode?.sessions, agy?.transcripts, col.vibeSessions(sources, stateDir));
+    cpCache, openCode?.sessions, agy?.transcripts, on('mistral') ? col.vibeSessions(sources, stateDir) : []);
   const limits = on('claude') ? claudeLimits(home) : null;
   let codex = res.codexLimits;
   if (codex) {

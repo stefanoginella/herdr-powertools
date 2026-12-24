@@ -91,6 +91,46 @@ test('rotating a Vibe journal keeps saved replies on their day and recovers only
   assert.deepEqual(collect().rows, recovered.rows);
 });
 
+test('a reply recovered after its session summary was saved moves its tokens to its own day', t => {
+  const { home, run } = fixture(t);
+  const dir = path.join(home, '.vibe', 'logs', 'session', 'unified', 'demo');
+  const day = 86400000;
+  fs.mkdirSync(path.join(dir, 'journal'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ config: { model_name: 'demo-model' } }));
+  fs.writeFileSync(path.join(dir, 'listing-summary.json'), JSON.stringify({ entry: {
+    metadata: { cwd: '/work/demo' }, session: { createdAt: now - 12 * day,
+      tokenUsage: { inputTokens: 80, cachedInputTokens: 30, outputTokens: 20 } },
+  } }));
+  const reply = (sequence, ago, input_tokens, cached_input_tokens, output_tokens) =>
+    fs.writeFileSync(path.join(dir, 'journal', `${sequence}.jsonl`), JSON.stringify({ type: 'core_input', sequence, payload: { input: {
+      determinism: { time_unix_ms: now - ago * day },
+      command: { type: 'completion_succeeded', result: { usage: { input_tokens, cached_input_tokens, output_tokens } } },
+    } } }) + '\n');
+  const state = ['--state', path.join(home, 'state')];
+  // [replies, tokens] by day, oldest first.
+  const days = doc => doc.rows.map(r => [r.n, r.in + r.cr + r.cw + r.out]);
+
+  const estimate = run(state);
+  assert.deepEqual(days(estimate), [[0, 100]]);
+
+  reply(7, 10, 50, 20, 10);
+  const partial = run(state);
+  assert.deepEqual(days(partial), [[0, 40], [1, 60]]);
+  assert.equal(partial.rows[0].d, estimate.rows[0].d);
+
+  reply(8, 9, 30, 10, 10);
+  const exact = run(state);
+  assert.deepEqual(days(exact), [[1, 60], [1, 40]]);
+  assert.ok(exact.rows[0].d > estimate.rows[0].d);
+  assert.deepEqual(run(state).rows, exact.rows);
+
+  fs.rmSync(path.join(home, '.vibe'), { recursive: true });
+  const deleted = run(state);
+  assert.deepEqual(deleted.rows, exact.rows);
+  assert.deepEqual(deleted.sessions, exact.sessions);
+  assert.deepEqual(run([...state, '--no-mistral']).rows, []);
+});
+
 test('Vibe reads only the monthly budget through an opt-in ephemeral session', t => {
   const { home, run } = fixture(t);
   const cli = path.join(home, 'fake vibe.mjs'), log = path.join(home, 'calls');
