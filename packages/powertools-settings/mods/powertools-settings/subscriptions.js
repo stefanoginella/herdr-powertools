@@ -429,7 +429,7 @@ export function pollReadings(claude, codex, now, copilot, agy, quotas, prefs, on
   const rows = subscriptionReadings(native, [...quotas, ...(prefs?.codexSources ?? [])], prefs, now);
   const claudeIndex = rows.findIndex(row => row.id === "claude");
   const extra = (prefs?.claudeSources ?? [])
-    .filter(q => !prefs.hidden?.[q.id] && (q.id !== "claude" || claudeIndex < 0))
+    .filter(q => (prefs.showHidden || !prefs.hidden?.[q.id]) && (q.id !== "claude" || claudeIndex < 0))
     .map(q => ({ ...q, name: subscriptionName(q.id, prefs.masked) }));
   rows.splice(claudeIndex + 1, 0, ...extra);
   const x = rows.find(row => row.id === "codex");

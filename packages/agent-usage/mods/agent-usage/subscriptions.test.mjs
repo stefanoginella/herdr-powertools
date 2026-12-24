@@ -939,6 +939,25 @@ test("an unreadable Claude limit keeps its last reading and age while the other 
   assert.deepEqual(shown(), [[now + 4, 23]]);
   check({ at: now + 5, week: { pct: 24, resets }, fable: null });
   assert.deepEqual(shown(), [[now + 5, 24]]);
+  check({ at: now + 6, week: { pct: 25, resets }, fable: { pct: 62, resets } });
+  check({ at: now + 7, week: null });
+  assert.deepEqual(shown(), [[now + 6, 25]]);
+  check({ at: now + 8 });
+  assert.deepEqual(shown(), []);
+});
+
+test("hidden Claude CLI readings are listed only when hidden rows are asked for", () => {
+  const state = { [registry.CLAUDE_QUOTA_NETWORK]: true };
+  const get = k => state[k], set = (k, v) => { state[k] = v; };
+  subscriptions.beginClaudeCheck(get, set)({ at: now, week: { pct: 42, resets }, fable: { pct: 73, resets } });
+  const ids = quotaPrefs(get).claudeSources.map(q => q.id);
+  state[HIDDEN_QUOTAS] = Object.fromEntries(ids.map(id => [id, true]));
+  const listed = (more, own = null) => subscriptions.pollReadings(own, null, now, null, null, [], { ...quotaPrefs(get), ...more }, [])
+    .map(r => [r.id, r.week.pct]);
+  assert.deepEqual(listed({}), []);
+  assert.deepEqual(listed({ showHidden: true }), [[ids[0], 42], [ids[1], 73]]);
+  // The statusline's own reading still wins over the CLI's account week.
+  assert.deepEqual(listed({ showHidden: true }, { at: now, pct: 38, resets }), [["claude", 38], [ids[1], 73]]);
 });
 
 test("Codex CLI reads each machine separately and replaces stale session windows only after linking", async () => {
