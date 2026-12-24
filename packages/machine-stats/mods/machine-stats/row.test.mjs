@@ -244,3 +244,20 @@ test("the card gives the row's disk figure to the system disk only", () => {
   assert.match(card, /50%/);
   assert.doesNotMatch(card, /90%/);
 });
+
+test("the row stays compact and only the card lists the devices", () => {
+  for (const count of [1, 2, 8, 16]) {
+    const rows = Array.from({ length: count }, (_, i) =>
+      `nvcard=${i ? 50 : "N/A"},40,20,${i ? "Model A" : "Model B"},300,15,8192,${i}`);
+    const s = parseSh("os=linux\ncpu=3\n" + rows.join("\n"));
+    const [row, card] = statsRow(s, THEME).kids.map(texts);
+    assert.ok(!row.some((v) => v.includes("GiB") || v.includes("GPU ×")));
+    assert.equal(card.filter((v) => /^#\d+$/.test(v)).length, count > 1 ? count : 0);
+    if (count > 1) {
+      assert.ok(row.includes("50%"));
+      assert.ok(card.includes("Model A") && card.includes("Model B"));
+      assert.ok(card.includes(`Avg ${count - 1}/${count} 50%`));
+      assert.ok(card.includes("<0.1 / 8.0"));
+    }
+  }
+});

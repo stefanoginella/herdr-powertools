@@ -208,6 +208,38 @@ export function mountShown(mount, namesHidden, fake = madeUp()) {
 /** A disk's label as drawn: itself, or a made-up name while names are hidden. */
 export const labelShown = (label, namesHidden, fake = madeUp()) => (label && namesHidden ? fake(label) : label);
 
+// Small allocations would otherwise look like an empty device.
+function memText(g) {
+  if (!g.vramTotal || g.vramUsed == null) return "–";
+  const used = gb(g.vramUsed);
+  return (g.vramUsed > 0 && used === "0.0" ? "<0.1" : used) + " / " + gb(g.vramTotal);
+}
+
+function deviceList(m, t, failed, mod) {
+  const mixed = !m.gpuName;
+  const cell = (v, w, c = t.muted) => mono(v, c).w(w).text_right();
+  const reading = (x, unit) => x == null ? "–" : int(x) + unit;
+  const line = (g) => {
+    const util = inks(g?.gpu, t, "load", failed);
+    const usage = g?.vramTotal && g.vramUsed != null ? 100 * g.vramUsed / g.vramTotal : null;
+    const mem = inks(usage, t, "load", failed);
+    const row = h_flex().h(17).flex_none().items_center().gap(5).whitespace_nowrap()
+      .child(mono(g ? "#" + g.index : "ID", g ? t.foreground : t.muted).w(32))
+      .child(cell(g ? pct(g.gpu) : "Load", 40, g ? util.text : t.muted))
+      .child(div().flex_1().min_w(0).child(g ? bar(usage, mem.fill, t, 5) : span("VRAM", t.muted)))
+      .child(cell(g ? memText(g) : "Used / GiB", 102, g ? mem.text : t.muted))
+      .child(cell(g ? reading(g.gpuTemp, "°") : "°C", 34))
+      .child(cell(g ? reading(g.gpuW, "W") : "Power", 48));
+    return g && mixed ? v_flex().flex_none().child(words(g.gpuName ?? "GPU", t.muted)).child(row) : row;
+  };
+  // A different model on each line takes twice the height.
+  const scroll = m.gpus.length > (mixed ? 4 : 8);
+  return v_flex().gap(3).flex_none().child(line(null))
+    .child(v_flex().flex_none().gap(2)
+      .when(scroll, (el) => el.id("gpu-device-list-" + mod).h(152).overflow_y_scrollbar().mode("hover"))
+      .children(m.gpus.map(line)));
+}
+
 function card(s, t, { title, local, mod, namesHidden }) {
   const m = s.more ?? {};
   // A failed read keeps the last figures, dimmed.
@@ -238,10 +270,16 @@ function card(s, t, { title, local, mod, namesHidden }) {
   );
 
   const gpuName = m.gpuName ?? (s.os === "mac" && /^Apple/.test(m.cpuName ?? "") ? `${cpuLabel(m.cpuName)} GPU` : null);
-  const gpu = (s.gpu != null || gpuName) && section(
-    heading(mod, "gpu", "GPU", t, { detail: gpuName && words(gpuName, t.muted), value: s.gpu != null ? pct(s.gpu) : null, ink: load(s.gpu).text }),
+  const multi = m.gpus?.length > 1;
+  const count = m.gpus?.filter((g) => g.gpu != null).length;
+  const coverage = multi && count < m.gpus.length ? `${count}/${m.gpus.length} ` : "";
+  const value = multi ? `Avg ${coverage}${pct(s.gpu)}` : s.gpu != null ? pct(s.gpu) : null;
+  const gpu = (multi || s.gpu != null || gpuName) && section(
+    heading(mod, "gpu", multi ? `GPU ×${m.gpus.length}` : "GPU", t, { detail: gpuName && words(gpuName, t.muted), value, ink: load(s.gpu).text }),
     s.gpu != null && bar(s.gpu, load(s.gpu).fill, t, BAR_H),
-    m.vramTotal != null && m.vramUsed != null && pair("VRAM", usedOf(m.vramUsed, m.vramTotal)),
+    multi && pair("VRAM · GiB", memText(m)),
+    multi && deviceList(m, t, failed, mod),
+    !multi && m.vramTotal != null && m.vramUsed != null && pair("VRAM", usedOf(m.vramUsed, m.vramTotal)),
     m.gpuMem != null && pair("Unified memory", `${gb(m.gpuMem)} GB`),
     m.gpuMHz != null && pair("Clock", clock(m.gpuMHz)),
   );
@@ -323,7 +361,7 @@ export function statsSide(s, t, { mod = "machine-stats", compact = false } = {})
 export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHidden = false, machine = null, mod = "machine-stats" } = {}) {
   const size = compact ? SIZE_COMPACT : SIZE;
   // Any figure is worth a row: a cut read can bring the disk alone ("–" for the rest).
-  if (!s || (s.cpu == null && s.ram == null && s.disk == null)) {
+  if (!s || (s.cpu == null && s.ram == null && s.disk == null && s.gpu == null && !s.more?.gpus?.length && !s.more?.gpuName)) {
     return h_flex().id(`stats-${id}`).flex_none().px(px).pb(5).text_size(size).text_color(t.dim)
       .when(Boolean(s?.error), (el) => el.tooltip(namesHidden ? "couldn't read this machine" : s.error))
       .child(s?.error ? "stats unavailable" : "reading stats…");
@@ -333,13 +371,14 @@ export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHid
   const ram = col("ram", "RAM", s.ram, "load", t, o);
   const disk = col("disk", diskLabel(s), s.disk, "disk", t, o);
   const pair = (a, b) => h_flex().flex_1().min_w(compact ? PAIR_W_COMPACT : PAIR_W).gap(GAP).items_start().child(a).child(b);
+  const multi = s.more?.gpus?.length > 1;
   const row = h_flex().id(`stats-${id}`).flex_none().px(px).pt(3).pb(5).mb(2).gap_x(GAP).gap_y(6).items_start().text_size(size)
     .rounded(6).cursor_pointer().hover((st) => st.bg(t.hover))
     // Four columns: two pairs, which wrap into two lines on a very narrow sidebar.
-    .when(s.gpu != null, (el) => el.flex_wrap().child(pair(cpu, col("gpu", "GPU", s.gpu, "load", t, o))).child(pair(ram, disk)))
+    .when(multi || s.gpu != null, (el) => el.flex_wrap().child(pair(cpu, col("gpu", multi ? "Average GPU utilization" : "GPU", s.gpu, "load", t, o))).child(pair(ram, disk)))
     // No GPU reading (no NVIDIA GPU on Linux or Windows): no GPU column, and three columns fit
     // down to the rail's width, so they stay on one line.
-    .when(s.gpu == null, (el) => el.child(cpu).child(ram).child(disk));
+    .when(!multi && s.gpu == null, (el) => el.child(cpu).child(ram).child(disk));
   // While names are hidden the card is titled by the OS's place, not the machine's name.
   const title = machine == null ? "This computer" : namesHidden ? "Remote" : machine;
   // A click opens the card, and a click outside it or Escape closes it: the pointer crosses the

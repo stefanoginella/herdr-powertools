@@ -27,8 +27,8 @@ disk() { df -kP "$1" 2>/dev/null | awk 'NR==2{gsub("%","",$5); if ($5 != "") pri
 milli() { [ -r "$2" ] && awk -v k="$1" 'NF && $1 ~ /^-?[0-9]+$/ {printf "%s=%.1f\n", k, $1/1000; exit}' "$2" 2>/dev/null; }
 nv() {
   command -v nvidia-smi >/dev/null 2>&1 || return 0
-  nvidia-smi --query-gpu=utilization.gpu,temperature.gpu,power.draw,name,clocks.gr,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null \
-    | head -1 | awk -F', *' 'NF>=7 {print "gpu="$1; print "gpu_temp="$2; print "gpu_power="$3; print "gpu_name="$4; print "gpu_mhz="$5; print "vram_used_mb="$6; print "vram_total_mb="$7}'
+  nvidia-smi --query-gpu=utilization.gpu,temperature.gpu,power.draw,name,clocks.gr,memory.used,memory.total,index --format=csv,noheader,nounits 2>/dev/null \
+    | awk -F', *' 'NF>=8 && $NF ~ /^[0-9]+[[:space:]]*$/ {print "nvcard="$0}'
 }
 case "$(uname -s 2>/dev/null)" in
 Darwin)
@@ -307,7 +307,7 @@ export const WIN_EXTRA = [
 export const winCounters = (once) => (once?.counters ? once.counters.filter(Boolean) : WIN_COUNTERS);
 
 export const TYPEPERF_TAIL = ["-sc", "1"];
-export const NVIDIA_ARGS = ["--query-gpu=utilization.gpu,temperature.gpu,power.draw,name,clocks.gr,memory.used,memory.total", "--format=csv,noheader,nounits"];
+export const NVIDIA_ARGS = ["--query-gpu=utilization.gpu,temperature.gpu,power.draw,name,clocks.gr,memory.used,memory.total,index", "--format=csv,noheader,nounits"];
 
 export const num = (v) => {
   const n = typeof v === "number" ? v : parseFloat(v);
@@ -361,12 +361,13 @@ export function osFromUname(text) {
 /** The SH script's answer. */
 export function parseSh(text) {
   const kv = {};
-  const vols = [];
+  const vols = [], cards = [];
   // The script's lines end in a newline alone: a carriage return before it is the line's own.
   for (const line of String(text ?? "").split("\n")) {
     const i = line.indexOf("=");
     if (i <= 0) continue;
     const key = line.slice(0, i).trim();
+    if (key === "nvcard") { cards.push(line.slice(i + 1)); continue; }
     if (key !== "vol") { kv[key] = line.slice(i + 1).trim(); continue; }
     // vol=<total kB>|<free kB>|<kind>|<mount>, the mount last and as it came (not trimmed),
     // since it can hold anything: "|", a space or a carriage return at its end.
@@ -389,6 +390,14 @@ export function parseSh(text) {
   };
   out.more = more;
   let temp = first([num(kv.cpu_temp), "CPU"], [num(kv.zone_temp), "CPU"], [num(kv.gpu_temp), "GPU"]);
+  if (cards.length) {
+    const { gpu, gpuW, gpuTemp, ...details } = parseNvidia(cards.join("\n"));
+    out.gpu = gpu;
+    out.gpuW = gpuW;
+    Object.assign(more, details);
+    if (details.gpus && gpuTemp != null) temp = [gpuTemp, "GPU max"];
+    else if (temp[0] == null && gpuTemp != null) temp = [gpuTemp, "GPU"];
+  }
   let watts = parts(out.cpuW, out.gpuW);
   if (kv.macmon) {
     try {
@@ -613,15 +622,42 @@ export function parseTypeperf(text, drive = "C:", local = null, seen = null) {
 }
 
 /**
- * nvidia-smi's answer ("9, 42, 26.89, NVIDIA GeForce RTX 3090, 210, 1140, 24576"): { gpu, gpuTemp,
- * gpuW, gpuName, gpuMHz, vramUsed, vramTotal } of the first GPU, or nulls.
+ * Linux and Windows ask for the index last. Keep the single-device shape for one GPU.
+ * Multi-GPU totals need every reading. Averages and peaks use the available readings.
  */
 export function parseNvidia(text) {
-  const line = String(text ?? "").split(/\r?\n/).find((l) => l.trim());
-  const f = (line ?? "").split(",").map((s) => s.trim());
-  return {
-    gpu: num(f[0]), gpuTemp: num(f[1]), gpuW: num(f[2]),
+  const devices = new Map();
+  const read = (f) => ({
+    gpu: clamp(num(f[0])), gpuTemp: num(f[1]), gpuW: num(f[2]),
     gpuName: name(f[3]), gpuMHz: num(f[4]), vramUsed: bytes(f[5], MB), vramTotal: bytes(f[6], MB),
+  });
+  const metric = (v) => /^(?:\d+(?:\.\d+)?|\[?(?:N\/A|Not Supported|Unknown Error|Not Available|Not Found)\]?|-|)$/i.test(v);
+  let single;
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const f = line.split(",").map((v) => v.trim());
+    // Older, unindexed samples have three or seven fields.
+    if (f.length === 3 || f.length === 7) {
+      if (f.slice(0, 3).every(metric)) single ??= read(f);
+      continue;
+    }
+    const id = f.pop();
+    if (f.length < 7 || !/^\d+$/.test(id) || !Number.isSafeInteger(+id) || devices.has(+id)) continue;
+    // Only the model name can contain a comma. Count the last three fields from the right.
+    if (f.length > 7) f.splice(3, f.length - 6, f.slice(3, -3).join(", "));
+    f[3] = f[3].replace(/^"(.*)"$/, "$1").replace(/""/g, '"');
+    if (f[3] && f.every((v, i) => i === 3 || metric(v))) devices.set(+id, read(f));
+  }
+  if (!devices.size) return single ?? read([]);
+  if (devices.size === 1) return devices.values().next().value;
+  const gpus = [...devices].map(([index, g]) => ({ index, ...g })).sort((a, b) => a.index - b.index);
+  const valid = (key) => gpus.map((g) => g[key]).filter(Number.isFinite);
+  const total = (key) => gpus.every((g) => g[key] != null) ? gpus.reduce((a, g) => a + g[key], 0) : null;
+  const loads = valid("gpu"), temps = valid("gpuTemp");
+  return {
+    gpus, gpu: loads.length ? loads.reduce((a, b) => a + b, 0) / loads.length : null,
+    gpuTemp: temps.length ? Math.max(...temps) : null, gpuW: total("gpuW"),
+    gpuName: gpus.every((g) => g.gpuName === gpus[0].gpuName) ? gpus[0].gpuName : null,
+    gpuMHz: null, vramUsed: total("vramUsed"), vramTotal: total("vramTotal"),
   };
 }
 
@@ -634,11 +670,12 @@ export function windowsStats(perf, nvidia, once) {
     // % Processor Utility can pass 100 under turbo, as Task Manager's does before it clamps.
     cpu: clamp(perf.cpu), gpu: clamp(nvidia.gpu), ram: clamp(ram),
     disk: clamp(perf.diskFree == null ? null : 100 - perf.diskFree),
-    temp: nvidia.gpuTemp, tempFrom: nvidia.gpuTemp == null ? null : "GPU",
+    temp: nvidia.gpuTemp, tempFrom: nvidia.gpuTemp == null ? null : nvidia.gpus ? "GPU max" : "GPU",
     watts: watts[0], wattsFrom: watts[1], cpuW: perf.cpuW, gpuW: nvidia.gpuW,
     more: {
       ...emptyMore(),
       cpuName: once?.cpuName ?? null, cpuMHz: perf.cpuMHz ?? null, cores: perf.cores ?? null,
+      ...(nvidia.gpus ? { gpus: nvidia.gpus } : {}),
       gpuName: nvidia.gpuName ?? null, gpuMHz: nvidia.gpuMHz ?? null,
       vramUsed: nvidia.vramUsed ?? null, vramTotal: nvidia.vramTotal ?? null,
       ramUsed: ram == null ? null : once.ramTotal - perf.availBytes, ramTotal: once?.ramTotal ?? null,
@@ -663,8 +700,11 @@ export function windowsStats(perf, nvidia, once) {
 export function shownKey(s) {
   if (!s) return "";
   const r = (v) => (v == null ? "" : Math.round(v));
+  // Track the displayed per-card figures, not clock fluctuations or fractional watts.
+  const cards = s.more?.gpus?.map((g) => [g.index, g.gpuName, r(g.gpu), r(g.gpuTemp),
+    r(g.gpuW), g.vramUsed, g.vramTotal].join(",")).join(";") ?? "";
   // The card draws a failed read's message too (not while names are hidden).
-  return [s.os, r(s.cpu), r(s.gpu), r(s.ram), r(s.disk), r(s.temp), s.tempFrom, r(s.watts), s.wattsFrom, r(s.cpuW), r(s.gpuW), s.error ?? "", moreKey(s.more)].join("|");
+  return [s.os, r(s.cpu), r(s.gpu), r(s.ram), r(s.disk), r(s.temp), s.tempFrom, r(s.watts), s.wattsFrom, r(s.cpuW), r(s.gpuW), s.error ?? "", moreKey(s.more), cards].join("|");
 }
 
 // The hover card's figures, as coarse as it draws them (stats-row.js): a core's bar in its 14 px,

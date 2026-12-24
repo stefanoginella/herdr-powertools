@@ -17,6 +17,8 @@ How busy each machine is, right under its name in the Spaces sidebar: CPU, GPU, 
 
 CPU, GPU, RAM and the disk each have an icon, a figure and a thin load bar under it; rest the pointer on one for its name. Power and temperature are at the right of the machine's name, on the line above. On a very narrow sidebar the four columns become two lines, CPU and GPU over RAM and the disk. A figure is plain until it is high. A load's bar is blue, and figure and bar turn magenta from 70% and bright magenta from 85%; the disk's bar is grey, and turns with its figure from 85% and 95%. A CPU, RAM or disk figure a machine can't read shows as `–`, and its column stays. The GPU column is left out without an NVIDIA GPU on Linux or Windows, and power and temperature are left out when the machine can't tell them, as on a Mac without macmon. CPU+GPU power is not what the machine draws from the wall: the board, memory, drives, fans and the power supply's loss come on top.
 
+On Linux and Windows with several NVIDIA GPUs, the row shows the average of the available loads. The temperature is the hottest GPU reading when available. GPU power is the sum across devices. If a device lacks a power reading, only CPU power can contribute to the header.
+
 With only this computer there is no machine header in the sidebar, so the row comes under a "This computer" label of its own.
 
 ## The detail card
@@ -31,6 +33,8 @@ Click a row for the detail card, and click outside it or press Escape to close i
 | Disks | every local volume: free, size, how full, SSD or HDD (`diskutil`) | every `/dev` disk but loops and `/boot`, SSD or HDD (`/sys/block/*/queue/rotational`) | every lettered drive, with its label, SSD or HDD (`Get-PhysicalDisk`) |
 
 with the power split into CPU and GPU, and where the temperature comes from. The row keeps the system disk; the card lists every disk, the system one first, and the name the row's disk icon gives is HDD instead of SSD when the system disk spins. The CPU's name is asked once: on Linux and macOS with a machine's first read (and again when a new volume shows up), on Windows with the card's extras (below). Whether a disk is an SSD or an HDD is read each time on Linux; on a Mac it is asked on the first read and again when a new volume shows up; on Windows when collection starts, so a drive added later has no kind until you restart Herdr or turn Machine stats off and back on. For the card's list only local disks are asked: a network share (NFS, SMB, CIFS) never is, so one that stops answering can't hold up the read. The row's own disk figure is the system disk's, as it always was, wherever `/` is mounted from. On a Mac, APFS volumes that share a container count as one disk.
+
+With several GPUs, click the row to see each device by its `nvidia-smi` index, with load, VRAM used and total in GiB, temperature and power. Different models have their names beside their readings. Scroll the list on machines with many devices. A missing reading shows as `–`. If only two of three loads are available, `Avg 2/3` marks their average. The card shows combined VRAM only when every device reports it.
 
 On Windows the card's extras (the CPU's name, each drive's kind, label and size, the page file's size) take a few seconds to ask, so they are asked on their own, right after a read, once the row has its first figures. No read waits for them: the card shows them from the read after they came (up to a Stats refresh later), and a call that fails, takes too long or brings only some of them is tried again ten minutes on.
 
