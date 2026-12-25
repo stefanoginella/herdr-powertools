@@ -323,7 +323,8 @@ test("the rail ends with the expand row only while the agents are under their sp
     agentSnapshot, agentOrder, setAgentOrder() {}, under: () => unified,
   });
   panel.assignColors = () => {};
-  panel.grouped = () => [];
+  panel.grouped = () => ({ list: [], at: -1, position: -1 });
+  panel.statsScroll = { groups: [] };
   panel.agentsUnder = { tasks: new TaskReader(), prepare() {}, groups: new Map() };
   const rows = () => { found.length = 0; panel.render({}); return found.length; };
   assert.equal(rows(), 1);

@@ -12,6 +12,8 @@ A CPU, RAM or disk figure a machine can't read shows as `–`, and its column st
 
 ## How it behaves
 
+Keep the top machine’s name and readings in view as its spaces scroll. The next machine pushes them up as it reaches the top. With one machine, pin the readings under Spaces. On narrow sidebars put power and temperature below the heading. Fade the bars and close their gaps together as the list scrolls down. Bring them back at the start of each machine. Keep the numbers, icons and click for details. Let the whole list scroll if pinning would leave less than one space visible.
+
 While `shared("powertools.features")?.machine_stats` is false, cancel the timer, clear shared readings and discard pending results. Restart on the next enabled draw.
 
 The figures come every 10 s by default, and only while Herdr is the active window. Power Tools Settings → Features offers **Machine Stats** (on by default) and **Stats refresh** (10, 30 or 60 s). Turned off, the row goes and nothing is read. Each machine is read on its own: a slow machine holds no other row back, and a connected machine whose read keeps failing is asked less often, doubling up to 5 minutes, with its last figures dimmed. A machine that isn't connected has no row, since its header already shows its state. The rail draws no row.

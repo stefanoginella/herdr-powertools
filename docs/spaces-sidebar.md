@@ -8,6 +8,8 @@ See each space’s branch, agents and containers, open local project tools, and 
 
 Each machine has folders of its own, drawn under its header, and a folder holds only that machine's spaces.
 
+With [Machine Stats](machine-stats.md) on, the machine at the top keeps its name and readings in view as you scroll. The next machine pushes them up as it reaches the top. The bars fade out to leave more room for spaces. Click the numbers to see the details.
+
 - **Add a folder:** the folder button next to `+` in the Spaces header, or right-click the header or the empty area under the list: the folder goes on the machine of the space shown. Right-click a machine's header for a folder on that machine. For a folder inside another, right-click that folder: **New subfolder…**.
 - **Move a space:** drag it onto a folder to put it in, onto a row to place it before or after that row, or under the list to take it out of every folder. Or right-click it and open **Move to** with a click, Enter or Right: it lists the other folders, **Out of folder** and **New folder…**. Left closes it.
 - **Move a folder:** drag its header. Drop it on another folder's header to put it inside, or on that header's top edge to place it before. Or right-click it: **Move to** lists the folders it can go into, and **Top level** takes it out of every folder. A folder never goes into itself or a folder inside it.

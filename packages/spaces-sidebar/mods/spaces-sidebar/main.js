@@ -36,6 +36,7 @@ import Naming from "./naming.js";
 import * as names from "./names.js";
 import { PALETTE, DEFAULT_COLOR, lettersOn, markFill } from "./colors.js";
 import { statsRow, statsSide, currentStats, STATS_KEY } from "./stats-row.js";
+import { StatsScroll } from "./stats-scroll.js";
 import { UnderSpaces, under, agentSnapshot, agentOrder } from "./agents.js";
 import AgentMenu from "./agent-menu.js";
 import { marks } from "./unread.js";
@@ -262,6 +263,7 @@ export default class Spaces extends View {
     this.targets = new Map(); // machine ("" here) -> JSON of its space ids as last settled in the sidebar
     this.syncing = new Map(); // machine ("" here) -> { at, from }: a real-order write tried at `at`, from order `from`
     this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
+    this.statsScroll = new StatsScroll(this.scroll);
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
     this.machinesLoaded = false; // `hc machine ls` has answered once
@@ -997,10 +999,6 @@ export default class Spaces extends View {
     // Hide names: the folders' made-up names, distinct among them (names.js).
     const every = (e) => (e.f ? [e.f, ...e.subs.flatMap(every)] : []);
     this.fakeFolders = names.hidden() ? names.folderNames(top.flatMap(every)) : null;
-    // Where the active space's row lands among the children this returns: the list scrolls by its direct
-    // children, and machine headers, login notes and loading rows count too.
-    this.activeAt = -1;
-    let before = 0;
     const remote = [...new Set([...spaces().filter(s => this.shown.has(s.id)).map(s => s.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
@@ -1014,24 +1012,25 @@ export default class Spaces extends View {
     const showStats = !collapsed && (shared("powertools.features") ?? layoutOptions()).machine_stats !== false;
     // Not an old sample (stats-row.js, currentStats).
     const sample = m => (showStats ? currentStats(shared(STATS_KEY), m) : null);
-    const statsFor = m => {
-      const s = sample(m);
-      return s ? [statsRow(s, t, { machine: m ?? null, id: m ?? "local", namesHidden: names.hidden(), mod: MOD })] : [];
-    };
-    // A machine's power and temperature, at the right of its header line. Nothing when it tells neither.
-    const sideFor = m => statsSide(sample(m), t, { mod: MOD });
-    // With only this computer there is no machine header: they stand on the "Spaces" heading, which render() draws.
-    this.headSide = remote.length ? null : sideFor(null);
+    const drawStats = (s, machine, hideBars) => statsRow(s, t, {
+      machine, id: machine ?? "local", namesHidden: names.hidden(), mod: MOD, hideBars,
+    });
+    const narrow = this.width < (remote.length ? 230 : 200);
+    const side = s => statsSide(s, t, { mod: MOD, wrap: narrow });
+    // Keep the name and controls legible when the readings need their own line.
+    const extra = figures => h_flex().flex_none().px(8).items_center().child(figures);
+    // With only this computer, power and temperature stand on the Spaces heading.
+    this.headSide = null;
     if (!remote.length) {
-      const all = this.section(top, t, collapsed);
-      const stats = statsFor(null);
-      if (loading(null) && !all.length) return [...stats, loadingRow(null)];
-      const at = all.findIndex(p => p.reveal);
-      this.activeAt = at >= 0 ? at + stats.length : -1;
-      return [...stats, ...all.map(p => p.el)];
+      const rows = this.section(top, t, collapsed);
+      if (loading(null) && !rows.length) rows.push({ el: loadingRow(null) });
+      const stats = sample(null);
+      const figures = side(stats);
+      if (!narrow) this.headSide = figures;
+      const header = figures && narrow ? [extra(figures)] : [];
+      return this.statsScroll.layout([{ machine: null, header, stats, rows }], drawStats);
     }
-    const machineNames = [null, ...remote];
-    return machineNames.flatMap((m) => {
+    const sections = [null, ...remote].map((m) => {
       const mine = this.section(top, t, collapsed, m);
       const repair = this.reconnecting[m];
       const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
@@ -1044,8 +1043,8 @@ export default class Spaces extends View {
       const folded = this.folded.has(m);
       const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
-      // The same test as the stats row's, below: no figures beside a login note or a rebuilt machine.
-      const side = !collapsed && connected && !rebuilt && !login ? sideFor(m) : null;
+      const stats = connected && !rebuilt && !login ? sample(m) : null;
+      const figures = side(stats);
       const head = h_flex().id(`machine-${m ?? "local"}`).on_mouse_down("right", () => this.menu("root", { machine: m })).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
         .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${shownM} needs a login: run ${shownLogin}. Click for Copy.` : m ? `${shownM} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
         .cursor_pointer().hover(s => s.bg(t.hover))
@@ -1069,7 +1068,7 @@ export default class Spaces extends View {
               .tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.")
               .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
               .child(repair?.busy ? "Connecting…" : "Connect"))))
-          .when(Boolean(side), el => el.child(side))
+          .when(Boolean(figures) && !narrow, el => el.child(figures))
           .when(connected, el => el.child(h_flex().id(`machine-add-${m ?? "local"}`).w(14).h(18).flex_none().items_center().justify_center().rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).tooltip(`New space on ${shownM ?? "this computer"}`).child(svg("mods/workspace-chrome/plus.svg").size(12).flex_none())))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
@@ -1081,7 +1080,7 @@ export default class Spaces extends View {
           .child(h_flex().size(18).rounded(5).border_1().border_color(t.dim).items_center().justify_center()
             .child(svg("mods/workspace-chrome/plus.svg").size(10))))
         .when(!collapsed, el => el.child(svg("mods/workspace-chrome/plus.svg").size(12)).child("New space there"));
-      if (!collapsed && rebuilt) { before += 1; return [head]; }
+      if (!collapsed && rebuilt) return { machine: m, header: [head], rows: [] };
       const cell = collapsed ? railCell : (el) => el;
       const guidance = !collapsed && login ? [v_flex().px(8).pb(6).gap(3).flex_none()
         .child(div().text_size(11).text_color(t.blocked).child("needs a login: run"))
@@ -1091,13 +1090,11 @@ export default class Spaces extends View {
             .text_size(11).text_color(t.foreground).bg(t.raised).cursor_pointer().hover(s => s.bg(t.hover))
             .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
             .child(this.copiedLogin === login ? "Copied" : "Copy")))] : [];
-      const stats = connected && !rebuilt && !login ? statsFor(m) : [];
-      const items = [cell(head), ...guidance, ...stats, ...(folded ? [] : mine.length ? mine.map(p => p.el) : [loading(m) ? loadingRow(m) : cell(empty)])];
-      const first = folded ? -1 : mine.findIndex(p => p.reveal);
-      if (first >= 0) this.activeAt = before + 1 + guidance.length + stats.length + first;
-      before += items.length;
-      return items;
+      const rows = guidance.map(el => ({ el }));
+      if (!folded) rows.push(...(mine.length ? mine : [{ el: loading(m) ? loadingRow(m) : cell(empty) }]));
+      return { machine: m, header: figures && narrow ? [head, extra(figures)] : [cell(head)], stats, rows };
     });
+    return this.statsScroll.layout(sections, drawStats);
   }
 
   // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
@@ -1681,14 +1678,16 @@ export default class Spaces extends View {
         this.agentsUnder.wake(cx);
       }
     }
-    const list = this.grouped(t, collapsed);
+    const { list, fixed, at, position, follow } = this.grouped(t, collapsed);
+    this.activeAt = at;
+    const tracker = this.statsScroll;
     if (this.showAgents) setAgentOrder(agentOrder(this.agentsUnder.groups, this.drawnOrder ?? sp.map((s) => s.id)));
     // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.
     const active = sp.find(p => p.active)?.id;
-    if (active !== this.revealed || this.activeAt !== this.revealedAt) {
+    if (follow || active !== this.revealed || position !== this.revealedAt) {
       this.revealed = active;
-      this.revealedAt = this.activeAt;
-      if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
+      this.revealedAt = position;
+      if (at >= 0) tracker.reveal(at, cx);
     }
     // Sheet-side's heading: "Spaces", then this mod's New folder, then New space.
     return v_flex().size_full().min_h(0).text_size(13)
@@ -1701,14 +1700,24 @@ export default class Spaces extends View {
           .children(this.headSide ? [h_flex().min_w(0).overflow_hidden().mr(2).font_normal().child(this.headSide)] : [])
           .child(C.icon(t, "folder-new", C.chrome("folder-plus"), "New folder…", () => naming({ title: "New folder", on: here() }), { place: "sidebar" })))
         .child(C.icon(t, "space-new", C.chrome("plus"), "New space", () => run("space.new"), { place: "sidebar" })))
-      .child(v_flex().id("spaces-list").flex_1().min_h(0).px(collapsed ? 0 : 8).pb(4).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
-        // A block above (another mod's) growing, or the window resizing, shrinks this list and can push the active space out.
-        .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
-        // A drag ends where the button goes up, or when the pointer leaves the list: a release
-        // elsewhere never reaches it, and must not turn the next one here into a drop.
-        .on_hover((hovered, cx) => { if (!hovered && this.drag) { this.drag = null; this.over = null; cx.notify(); } })
-        .on_mouse_up("left", (_e, cx) => { this.drag = null; this.over = null; cx.notify(); })
-        .children([...list, this.tail(t)]))
+      // Only a resize of the whole area should reveal the active space. The
+      // bars change the list height while the user is scrolling away from it.
+      .child(v_flex().id("spaces-body").flex_1().min_h(0).overflow_hidden()
+        .on_size_change((size, cx) => tracker.resize(size, this.activeAt, cx))
+        .children(fixed ? [fixed] : [])
+        .child(v_flex().id("spaces-list").flex_1().min_h(0).px(collapsed ? 0 : 8).pb(4).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
+          // As the old header leaves, give the list the same amount of padding.
+          // The next machine then moves with the scroll through the handover.
+          .pt(tracker.pin?.push ?? 0)
+          .when(tracker.groups.length, el => el
+            .on_scroll_wheel((_e, cx) => tracker.measure(cx))
+            .on_window_mouse_move((e, cx) => { if (e.pressed_button === "left") tracker.measure(cx); })
+            .on_window_mouse_up("left", (_e, cx) => tracker.measure(cx)))
+          // A drag ends where the button goes up, or when the pointer leaves the list: a release
+          // elsewhere never reaches it, and must not turn the next one here into a drop.
+          .on_hover((hovered, cx) => { if (!hovered && this.drag) { this.drag = null; this.over = null; cx.notify(); } })
+          .on_mouse_up("left", (_e, cx) => { this.drag = null; this.over = null; cx.notify(); })
+          .children([...list, this.tail(t)])))
       .when(collapsed && this.showAgents, (el) =>
         el.child(h_flex().h(28).flex_none().items_center().justify_center()
           .child(div().id("collapse").text_color(t.dim).hover((s) => s.text_color(t.foreground)).tooltip("Expand sidebar")

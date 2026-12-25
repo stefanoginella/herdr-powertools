@@ -75,14 +75,19 @@ function bar(v, fill, t, h) {
     .when(n > 0, el => el.child(div().h_full().w(`${n}%`).rounded(h / 2).bg(fill)));
 }
 
-// One column of the row: the icon and its figure, over the bar. The icon's name is its tooltip.
-function col(name, tip, v, kind, t, { id, mod, failed, size }) {
+// Keep the bar in place through a reversal. Herdr animates both the bar and its gap.
+const FOLD = { duration: 150, easing: "ease-out" };
+function col(name, tip, v, kind, t, { id, mod, failed, size, hideBars }) {
   const ink = inks(v, t, kind, failed);
-  return v_flex().id(`stats-${id}-${name}`).flex_1().min_w(0).gap(3).tooltip(tip)
+  const track = bar(v, ink.fill, t, 2);
+  return v_flex().id(`stats-${id}-${name}`).flex_1().min_w(0).gap(hideBars === undefined ? 3 : 0).tooltip(tip)
     .child(h_flex().gap(4).items_center()
       .child(icon(mod, name).size(size + 1).text_color(failed ? t.dim : t.muted))
       .child(div().min_w(0).truncate().font_semibold().text_color(ink.text).child(pct(v))))
-    .child(bar(v, ink.fill, t, 2));
+    .child(hideBars === undefined ? track : v_flex().id(`stats-bar-${id}-${name}`).flex_none().overflow_hidden().justify_end()
+      .h(hideBars ? 0 : 5).opacity(hideBars ? 0 : 1)
+      .transition("height", FOLD).transition("opacity", FOLD)
+      .child(track));
 }
 
 // The detail card, in the sidebar's own face, with every figure and path in the mono one.
@@ -341,16 +346,17 @@ const diskLabel = (s) => (s.more?.diskKind === "HDD" ? "HDD" : "SSD");
 
 /**
  * A machine's power and temperature, for the right end of its header line: "⚡18W 🌡35°", or
- * null when the machine tells neither. `t` is theme(); `mod` is the folder the icons are in.
+ * null when the machine tells neither. With `wrap` the two values line up with
+ * the pair of columns below them in a narrow sidebar.
  */
-export function statsSide(s, t, { mod = "machine-stats", compact = false } = {}) {
+export function statsSide(s, t, { mod = "machine-stats", compact = false, wrap = false } = {}) {
   if (!s || (s.watts == null && s.temp == null)) return null;
   const size = compact ? SIZE_COMPACT : SIZE;
   const ink = s.error ? t.dim : t.muted;
-  const item = (name, text) => h_flex().flex_none().gap(2).items_center()
+  const item = (name, text) => h_flex().flex_none().when(wrap, el => el.flex_1()).gap(2).items_center()
     .child(icon(mod, name).size(size).text_color(t.dim))
     .child(div().text_color(ink).child(text));
-  return h_flex().flex_none().gap(6).items_center().text_size(size)
+  return h_flex().flex_none().when(wrap, el => el.w_full()).gap(wrap ? GAP : 6).items_center().text_size(size)
     .when(s.watts != null, (el) => el.child(item("power", `${int(s.watts)}W`)))
     .when(s.temp != null, (el) => el.child(item("temp", `${int(s.temp)}°`)));
 }
@@ -359,9 +365,9 @@ export function statsSide(s, t, { mod = "machine-stats", compact = false } = {})
  * One machine's row. `s` is what the collector published for it; `t` is theme().
  * Options: `id` (unique per row), `compact` (smaller type), `px` (side padding),
  * `namesHidden` (hide names is on), `machine` (its name, null for this computer),
- * `mod` (the folder the icons are in).
+ * `mod` (the folder the icons are in), `hideBars` (fold the bars while scrolling).
  */
-export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHidden = false, machine = null, mod = "machine-stats" } = {}) {
+export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHidden = false, machine = null, mod = "machine-stats", hideBars } = {}) {
   const size = compact ? SIZE_COMPACT : SIZE;
   // Any figure is worth a row: a cut read can bring the disk alone ("–" for the rest).
   if (!s || (s.cpu == null && s.ram == null && s.disk == null && s.gpu == null && !s.more?.gpus?.length && !s.more?.gpuName)) {
@@ -369,7 +375,7 @@ export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHid
       .when(Boolean(s?.error), (el) => el.tooltip(namesHidden ? "couldn't read this machine" : s.error))
       .child(s?.error ? "stats unavailable" : "reading stats…");
   }
-  const o = { id, mod, failed: Boolean(s.error), size };
+  const o = { id, mod, failed: Boolean(s.error), size, hideBars };
   const cpu = col("cpu", "CPU", s.cpu, "load", t, o);
   const ram = col("ram", "RAM", s.ram, "load", t, o);
   const disk = col("disk", diskLabel(s), s.disk, "disk", t, o);

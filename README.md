@@ -74,7 +74,7 @@ See each space’s branch, agents and containers. Drag a space into a folder and
 
 Under each machine in the sidebar, how busy it is: CPU, GPU, RAM and disk, with power and temperature. This computer and every connected machine, macOS, Linux or Windows, read every 10 seconds while Herdr is in front, with nothing installed on the other machines. [What each figure is, and the limits](docs/machine-stats.md)
 
-![The Spaces sidebar with CPU, GPU, RAM and SSD figures, and power and temperature on the Spaces heading](docs/images/machine-stats.webp)
+![Machine Stats at the top of Spaces and after scrolling. The readings stay visible as the bars fade out.](docs/images/machine-stats.webp)
 
 <a id="mark-agents-unread"></a>
 

@@ -12,6 +12,8 @@ In this mode, show **Needs you** on waiting rows or `!` when space is tight. Emp
 
 ## How it behaves
 
+Keep the top machine’s name and readings in view as its spaces scroll. The next machine pushes them up as it reaches the top. With one machine, pin the readings under Spaces. On narrow sidebars put power and temperature below the heading. Fade the bars and close their gaps together as the list scrolls down. Bring them back at the start of each machine. Keep the numbers, icons and click for details. Let the whole list scroll if pinning would leave less than one space visible.
+
 When `shared("powertools.features")?.container_discovery` is false, stop the container timer and project scans and remove stack buttons and menu actions. Leave Git, folders, agents and running containers alone.
 
 The folder’s + and **New space here** both unfold the folder, create a space on its machine and file the returned space ID there.

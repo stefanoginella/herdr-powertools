@@ -119,7 +119,8 @@
     },
     "machine-stats": {
       "cards": [
-        {"src": "raw/machine-stats.png", "crop": [0, 325, 725, 312], "at": [477, 369]}
+        {"src": "raw/machine-stats.png", "crop": [0, 325, 725, 386], "at": [80, 332]},
+        {"src": "raw/machine-stats-scrolled.png", "crop": [0, 325, 725, 356], "at": [875, 332]}
       ]
     },
     "unread-agents": {

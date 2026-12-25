@@ -20,6 +20,8 @@ const ELEMENT = `const el = () => {
       else if (k === "children") kids.push(...a[0]);
       else if (k === "when" && a[0]) a[1](self);
       else if (k === "text_color" || k === "bg" || k === "text_size") inks[k] = a[0];
+      else if (k === "h" || k === "opacity" || k === "id") inks[k] = a[0];
+      else if (k === "transition") (inks.transitions ??= {})[a[0]] = a[1];
       return self;
     };
   } });
@@ -101,6 +103,23 @@ test("the figures over the bars are 12 px, power and temperature 11, and the com
   const sizes = (compact) => [statsRow(s, {}, { compact }).kids[0].inks.text_size, statsSide(s, {}, { compact }).inks.text_size];
   assert.deepEqual(sizes(false), [12, 11]);
   assert.deepEqual(sizes(true), [10, 10]);
+});
+
+test("folding animates the bars and gaps while keeping the icons, figures and detail card", () => {
+  const sample = { cpu: 3, gpu: 15, ram: 70, disk: 90 };
+  const draw = hideBars => statsRow(sample, THEME, { hideBars });
+  const full = draw(false), folded = draw(true);
+  assert.deepEqual(texts(folded), texts(full));
+  const bars = row => row.kids[0].kids.flatMap(pair => pair.kids.map(col => col.kids[1].inks));
+  const compact = bars(folded);
+  assert.equal(new Set(compact.map(b => b.id)).size, 4);
+  bars(full).forEach((b, i) => {
+    assert.equal(b.id, compact[i].id);
+    assert.deepEqual([b.h, b.opacity, compact[i].h, compact[i].opacity], [5, 1, 0, 0]);
+    assert.deepEqual(b.transitions, compact[i].transitions);
+    assert.ok(b.transitions.height.duration > 0);
+    assert.deepEqual(b.transitions.height, b.transitions.opacity);
+  });
 });
 
 test("a figure is plain ink until it is high; the bar has the color, and both turn together", () => {

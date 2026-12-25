@@ -220,6 +220,17 @@ s_stats() {
   h spaces-sidebar.fold-all; nap 1; draw 2; h spaces-sidebar.unfold-all; req "$(folders_json)" 3
   nap 11; draw 4; shot machine-stats
   h layout.show '{"id":"agents"}'
+  # Reveal the last space with Clients at the top. Restore the split for the next shot.
+  local size
+  size=$(py - "$A/layouts/.state/herdr-powertools.json" <<'P'
+import json, sys
+nodes = json.load(open(sys.argv[1]))["nodes"]
+print(json.dumps({"id": "spaces", **nodes.get("spaces", {}).get("size", {"weight": 1})}))
+P
+)
+  h layout.resize '{"id":"spaces","px":202}'; draw 4
+  h space.select --id "$S6"; draw 6; shot machine-stats-scrolled
+  h space.select --id "$S1"; h layout.resize "$size"; draw 4
 }
 
 # A visible helper and one waiting inside the folded Lab folder. Restore the demo's settings

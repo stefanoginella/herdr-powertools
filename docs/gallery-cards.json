@@ -34,7 +34,7 @@
   "machine-stats": {
     "caption": "See CPU, GPU, RAM, disk, power and temperature of every machine.",
     "shots": [
-      {"crop": [477, 369, 725, 312], "at": [600, 271], "width": 600}
+      {"crop": [80, 332, 725, 386], "at": [600, 240], "width": 600}
     ]
   },
   "mark-agents-unread": {
