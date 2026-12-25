@@ -1,8 +1,9 @@
 // Modified from Herdr's `sheet-side` mod (version 0.1.21, Apache-2.0): see NOTICE at the repository
 // root. The Power Tools layout shows only its `top` and `foot` parts; `spaces` and `agents` are left
 // as shipped. Changes, each marked "names:": while shared `names.hidden` is on, the footer and the
-// machine menu draw made-up machine names (alias.js); and the top has no "Search or run" field (it only
-// opened the palette). The popups it opens itself are `side-names`.
+// machine menu draw made-up machine names (alias.js); the top has no "Search or run" field (it only
+// opened the palette); and Escape folds the space menu's colors before it closes the menu. The popups it
+// opens itself are `side-names`.
 
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";

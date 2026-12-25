@@ -211,7 +211,13 @@ export function panel(v, t) {
   const title = track?.title || "Spotify Mini";
   const subtitle = track?.artist || s.error || (s.running === false ? "Press Play to resume in Spotify" : "");
   const root = v_flex().id("spotify-panel").size_full().min_h(0).bg(t.popover).text_color(t.foreground)
-    .track_focus(v.focus).on_key_down((e, cx) => v.key(e, cx));
+    .track_focus(v.focus).on_key_down((e, cx) => v.key(e, cx))
+    // Herdr binds Escape to overlay.close in every dialog, and a binding runs before
+    // on_key_down: taking that command is what ends the edit and keeps the player open.
+    .when(Boolean(v.editing), el => el.on_action("overlay.close", (_e, cx) => {
+      cx.stop_propagation();
+      v.endEdit(cx);
+    }));
   const head = h_flex().h(46).flex_none().px(17).gap(10).items_center().bg("#101512")
     .child(image("mods/spotify-mini/spotify-logo.svg").w(84).h(23).flex_none())
     .child(div().flex_1()).child(playingMark(s.playing)).child(label(status, 11, PLAYER.muted))

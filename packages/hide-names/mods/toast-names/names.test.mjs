@@ -83,6 +83,20 @@ test("any other toast: the home folder is ~, and text with no name stays", () =>
   for (const s of ["Saved", "Replaced 3 matches", "in main", "Terminal failed to start", ""]) assert.equal(hide(s), s);
 });
 
+test("any other toast: the name a mod gives its own pane stays, and the same name on another pane does not", () => {
+  const own = { "database-explorer": "Databases", "file-editor": "File Editor", "git-diff": "Git Diff Viewer" };
+  const pane = (name, mod) => ({ pane: "p9", tab: "c1", terminal: null, name, mod, branch: null });
+  const say = (text, ...panes) => hider({ ...WORLD, panes: [...WORLD.panes, ...panes] })(text);
+  for (const [mod, name] of Object.entries(own)) {
+    const text = `This layout has no ${name} panel`;
+    assert.equal(say(text, pane(name, mod)), text);
+    const someone = `This layout has no ${alias.label(name)} panel`;
+    assert.equal(say(text, pane(name, "my-board")), someone);
+    assert.equal(say(text, { ...pane(name), terminal: "t9", program: zsh }), someone);
+  }
+  assert.equal(say("Saved payroll.js", pane("payroll.js", "file-editor")), `Saved ${alias.label("payroll.js")}`);
+});
+
 test("a window with no names leaves every text as it is", () => {
   assert.deepEqual(shown(toast("Saved", "in “a.txt”"), {}), { title: "Saved", body: "in “a.txt”" });
 });

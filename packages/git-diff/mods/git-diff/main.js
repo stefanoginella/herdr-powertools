@@ -1116,7 +1116,7 @@ export default class GitDiff extends View {
       .when(Boolean(this.historyOf(f)), (e) => e.child(this.button(t, "gd-history", CHROME("clock"), "Show the commits that changed this file (H)", "history")))
       .when(Boolean(this.doc?.hunks.length), (e) => e.child(this.button(t, "gd-wrap", null,
         this.wrap ? "Turn off line wrapping" : "Wrap long lines to fit the pane", "wrap", { label: "Wrap", on: this.wrap })))
-      .child(this.button(t, "gd-viewed", CHROME("check"), viewed ? "Viewed: click to take the mark back (V)" : "Mark as viewed, and go to the next file (V)", "viewed", { label: "Viewed", on: viewed }));
+      .child(this.button(t, "gd-viewed", viewed ? CHROME("check") : null, viewed ? "Viewed: click to take the mark back (V)" : "Mark as viewed, and go to the next file (V)", "viewed", { label: viewed ? "Viewed" : "Mark viewed", on: viewed }));
   }
 
   // The text of one line: in pieces where words changed, so those are colored stronger.

@@ -67,6 +67,19 @@ function find(node, id) {
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const sidebarWidth = () => find(layout(), "sidebar")?.size?.px ?? Infinity;
 
+// The rail's » while the agents are under their spaces: the agents list, which draws it otherwise,
+// is a 0 px block then. The same as `expandSidebar()` in mark-agents-unread: change both together.
+const expanded = (width) => typeof width === "number" && width >= 160;
+const widthKey = (name = shared("layout")) => JSON.stringify(["sidebar.width", name]);
+function expandSidebar() {
+  const root = layout();
+  const sidebar = find(root, "sidebar");
+  if (!sidebar) return;
+  const source = root?.cloned_from?.name;
+  const width = [sidebar.size?.px, shared(widthKey()), source ? shared(widthKey(source)) : null, shared("sidebar.width")].find(expanded) ?? 268;
+  run("layout.resize", { id: "sidebar", px: width });
+}
+
 // A repo's name from its git folder: the folder holding .git, a bare repo's own
 // name, or the folder holding a hidden bare repo (<project>/.bare).
 const repoName = (common) => {
@@ -1690,6 +1703,11 @@ export default class Spaces extends View {
         // elsewhere never reaches it, and must not turn the next one here into a drop.
         .on_hover((hovered, cx) => { if (!hovered && this.drag) { this.drag = null; this.over = null; cx.notify(); } })
         .on_mouse_up("left", (_e, cx) => { this.drag = null; this.over = null; cx.notify(); })
-        .children([...list, this.tail(t)]));
+        .children([...list, this.tail(t)]))
+      .when(collapsed && this.showAgents, (el) =>
+        el.child(h_flex().h(28).flex_none().items_center().justify_center()
+          .child(div().id("collapse").text_color(t.dim).hover((s) => s.text_color(t.foreground)).tooltip("Expand sidebar")
+            .on_click(expandSidebar).child("»"))),
+      );
   }
 }

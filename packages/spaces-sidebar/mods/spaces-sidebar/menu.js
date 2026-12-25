@@ -67,7 +67,7 @@ function rows(p, apps, adminer) {
   const target = { id: tg.id, folder: p.menu === "folder", nested: Boolean(tg.nested) };
   const appearance = () => [
     { label: "Color & Icon…", icon: "layers",
-      act: () => openOverlay({ mod: MOD, kind: "dialog", width: 400, height: 484, props: { appearance: target } }) },
+      act: () => openOverlay({ mod: MOD, kind: "dialog", width: 400, height: 516, props: { appearance: target } }) },
     ...["color", "icon"].map(field => ({
       key: "quick-" + field, quick: field, items: quickChoices(field), target,
       act: value => applyStyle(target, { [field]: value }),

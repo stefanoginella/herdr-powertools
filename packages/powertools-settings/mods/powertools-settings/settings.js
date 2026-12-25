@@ -47,6 +47,10 @@ export default class UsageSettings {
     return true;
   }
 
+  // Whether Escape goes back a step before it closes the dialog. "devcontainers" only puts that
+  // section first in Collection: there is no page to leave.
+  hasStep() { return this.setup !== "devcontainers" && this.pageId() !== this.tab; }
+
   pageId() {
     if (this.tab === "forecast" && this.forecast?.day != null) return "forecast-edit";
     return this.linking ? "link" : this.guide ? "statusline" : this.setup || this.tab;
@@ -59,7 +63,7 @@ export default class UsageSettings {
   content(t, cx) {
     if (this.tab === "forecast") {
       if (this.helpers?.forecast === false) return div().child("Update Agent Usage to customize forecast hours.");
-      this.forecast ??= new ForecastSettings();
+      this.forecast ??= new ForecastSettings(this.handle);
       return this.forecast.render(t);
     }
     return this.tab === "models" ? this.models.render(t)
@@ -72,6 +76,12 @@ export default class UsageSettings {
     const close = () => closeOverlay(this.overlay);
     return v_flex().id("usage-settings").w_full().h(Math.min(806, Math.max(1, height * 0.85 - 2))).min_h(0)
       .bg(t.popover).text_color(t.foreground).text_size(13).track_focus(this.handle).tab_index(0).tab_stop(false)
+      // Herdr binds Escape to overlay.close in every dialog, and a binding runs before
+      // on_key_down: taking that command is what keeps the dialog open.
+      .when(this.hasStep(), el => el.on_action("overlay.close", (_e, cx) => {
+        cx.stop_propagation();
+        this.back(cx);
+      }))
       .on_key_down((e, cx) => {
         if (e.key !== "escape") return;
         cx.stop_propagation();

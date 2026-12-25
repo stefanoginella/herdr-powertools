@@ -80,6 +80,10 @@ export default class PowerToolsSettings extends View {
     try { apps.readApps(text); }
     catch (e) { this.error = message(e); cx.notify(); return; }
     this.busy = true;
+    // The buttons of the form and the question are off during a save, so the one that started it
+    // can't hold the keyboard. Herdr would give the keyboard to the dialog's frame, outside this
+    // view, where Escape closes the dialog.
+    if (this.asking()) this.handle.focus();
     cx.spawn(async cx => {
       try {
         await writeTextFile(`${appHome()}/${FILE}`, text, this.expected);
@@ -121,6 +125,25 @@ export default class PowerToolsSettings extends View {
     for (const k of ["label", "id", "program", "args", "at", "extensions"]) values[k] = f[k].value();
     const entry = apps.launcher(f.original, this.platform, { ...values, bundle: f.bundle, file: f.file, folder: f.folder });
     this.save(cx, apps.saveLauncher(this.doc, f.original, entry));
+  }
+
+  // The launcher form or the Restore question, when it is on screen.
+  asking() {
+    return this.section === "apps" && Boolean(this.form || (this.doc && this.reset));
+  }
+
+  // Escape does what the Cancel button of the form or the question does, so nothing during a
+  // save. The field with the keyboard leaves with the form: the dialog takes the keyboard.
+  back(cx) {
+    if (!this.asking()) return false;
+    if (this.busy) return true;
+    if (this.form) {
+      this.form = null;
+      this.error = "";
+    } else this.reset = false;
+    this.handle.focus();
+    cx.notify();
+    return true;
   }
 
   formView(t) {
@@ -384,10 +407,17 @@ export default class PowerToolsSettings extends View {
     }
     return h_flex().id("powertools-settings").w_full().h(Math.max(1, Math.min(620, viewport.height * 0.85 / zoom - 2))).min_h(0)
       .bg(t.popover).text_color(t.foreground).track_focus(this.handle).tab_index(0).tab_stop(false)
+      // Herdr binds Escape to overlay.close in every dialog, and a binding runs before
+      // on_key_down: taking that command is what keeps the dialog open.
+      .when(this.asking() || (usage && this.usage.hasStep()), el => el.on_action("overlay.close", (_e, cx) => {
+        cx.stop_propagation();
+        if (usage) this.usage.back(cx);
+        else this.back(cx);
+      }))
       .on_key_down((e, cx) => {
         if (e.key !== "escape") return;
         cx.stop_propagation();
-        if (!usage || !this.usage.back(cx)) closeOverlay(this.overlay);
+        if (!this.back(cx) && (!usage || !this.usage.back(cx))) closeOverlay(this.overlay);
       })
       .child(div().id("nav").flex_none().w(compact ? 174 : 212).h_full().min_h(0).border_r(1).border_color(t.border)
         .overflow_y_scrollbar().child(nav))

@@ -1,6 +1,6 @@
 # Power Tools Settings
 
-Open **Power Tools Settings…** from the command palette. Choose a section on the left. Tab and Shift-Tab move between controls. Space or Enter activates a focused button or switch. The × closes Settings. Escape goes back from an Agent Usage setup, forecast editor or link confirmation page first, then closes Settings.
+Open **Power Tools Settings…** from the command palette. Choose a section on the left. Tab and Shift-Tab move between controls. Space or Enter activates a focused button or switch. The × closes Settings. Escape closes an open launcher form or the **Restore defaults…** question first, without saving. It goes back from an Agent Usage setup, forecast editor or link confirmation page first, then closes Settings.
 
 ![Power Tools Settings showing the External Apps section](images/powertools-settings.webp)
 

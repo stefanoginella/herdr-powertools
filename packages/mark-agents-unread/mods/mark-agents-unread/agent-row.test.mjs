@@ -34,3 +34,20 @@ test("helper folds: the person's choice, else the layout's Helpers option, and a
   const blocked = [{ t: { address: "t2", status: "error" } }];
   assert.deepEqual({ ...helpersOf(a, blocked, listed, { t1: true }) }, { forced: true, folded: false });
 });
+
+test("a row with nothing to say in its tooltip has none, not an empty one", () => {
+  const element = () => {
+    const props = {};
+    const el = new Proxy({}, { get: (_, key) => (key === "props" ? props : (a, b) => {
+      if (key === "when" && a) b(el);
+      props[key] = a;
+      return el;
+    }) });
+    return el;
+  };
+  const { agentRow } = functionsFrom(source, { div: element, h_flex: element, svg: element, image: element }, ["agentRow"]);
+  const a = { address: "t1", status: "working", program: { name: "Claude" } };
+  const props = (tip) => agentRow({}, a, { name: "Claude", tip }).props;
+  assert.equal("tooltip" in props(""), false);
+  assert.equal(props("fix login · studio").tooltip, "fix login · studio");
+});

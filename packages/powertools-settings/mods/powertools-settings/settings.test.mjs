@@ -144,6 +144,96 @@ test("conflicting edits and invalid files survive a settings save", async () => 
   assert.equal(file, "invalid JSON");
 });
 
+test("Escape closes an open launcher form or the Restore question before the dialog", async () => {
+  let actions, write, closed = 0, keyboard = "dialog";
+  const buttons = new Map();
+  const node = () => {
+    const el = new Proxy({}, { get: (_, method) => (a, b) => {
+      if (method === "on_action") actions.set(a, b);
+      if (method === "when" && a) b(el);
+      return el;
+    } });
+    return el;
+  };
+  const field = { new: ({ value }) => ({ value: () => value, focus: () => { keyboard = "field"; } }) };
+  const mod = view(new URL("./main.js", import.meta.url), {
+    apps, theme: () => ({}), settings: () => ({}), shared: () => undefined, appHome: () => "/demo",
+    writeTextFile: () => new Promise((resolve, reject) => { write = { resolve, reject }; }),
+    div: node, h_flex: node, v_flex: node, icon: node, caption: node, card: node, heading: node, input: node, row: node, toggle: node,
+    button: (_t, id, _label, action) => { buttons.set(id, action); return node(); }, InputState: field, TextareaState: field,
+  });
+  const { cx, settle } = events();
+  cx.stop_propagation = () => {};
+  Object.assign(mod, { section: "apps", platform: "macos", doc: apps.readApps(JSON.stringify({ apps: [custom, "vscode"] })),
+    handle: { focus: () => { keyboard = "dialog"; } } });
+  let step = false;
+  mod.usage = { tabs: node, content: node, pageId: () => "models", hasStep: () => step, back: () => { step = false; } };
+  // As in Herdr: when a field is gone or a button has no action, the keyboard goes to the
+  // dialog's frame. Escape there, or with no listener for its binding, closes the dialog.
+  const draw = () => {
+    actions = new Map();
+    buttons.clear();
+    mod.render(cx);
+    const holds = keyboard === "dialog" || (keyboard === "field" ? mod.form : buttons.get(keyboard));
+    if (!holds) keyboard = "frame";
+  };
+  const escape = () => {
+    draw();
+    const taken = keyboard !== "frame" && actions.get("overlay.close");
+    if (taken) taken({}, cx);
+    else closed++;
+  };
+  const press = id => { draw(); keyboard = id; buttons.get(id)(cx); };
+
+  mod.edit(null, cx);
+  mod.error = "Enter a name.";
+  escape();
+  assert.deepEqual([mod.form, mod.error, keyboard, closed], [null, "", "dialog", 0]);
+  mod.reset = true;
+  escape();
+  assert.deepEqual([mod.reset, keyboard, closed], [false, "dialog", 0]);
+  escape();
+  assert.equal(closed, 1);
+
+  // Their own buttons start a save. Escape waits for it, as Cancel does, and works when it fails.
+  for (const [open, button, shown] of [
+    [() => mod.edit(mod.doc.apps[0], cx), "save-launcher", () => Boolean(mod.form)],
+    [() => { mod.reset = true; }, "reset-confirm", () => mod.reset],
+  ]) {
+    open();
+    press(button);
+    escape();
+    assert.deepEqual([mod.busy, shown(), closed], [true, true, 1], button);
+    write.reject(Error("File changed"));
+    await settle();
+    assert.match(mod.error, /Reload/);
+    escape();
+    assert.deepEqual([shown(), closed], [false, 1], button);
+  }
+
+  // A save from an app's row leaves the keyboard where it is.
+  press("studio-down");
+  assert.deepEqual([mod.busy, keyboard], [true, "studio-down"]);
+  write.resolve();
+  await settle();
+
+  // A form left open under External Apps is not on screen in another section.
+  mod.edit(null, cx);
+  mod.section = "usage";
+  keyboard = "dialog";
+  escape();
+  assert.deepEqual([Boolean(mod.form), closed], [true, 2]);
+
+  // A guide, a link confirmation or a forecast day of Agent Usage goes back first.
+  step = true;
+  escape();
+  assert.deepEqual([step, closed], [false, 2]);
+  step = true;
+  mod.section = "tabs";
+  escape();
+  assert.deepEqual([step, closed], [true, 3]);
+});
+
 test("timeout changes use the runner's key and reject stale or invalid input", () => {
   const state = new Map();
   const mod = view(new URL("./main.js", import.meta.url), {

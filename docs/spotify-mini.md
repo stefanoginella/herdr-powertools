@@ -30,7 +30,7 @@ The middle column works anywhere in the active Herdr window while Spotify Mini i
 
 Hover over a status button for its configured shortcut. The global bindings live in `keys.json`.
 
-The player shows album art, album name, elapsed time, track length and a volume slider. Long titles and artist names scroll independently. The sleeve shows a record while artwork is unavailable. The playback keys apply while browsing the player. Letters, spaces and arrow keys in the pin form edit your text.
+The player shows album art, album name, elapsed time, track length and a volume slider. Long titles and artist names scroll independently. The sleeve shows a record while artwork is unavailable. The playback keys apply while browsing the player. Letters, spaces and arrow keys in the pin form edit your text. Escape closes the form first, then the player.
 
 ## Pinned playlists
 

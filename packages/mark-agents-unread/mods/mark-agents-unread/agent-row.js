@@ -257,7 +257,8 @@ export function agentRow(t, a, o) {
     .when(a.focused, (el) => el.bg(t.selected))
     .hover((s) => s.bg(t.hover))
     .cursor_pointer()
-    .tooltip(tip)
+    // Herdr draws an empty box for an empty tooltip.
+    .when(Boolean(tip), (el) => el.tooltip(tip))
     .on_hover((on, cx) => {
       if (on) setHovered(a.address);
       else if (hovered) setHovered(null);

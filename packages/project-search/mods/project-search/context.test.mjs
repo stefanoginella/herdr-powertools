@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { view, events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
 const main = new URL("./main.js", import.meta.url);
@@ -50,6 +51,14 @@ test("menu and confirmation act only on the originating panel and result revisio
   panel.act({ ...request, op: "replace-all" });
   panel.act({ ...request, revision: 2, op: "replace-all" });
   assert.deepEqual(calls, [["main.js", "same"], [null, null]]);
+});
+
+test("the menu's icons are Herdr's or in this mod's folder", () => {
+  const { ICON } = functionsFrom(new URL("./menu.js", import.meta.url), {}, ["ICON"]);
+  for (const icon of Object.values(ICON)) {
+    const [, mod, file] = icon.split("/");
+    if (mod !== "workspace-chrome") assert.ok(mod === "project-search" && existsSync(new URL(`./${file}`, import.meta.url)), icon);
+  }
 });
 
 test("two panel menus can dispatch before either panel draws", () => {

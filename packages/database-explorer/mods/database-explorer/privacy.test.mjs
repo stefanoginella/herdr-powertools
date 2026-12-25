@@ -433,3 +433,31 @@ test("discovery distinguishes a Linux mount with a space in its name from an ord
     [3307],
   );
 });
+
+test("the pane is named once, when it has no name, and a name someone gave it stays", async () => {
+  for (const name of [null, "Shop data", "Databases"]) {
+    const ran = [];
+    const jobs = [];
+    const list = [
+      { pane: "shell", tab: "t", name: null },
+      { pane: "other", mod: "database-explorer", tab: "elsewhere", name: null },
+    ];
+    const { Explorer } = load("main", "Explorer", {
+      View: class {},
+      checking: () => false,
+      panes: () => list,
+      run: (command, args) => ran.push([command, { ...args }]),
+    });
+    const cx = { async sleep() {}, spawn: (fn) => void jobs.push(fn(cx)) };
+    const copy = Object.assign(new Explorer(), { viewer: { props: { space: "s", tab: "t" } } });
+    // Herdr does not list the pane yet: asked again at the next draw.
+    copy.title(cx);
+    assert.equal(jobs.length, 0);
+    list.push({ pane: "db", mod: "database-explorer", tab: "t", name });
+    copy.title(cx);
+    copy.title(cx);
+    assert.deepEqual(ran, [], "no command inside the draw");
+    await Promise.all(jobs);
+    assert.deepEqual(ran, name ? [] : [["pane.rename", { pane: "db", name: "Databases" }]]);
+  }
+});

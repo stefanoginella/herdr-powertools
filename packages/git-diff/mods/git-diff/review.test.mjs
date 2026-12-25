@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import * as review from "./review.js";
 import { hunkPatch, parse, split, unified } from "./diff.js";
 import { colorPieces, language, spans } from "./syntax.js";
+import { view } from "../../../../docs/tests/mod-view.mjs";
 
 // Without Git's own variables. A hook in a linked worktree gets GIT_DIR, and with it these
 // commands would run against the checkout the tests are in, not the folder made for them.
@@ -163,4 +164,23 @@ test("syntax colors and word marks overlap without dropping text", () => {
   assert.equal(pieces.find((p) => p.marked).tone, "string");
   assert.equal(pieces.at(-1).tone, "comment");
   assert.equal(language("README.md"), null);
+});
+
+test("the button above a diff has a check mark and says Viewed only for a viewed file", () => {
+  const file = { path: "story", group: "unstaged", mark: "M" };
+  for (const [viewed, icon, label] of [[false, null, "Mark viewed"], [true, "mods/workspace-chrome/check.svg", "Viewed"]]) {
+    const element = () => {
+      const node = new Proxy({}, { get: (_, method) => (...args) => {
+        if (method === "when" && args[0]) args[1](node);
+        return node;
+      } });
+      return node;
+    };
+    const pane = view(new URL("./main.js", import.meta.url), { review, div: element, h_flex: element, svg: element }), buttons = new Map();
+    Object.assign(pane, { file: () => file, all: () => [file], isViewed: () => viewed, narrow: () => false, listShown: () => true, width: () => 800,
+      counts: element, historyOf: () => null, button: (_t, id, ...rest) => { buttons.set(id, rest); return element(); } });
+    pane.bar({});
+    const [drawn, , command, options] = buttons.get("gd-viewed");
+    assert.deepEqual([drawn, command, options.label, options.on], [icon, "viewed", label, viewed]);
+  }
 });

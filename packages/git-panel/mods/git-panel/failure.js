@@ -73,7 +73,7 @@ export default class Failure {
         .children(this.jobs.map((j) => h_flex().id(`ci-job-${j.id}`).h(27).flex_none().items_center().px(7).gap(6)
           .rounded(4).cursor_pointer().when(j.id === job?.id, (row) => row.bg(t.selected)).hover((row) => row.bg(t.hover))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.select(j, cx))
-          .child(div().w(6).h(6).rounded(3).bg(t.blocked))
+          .child(div().w(6).h(6).rounded(3).bg(t.ansi1))
           .child(div().flex_1().truncate().child(j.name))
           .child(div().flex_none().text_color(t.muted).child(j.conclusion))))))
       .when(Boolean(job), (el) => el.child(h_flex().items_center().gap(6)

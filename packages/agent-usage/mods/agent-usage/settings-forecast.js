@@ -17,6 +17,10 @@ function minutes(text) {
 }
 
 export default class ForecastSettings {
+  // The dialog's focus handle. A button that leaves the screen can't hold the keyboard, and Herdr
+  // would give the keyboard to the dialog's frame, where Escape closes the dialog.
+  constructor(handle) { this.handle = handle; }
+
   edit(day, cx) {
     this.day = day;
     this.targets = new Set([day]);
@@ -24,6 +28,7 @@ export default class ForecastSettings {
     this.error = "";
     this.initial = current();
     for (const range of this.initial[day]) this.add(...range);
+    this.handle?.focus();
     cx.notify();
   }
 
@@ -75,7 +80,7 @@ export default class ForecastSettings {
     list.child(section(t, "Active hours", "Weekly and monthly forecasts use these local hours for all agents. Usage during breaks still counts.", reset));
     for (const [i, day] of week.entries()) {
       const label = day.map(([a, b]) => clock(a) + "–" + clock(b)).join("   ·   ");
-      list.child(h_flex().w_full().flex_none().items_center().gap(10).px(14).py(7).rounded(8).bg(t.surface)
+      list.child(h_flex().w_full().flex_none().items_center().gap(10).px(13).py(6).rounded(11).border_1().border_color(t.border).bg(t.surface)
         .child(div().w(92).flex_none().font_semibold().child(days[i]))
         .child(caption(t, label || "Off", label ? t.foreground : t.muted).flex_1().min_w(0))
         .child(button(t, "forecast-edit-" + i, "Edit", cx => this.edit(i, cx)).accessibility_label("Edit " + days[i])));
@@ -89,9 +94,13 @@ export default class ForecastSettings {
     if (!this.periods.length) el.child(caption(t, "Off all day"));
     this.periods.forEach(([start, end], i) => {
       const field = (label, state) => h_flex().items_center().gap(8).child(caption(t, label)).child(div().w(85).child(input(t, state)));
-      el.child(h_flex().flex_none().items_center().flex_wrap().gap(12).px(12).py(8).rounded(8).bg(t.surface)
+      el.child(h_flex().flex_none().items_center().flex_wrap().gap(12).px(11).py(7).rounded(11).border_1().border_color(t.border).bg(t.surface)
         .child(field("From", start)).child(field("To", end))
-        .child(button(t, "forecast-remove-" + i, "Remove period " + (i + 1), cx => { this.remove(i); cx.notify(); }, "x")));
+        .child(button(t, "forecast-remove-" + i, "Remove period " + (i + 1), cx => {
+          this.remove(i);
+          if (i === this.periods.length) this.handle?.focus(); // The last row took its button with it.
+          cx.notify();
+        }, "x")));
     });
     el.child(h_flex().child(button(t, "forecast-add", "Add period", cx => {
       this.add();

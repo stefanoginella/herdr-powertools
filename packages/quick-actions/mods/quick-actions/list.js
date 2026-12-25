@@ -54,7 +54,6 @@ function jobChip(v, t, a, i, kind) {
 function row(v, t, a, i, selected) {
   const ok = allowed(v, a);
   const running = v.running === a.id;
-  const confirm = v.confirmDelete === a.id;
   const color = ok ? t.accent : t.dim;
   const tile = div().size(36).flex_none().rounded(10).flex().items_center().justify_center().bg(U.tint(color, "1f"))
     .child(svg(U.icon(a.icon)).size(17).text_color(color));
@@ -83,11 +82,7 @@ function row(v, t, a, i, selected) {
     .child(runButton)
     .child(U.iconButton(t, `qa-pin-${i}`, "pin", a.pinned ? "Remove from favorites" : "Favorite", (cx) => v.pin(cx, a), a.pinned ? t.accent : null))
     .child(U.iconButton(t, `qa-edit-${i}`, "pencil", "Edit", (cx) => v.edit(cx, a)))
-    .child(U.iconButton(t, `qa-del-${i}`, "trash", confirm ? "Click again to delete" : "Delete", (cx) => {
-      if (!confirm) { v.confirmDelete = a.id; cx.notify(); return; }
-      v.confirmDelete = null;
-      v.remove(cx, a);
-    }, confirm ? t.blocked : null));
+    .child(U.iconButton(t, `qa-del-${i}`, "trash", "Delete…", () => v.askDelete(a)));
   return h_flex().id(`qa-row-${i}`).w_full().px(12).py(10).gap(12).items_center().rounded(10)
     .border_1().border_color(selected ? t.accent : t.border).bg(selected ? t.hover : t.surface)
     .when(!ok, (el) => el.opacity(0.7))

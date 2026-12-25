@@ -52,7 +52,7 @@ export default class Confirm {
       .child(h_flex().items_center().gap(8).child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground)
         .when(c.request?.op === "branch-delete", (el) => el.id("branch-title").tooltip(c.request.name))
         .child(c.title ?? "Are you sure?")).child(div().flex_none().text_size(11).text_color(t.dim).child("Esc")))
-      .child(div().flex_1().min_h(0).text_color(t.muted).child(c.detail ?? ""))
+      .child(div().flex_1().min_h(0).overflow_y_scrollbar().text_color(t.muted).child(c.detail ?? ""))
       .when(discardAll, (el) => el.child(
         Checkbox.new("include-untracked").checked(this.includeUntracked).flex_none()
           .h(26).px(4).justify_center().rounded(5).text_color(t.foreground)

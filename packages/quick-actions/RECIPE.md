@@ -10,7 +10,7 @@ Place a terminal icon in a 34 px block in the status row. It opens an 820 px wid
 
 ## How it behaves
 
-Open the picker from the status bar, the command palette or Alt+Q. Search by name, select with Up or Down and press Enter to run. Favorites sort first. In an empty list, **Add 2 examples** saves Git status and DDEV project details. **New** opens the form for an inline script or a local script file. An action can ask for confirmation or prompt for values before it runs.
+Open the picker from the status bar, the command palette or Alt+Q. Search by name, select with Up or Down and press Enter to run. Favorites sort first. In an empty list, **Add 2 examples** saves Git status and DDEV project details. **New** opens the form for an inline script or a local script file. An action can ask for confirmation or prompt for values before it runs. The trash icon asks before it deletes an action. Esc goes from the form back to the list, and asks first when the draft was changed. It goes from a job’s output back to the list or to the form that opened it, and from the question before a run back to the list.
 
 Run foreground actions in a named tab in the originating space and folder. For a background action, show the job’s status, output and Stop control in the picker. The default background timeout is 30 minutes. With Power Tools Settings installed, the header gear opens the script folder and timeout preferences. **Write with an agent** starts the chosen local agent when the user asks for help authoring a script.
 
@@ -28,7 +28,7 @@ Adapted from PowerMods Quick Actions. [Upstream source](https://github.com/dougc
 
 ## Watch out
 
-Capture the terminal, machine, space, tab and folder when the picker opens. Recheck the target and project filter before launch. If the terminal closes, moves or changes directory, ask the user to reopen the picker. Quote each template value for the selected interpreter so paths with spaces remain one argument. Use expected-text writes when saving presets so a stale dialog cannot overwrite newer edits. Give the dialog no height in `mod.json`: a height there is a fixed height, and Herdr fits a dialog to its root only without one. Cap the root itself at 640 px. A task begun in `render()` that builds states (the question's fields) waits `cx.sleep(0)` first, not a plain `await`.
+Capture the terminal, machine, space, tab and folder when the picker opens. Recheck the target and project filter before launch. If the terminal closes, moves or changes directory, ask the user to reopen the picker. Quote each template value for the selected interpreter so paths with spaces remain one argument. Use expected-text writes when saving presets so a stale dialog cannot overwrite newer edits. Give the dialog no height in `mod.json`: a height there is a fixed height, and Herdr fits a dialog to its root only without one. Cap the root itself at 640 px. Herdr binds Escape to `overlay.close` in every dialog, before any `on_key_down`: the form, the output and the question before a run take that action with `on_action`. They get it only while the keyboard is in them, so bind Tab there and in the questions: Herdr's own Tab leaves them all. A task begun in `render()` that builds states (the question's fields) waits `cx.sleep(0)` first, not a plain `await`.
 
 ## Done when
 

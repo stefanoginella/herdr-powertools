@@ -44,13 +44,15 @@ export function caption(t, text, color = t.muted) {
   return div().text_size(12.5).line_height("17px").text_color(color).child(text);
 }
 
+// Each setting is a box with the border and radius of Power Tools Settings' cards: on a
+// light theme the surface has the dialog's color. The border's pixel comes out of the padding.
 export function row(t, name, detail, controls, agent) {
   const title = h_flex().flex_grow(1).flex_basis(160).min_w(0).gap(10).items_center();
   if (agent) title.child(agentIcon(agent, 17));
   title.child(v_flex().flex_1().min_w(0).gap(3)
     .child(div().text_size(13.5).font_semibold().child(name))
     .when(Boolean(detail), el => el.child(caption(t, detail))));
-  return h_flex().w_full().flex_none().items_center().flex_wrap().gap(10).px(14).py(10).rounded(8).bg(t.surface)
+  return h_flex().w_full().flex_none().items_center().flex_wrap().gap(10).px(13).py(9).rounded(11).border_1().border_color(t.border).bg(t.surface)
     .child(title).child(div().flex_none().max_w_full().child(controls));
 }
 
@@ -60,7 +62,7 @@ export function pathRow(t, name, path, actions) {
   // Allow the whole filename to move to the next line, including its dashes.
   const split = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
   const part = text => caption(t, text, t.foreground).flex_none().max_w_full().font_family("Geist Mono").text_size(12);
-  return v_flex().w_full().flex_none().px(14).py(10).gap(5).rounded(8).bg(t.surface)
+  return v_flex().w_full().flex_none().px(13).py(9).gap(5).rounded(11).border_1().border_color(t.border).bg(t.surface)
     .child(h_flex().items_center().flex_wrap().gap(8)
       .child(div().flex_grow(1).text_size(13.5).font_semibold().child(name))
       .child(actions))

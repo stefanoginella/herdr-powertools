@@ -26,6 +26,8 @@ import { alias, privateConnection } from "./privacy.js";
 import { Viewer } from "./viewer.js";
 
 const MOD = "database-explorer";
+// The pane's name: a mod pane's own title is its folder's name.
+const TITLE = "Databases";
 // A row of the list, as the Git panel's.
 const ROW = 26;
 // The server form: its fields, each under its name, and the engines as they are called.
@@ -372,6 +374,20 @@ export default class Explorer extends View {
     });
   }
 
+  // Names the pane TITLE, once, when it has no name: a name someone gave it stays. From
+  // render(), so a step later (a command is not run inside the draw).
+  title(cx) {
+    if (this.titled || checking()) return;
+    const me = panes().find((p) => p.mod === MOD && p.tab === this.viewer.props.tab);
+    if (!me) return;
+    this.titled = true;
+    if (me.name) return;
+    cx.spawn(async (cx) => {
+      await cx.sleep(0);
+      run("pane.rename", { pane: me.pane, name: TITLE });
+    });
+  }
+
   // The panel's top row, as the Files, Search and Git panels': 32 px in the sheet, 42 px
   // with a line under it in a frame of its own. `tools`: its buttons, when there is a space.
   head(t, bare, tools = []) {
@@ -610,6 +626,7 @@ export default class Explorer extends View {
           })
         : null;
     if (this.viewer) {
+      this.title(cx);
       // The pane's open tabs, written here and not where they change (viewer.js, save()).
       if (this.viewer.dirty) this.viewer.save();
       // The Run key again, when keys.json changed: Herdr then dropped it with every binding.

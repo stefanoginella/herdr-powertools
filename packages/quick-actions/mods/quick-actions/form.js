@@ -21,6 +21,9 @@ export function errors(d) {
   return e;
 }
 
+/** What the form edits, as one text: two drafts with the same text hold the same action. */
+export const draftText = ({ updatedAt, ...d }) => JSON.stringify(d);
+
 function iconPicker(v, t, d) {
   return h_flex().flex_wrap().gap(4).children(ICONS.map((name, i) => {
     const on = d.icon === name;
@@ -136,7 +139,7 @@ export function editView(v, t) {
       fld(v.f.filter)))
     .child(keyRow(v, t, d));
 
-  const back = U.iconButton(t, "qa-back", "back", "Back (Backspace)", (cx) => v.back(cx));
+  const back = U.iconButton(t, "qa-back", "back", "Back (Esc)", (cx) => v.back(cx));
   return v_flex().size_full().min_h(0)
     .child(h_flex().w_full().h(58).px(16).gap(12).items_center().flex_none().border_b(1).border_color(t.border)
       .child(back)

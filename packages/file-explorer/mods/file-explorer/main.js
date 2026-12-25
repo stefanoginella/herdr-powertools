@@ -122,6 +122,13 @@ function keyOf(action) {
 }
 // The key bound to undo: said after a drop.
 const undoKey = () => keyOf(`${MOD}.undo`);
+// The key bound to the Search panel, for the lens: its toggle, else the command that only opens it.
+// Only the `global` section counts: Search's own fields repeat the toggle, and that key does nothing here.
+function searchKey() {
+  const bound = name => keys().find(k => k.section === "global" && k.action === `${SEARCH}.${name}` && !k.keys.includes(" "));
+  const key = bound("toggle") ?? bound("open");
+  return key ? formatShortcut(key.keys, window()?.platform === "macos") : null;
+}
 
 // A mod pane (the editor) is in no folder: while one has the focus, the panel goes on showing
 // the folder of the terminal that had it before, in that tab. With nothing held (a reload of
@@ -1214,7 +1221,7 @@ export default class Files extends View {
         // To the Search panel, which takes this one's place.
         .child(h_flex().id("files-search").size(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
           .hover(st => st.bg(t.hover))
-          .tooltip(keyOf(`${SEARCH}.open`) ? `Search in the project (${keyOf(`${SEARCH}.open`)})` : "Search in the project")
+          .tooltip(searchKey() ? `Search in the project (${searchKey()})` : "Search in the project")
           .on_click(() => run(`${SEARCH}.open`))
           .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none().text_color(t.muted))))
       .child(v_flex().id("files-tree").track_scroll(this.scroll).flex_1().min_h(0).overflow_y_scrollbar().p(5).border_1().border_color(this.over?.dir === "" ? t.accent : CLEAR).rounded_b(10)

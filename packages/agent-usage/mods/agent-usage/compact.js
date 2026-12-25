@@ -9,7 +9,8 @@ import { agentIcon } from "./usage-icon.js";
 function limit(t, poll, row, now) {
   const title = row.weekly ? row.label + " week" : row.month ? row.label + " month" : row.label;
   const color = row.old ? t.muted : levelColor(row.level, t);
-  const card = v_flex().flex_none().w_full().gap(8).p(13).rounded(9).bg(t.surface);
+  // border(1) grows with the zoom, as the padding does, so a card keeps the height compactView counts.
+  const card = v_flex().flex_none().w_full().gap(8).p(12).rounded(11).border(1).border_color(t.border).bg(t.surface);
   card.child(h_flex().items_center().gap(8)
     .child(agentIcon(row.agent, 16))
     .child(div().flex_1().min_w(0).font_semibold().child(title))
@@ -31,7 +32,7 @@ export function compactView(view, poll) {
   const list = v_flex().px(16).pb(16).gap(8);
   for (const row of rows) list.child(limit(t, poll, row, now));
   if (!rows.length) {
-    list.child(v_flex().items_center().gap(10).p(18).rounded(9).bg(t.surface)
+    list.child(v_flex().items_center().gap(10).p(18).rounded(11).border(1).border_color(t.border).bg(t.surface)
       .child(div().text_color(t.muted).child(poll.allHidden ? "Limits hidden" : "No reading yet"))
       .child(button(t, "manage-limits", "Manage subscriptions", () => view.openSettings())));
   }

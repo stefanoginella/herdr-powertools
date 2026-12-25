@@ -20,7 +20,7 @@ Mount `spotify-mini` with props `{"statusBlock":"spotify-status"}` in a layout b
 
 ## Watch out
 
-The Power Tools layout starts the block hidden so the package is optional. Its status row shows it on macOS when installed and enabled. Keep status reads passive when Spotify is closed. Check the displayed track again before sending the right-click Like / Unlike toggle. Spotify may need macOS Automation permission, and simulated shortcuts need Accessibility. Preserve the user's focus when sending the toggle and show permission failures. Keep pin entry separate from player shortcuts.
+The Power Tools layout starts the block hidden so the package is optional. Its status row shows it on macOS when installed and enabled. Keep status reads passive when Spotify is closed. Check the displayed track again before sending the right-click Like / Unlike toggle. Spotify may need macOS Automation permission, and simulated shortcuts need Accessibility. Preserve the user's focus when sending the toggle and show permission failures. Keep pin entry separate from player shortcuts. Escape ends the pin entry first, then closes the player: take Herdr’s `overlay.close` with `on_action` during the entry, since its binding of Escape runs before any `on_key_down`.
 
 ## Done when
 

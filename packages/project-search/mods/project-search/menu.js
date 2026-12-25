@@ -14,8 +14,8 @@ const MOD = "project-search";
 const ROW = 31;
 const ICON = {
   settings: "mods/workspace-chrome/settings.svg",
-  open: "mods/workspace-chrome/file-text.svg", app: "mods/file-explorer/open.svg", reveal: "mods/workspace-chrome/folder.svg",
-  copy: "mods/file-explorer/copy.svg", replace: `mods/${MOD}/replace.svg`, dismiss: "mods/workspace-chrome/x.svg",
+  open: "mods/workspace-chrome/file-text.svg", app: `mods/${MOD}/open.svg`, reveal: "mods/workspace-chrome/folder.svg",
+  copy: `mods/${MOD}/copy.svg`, replace: `mods/${MOD}/replace.svg`, dismiss: "mods/workspace-chrome/x.svg",
 };
 
 // Rows: { label, icon, act(cx), rule? (a line above) } and { section } (a heading, not a choice).

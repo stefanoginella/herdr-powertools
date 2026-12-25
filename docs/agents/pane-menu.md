@@ -3,6 +3,7 @@
 `packages/pane-menu/mods/pane-menu/` adapts the pane branch of Herdr’s `menu` mod from 0.1.21. The Power Tools layout selects it through the root’s `terminal_menu`. Herdr falls back to its bundled menu if the override is absent. The other Herdr menus use their normal mods.
 
 - `main.js` draws the pointer popup. It uses the pane or terminal Herdr supplied in `props().target`, including for the stock actions. **Equalize panes** appears below **Zoom** on tabs with at least two panes. Choosing it reads the clicked tab’s split tree and checks the active tab and ordered pane IDs before sending explicit `layout.resize` commands. It ends a zoom on the clicked pane after applying the weights.
+- `mod.json` lets the popup grow to 300 px, where Herdr’s own menu stops at 260: with **Equalize panes** and Send back both present the rows need 267.
 - `document.js` reads the owning machine’s layout with the read-only [Herdr Core protocol](https://github.com/herdrdev/herdr-core/blob/v0.1.23/schema/README.md#documents). It pipes a `doc.get` request through `hc connect` using the shared Windows-aware `sh.js`. Herdr publishes pane IDs and order to mods, and the Core document supplies the split containers. Herdr’s own commands apply and persist the weights.
 - `equalize.js` assigns each sibling a weight proportional to the number of descendant panes. File Editor, Git Diff and terminal panes each count as one. Existing proportional weights can stay as they are. `equalize.test.mjs` covers fixed sizes, nested splits, remote IDs and a changed tab.
 

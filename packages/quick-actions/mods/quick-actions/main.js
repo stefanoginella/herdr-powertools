@@ -6,6 +6,7 @@
 //             terminal that had the focus in shared("quick-actions.target").
 //   (none)    the dialog (mod.open:quick-actions, a click on the status item): the list and the form.
 //             With props { confirm: <id>, target }: the question before a run (opened by the runner).
+//             With props { ask }: the question before a delete, or before a changed draft is dropped (ask.js).
 //
 // See docs/quick-actions-plan.md in the herdr-mods repository.
 
@@ -17,7 +18,8 @@ import * as S from "./store.js";
 import { currentTarget, context, asksOf } from "./vars.js";
 import { runAction, prepare, fail, scriptText } from "./run.js";
 import { listView, visible, allowed } from "./list.js";
-import { editView, confirmView, errors } from "./form.js";
+import { editView, confirmView, errors, draftText } from "./form.js";
+import { ask, tell, waiting, askView, deleteQuestion, discardQuestion } from "./ask.js";
 import { DEMO, DEMO_CTX } from "./demo.js";
 import { jobs as allJobs, jobKey, isRunning, anyRunning, holdLease, checkJobs, stopJob, jobOutput, pruneJobs } from "./jobs.js";
 import { outputView } from "./output.js";
@@ -27,13 +29,18 @@ const { KEY, MOD } = S;
 
 // Herdr 0.1.18 text fields consume the arrow keys. A context on the search field's
 // wrapper scopes these deeper bindings to that field, away from the editing form.
+// Tab stays in the form, in the output and in a question, except the runner's (QuickActionsTab). Herdr's
+// own Tab goes on past the last field, to a stop outside this view, where Escape closes the dialog, and
+// from a question to the dialog behind it.
 let boundKeys = null;
 function bindSearchKeys(cx) {
   const version = JSON.stringify(keys());
   if (version === boundKeys) return;
   cx.bind_keys(["up", "down"].map((keystroke) => ({
     keystroke, action: "quick-actions." + keystroke, context: "QuickActionsSearch > Input",
-  })));
+  })).concat(["tab", "shift-tab"].map((keystroke) => ({
+    keystroke, action: "quick-actions." + keystroke, context: "QuickActionsTab",
+  }))));
   boundKeys = version;
 }
 
@@ -65,7 +72,21 @@ export default class QuickActions extends View {
     this.part = this.props.part === "status" ? "status" : "dialog";
     this.handle = cx.focus_handle();
     if (this.part === "status") return this.initStatus(cx);
+    if (this.props.ask) {
+      this.handle.focus();
+      // After a reload of the mod nobody waits for the answer: the person can ask again.
+      if (!waiting()) closeOverlay(this.props.overlay);
+      return;
+    }
     this.initDialog(cx);
+  }
+
+  /** The last call of a copy: a question tells its answer, a dialog takes its open question with it. */
+  close() {
+    if (this.props.ask) { tell(Boolean(this.yes)); return; }
+    const question = this.asking;
+    this.asking = null;
+    if (question) closeOverlay(question);
   }
 
   // ---- the runner (status copy) -------------------------------------------------------------
@@ -181,7 +202,8 @@ export default class QuickActions extends View {
     this.selected = 0;
     this.listScroll = ScrollHandle.new();
     this.running = null; // the id of the action that runs from this dialog
-    this.confirmDelete = null;
+    this.asking = null; // the overlay of the open question (ask.js)
+    this.agreed = null; // what the last yes does (answered())
     this.draft = null;
     this.preview = null; // the result of prepare() for the form or the question
     this.previewKey = null;
@@ -241,7 +263,9 @@ export default class QuickActions extends View {
       for (;;) {
         const c = await nextCommand();
         const a = (id) => this.shownList().find((x) => x.id === id);
-        if (c === "new") this.edit(cx, null);
+        if (c === "answered") this.answered(cx);
+        else if (c === "tab" || c === "shift-tab") this.tab(c === "tab" ? 1 : -1);
+        else if (c === "new") this.edit(cx, null);
         else if (c.startsWith("edit-") && a(c.slice(5))) this.edit(cx, a(c.slice(5)));
         else if (c === "list") this.back(cx);
         else if (c === "save" && this.view === "edit") this.save(cx);
@@ -270,7 +294,7 @@ export default class QuickActions extends View {
     });
   }
 
-  /** Saves a change of the list. Call it only with the cx of cx.spawn: it awaits. */
+  /** Saves a change of the list: true when it is saved. Call it only with the cx of cx.spawn: it awaits. */
   async change(cx, fn) {
     if (this.demo) return;
     try {
@@ -282,12 +306,39 @@ export default class QuickActions extends View {
       return;
     }
     cx.notify();
+    return true;
   }
 
   /** Keeps a favorite at the top of the action list. */
   pin(cx, a) {
     spawn(cx, (cx) => this.change(cx, (l) => l.map((x) => (x.id === a.id ? { ...x, pinned: !x.pinned, updatedAt: Date.now() } : x))));
   }
+
+  /** Asks in a dialog over this one. `yes(cx)` runs after a yes. Anything else leaves this dialog as it was. */
+  question(q, yes) {
+    if (this.asking) return;
+    this.asking = ask(q, (said) => {
+      if (!this.asking) return; // this dialog closed first
+      this.asking = null;
+      if (said) this.agreed = yes;
+      // At once: with the keyboard on Herdr's frame, the next Escape would close this dialog.
+      this.handle.focus();
+      // This runs as the question's copy, and a task started here ends with that copy. The command
+      // wakes the task of this dialog (initDialog), which goes on in answered().
+      run(`${MOD}.answered`);
+    });
+  }
+
+  /** The question closed: what a yes does, and the keyboard to the search field of the list. */
+  answered(cx) {
+    const yes = this.agreed;
+    this.agreed = null;
+    yes?.(cx);
+    if (this.view === "list") this.keepKeys();
+    cx.notify();
+  }
+
+  askDelete(a) { this.question(deleteQuestion(a), (cx) => this.remove(cx, a)); }
 
   /** Deletes an action. */
   remove(cx, a) {
@@ -349,7 +400,7 @@ export default class QuickActions extends View {
   }
 
   runNow(cx, a) {
-    if (this.demo || !allowed(this, a)) return;
+    if (this.demo || this.asking || !allowed(this, a)) return;
     if (this.running) {
       const busy = this.list.find((x) => x.id === this.running)?.name ?? "An action";
       notify({ title: "Quick Actions", body: `${busy} is still starting. Try again when its line is in the terminal.`, level: "info", timeout: 5000 });
@@ -377,7 +428,7 @@ export default class QuickActions extends View {
       const state = InputState.new({ value: q.def, placeholder: q.label });
       state.on("change", (_e, cx) => cx.notify());
       state.on("submit", (_e, cx) => this.confirmRun(cx));
-      return { ...q, state };
+      return { ...q, state: this.watch(state) };
     });
     if (this.askFields.length) cx.timer.after(40, () => this.askFields?.[0]?.state.focus());
     cx.notify();
@@ -402,7 +453,8 @@ export default class QuickActions extends View {
     let r = null;
     try { r = await runAction(cx, a, this.target, answers); } finally { this.running = null; }
     // A background run has no terminal on the screen: the list shows it (and the toast at its end).
-    if (r?.background) { if (this.props.confirm) this.close_(); else this.back(cx); }
+    // A form opened while the action started stays.
+    if (r?.background) { if (this.props.confirm) this.close_(); else if (this.view !== "edit") this.leave(cx); }
     else if (r) {
       this.close_();
     }
@@ -465,8 +517,8 @@ export default class QuickActions extends View {
     cx.notify();
   }
 
-  /** A click on a row takes the keyboard from the search field: give it back. */
-  keepKeys() { this.search.focus(); }
+  /** A click on a row takes the keyboard from the search field: give it back. An open question keeps it. */
+  keepKeys() { if (!this.asking) this.search.focus(); }
 
   key(e, cx) {
     if (this.view === "confirm" && !this.askFields?.length && e.key === "enter") { this.confirmRun(cx); cx.stop_propagation(); return; }
@@ -495,8 +547,9 @@ export default class QuickActions extends View {
     const inp = (value, placeholder) => {
       const s = InputState.new({ value: String(value ?? ""), placeholder });
       s.on("change", (_e, cx) => cx.notify());
-      return s;
+      return this.watch(s);
     };
+    this.field = null; // the text field of the form that has the keyboard
     this.f = {
       name: inp(d.name, "Example: Sync the repository"),
       file: inp(d.file, isWin() ? "Example: ~/scripts/sync.ps1, or empty: Write with an agent… picks it" : "Example: ~/scripts/sync.sh, or empty: Write with an agent… picks it"),
@@ -508,14 +561,34 @@ export default class QuickActions extends View {
       rows: 7,
     });
     this.script.on("change", (_e, cx) => cx.notify());
+    this.watch(this.script);
     this.preview = null;
     this.previewKey = null;
     this.fileText = undefined;
     this.fileReadAt = 0;
     this.writer = null; // the "with an agent" panel of the form
+    this.opened = draftText(this.collect()); // what the form opened with, or saved last
     this.view = "edit";
     cx.timer.after(40, () => this.f.name.focus());
     cx.notify();
+  }
+
+  /** Keeps which text field of the form or the question has the keyboard, for Tab. */
+  watch(s) {
+    s.on("focus", () => { this.field = s; });
+    s.on("blur", () => { if (this.field === s) this.field = null; });
+    return s;
+  }
+
+  /** Tab in the form or the question: the next text field (by 1) or the one before (by -1), around the ends. */
+  tab(by) {
+    if (this.asking) return;
+    const fields = this.view === "edit"
+      ? [this.f.name, this.draft.source === "file" ? this.f.file : this.script, this.writer?.desc, this.f.filter].filter(Boolean)
+      : this.view === "confirm" ? (this.askFields ?? []).map((f) => f.state) : [];
+    if (!fields.length) return;
+    const at = fields.indexOf(this.field);
+    fields[at < 0 ? (by > 0 ? 0 : fields.length - 1) : (at + by + fields.length) % fields.length].focus();
   }
 
   /** The draft with the values of the fields. */
@@ -528,6 +601,11 @@ export default class QuickActions extends View {
     return d;
   }
 
+  /** True when leaving the form loses something: a changed field, or a description typed for the agent. */
+  changed() {
+    return draftText(this.collect()) !== this.opened || Boolean(this.writer?.desc.value().trim());
+  }
+
   /** A click on a control of the form: the change, then the keyboard to the dialog (Esc works). */
   set(cx, fn) {
     fn(this.draft);
@@ -538,13 +616,13 @@ export default class QuickActions extends View {
 
 
   save(cx) {
-    if (this.demo) { this.back(cx); return; }
+    if (this.demo) { this.leave(cx); return; }
     const d = this.collect();
     if (Object.keys(errors(d)).length) { this.showErrors = true; cx.notify(); return; }
     d.updatedAt = Date.now();
     spawn(cx, async (cx) => {
-      await this.change(cx, (list) => (list.some((x) => x.id === d.id) ? list.map((x) => (x.id === d.id ? d : x)) : [...list, d]));
-      this.back(cx);
+      const saved = await this.change(cx, (list) => (list.some((x) => x.id === d.id) ? list.map((x) => (x.id === d.id ? d : x)) : [...list, d]));
+      if (saved) this.leave(cx); else this.back(cx);
     });
   }
 
@@ -556,6 +634,7 @@ export default class QuickActions extends View {
       rows: 4,
     });
     desc.on("change", (_e, cx) => cx.notify());
+    this.watch(desc);
     const installed = this.agentList.filter((x) => x.installed);
     const last = shared(KEY.agent);
     const where = shared(KEY.writerWhere) === "background" ? "background" : "tab";
@@ -586,7 +665,8 @@ export default class QuickActions extends View {
   /** The work of Start (runWriter), with the cx of cx.spawn. */
   async writeWithAgent(cx, w, d, path, what, agent) {
     try {
-      await this.change(cx, (list) => (list.some((x) => x.id === d.id) ? list.map((x) => (x.id === d.id ? d : x)) : [...list, d]));
+      const saved = await this.change(cx, (list) => (list.some((x) => x.id === d.id) ? list.map((x) => (x.id === d.id ? d : x)) : [...list, d]));
+      if (saved) this.opened = draftText(d);
       // The form shows the saved file from now on (Save after a fault keeps it).
       this.draft = { ...this.draft, source: "file", file: d.file };
       this.f.file.set_value(d.file);
@@ -610,8 +690,14 @@ export default class QuickActions extends View {
     this.close_();
   }
 
-  /** Back to the list, without saving. */
+  /** Back to the list, without saving: a changed draft only after a yes. */
   back(cx) {
+    if (this.view === "edit" && this.changed()) this.question(discardQuestion(this.isNew), (cx) => this.leave(cx));
+    else this.leave(cx);
+  }
+
+  /** Shows the list. The draft is gone. */
+  leave(cx) {
     this.view = "list";
     this.outputKey = null;
     this.outputText = null;
@@ -621,7 +707,7 @@ export default class QuickActions extends View {
     this.fileText = undefined;
     this.preview = null;
     this.previewKey = null;
-    cx.timer.after(40, () => this.search.focus());
+    cx.timer.after(40, () => this.keepKeys());
     cx.notify();
   }
 
@@ -649,6 +735,7 @@ export default class QuickActions extends View {
     }
     const t = theme();
     if (this.part === "status") return this.statusView(t);
+    if (this.props.ask) return askView(this, t);
     let body;
     if (this.view === "edit" && this.draft) body = editView(this, t);
     else if (this.view === "output") body = outputView(this, t);
@@ -663,6 +750,8 @@ export default class QuickActions extends View {
     // output keep DIALOG_H. The question the runner opens has a height of its own and fills it.
     const fitted = !this.props.confirm;
     const tall = this.view === "output" || (this.view === "edit" && this.draft);
+    // The views that go back to another one. The runner's question has none behind it.
+    const step = this.view === "output" || this.view === "edit" || (this.view === "confirm" && !this.props.confirm);
     return v_flex().id("quick-actions").min_h(0).bg(t.popover).text_color(t.foreground)
       .when(!fitted, (el) => el.size_full())
       .when(fitted, (el) => el.w_full().max_h(DIALOG_H).when(Boolean(tall), (el) => el.h(DIALOG_H)))
@@ -671,6 +760,15 @@ export default class QuickActions extends View {
         if (this.view === "output") { this.closeOutput(cx); cx.stop_propagation(); return; }
         if (this.view === "edit" || (this.view === "confirm" && !this.props.confirm)) { this.back(cx); cx.stop_propagation(); }
       })
+      // Herdr binds Escape to overlay.close in every dialog, and a binding runs before on_key_down.
+      // These views take that command, so Escape goes back as their buttons do. Under a question it closes
+      // the question, by its id: a question just asked for is not open yet, and Herdr would close this dialog.
+      .when(step, (el) => el.key_context("QuickActionsTab").on_action("overlay.close", (_e, cx) => {
+        cx.stop_propagation();
+        if (this.asking) closeOverlay(this.asking);
+        else if (this.view === "output") this.closeOutput(cx);
+        else this.back(cx);
+      }))
       .on_key_down((e, cx) => this.key(e, cx))
       .child(body);
   }

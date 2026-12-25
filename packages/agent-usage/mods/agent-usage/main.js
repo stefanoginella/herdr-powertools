@@ -1083,8 +1083,8 @@ export default class Usage extends View {
   }
 
   key(e, cx) {
-    // Escape clears the project filter first, then closes the dialog: the dialog's own keyboard
-    // handle keeps the key from Herdr, as in file-explorer' naming.js and confirm.js.
+    // Escape clears the project filter first, then closes the dialog. Herdr's binding of the key
+    // runs before this, so draw() takes its command while a filter is on.
     if (e.key === "escape") {
       cx.stop_propagation();
       if (this.filter) { this.toggle(null, cx); return; }
@@ -2632,6 +2632,12 @@ export default class Usage extends View {
     this.followOnline(cx);
     const root = v_flex().id("usage").size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(BODY)
       .track_focus(this.handle).tab_index(0).tab_stop(false)
+      // Herdr binds Escape to overlay.close in every dialog, and a binding runs before
+      // on_key_down: taking that command is what clears the filter and keeps the dialog open.
+      .when(Boolean(this.filter), el => el.on_action("overlay.close", (_e, cx) => {
+        cx.stop_propagation();
+        this.toggle(null, cx);
+      }))
       .on_key_down((e, cx) => this.key(e, cx))
       .on_size_change((size, cx) => {
         const z = this.zoom();

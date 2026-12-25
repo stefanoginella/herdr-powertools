@@ -22,7 +22,7 @@ With **Back and Forward** in the status bar, the pane header accepts `"props": {
 
 ## Watch out
 
-Apply aliases at draw time. Real IDs and paths still drive selection, file operations, sorting and machine commands. A terminal, document, diff, right-side panel, native menu or rename field can contain real text. A notification is free text: replace every name the window knows in it as a whole word, and keep an agent's program name. Herdr fits a notification card to its text only for its own `toast` mod; any other gets a fixed 340×72 card, so show a cut text whole on hover. Include this scope in the user-facing instructions.
+Apply aliases at draw time. Real IDs and paths still drive selection, file operations, sorting and machine commands. A terminal, document, diff, right-side panel, native menu or rename field can contain real text. A notification is free text: replace every name the window knows in it as a whole word, and keep an agent's program name and the names that this repository's mods give their own panes (Databases, Git Diff Viewer, File Editor). Herdr fits a notification card to its text only for its own `toast` mod; any other gets a fixed 340×72 card, so show a cut text whole on hover. Include this scope in the user-facing instructions.
 
 ## Done when
 

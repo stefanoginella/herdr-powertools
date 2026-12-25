@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
-import { view } from "../../../../docs/tests/mod-view.mjs";
+import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 import { readFileSync } from "node:fs";
 import { pinPlaylist, playlistId, readPins } from "./pins.js";
 import { coverAsset, hasStatus, scrollDistance, statusWidth } from "./display.js";
@@ -462,4 +462,27 @@ test("the old queue expires even if no input follows re-enable", async () => {
   assert.deepEqual(calls.map(c => c.name), ["next", "state"]);
   calls[1].reply(state);
   await Promise.all(tasks);
+});
+
+test("Escape ends the edit of a pin before it closes the player", () => {
+  const actions = new Map();
+  const element = () => {
+    const el = new Proxy({}, { get: (_, method) => (a, b) => {
+      if (method === "on_action") actions.set(a, b);
+      if (method === "when" && a) b(el);
+      return el;
+    } });
+    return el;
+  };
+  const { panel } = functionsFrom(new URL("./views.js", import.meta.url), { div: element, h_flex: element, v_flex: element,
+    svg: element, image: element, Input: { new: element }, keys: () => [], settings: () => ({}), scrollDistance, formatShortcut: () => "" }, ["panel"]);
+  const { v, cx } = controlHarness();
+  let keyboard;
+  Object.assign(v, { player: {}, marquees: new Map(), pins: [], focus: { focus() { keyboard = "player"; } } });
+  const taken = () => { actions.clear(); panel(v, {}); return actions.get("overlay.close"); };
+  assert.equal(taken(), undefined);
+  v.editing = true;
+  taken()({}, { ...cx, stop_propagation() {} });
+  assert.deepEqual([v.editing, keyboard], [false, "player"]);
+  assert.equal(taken(), undefined);
 });

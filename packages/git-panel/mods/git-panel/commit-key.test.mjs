@@ -46,6 +46,28 @@ test("Cmd+Enter is bound as deep as the message field, and Ctrl+Enter elsewhere"
   assert.deepEqual((await start("linux")).bound.map(b => b.keystroke), ["ctrl-enter"]);
 });
 
+test("the Commit button's tooltip names the key of the platform", () => {
+  for (const [platform, key] of [["macos", "Cmd"], ["windows", "Ctrl"], ["linux", "Ctrl"]]) {
+    const tips = new Map();
+    const element = () => {
+      let id;
+      const el = new Proxy({}, { get: (_, method) => (...args) => {
+        if (method === "id") id = args[0];
+        if (method === "when" && args[0]) args[1](el);
+        if (method === "tooltip") tips.set(id, args[0]);
+        return el;
+      } });
+      return el;
+    };
+    const panel = view(main, { app: () => ({ platform }), div: element, h_flex: element, v_flex: element, svg: element,
+      Scrollbar: { vertical: element }, Textarea: { new: element } });
+    Object.assign(panel, { status: { staged: [], unstaged: [], branch: "main" }, message: "", drafts: new Map(),
+      pushTarget: () => null, current: () => null, writerButton: element });
+    panel.work({});
+    assert.equal(tips.get("git-commit"), `Commit (${key}+Enter in the message)`);
+  }
+});
+
 test("the key commits the message as typed, only while the field has the keyboard", async () => {
   const { input, asked, press } = await start();
   input.type("fix: the bug");

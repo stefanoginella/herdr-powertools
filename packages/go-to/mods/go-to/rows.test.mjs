@@ -66,12 +66,51 @@ test("search reaches idle agents, named tabs, other panes and tabs with no panes
   assert.equal(rows({ ...data, query: "unknown" }).length, 0);
 });
 
+test("a mod pane shows its feature's name, and is found by it and by its folder's name", () => {
+  const pane = (mod, name = null) => ({ pane: mod, terminal: null, mod, tab: tab.id, title: mod, name });
+  const data = model([], { panes: [pane("file-editor", "main.js"), pane("git-diff", "Git Diff Viewer"),
+    pane("database-explorer", "Databases"), pane("my-board")] });
+  assert.deepEqual(items(rows(data)).map(r => [r.title, r.detail]), [
+    ["main.js", "Atlas · File Editor · remote"],
+    ["Git Diff Viewer", "Atlas · Git Diff · remote"],
+    ["Databases", "Atlas · Database Explorer · remote"],
+    ["Atlas", "my-board · remote"],
+  ]);
+  for (const [query, mod] of [["File Editor", "file-editor"], ["Git Diff", "git-diff"],
+    ["Database Explorer", "database-explorer"], ["my-board", "my-board"]]) {
+    for (const text of [query, mod]) {
+      assert.deepEqual(items(rows({ ...data, query: text })).map(r => r.id), ["pane-" + mod], text);
+    }
+  }
+  // An editor with no file is named after the feature: the project comes first, as for "Codex".
+  const [empty] = items(rows({ ...data, panes: [pane("file-editor", "File Editor")] }));
+  assert.deepEqual([empty.title, empty.detail], ["Atlas", "File Editor · remote"]);
+});
+
 test("hidden labels mask projects, machines and titles without changing where Enter goes", () => {
   const data = model([agent("remote/t1", "done", 1, "Refactor parser")]);
   const [real] = items(rows(data));
   const [hidden] = items(rows({ ...data, hidden: true }));
   assert.doesNotMatch(hidden.title + hidden.detail, /Atlas|remote|parser/i);
   assert.deepEqual(real.action, hidden.action);
+});
+
+test("hidden labels keep the name a mod gives its own pane, and mask any other", () => {
+  const pane = (id, mod, name) => ({ pane: id, terminal: mod ? null : id, mod, tab: tab.id, title: mod ?? "zsh", name, program: mod ? null : { name: "zsh" } });
+  const data = model([], { hidden: true, panes: [pane("p1", "database-explorer", "Databases"), pane("p2", "git-diff", "Git Diff Viewer"),
+    pane("p3", "file-editor", "File Editor"), pane("p4", "database-explorer", "Payroll"), pane("p5", "file-editor", "payroll.js"),
+    pane("p6", null, "Databases"), pane("p7", "git-diff", "Databases")] });
+  const list = items(rows(data)), titles = Object.fromEntries(list.map(r => [r.id.slice(5), r.title]));
+  assert.deepEqual([titles.p1, titles.p2], ["Databases", "Git Diff Viewer"]);
+  assert.match(list[2].detail, /^File Editor/);
+  for (const id of ["p4", "p5", "p6", "p7"]) assert.doesNotMatch(titles[id], /payroll|databases/i, id);
+  assert.doesNotMatch(list.map(r => r.title + r.detail).join(), /Atlas|remote/i);
+  // Search matches what is drawn.
+  assert.ok(items(rows({ ...data, query: "git diff viewer" })).some(r => r.id === "pane-p2"));
+  // A named tab is someone's, also when a database pane without a name is in it.
+  const named = { ...space, tabs: [{ ...tab, name: "Databases", named: true }] };
+  const [row] = items(rows({ ...data, spaces: [named], panes: [pane("p8", "database-explorer", null)] }));
+  assert.doesNotMatch(row.title + row.detail, /Databases/);
 });
 
 test("arrows skip headings, wrap through the Idle control, and keep the selected agent across a reorder", () => {

@@ -42,7 +42,7 @@ export default class Confirm {
       .bg(t.popover)
       .text_size(13)
       .child(h_flex().items_center().gap(8).child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground).child(c.title ?? "Are you sure?")).child(div().flex_none().text_size(11).text_color(t.dim).child("Esc")))
-      .child(div().flex_1().min_h(0).text_color(t.muted).child(c.detail ?? ""))
+      .child(div().flex_1().min_h(0).overflow_y_scrollbar().text_color(t.muted).child(c.detail ?? ""))
       .child(
         h_flex()
           .justify_end()

@@ -10,6 +10,7 @@ What stays as it is:
 
 - The content: terminals, the editor, the diff, and the right panel (Files, Git, Search).
 - This computer, `~`, a tab's number and a program's name.
+- The names that the database pane, the diff pane and an editor with no file give themselves: Databases, Git Diff Viewer and File Editor.
 - `main`, `master`, `develop`, `dev`, `staging`, `production`, `trunk`, `HEAD` and a branch's prefix (`feat/`, `fix/`, …).
 - What is Herdr's own: its menus and dialogs, and the window's title where the system shows it.
 

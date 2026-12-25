@@ -293,7 +293,7 @@ export default class Appearance {
       : nested ? customMark("git-branch", t.dim, 16)
       : lettersOn() ? div().size(18).child(letterMark(label, fill))
       : div().size(12).rounded(4).bg(fill);
-    return h_flex().h(36).px(10).gap(9).items_center().rounded(7).bg(t.chrome)
+    return h_flex().h(36).flex_none().px(10).gap(9).items_center().rounded(7).bg(t.chrome)
       .child(mark).child(div().truncate().child(emoji ? label.slice(emoji.length).trimStart() : label ?? ""));
   }
 

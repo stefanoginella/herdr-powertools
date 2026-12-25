@@ -93,7 +93,9 @@ function unwrap(text) {
 // How a repository stands, from its status: { branch, changes (files), ahead, behind }.
 const stands = (st) => ({ branch: st.branch, changes: new Set([...st.staged, ...st.unstaged].map((f) => f.path)).size, ahead: st.ahead, behind: st.behind });
 const markColor = (t, mark) => (mark === "A" || mark === "U" ? t.ansi2 : mark === "D" || mark === "!" ? t.ansi1 : t.blocked);
-const checkColor = (t, state) => (state === "fail" ? t.ansi1 : state === "running" ? t.blocked : state === "waiting" ? t.ansi4 : t.ansi2);
+const checkColor = (t, state) => (state === "fail" ? t.ansi1 : state === "running" ? t.working : state === "waiting" ? t.ansi4 : t.ansi2);
+// The same state in a word.
+const checkWord = (state) => (state === "fail" ? "failed" : state === "running" || state === "waiting" ? state : "passed");
 const branchPill = (p) => p.kind === "head" || p.kind === "remote";
 
 // Cmd+Enter (Ctrl+Enter on Windows and Linux) in the commit message. The field itself takes it for
@@ -1199,7 +1201,7 @@ export default class GitPanel extends View {
   graphRow(c, row, pills, t, end) {
     const work = c.sha === WORK;
     const selected = work ? this.sel?.kind === "work" : this.sel?.kind === "commit" && (this.sel.sha === c.sha || this.sel.other === c.sha);
-    const runState = this.hub?.runs?.[c.sha]?.state;
+    const run = this.hub?.runs?.[c.sha];
     // The virtual list can size rows from their content. Pin them to its viewport so the
     // subject and ref labels can shrink around the lanes and trailing marks.
     const zoom = Number(settings()?.zoom) || 1;
@@ -1217,7 +1219,7 @@ export default class GitPanel extends View {
       el.child(div().flex_1().min_w(0).truncate().text_color(c.parents.length > 1 ? t.muted : t.foreground).child(c.subject));
       // Which end of a comparison the row is: both are selected and look the same.
       if (end) el.child(div().flex_none().text_size(10).text_color(t.accent).child(end));
-      if (runState) el.child(div().flex_none().w(6).h(6).rounded(3).bg(checkColor(t, runState)));
+      if (run?.state) el.child(div().id(`git-graph-run-${c.sha}`).flex_none().w(6).h(6).rounded(3).bg(checkColor(t, run.state)).tooltip([run.name, checkWord(run.state)].filter(Boolean).join(" · ")));
       // The author, then the date in a column of its own width: the circles line up down
       // the list, whatever the dates are.
       el.child(this.author(c.author, t));
@@ -1394,6 +1396,7 @@ export default class GitPanel extends View {
         .tooltip(pr.failure.id ? `Show ${this.words.step.toLowerCase()}` : "Open failed check")
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); this.ask({ op: "failure", run: { ...pr.failure, url: pr.failure.url || pr.url } }, cx); }))
+      .when(Boolean(pr.checks && !pr.failure), (el) => el.id(`ci-pr-${pr.number}`).tooltip(`Checks ${checkWord(pr.checks)}`))
       .child(div().child(`${this.words.sign}${pr.number}`))
       .when(Boolean(pr.checks), (e) => e.child(div().w(6).h(6).rounded(3).bg(checkColor(t, pr.checks))));
   }
@@ -1605,7 +1608,7 @@ export default class GitPanel extends View {
             .when(pushable, (e) => e.cursor_pointer()).on_click((_e, cx) => { if (pushable) this.push(cx); cx.notify(); })
             .child(this.busy === "push" ? "Pushing…" : st.ahead ? `Push ↑${st.ahead}` : "Push")
           : div().id("git-commit").h(32).px(12).flex().flex_none().items_center().rounded(8).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12)
-            .tooltip("Commit (Cmd+Enter in the message)")
+            .tooltip(`Commit (${app()?.platform === "macos" ? "Cmd" : "Ctrl"}+Enter in the message)`)
             .when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => { this.commit(cx); cx.notify(); })
             .child(this.busy === "commit" ? "Committing…" : commitLabel)));
   }
@@ -1660,10 +1663,10 @@ export default class GitPanel extends View {
         .when(Boolean(rest), (e) => e.child(div().text_size(12).text_color(t.muted).child(rest.length > 1200 ? `${rest.slice(0, 1200)}…` : rest)))
         .child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
           .child(div().flex_1().min_w(0).truncate().child(`${c.author} · ${git.when(c.time)}`))
-          .when(Boolean(runInfo), (e) => e.child(h_flex().id("git-run").flex_none().gap(4).items_center().cursor_pointer().hover((x) => x.text_color(t.foreground)).tooltip(`${runInfo?.name} · ${runInfo?.state === "fail" ? `Show ${this.words.step.toLowerCase()}` : `Open ${this.words.run.toLowerCase()}`}`)
+          .when(Boolean(runInfo), (e) => e.child(h_flex().id("git-run").flex_none().gap(4).items_center().cursor_pointer().hover((x) => x.text_color(t.foreground)).tooltip([runInfo?.name, runInfo?.state === "fail" ? `Show ${this.words.step.toLowerCase()}` : `${checkWord(runInfo?.state)} · Open ${this.words.run.toLowerCase()}`].filter(Boolean).join(" · "))
             .on_click((_e, cx) => this.ask(runInfo.state === "fail" ? { op: "failure", run: runInfo } : { op: "url", url: runInfo.url }, cx))
             .child(div().w(6).h(6).rounded(3).bg(checkColor(t, runInfo?.state)))
-            .child(div().child(runInfo?.state === "fail" ? "failed" : ["running", "waiting"].includes(runInfo?.state) ? runInfo.state : "passed"))))
+            .child(div().child(checkWord(runInfo?.state)))))
           .child(h_flex().id("git-sha").flex_none().gap(3).items_center().cursor_pointer().hover((x) => x.text_color(t.foreground)).tooltip("Copy the commit ID")
             .on_click((_e, cx) => this.ask({ op: "copy", text: c.sha }, cx))
             .child(div().font_family(settings().font_family ?? "JetBrains Mono").child(short(c.sha)))

@@ -257,6 +257,21 @@ test("a file git has opens its history in the diff pane, by its checkout and its
   }
 });
 
+test("the lens shows the key that toggles Search, else the one that only opens it", () => {
+  let bound = [];
+  const { searchKey } = functionsFrom(source("main"), {
+    View: class {}, keys: () => bound, window: () => null, formatShortcut: keys => keys,
+  }, ["searchKey"]);
+  assert.equal(searchKey(), null);
+  // The toggle's key in Search's own fields does nothing from Files.
+  bound = [{ section: "mod:project-search > Input", action: "project-search.toggle", keys: "cmd-shift-f" }];
+  assert.equal(searchKey(), null);
+  bound.push({ section: "global", action: "project-search.open", keys: "f6" });
+  assert.equal(searchKey(), "f6");
+  bound.push({ section: "global", action: "project-search.toggle", keys: "f7" });
+  assert.equal(searchKey(), "f7");
+});
+
 test("keyboard navigation follows visible tree rows and the explicit reveal opens only the ancestor path", () => {
   const opened = [], scrolled = [], toggled = [];
   let file = "lib/src/main.js", refreshed = 0;

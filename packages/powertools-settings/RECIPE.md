@@ -16,7 +16,7 @@ Open an 880 px dialog, up to 620 px tall or 85% of a shorter window. Keep the ti
 
 ## How it behaves
 
-Open **Power Tools Settings…** from the palette. Tab and Shift-Tab move focus. Outline focused controls. Enter or Space activates a button or switch. Escape goes back from an Agent Usage guide or link confirmation before closing Settings. The close button dismisses the dialog directly.
+Open **Power Tools Settings…** from the palette. Tab and Shift-Tab move focus. Outline focused controls. Enter or Space activates a button or switch. Escape closes an open launcher form or the restore question first, as Cancel does. It goes back from an Agent Usage guide or link confirmation before closing Settings. The close button dismisses the dialog directly.
 
 Enable, disable and reorder apps, edit a custom launcher or restore presets after confirmation. Pick the script folder with the system picker. Apply a new timeout to future jobs.
 

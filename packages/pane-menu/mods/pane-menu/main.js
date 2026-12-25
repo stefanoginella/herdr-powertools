@@ -123,7 +123,7 @@ export default class PaneMenu extends View {
             .on_click((_e, cx) => this.choose(item, cx))
             .child(svg(path).size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().min_w(0).truncate().child(this.busy && name === "equalize" ? "Equalizing panes…" : label))
-            .child(div().text_color(t.dim).child(shortcut(name, args))));
+            .child(div().text_size(11).text_color(t.dim).child(shortcut(name, args))));
       }));
   }
 }

@@ -613,6 +613,19 @@ test("Windows compares drive letters without changing the suffix and keeps netwo
   assert.equal(share("//server/other/a"), null);
 });
 
+test("the Preview button keeps its name, and is on while the preview shows", () => {
+  const { editor, open } = editorTabs({ keys: () => [] });
+  const d = open("page.md");
+  d.state = {};
+  editor.button = (_t, id, label, _tip, _action, o) => ({ id, label, on: o?.on });
+  for (const preview of [false, true]) {
+    d.preview = preview;
+    const button = editor.acts({}, editor.cur, d).find(b => b.id.startsWith("fe-preview-"));
+    assert.equal(button.label, "Preview");
+    assert.equal(button.on, preview);
+  }
+});
+
 test("a tab's menu opens the file's history in the diff pane, named as git has the file", async () => {
   const overlays = [], sent = [], commands = [], calls = [];
   let panesNow = [{ pane: "editor", tab: "tab", mod: "file-editor" }];

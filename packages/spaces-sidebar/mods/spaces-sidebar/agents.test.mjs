@@ -270,3 +270,43 @@ test("the sidebar reads tasks only while the agents are under their spaces", () 
   new UnderSpaces().start({});
   assert.deepEqual(started, [under]);
 });
+
+test("the rail ends with the expand row only while the agents are under their spaces", () => {
+  let width = 76, unified = true;
+  const found = [], ran = [];
+  const state = { layout: "copy", '["sidebar.width","main"]': 300 };
+  const element = () => {
+    const props = {};
+    const el = new Proxy({}, { get: (_, key) => (a, b) => {
+      if (key === "when" && a) b(el);
+      props[key] = a;
+      if (key === "tooltip" && a === "Expand sidebar") found.push(props);
+      return el;
+    } });
+    return el;
+  };
+  const idle = { enabled: () => false, waiting: () => false };
+  const panel = view(source("./main.js"), {
+    h_flex: element, v_flex: element, div: element, svg: element,
+    model: {}, stacks: idle, opening: idle, checking: () => true, theme: () => ({}),
+    layout: () => ({ cloned_from: { name: "main" }, children: [{ id: "sidebar", size: { px: width } }] }),
+    shared: (key) => state[key], run: (...args) => ran.push(args),
+    spaces: () => [], agents: () => [], terminals: () => [], marks: () => ({}),
+    agentSnapshot, agentOrder, setAgentOrder() {}, under: () => unified,
+  });
+  panel.assignColors = () => {};
+  panel.grouped = () => [];
+  panel.agentsUnder = { tasks: new TaskReader(), prepare() {}, groups: new Map() };
+  const rows = () => { found.length = 0; panel.render({}); return found.length; };
+  assert.equal(rows(), 1);
+  // A click brings back the width kept for the layout, here the one it was cloned from.
+  assert.equal(found[0].child, "»");
+  found[0].on_click();
+  assert.equal(JSON.stringify(ran), JSON.stringify([["layout.resize", { id: "sidebar", px: 300 }]]));
+  // The separate agents list draws its own row on the rail, and the open sidebar needs none.
+  unified = false;
+  assert.equal(rows(), 0);
+  unified = true;
+  width = 268;
+  assert.equal(rows(), 0);
+});

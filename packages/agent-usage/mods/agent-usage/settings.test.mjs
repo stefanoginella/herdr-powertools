@@ -11,12 +11,13 @@ const moduleOf = name => new URL(name + ".js", import.meta.url);
 const plain = x => JSON.parse(JSON.stringify(x));
 
 function host(state) {
-  const clicks = new Map(), rows = new Map();
+  const clicks = new Map(), rows = new Map(), actions = new Map();
   function element() {
     let id;
     const node = new Proxy({}, { get: (_, method) => (a, b) => {
       if (method === "id") id = a;
       if (method === "on_click") clicks.set(id, a);
+      if (method === "on_action") actions.set(a, b);
       if (method === "when" && a) b(node);
       return node;
     } });
@@ -29,7 +30,7 @@ function host(state) {
     },
   };
   return {
-    ...mode, ...rules, ...registry, HOUR_MS: 3600000, AGENT_LIST: registry.AGENTS, seenList: rules.seen, InputState, rows, clicks,
+    ...mode, ...rules, ...registry, HOUR_MS: 3600000, AGENT_LIST: registry.AGENTS, seenList: rules.seen, InputState, rows, clicks, actions,
     shared: key => state[key], setShared: (key, value) => { state[key] = value; },
     v_flex: element, h_flex: element, div: element, svg: element, input: element, section: element,
     segmented: element, caption: element, agentIcon: element,
@@ -308,4 +309,72 @@ test("Forecast edits, validates, copies and restores hours without changing othe
   assert.deepEqual(plain(state[schedule.SCHEDULE]), week);
   click("reset");
   assert.deepEqual(state, { keep: true, [schedule.SCHEDULE]: null });
+});
+
+test("Escape goes back from a guide, a link confirmation or a forecast day before it closes the dialog", () => {
+  const h = host({}), { cx } = events();
+  let keyboard = "dialog", closed = 0;
+  cx.stop_propagation = () => {};
+  cx.focus_handle = () => ({ focus() { keyboard = "dialog"; } });
+  const { ForecastSettings } = functionsFrom(moduleOf("settings-forecast"), { ...h, ...schedule }, ["ForecastSettings"]);
+  const dialog = view(moduleOf("settings"), { ...h, theme: () => ({}), settings: () => ({}), subscriptionSettings: h.div, collectionSettings: h.div,
+    ForecastSettings, ModelSettings: class { init() {} } });
+  dialog.init({ overlay: "o1" }, cx);
+  // As in Herdr: when the button with the keyboard is gone, the keyboard goes to the dialog's
+  // frame. Escape there, or with no listener for its binding, closes the dialog.
+  const draw = () => {
+    h.clicks.clear();
+    h.actions.clear();
+    dialog.render(cx);
+    if (keyboard !== "dialog" && !h.clicks.has(keyboard)) keyboard = "frame";
+  };
+  const click = id => { draw(); keyboard = id; h.clicks.get(id)(cx); };
+  const escape = () => {
+    draw();
+    const taken = keyboard !== "frame" && h.actions.get("overlay.close");
+    if (taken) taken({}, cx);
+    else closed++;
+  };
+  const day = () => { dialog.select("forecast", cx); click("forecast-edit-0"); };
+  for (const [open, page] of [
+    [() => { dialog.setup = "claude"; }, "claude"],
+    [() => { dialog.guide = true; }, "statusline"],
+    [() => { dialog.linking = { id: "q:claude:demo:" }; }, "link"],
+    [day, "forecast-edit"],
+    [() => { day(); click("forecast-add"); click("forecast-remove-1"); }, "forecast-edit"],
+  ]) {
+    dialog.select("subscriptions", cx);
+    open();
+    assert.deepEqual([dialog.pageId(), dialog.hasStep()], [page, true]);
+    escape();
+    assert.deepEqual([dialog.pageId(), keyboard, closed], [dialog.tab, "dialog", 0], page);
+  }
+  // The statusline guide opened from the Claude instructions goes back to them first.
+  dialog.select("subscriptions", cx);
+  Object.assign(dialog, { setup: "claude", guide: true });
+  escape();
+  assert.equal(dialog.pageId(), "claude");
+  escape();
+  assert.deepEqual([dialog.hasStep(), closed], [false, 0]);
+  escape();
+  assert.equal(closed, 1);
+  // The Docker warning only puts the devcontainer switch first: Escape closes at once.
+  dialog.init({ overlay: "o1", tab: "collection", setup: "devcontainers" }, cx);
+  assert.equal(dialog.pageId(), "devcontainers");
+  escape();
+  assert.equal(closed, 2);
+});
+
+test("Escape clears the dashboard's project filter before it closes the dialog", () => {
+  const h = host({}), { cx } = events();
+  cx.stop_propagation = () => {};
+  const dashboard = view(moduleOf("main"), { ...h, DASHBOARD_LIMITS: "agent-usage.limits", theme: () => ({}), agentsOn: () => [], quotaPrefs: () => ({}), widgetRows: () => [] });
+  Object.assign(dashboard, { snap: { projects: { app: { name: "app" } } }, data: {}, header: h.div, matches: () => false,
+    followSettings() {}, followOnline() {} });
+  const taken = () => { h.actions.clear(); dashboard.draw(cx); return h.actions.get("overlay.close"); };
+  assert.equal(taken(), undefined);
+  dashboard.toggle("app", cx);
+  taken()({}, cx);
+  assert.equal(dashboard.filter, null);
+  assert.equal(taken(), undefined);
 });
