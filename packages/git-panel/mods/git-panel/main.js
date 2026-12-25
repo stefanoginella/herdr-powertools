@@ -1214,7 +1214,12 @@ export default class GitPanel extends View {
       const n = this.status.staged.length + this.status.unstaged.length;
       el.child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`Uncommitted changes (${n})`));
     } else {
-      el.child(div().flex_1().min_w(0).truncate().text_color(c.parents.length > 1 ? t.muted : t.foreground).child(c.subject));
+      // The ID wraps out of sight as a whole when the subject needs its room.
+      el.child(h_flex().flex_1().min_w(0).h(ROW).flex_wrap().overflow_hidden().items_center().justify_between().gap(6)
+        .child(h_flex().h(ROW).flex_shrink(1).min_w(0).items_center()
+          .child(div().min_w(0).truncate().text_color(c.parents.length > 1 ? t.muted : t.foreground).child(c.subject)))
+        .child(div().flex_none().text_size(11).text_color(t.muted).opacity(0.75)
+          .font_family(settings().font_family ?? "JetBrains Mono").child(short(c.sha))));
       // Which end of a comparison the row is: both are selected and look the same.
       if (end) el.child(div().flex_none().text_size(10).text_color(t.accent).child(end));
       if (runState) el.child(div().flex_none().w(6).h(6).rounded(3).bg(checkColor(t, runState)));
