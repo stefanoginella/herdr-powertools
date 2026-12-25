@@ -117,7 +117,10 @@ function compactQuotas(files) {
 function snapshotLimits(s) {
   const quotas = compactQuotas(s.quotas);
   const claude = snapshotWeek(s.weeks.claude);
-  if (claude && s.acct?.claude) claude.acct = s.acct.claude;
+  if (claude && s.acct?.claude) {
+    claude.acct = s.acct.claude;
+    if (s.acct.claudePlan) claude.plan = s.acct.claudePlan;
+  }
   return { at: s.at, agents: s.agents, scanAt: s.scanAt, cacheAt: s.cacheAt, claude, codex: snapshotCodex(s),
     copilot: snapshotMonth(s.weeks.copilot), mistral: snapshotMonth(s.weeks.mistral), agy: snapshotAgy(s.weeks.agy), quotas, quotasAt: s.quotasAt, online: s.online ?? [] };
 }
@@ -208,6 +211,7 @@ export default class Glance {
     if (claude !== undefined && this.enabled.includes("claude") && at >= (next.acctAt ?? 0)) {
       next.acctAt = at;
       next.claudeAcct = claude?.acct ?? null;
+      next.claudePlan = claude?.plan ?? null;
     }
     if (onlineCopilot && now >= (next.onlineAt ?? 0)) {
       this.copilotOnlineAt = next.onlineAt = now;
@@ -322,7 +326,7 @@ export default class Glance {
       if (on("claude")) {
         if (local?.checked) this.reading = local;
         else if (local && (local.at == null || local.at + 999 >= (collected?.at ?? 0))) {
-          if (local.resets && local.resets === collected?.resets && local.acct === collected.acct) local.pct = Math.max(local.pct, collected.pct);
+          if (local.resets && local.resets === collected?.resets && local.acct === collected.acct && local.plan === collected.plan) local.pct = Math.max(local.pct, collected.pct);
           this.reading = local;
         } else this.reading = collected ?? null;
       }
@@ -417,7 +421,7 @@ export default class Glance {
       if (c && typeof c === "object") {
         const w = c.week;
         return w || c.fiveHour ? { pct: w?.pct ?? null, resets: w?.resets ?? null, samples: w?.samples ?? [], fiveHour: c.fiveHour ?? null, at: c.at ?? null,
-          ...(typeof c.acct === "string" && { acct: c.acct }), checked: true } : null;
+          ...(typeof c.acct === "string" && { acct: c.acct, ...(typeof c.plan === "string" && { plan: c.plan }) }), checked: true } : null;
       }
     } catch {}
     let reading, at = null;

@@ -865,7 +865,7 @@ export default class Usage extends View {
       v: SNAPSHOT_V, at: now, tz: data.tz, collectDevcontainers: withDevcontainers, agents: on, rules: rulesSig(rules, prices), weeks, claims,
       quotas, quotasAt: docs[0].doc.quotasAt, imports, hidden: prefs.hidden, online, scanAt: t0, cacheAt: docs[0].doc.cacheAt, accounts, links: prefs.links, claudeInstalled: docs[0].doc.claudeInstalled === true,
       // The built-in rows' account digests, for the widget and for Codex's online readings to merge by.
-      acct: { claude: data.claude?.acct, codex: acct },
+      acct: { claude: data.claude?.acct, codex: acct, ...(data.claude?.plan && { claudePlan: data.claude.plan }) },
       codex: lx ? { at: lx.at, plan: lx.plan ?? null, primary: lx.primary ?? null, secondary: lx.secondary ?? null } : null,
       ...(codexRows && { codexRows }),
       ranges, year, projects, machines: status,

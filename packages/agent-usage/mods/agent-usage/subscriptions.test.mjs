@@ -1295,6 +1295,48 @@ test("a pre-grouping Agy snapshot never becomes a group, as the old or the new r
 // Account digests are made up: any 64 lowercase hex characters.
 const acct = n => String(n).repeat(64);
 
+test("two Claude plans on one account ID: each reading joins its own plan's row, and one that names no plan joins only when there is no choice", () => {
+  const { sourceGroups } = subscriptions;
+  const team = { ...pi, source: "omp", account: "team", acct: acct(1), plan: acct(2), week: { pct: 80, resets } };
+  const own = { ...team, account: "own", plan: acct(3), week: { pct: 10, resets } };
+  const untold = { ...pi, source: "app", account: "untold", acct: acct(1) };
+  const how = (native, quotas, prefs) => quotas.map(q => { const g = sourceGroups({ claude: native }, quotas, prefs).get(quotaId(q)); return [g.id, g.how]; });
+  const native = plan => ({ ...claude, acct: acct(1), ...(plan && { plan }) });
+  const alone = q => [quotaId(q), null];
+  // Claude Code on the Team seat: omp's Team source joins, the other plan is a row of its own.
+  assert.deepEqual(how(native(acct(2)), [team, own]), [["claude", "auto"], alone(own)]);
+  assert.deepEqual(how(native(acct(3)), [team, own]), [alone(team), ["claude", "auto"]]);
+  // One plan in omp and the other in Claude Code: two rows.
+  assert.deepEqual(how(native(acct(3)), [team]), [alone(team)]);
+  const rows = subscriptionReadings({ claude: native(acct(3)) }, [team], {}, now);
+  assert.deepEqual(rows.map(r => r.id), ["claude", quotaId(team)]);
+  // A reading that names no plan is the account's one known plan, and nobody's with two.
+  assert.deepEqual(how(native(), [team]), [["claude", "auto"]]);
+  assert.deepEqual(how(native(), [team, own]), [alone(team), alone(own)]);
+  assert.deepEqual(how(native(acct(2)), [untold]), [["claude", "auto"]]);
+  assert.deepEqual(how(native(acct(2)), [untold, own]), [alone(untold), alone(own)]);
+  // omp signed in to both leaves the account out (one may have no reading yet): the plan is enough
+  // for a row that names it, and a row that doesn't takes neither.
+  const both = [team, own].map(({ acct: _, ...q }) => q);
+  assert.deepEqual(how(native(acct(3)), both), [alone(team), ["claude", "auto"]]);
+  assert.deepEqual(how(native(acct(3)), [both[0]]), [alone(team)]);
+  assert.deepEqual(how(native(), [both[1]]), [alone(own)]);
+  assert.deepEqual(how(null, [both[1]]), [alone(own)]);
+  // The owner's word still wins.
+  assert.deepEqual(how(native(acct(3)), [team], { links: { [quotaId(team)]: "claude" } }), [["claude", "link"]]);
+  // No Claude Code reading: two plans never share the built-in row, two sources of one plan do.
+  assert.deepEqual(how(null, [team, own]), [alone(team), alone(own)]);
+  assert.deepEqual(how(null, [team, { ...team, source: "app" }]), [["claude", "auto"], ["claude", "auto"]]);
+});
+
+test("Settings takes the sidebar's Claude plan: another plan of the account replaces the collected row", () => {
+  const collected = { at: now - 1000, pct: 38, resets, acct: acct(1), plan: acct(2) };
+  const from = poll => subscriptions.settingsSources(key => ({ "agent-usage.limits": { at: now - 500, claude: collected }, [POLL]: poll })[key]).claude;
+  const POLL = subscriptions.POLL_SOURCES;
+  assert.equal(from({ acctAt: now, claudeAcct: acct(1), claudePlan: acct(2) }), collected);
+  assert.deepEqual(from({ acctAt: now, claudeAcct: acct(1), claudePlan: acct(3) }), { acct: acct(1), plan: acct(3) });
+});
+
 test("a source of the built-in row's account joins it exactly as a link does; other accounts stay apart", () => {
   const own = { ...claude, acct: acct(1) }, same = { ...pi, acct: acct(1) };
   const auto = subscriptionReadings({ claude: own }, [same], {}, now, true);

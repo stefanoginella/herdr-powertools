@@ -503,6 +503,9 @@ test('live: two plans on one account id are two sources that join nothing by the
     const native = { claude: { at, acct: claude1, week: { pct: 80, resets: now + 3 * day } } };
     const rows = subscriptionReadings(native, doc.quotas, {}, at);
     assert.deepEqual(rows.map((r) => [r.id, r.week.pct]).sort(), [['claude', 80], [`q:claude:omp:${slug(TEAM)}`, 80], [`q:claude:omp:${slug(OWN)}`, 10]].sort());
+    // A Claude Code reading that names its plan takes that plan's source, and only that one.
+    native.claude.plan = plan(TEAM);
+    assert.deepEqual(subscriptionReadings(native, doc.quotas, {}, at).map((r) => [r.id, r.week.pct]), [['claude', 80], [`q:claude:omp:${slug(OWN)}`, 10]]);
   }
   assert.equal(read(planFile(TEAM)).account, slug(TEAM));
   private_();

@@ -1332,11 +1332,12 @@ export default class GitPanel extends View {
 
   // Whose commit a row is: the author's initials in a circle, in a color of the theme that is
   // always the same for a name. So one author among others stands out without being read.
+  // The name itself is in the tooltip.
   author({ sha, author: name }, t) {
     const palette = [t.ansi4, t.ansi2, t.ansi5, t.ansi3, t.ansi6, t.ansi1, t.ansi12, t.ansi10, t.ansi13, t.ansi11, t.ansi14, t.ansi9];
     const color = palette[Math.abs(git.hash(name)) % palette.length];
     return div().id(`git-graph-author-${sha}`).flex_none().w(AVATAR).h(AVATAR).rounded(AVATAR / 2).bg(color + "30").flex().items_center().justify_center()
-      .when(Boolean(name), (e) => e.tooltip(name)).text_size(8.5).font_semibold().text_color(color).child(git.initials(name));
+      .when(Boolean(name), (e) => e.tooltip(name).accessibility_label(name)).text_size(8.5).font_semibold().text_color(color).child(git.initials(name));
   }
 
   // One line of the graph, as a shape. The same few shapes make every row, so each is made
@@ -1407,7 +1408,12 @@ export default class GitPanel extends View {
       el.child(h_flex().flex_1().min_w(0).gap(6).items_center().child(div().min_w(0).truncate().text_color(t.muted).child("Uncommitted changes"))
         .child(div().flex_none().text_color(t.dim).child(String(n))));
     } else {
-      el.child(div().flex_1().min_w(0).truncate().text_color(c.parents.length > 1 ? t.muted : t.foreground).child(c.subject));
+      // The ID wraps out of sight as a whole when the subject needs its room.
+      el.child(h_flex().flex_1().min_w(0).h(ROW).flex_wrap().overflow_hidden().items_center().justify_between().gap(6)
+        .child(h_flex().h(ROW).flex_shrink(1).min_w(0).items_center()
+          .child(div().min_w(0).truncate().text_color(c.parents.length > 1 ? t.muted : t.foreground).child(c.subject)))
+        .child(div().flex_none().text_size(11).text_color(t.muted).opacity(0.75)
+          .font_family(settings().font_family ?? "JetBrains Mono").child(short(c.sha))));
       // Which end of a comparison the row is: both are selected and look the same.
       if (end) el.child(div().flex_none().text_size(10).text_color(t.accent).child(end));
       if (run?.state) el.child(div().id(`git-graph-run-${c.sha}`).flex_none().w(6).h(6).rounded(3).bg(checkColor(t, run.state)).tooltip([run.name, checkWord(run.state)].filter(Boolean).join(" · ")));

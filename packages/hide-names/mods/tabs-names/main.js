@@ -79,8 +79,10 @@ const DRAG_DIM = 0.4;
 export default class Tabs extends View {
   init(_props, cx) {
     // Opened as the popup listing tabs scrolled out of view.
+    // names: or every tab of the space (the tab-list button), from the selected one (`at`).
     if (props()?.hidden) {
-      this.menu = { ids: props().hidden, at: 0, focus: cx.focus_handle(), scroll: ScrollHandle.new() };
+      this.menu = { ids: props().hidden, at: props().at ?? 0, focus: cx.focus_handle(), scroll: ScrollHandle.new() };
+      this.menu.scroll.scroll_to_item(this.menu.at);
       this.menu.focus.focus();
       return;
     }
@@ -359,7 +361,7 @@ export default class Tabs extends View {
           .text_color(t.foreground).when(i === this.menu.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
           .on_click(() => pick(tab))
           .child(div().size(14).flex_none().when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14))))
-          .child(div().flex_1().min_w(0).truncate().child(name))
+          .child(div().flex_1().min_w(0).truncate().when(Boolean(tab.active), el => el.text_color(t.accent)).child(name))
           .when(tab.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
           .when(tab.status === "blocked" || tab.status === "done", el => el.child(div().size(6).rounded(3).flex_none().bg(t[tab.status])));
       }));
@@ -399,11 +401,13 @@ export default class Tabs extends View {
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
     const restore = sidebar?.hidden ? 28 : 0;
-    const compact = rowWidth - Math.max(11, lightsPadding) - 12 - captions - restore - 28 < 90;
+    // names: the + button, and the one listing every tab.
+    const tabButtons = shown.length > 1 ? 56 : 28;
+    const compact = rowWidth - Math.max(11, lightsPadding) - 12 - captions - restore - tabButtons < 90;
     const left = Math.max(compact ? 4 : 11, lightsPadding);
     const right = compact ? 4 : 12;
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
-    const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
+    const tabRoom = rowWidth - left - right - restore - captionWidth - tabButtons;
     // Keep room for the active tab before giving any of it to the panels.
     const panelWidths = buttons.reduce((sum, button) => sum + button.width, editor ? EDITOR_WIDTH + EDITOR_GAP : 0);
     const iconWidths = buttons.length * TOOL_ICON_WIDTH + (editor ? TOOL_ICON_WIDTH + EDITOR_GAP : 0);
@@ -566,7 +570,11 @@ export default class Tabs extends View {
         .when(hiddenRight.length > 0, el => el.child(fade("right"))))
       .when(hiddenRight.length > 0, el => el.child(more("right", hiddenRight)))
       .child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
-        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
+        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
+        // names: lists every tab of the space, in the popup of more().
+        .when(shown.length > 1, el => el.child(button("tab-list", svg("mods/workspace-chrome/chevron-down.svg").size(14), "List all tabs",
+          () => openOverlay({ mod: "tabs-names", kind: "popup", width: 320, height: Math.min(310, shown.length * 31 + 10),
+            props: { hidden: shown.map(tab => tab.id), at: Math.max(0, active) } })))))
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         // names: Editor, then the panels of panels.js.

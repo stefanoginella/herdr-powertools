@@ -210,6 +210,127 @@ test('Claude helper: an unseen session of another account counts at its next rep
   assert.deepEqual(now(), [digest('made-up-b'), undefined, 6]);
 });
 
+// Two plans on one email: one account ID, told apart by the organization.
+const hash = (s) => createHash('sha256').update('agent-usage-account:claude:' + s).digest('hex');
+const ONE = hash('made-up-a'), planOf = (org) => hash(`made-up-a|org:${org}`);
+function plans(t) {
+  const f = fixture(t), state = path.join(f.home, 'state');
+  const read = () => JSON.parse(fs.readFileSync(f.cache, 'utf8'));
+  return { ...f, state, read,
+    login: (org) => fs.writeFileSync(path.join(f.home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'made-up-a', emailAddress: 'someone@example.invalid', ...(org && { organizationUuid: org, organizationName: 'Made Up Org' }) } })),
+    reply: (...a) => f.run([statusline], said(...a)),
+    now: () => [read().acct, read().plan, read().sevenDay],
+    saved: () => JSON.parse(fs.readFileSync(path.join(state, 'limits.json'), 'utf8')),
+    poll: () => JSON.parse(f.run([path.join(here, 'collect.mjs'), '--limits', '--state', state, '--home', f.home])),
+  };
+}
+
+test('Claude plans: two on one email keep limits and history of their own, and only digests are saved', t => {
+  const { cache, state, read, login, reply, now, poll } = plans(t);
+  login('Made-Up-Team ');
+  reply('a', 80, 40, 1000);
+  assert.deepEqual(now(), [ONE, planOf('made-up-team'), 80]);
+  assert.deepEqual([poll().limits.claude.acct, poll().limits.claude.plan], [ONE, planOf('made-up-team')]);
+  // The other plan of the same email: a redraw still brings the Team seat's last reply.
+  login('made-up-own');
+  reply('a', 80, 40, 1000);
+  assert.deepEqual(now(), [ONE, planOf('made-up-team'), 80]);
+  reply('a', 10, 5, 2000);
+  assert.deepEqual(now(), [ONE, planOf('made-up-own'), 10]);
+  assert.deepEqual(Object.entries(read().accounts).map(([a, c]) => [a, c.acct, c.sevenDay]), [[planOf('made-up-team'), ONE, 80]]);
+  const doc = poll(), { claude } = doc.limits;
+  assert.deepEqual([claude.plan, claude.week.trail.map(x => x[1])], [planOf('made-up-own'), [10]]);
+  assert.deepEqual(doc.quotas.map(q => [q.source, q.account, q.acct, q.plan, q.week.pct]), [['code', planOf('made-up-team').slice(0, 12), ONE, planOf('made-up-team'), 80]]);
+  assert.deepEqual(pollReadings({ at: claude.at, ...claude.week, acct: claude.acct, plan: claude.plan }, null, Date.now(), null, null, doc.quotas, {}, []).map(r => r.id), ['claude', quotaId(doc.quotas[0])]);
+  // Back on the Team seat: its limits and its history go on.
+  login('made-up-team');
+  reply('a', 82, 41, 3000);
+  assert.deepEqual(now(), [ONE, planOf('made-up-team'), 82]);
+  assert.deepEqual(poll().limits.claude.week.trail.map(x => x[1]), [80, 82]);
+  for (const file of [cache, path.join(state, 'limits.json')]) {
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /made-?.?up|example\.invalid/i);
+  }
+});
+
+test('Claude plans: a cache and history from before plans go to the plan of the next reply, not of a redraw', t => {
+  const { cache, login, reply, now, poll, saved, read } = plans(t);
+  login('made-up-team');
+  reply('a', 60, 30, 1000);
+  // As the version before wrote both: the account alone.
+  const { plan: _, ...before } = read();
+  fs.writeFileSync(cache, JSON.stringify(before));
+  assert.equal(poll().limits.claude.plan, undefined);
+  assert.equal(saved().claudeAcct, ONE);
+  const text = fs.readFileSync(cache, 'utf8');
+  reply('a', 60, 30, 1000); // a redraw
+  assert.equal(fs.readFileSync(cache, 'utf8'), text);
+  reply('a', 62, 31, 2000);
+  assert.deepEqual(now(), [ONE, planOf('made-up-team'), 62]);
+  assert.deepEqual(poll().limits.claude.week.trail.map(x => x[1]), [60, 62]);
+  assert.deepEqual([saved().claudeAcct, saved().claudeOthers], [planOf('made-up-team'), undefined]);
+});
+
+test('Claude plans: another account\'s entry and history from before plans come back to its plan', t => {
+  const { home, cache, login, reply, now, poll, saved, read } = plans(t);
+  const other = () => fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'made-up-b' } }));
+  login('made-up-team');
+  reply('a', 60, 30, 1000);
+  other();
+  reply('a', 20, 10, 2000);
+  poll();
+  // As the version before wrote them: under the account.
+  const c = read(), { acct: _, ...entry } = c.accounts[planOf('made-up-team')];
+  delete c.plan;
+  c.accounts = { [ONE]: entry };
+  fs.writeFileSync(cache, JSON.stringify(c));
+  const l = saved();
+  l.claudeOthers = { [ONE]: l.claudeOthers[planOf('made-up-team')] };
+  fs.writeFileSync(path.join(home, 'state', 'limits.json'), JSON.stringify(l));
+  assert.equal(poll().quotas[0].plan, undefined);
+  login('made-up-team');
+  reply('a', 63, 31, 3000);
+  assert.deepEqual(now(), [ONE, planOf('made-up-team'), 63]);
+  assert.deepEqual(Object.keys(read().accounts), [hash('made-up-b')]);
+  assert.deepEqual(poll().limits.claude.week.trail.map(x => x[1]), [60, 63]);
+  assert.deepEqual(Object.keys(saved().claudeOthers), [hash('made-up-b')]);
+});
+
+test('Claude plans: the history of a login that names no organization stays its own once its limits ended', t => {
+  // Last on the account itself, then with another account in between.
+  for (const between of [false, true]) {
+    const { home, cache, login, reply, poll, saved, read } = plans(t);
+    login();
+    reply('a', 60, 30, 1000);
+    poll();
+    if (between) {
+      fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'made-up-b' } }));
+      reply('a', 20, 10, 1500);
+      poll();
+    }
+    login('made-up-team');
+    reply('a', 10, 5, 2000);
+    const { accounts: _, ...ended } = read(); // the helper drops windows that ended
+    fs.writeFileSync(cache, JSON.stringify(ended));
+    assert.deepEqual(poll().limits.claude.week.trail.map(x => x[1]), [10]);
+    assert.equal(saved().claudeAcct, planOf('made-up-team'));
+    assert.deepEqual(saved().claudeOthers[ONE].weeks[week * 1000].map(x => x[1]), [60]);
+  }
+});
+
+test('Claude plans: a login that names no organization is not taken for a plan\'s', t => {
+  const { login, reply, now, read } = plans(t);
+  login();
+  reply('a', 60, 30, 1000);
+  assert.deepEqual(now(), [ONE, null, 60]);
+  login('made-up-team');
+  reply('a', 10, 5, 2000);
+  assert.deepEqual(now(), [ONE, planOf('made-up-team'), 10]);
+  assert.deepEqual([read().accounts[ONE].sevenDay, read().accounts[ONE].plan], [60, null]);
+  login();
+  reply('a', 61, 31, 3000);
+  assert.deepEqual(now(), [ONE, null, 61]);
+});
+
 test('Claude history: a reading of another account read before a newer one was kept moves nothing', t => {
   const { home, cache, run } = fixture(t);
   const digest = (id) => createHash('sha256').update('agent-usage-account:claude:' + id).digest('hex');

@@ -155,7 +155,7 @@ export function subscriptionSettings(view, t, cx) {
   }
   // A hidden source stays out of the automatic merge: say where it would go once shown.
   const whenShown = id => {
-    if (prefs.hidden[id] !== true || !sources.get(id)?.acct) return null;
+    if (prefs.hidden[id] !== true || !(sources.get(id)?.acct || sources.get(id)?.plan)) return null;
     const g = sourceGroups(native, quotas, { ...prefs, hidden: { ...prefs.hidden, [id]: false } }).get(id);
     return g?.how === "auto" ? g.id : null;
   };
