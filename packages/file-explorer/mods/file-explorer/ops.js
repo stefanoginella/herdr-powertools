@@ -22,7 +22,7 @@
 // with `paths`, and `{ op: "batch", steps }` (what undo takes back after one): it runs them one
 // item at a time (selection.js `steps()`), so perform() only ever sees one.
 // `undo: true` on a request marks the reverse of an earlier one (main.js): it only changes the toast.
-// Copy Path and Copy Relative Path are no request: the clipboard takes text at once (copyPath).
+// Copy path and Copy relative path are no request: the clipboard takes text at once (copyPath).
 
 import { exec, focused, notify, panes, run, settings, shared, setShared, window } from "herdr";
 import * as external from "./external-apps.js";
@@ -39,7 +39,7 @@ export const parent = (path) => (path.includes("/") ? path.slice(0, path.lastInd
 export const base = (path) => path.slice(path.lastIndexOf("/") + 1);
 export const within = (path, dir) => path === dir || path.startsWith(`${dir}/`);
 
-// Copy Path and Copy Relative Path, from the menu and from their keys: an entry's path as text on
+// Copy path and Copy relative path, from the menu and from their keys: an entry's path as text on
 // the clipboard, as Search copies a file's. Absolute, as it is on the entry's machine; or
 // `relative`, under the folder shown (`root`), with `/` between its parts. `path` "" is the
 // folder shown itself. Text needs no program, so the copy that asked writes it at once, with its

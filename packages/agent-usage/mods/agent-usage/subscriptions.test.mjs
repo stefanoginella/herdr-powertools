@@ -1,4 +1,4 @@
-import { usageView as view } from "../../../../docs/tests/usage-host.mjs";
+import { controls as shared, usageView as view } from "../../../../docs/tests/usage-host.mjs";
 import * as mode from "./usage-mode.js";
 import { prepareRemote } from "./remote-run.js";
 import test from "node:test";
@@ -467,7 +467,7 @@ test("setup shows and copies each path, protects private roots, and keeps the fi
     const actions = new Map(), shown = [], prefs = {}, viewState = {};
     let copied;
     const { subscriptionSettings } = functionsFrom(new URL("settings-subscriptions.js", import.meta.url), {
-      ...mode, ...subscriptions, ...registry, h_flex: el, v_flex: el, toggle: el, section: el,
+      ...mode, ...subscriptions, ...registry, C: shared(el), h_flex: el, v_flex: el, toggle: el, section: el,
       caption: (_t, text) => { shown.push(text); return node; },
       app: () => ({ platform }), appHome: () => root, home: () => user,
       shared: key => prefs[key],
@@ -703,6 +703,9 @@ test("status distinguishes permissions and failed, pending and completed checks 
   assert.match(status(), /This computer · Checking/);
   assert.match(status(false, now + 240_000), /interrupted/);
   assert.match(status(), /private-host · No quota returned/);
+  const failed = [];
+  checkStatus(provider, true, false, now, failed);
+  assert.deepEqual(failed.map(line => line.split(" · ")[0]), ["private-host"]); // Not the one that still runs.
   set(provider.key, false);
   assert.doesNotMatch(status(), /success|received|Checking/);
 });
@@ -726,10 +729,13 @@ test("linking shows the destination, warns about hidden rows and rechecks the ca
     online: [{ at: now, machine: null, pct: 12, resets }] };
   const state = { "agent-usage.limits": data, [COPILOT_QUOTA_NETWORK]: true, [HIDDEN_QUOTAS]: { [target]: true } };
   const actions = new Map(), labels = new Map(), rows = new Map(), page = {}, words = [];
-  const node = new Proxy({}, { get: () => () => node });
+  const node = new Proxy({}, { get: (_, method) => a => {
+    if (method === "child" && typeof a === "string") words.push(a);
+    return node;
+  } });
   const el = () => node;
   const { subscriptionSettings } = functionsFrom(new URL("settings-subscriptions.js", import.meta.url),
-    { ...mode, ...subscriptions, ...registry, h_flex: el, v_flex: el, pathRow: el, toggle: el,
+    { ...mode, ...subscriptions, ...registry, C: shared(el), h_flex: el, v_flex: el, pathRow: el, toggle: el,
       section: (_t, title, detail) => { words.push(title, detail); return node; },
       caption: (_t, text) => { words.push(text); return node; },
       row: (_t, name, detail) => { rows.set(name, detail); return node; },
@@ -787,9 +793,9 @@ test("no charts or forecast space with hidden or short-only limits, and one way 
   assert.equal(mod.fit().chart, 0);
   assert.equal(mod.fit().headlineH, 0);
   mod.rulers({});
-  assert.deepEqual(words, ["Limits hidden", "Manage subscriptions"]);
+  assert.deepEqual(words, ["Limits hidden", "Manage subscriptions…"]);
   mod.openSettings = tab => { state.tab = tab; };
-  actions["manage-subscriptions"]();
+  actions["manage-subscriptions"]({}, events().cx);
   assert.equal(state.tab, "subscriptions");
   state[HIDDEN_QUOTAS] = {};
   assert.ok(mod.fit().chart > 0);
@@ -856,8 +862,8 @@ test("narrow chart controls expose focus, names, and wrap in both directions", (
     mod.switcher({});
     const props = controls.get("usage-chart-" + n);
     assert.equal(props.tab_index, 0);
-    assert.equal(props.role, "button");
     assert.equal(props.accessibility_label, label);
+    assert.equal(props.tooltip, label);
     assert.equal(typeof props.focus, "function");
     props.on_click({}, events().cx);
     assert.equal(mod.focus, expected);

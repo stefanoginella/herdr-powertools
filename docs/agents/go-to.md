@@ -9,6 +9,7 @@ A standalone popup in `packages/go-to/mods/go-to/`. Cmd+P (Windows Alt+P) runs `
 - `attention.js` is shared with Agents Sidebar for its direct jump. `byAttention` reads shared `agents.unread`, includes live helpers with an agent ancestor and sorts the results. Only idle marks count. Blocked agents wait longest first, then done and marked agents together with the most recent status change first. Missing times sort last. A helper without a pane opens with `terminal.peek`. Its error means blocked and its completion belongs to the parent. Kept helpers have their own agent row.
 - `preview.js` uses the selected agent's Core report or looks for a prompt or reply in `hc read <address> --lines 0`. It recognizes common Claude Code and Codex screen formats. The text is an estimate from the screen, capped at 160 characters. No transcript or disk cache.
 - `fieldkeys.js` and `alias.js` are the shared helpers checked by `docs/check-shared.py`.
+- `controls.js`: the shared controls of `design.md`. The field, "Esc", the fold mark and the count of a heading and the text in the place of the list are drawn with it.
 
 ## Behavior to preserve
 

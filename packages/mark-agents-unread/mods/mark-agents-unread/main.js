@@ -18,6 +18,7 @@ import { byAttention, nextAttention, agentAction } from "./attention.js";
 import { KEY as UNREAD, marks, toggle } from "./unread.js";
 import { settleUnread } from "./unread-state.mjs";
 import { RANK, kidStatus, tree, icon, status, labelsOf, nameUnder, helperChoices, saveHelperChoices, helpersOf, agentRow, subRow } from "./agent-row.js";
+import * as C from "./controls.js";
 import * as pins from "./agent-pins.js";
 import * as alias from "./alias.js";
 import { TaskReader, TaskView } from "./tasks.js";
@@ -424,7 +425,7 @@ export default class Agents extends View {
         })
         .child(div().flex_1())
         .when(!open && !byPriority && top && top !== "idle", (el) => el.child(status(t, { status: top }, true)))
-        .when(!open || g.idle, (el) => el.child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(13).flex_none().text_color(t.dim)));
+        .when(!open || g.idle, (el) => el.child(C.chevron(t, open)));
     };
     const rows = collapsed
       ? list.flatMap(withKids)
@@ -446,19 +447,8 @@ export default class Agents extends View {
       .child(h_flex().gap(6).items_center().child("Agents")
         .when(raw.length > 0, (el) => el.child(div().text_color(t.dim).opacity(0.8).child(String(raw.length))))
         .when(needs > 0, (el) => el.child(div().text_color(t.blocked).child(`${needs} ${needs === 1 ? "needs" : "need"} you`))))
-      .child(h_flex()
-        .id("ag-sort")
-        .size(26)
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .rounded(7)
-        .text_color(t.dim)
-        .hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .cursor_pointer()
-        .tooltip(`Sort agents: ${sort.label}`)
-        .on_click(() => openOverlay({ mod: MOD, kind: "popup", width: 200, height: 140, props: { sortMenu: true } }))
-        .child(svg(`mods/workspace-chrome/${sort.icon}.svg`).size(15).flex_none()));
+      .child(C.icon(t, "ag-sort", C.chrome(sort.icon), `Sort agents: ${sort.label}`,
+        () => openOverlay({ mod: MOD, kind: "popup", width: 200, height: 140, props: { sortMenu: true } }), { place: "sidebar" }));
 
     return v_flex()
       .size_full()

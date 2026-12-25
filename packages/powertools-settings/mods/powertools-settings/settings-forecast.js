@@ -80,10 +80,10 @@ export default class ForecastSettings {
     list.child(section(t, "Active hours", "Weekly and monthly forecasts use these local hours for all agents. Usage during breaks still counts.", reset));
     for (const [i, day] of week.entries()) {
       const label = day.map(([a, b]) => clock(a) + "–" + clock(b)).join("   ·   ");
-      list.child(h_flex().w_full().flex_none().items_center().gap(10).px(13).py(6).rounded(11).border_1().border_color(t.border).bg(t.surface)
-        .child(div().w(92).flex_none().font_semibold().child(days[i]))
-        .child(caption(t, label || "Off", label ? t.foreground : t.muted).flex_1().min_w(0))
-        .child(button(t, "forecast-edit-" + i, "Edit", cx => this.edit(i, cx)).accessibility_label("Edit " + days[i])));
+      list.child(h_flex().w_full().flex_none().items_center().gap(12).px(16).py(12).rounded(11).border_1().border_color(t.border).bg(t.surface)
+        .child(div().w(92).flex_none().text_size(13.5).child(days[i]))
+        .child(div().flex_1().min_w(0).text_size(13.5).text_color(label ? t.foreground : t.muted).child(label || "Off"))
+        .child(button(t, "forecast-edit-" + i, "Edit…", cx => this.edit(i, cx)).accessibility_label(`Edit ${days[i]}…`)));
     }
     return list.child(caption(t, "Edit a day to add breaks or copy its hours to other days. Five-hour limits and recent surges use the clock.").pt(5));
   }
@@ -94,7 +94,7 @@ export default class ForecastSettings {
     if (!this.periods.length) el.child(caption(t, "Off all day"));
     this.periods.forEach(([start, end], i) => {
       const field = (label, state) => h_flex().items_center().gap(8).child(caption(t, label)).child(div().w(85).child(input(t, state)));
-      el.child(h_flex().flex_none().items_center().flex_wrap().gap(12).px(11).py(7).rounded(11).border_1().border_color(t.border).bg(t.surface)
+      el.child(h_flex().flex_none().items_center().flex_wrap().gap(12).px(16).py(12).rounded(11).border_1().border_color(t.border).bg(t.surface)
         .child(field("From", start)).child(field("To", end))
         .child(button(t, "forecast-remove-" + i, "Remove period " + (i + 1), cx => {
           this.remove(i);
@@ -112,16 +112,17 @@ export default class ForecastSettings {
     days.forEach((name, i) => {
       if (i === this.day) return;
       const on = this.targets.has(i);
-      copy.child(button(t, "forecast-copy-" + i, name.slice(0, 3), cx => {
+      const pick = button(t, "forecast-copy-" + i, name.slice(0, 3), cx => {
         if (on) this.targets.delete(i);
         else this.targets.add(i);
         cx.notify();
-      }, null, on).accessibility_label("Also apply to " + name + (on ? ", selected" : "")));
+      }).accessibility_label("Also apply to " + name + (on ? ", selected" : ""));
+      copy.child(on ? pick.bg(t.selected).border_color("#00000000") : pick);
     });
-    el.child(div().pt(6).font_semibold().child("Also apply to")).child(copy);
-    if (this.error) el.child(caption(t, this.error, t.blocked));
-    return el.child(h_flex().pt(6).gap(8)
-      .child(button(t, "forecast-save", "Save", cx => this.save(cx), null, true))
-      .child(button(t, "forecast-cancel", "Cancel", cx => this.cancel(cx))));
+    el.child(div().px(2).pt(6).text_size(13).font_semibold().child("Also apply to")).child(copy);
+    if (this.error) el.child(caption(t, this.error, t.ansi1));
+    return el.child(h_flex().pt(6).gap(8).justify_end()
+      .child(button(t, "forecast-cancel", "Cancel", cx => this.cancel(cx)))
+      .child(button(t, "forecast-save", "Save", cx => this.save(cx), null, true)));
   }
 }

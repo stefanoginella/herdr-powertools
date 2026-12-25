@@ -266,7 +266,8 @@ test("an issue of another repository opens there, though one here has its number
   const i = p.panel.issues.find(x => x.number === 8);
   app.texts = []; await p.draw();
   // Under issue 8's title: each relation's word, then the numbers it is about.
-  assert.ok(app.texts.join(" ").includes("waits on #7 other/repo#7 blocks #99 parent other/repo#7"), app.texts.join(" "));
+  // One that opens on GitHub ends with an arrow: another repository's, and one not in the list.
+  assert.ok(app.texts.join(" ").includes("waits on #7 other/repo#7 ↗ blocks #99 ↗ parent other/repo#7 ↗"), app.texts.join(" "));
   app.texts = null;
   p.panel.jump(i.parent, p.cx);
   assert.deepEqual([app.urls.splice(0), p.panel.flash], [["https://github.com/other/repo/issues/7"], null]);
@@ -368,12 +369,12 @@ test("an issue shows the open pull requests that close it, and its number opens 
   const folded = await says();
   assert.equal(panel.shownView, "flow", "a repository without priority labels starts on Flow for it");
   assert.deepEqual(panel.rows().filter(r => !r.i).map(r => r.g.title), ["In progress", "Ready to start"]);
-  assert.ok(folded.includes("PR #7 checks fail PR other/fork#9 open"), folded);
+  assert.ok(folded.includes("PR #7 ↗ checks fail PR other/fork#9 ↗ open"), folded);
   assert.ok(folded.includes("2 open · 1 in progress"), folded);
   // Unfolded, each is a line of the card with its title.
   panel.expand(2, cx);
   const card = await says();
-  assert.ok(card.includes("PR #7 pr7 checks fail") && !card.includes("PR #7 checks fail"), card);
+  assert.ok(card.includes("PR #7 ↗ pr7 checks fail") && !card.includes("PR #7 ↗ checks fail"), card);
   panel.pull(two, two.pulls[0], new Proxy({}, { get: () => "#000000" }));
   panel.open(two.pulls[0].url, cx);
   assert.deepEqual(app.urls, ["https://x/pull/7"]);
@@ -887,11 +888,12 @@ test("Cmd+Enter in a description saves it as typed: it is bound before the field
   // The bindings are the app's, and gone once keys.json changes: they are made again then, and only then.
   app.bound = []; app.keymap = [{ section: "global", keys: "cmd-t", action: "tab.new" }];
   await draw(); await draw();
-  assert.deepEqual(app.bound, [{ keystroke: "cmd-enter", action: "issues.save", context: "mod == issues > IssueDescription > Input" }]);
+  assert.deepEqual(app.bound.filter(b => b.action.startsWith("issues.")), [{ keystroke: "cmd-enter", action: "issues.save", context: "mod == issues > IssueDescription > Input" }]);
   const press = async () => { app.command("save"); await settle(); };
   panel.expand(1, cx);
   panel.startEditing(issue(), cx);
   const { title, body } = panel.drafts.get(1);
+  await draw();
   body.set_value("Mine, as typed");
   await press();
   title.say("focus");
@@ -1051,6 +1053,131 @@ test("a write that ends out of sight reads nothing until the panel shows", async
   }
 });
 
+// Tab takes the controls in the order they are built, and one that is built but not drawn loses the keyboard.
+test("the controls are built in the order they are drawn, only when drawn, and disabled while a change is saved", async () => {
+  const p = await editable({ labels: ["bug", "P1"], names: ["P1"] });
+  const { panel, cx, issue, draw } = p;
+  const built = async () => { app.drawn = []; app.built = new Map(); await draw(); const b = app.built; app.drawn = app.built = null; return b; };
+  const having = (map, call) => [...map].filter(([, calls]) => calls.has(call)).map(([id]) => id);
+  panel.expand(1, cx); await settle(); await draw();
+  const above = ["issues-refresh", "group-by", `group-${panel.rows()[0].g.id}`], values = ["set-1-1", "set-1-none", "labels-1"];
+  const card = await built();
+  assert.deepEqual([...card.keys()], [...above, "start-agent-1", "copy-1", "edit-1", "gh-1", ...values]);
+  // The priority the issue has takes no click, and is not disabled.
+  assert.deepEqual([card.get("set-1-1").has("on_click"), card.get("set-1-none").has("on_click"), having(card, "disabled")], [false, true, []]);
+
+  panel.startEditing(issue(), cx);
+  assert.deepEqual([...(await built()).keys()], [...above, ...values, "save-1", "cancel-1"], "the card's buttons are away");
+  let go;
+  p.gate = new Promise(done => { go = done; });
+  panel.drafts.get(1).title.set_value("New title");
+  panel.save(1, cx); await settle();
+  const saving = await built();
+  assert.deepEqual(having(saving, "disabled"), ["set-1-1", "set-1-none", "cancel-1"]);
+  assert.ok(!saving.get("save-1").has("on_click"), "Save says that it runs, and does nothing meanwhile");
+  p.gate = null; go(); await settle();
+  assert.equal(panel.saving.size, 0);
+});
+
+test("Tab goes through the header, the search field and the row the keyboard is on, not the rest of the list", async () => {
+  const { panel, cx, draw } = await open({ labels: [], issues: [own(1), own(2, { blockedBy: { nodes: [related(1)] } })],
+    panes: [{ pane: "p1", tab: "t1", terminal: "x1", cwd: "/a" }], pane: { pane: "p1", tab: "t1", cwd: "/a" } });
+  await draw();
+  const go = number => { const r = panel.rows().find(r => r.i?.number === number); panel.clicked(r.g, r.i); };
+  // One Tab, and where the keyboard is then: a control's id, "search" or "list".
+  const tab = async () => {
+    app.actions = new Map(); await draw();
+    app.actions.get("controls.tab")(null, cx);
+    panel.query.say(app.focus === "search" ? "focus" : "blur");
+    app.drawn = []; app.built = new Map(); await draw();
+    const on = [...app.built].find(([, calls]) => calls.has("track_focus"))?.[0];
+    app.drawn = app.built = app.actions = null;
+    return app.focus === "search" ? "search" : app.focus === panel.handle ? "list" : on;
+  };
+  const around = async () => { const seen = []; while (seen.at(-1) !== "list" && seen.length < 30) seen.push(await tab()); return seen; };
+  panel.expand(1, cx); await settle();
+  go(1);
+  assert.deepEqual(await around(), ["issues-refresh", "group-by", "search", "start-agent-1", "copy-1", "edit-1", "gh-1",
+    "set-1-0", "set-1-1", "set-1-2", "set-1-3", "set-1-none", "labels-1", "list"]);
+  go(2);
+  assert.deepEqual(await around(), ["issues-refresh", "group-by", "search", "by-2-#1", "list"]);
+
+  // Copied from a button that Tab reached: the keyboard goes to the pane, as after the key.
+  go(1);
+  for (let k = 0; k < 30 && await tab() !== "copy-1"; k++);
+  app.commands = [];
+  panel.copyForAgent(panel.issues.find(i => i.number === 1), cx);
+  assert.deepEqual(app.commands, [["pane.focus", { pane: "p1" }]]);
+});
+
+// A click on a control, as the mouse does it: the press, then the click.
+async function click(p, id) {
+  app.drawn = []; app.built = new Map(); app.presses = new Map();
+  await p.draw();
+  const { built, presses } = app;
+  app.drawn = app.built = app.presses = null;
+  presses.get(id)({}, p.cx); built.get(id).click({}, p.cx);
+  await settle();
+}
+
+test("the list takes the keyboard from a field that goes away, and from nothing else", async () => {
+  const p = await editable({ labels: ["bug"] });
+  const { panel, cx } = p, terminal = {};
+  panel.expand(1, cx); await settle();
+  const edit = async () => { await click(p, "edit-1"); app.later(); await p.draw(); const d = panel.drafts.get(1); d.body.say("focus"); return d; };
+  await edit(); await click(p, "cancel-1");
+  assert.deepEqual([app.focus === panel.handle, panel.drafts.size], [true, 0], "Cancel, from the description");
+  // A click into a terminal, then Cancel.
+  (await edit()).body.say("blur"); app.focus = terminal;
+  await click(p, "cancel-1");
+  assert.deepEqual([app.focus === terminal, panel.drafts.size], [true, 0], "Cancel, while a terminal has it");
+  // Save: not while the fields stay, but once they close.
+  const draft = await edit(), typing = app.focus;
+  draft.title.set_value(" ");
+  await click(p, "save-1");
+  assert.deepEqual([app.focus, panel.drafts.size], [typing, 1], "an empty title");
+  draft.title.set_value("New title");
+  let go;
+  p.gate = new Promise(done => { go = done; });
+  await click(p, "save-1");
+  assert.deepEqual([app.focus, panel.drafts.size], [typing, 1], "still saving");
+  p.gate = null; go(); await settle();
+  assert.deepEqual([app.focus === panel.handle, panel.drafts.size], [true, 0], "saved");
+
+  // Done: from the label field, but not from the button itself, which stays.
+  const pick = async () => { await click(p, "labels-1"); app.later(); await p.draw(); panel.picking.filter.say("focus"); };
+  await pick(); await click(p, "labels-1");
+  assert.deepEqual([app.focus === panel.handle, panel.picking], [true, null]);
+  await pick(); panel.picking.filter.say("blur"); app.focus = terminal;
+  await click(p, "labels-1");
+  assert.deepEqual([app.focus === terminal, panel.picking], [true, null]);
+});
+
+test("a press on a button or a field of a card marks its row", async () => {
+  const p = await open({ labels: [], issues: [own(1), own(2)] }), { panel, cx } = p;
+  await p.draw();
+  for (const n of [1, 2]) { panel.clicked(panel.rows()[0].g, { number: n }); panel.expand(n, cx); }
+  await settle();
+  assert.equal(panel.cursor.number, 2);
+  await click(p, "edit-1");
+  assert.deepEqual([panel.cursor.number, panel.drafts.has(1)], [1, true]);
+  panel.clicked(panel.rows()[0].g, { number: 2 });
+  app.presses = new Map(); await p.draw();
+  app.presses.get("field-title-1")({}, cx);
+  app.presses = null;
+  assert.equal(panel.cursor.number, 1);
+});
+
+test("copying takes the keyboard to the pane only from this panel", async () => {
+  const p = await keyboard(), { panel, cx } = p, three = panel.issues.find(i => i.number === 3);
+  app.focus = {}; app.commands = [];
+  panel.copyForAgent(three, cx);
+  assert.deepEqual(app.commands, [], "another panel's field, say, has it");
+  panel.query.focus(); panel.query.say("focus");
+  panel.copyForAgent(three, cx);
+  assert.deepEqual(app.commands, [["pane.focus", { pane: "p1" }]]);
+});
+
 // An issue someone of the repository wrote: an agent may be started on it without a question.
 const own = (number, more = {}) => node(number, { author: { login: "me" }, authorAssociation: "OWNER", ...more });
 const claude = { agent: "claude", name: "Claude Code", place: "tab" };
@@ -1137,7 +1264,7 @@ test("Copy for agent asks before it copies what an outsider wrote, and copies th
   panel.refresh(cx, true); await settle();
   panel.anyway(panel.issues[0], cx);
   assert.deepEqual([app.copied, panel.wary, panel.copied?.number], [shown, null, 1]);
-  // The menu's Copy for Agent asks the same way.
+  // The menu's Copy for agent asks the same way.
   app.copied = undefined; panel.expand(1, cx);
   panel.act({ source: JSON.stringify([null, "me/a"]), number: 1, op: "copy" }, cx);
   assert.deepEqual([app.copied, panel.expanded.has(1), panel.wary?.how], [undefined, true, "copy"]);
@@ -1209,28 +1336,28 @@ test("the right-click menu: what it asks for is done by the panel that opened it
   const [[kind, spec]] = app.commands.splice(0);
   assert.deepEqual([kind, spec.mod, spec.kind, spec.props.menu.number, spec.props.menu.start, panel.cursor.number], ["overlay", "issues", "popup", 1, "Claude Code", 1]);
   const rows = menu.rows(spec.props.menu), choose = label => rows.find(r => r.label === label).act(cx);
-  assert.deepEqual(rows.map(r => r.label ?? r.section), ["#1 Fix the clock", "Start Claude Code", "Copy for Agent", "Open on GitHub", "Copy Link", "Copy Number", "Edit Title and Description", "Edit Labels"]);
+  assert.deepEqual(rows.map(r => r.label ?? r.section), ["#1 Fix the clock", "Start Claude Code", "Copy for agent", "Open on GitHub", "Copy link", "Copy number", "Edit…", "Edit labels…"]);
   // The clipboard and the browser are the menu's own.
-  choose("Copy Link"); assert.equal(app.copied, "https://x/1");
-  choose("Copy Number"); assert.equal(app.copied, "#1");
+  choose("Copy link"); assert.equal(app.copied, "https://x/1");
+  choose("Copy number"); assert.equal(app.copied, "#1");
   choose("Open on GitHub"); assert.deepEqual(app.urls.splice(0), ["https://x/1"]);
   // The rest is left for the panel, which takes it on its next draw.
-  choose("Copy for Agent"); await draw();
+  choose("Copy for agent"); await draw();
   assert.match(app.copied, /^GitHub issue me\/a#1: Fix the clock/);
   choose("Start Claude Code"); await draw(); await settle();
   assert.deepEqual([panel.expanded.has(1), app.commands.splice(0).map(c => c[0])], [true, ["tab.new"]], "in the issue's card, unfolded for it");
-  choose("Edit Title and Description"); await draw();
+  choose("Edit…"); await draw();
   assert.ok(panel.drafts.has(1));
-  choose("Edit Labels"); await draw();
+  choose("Edit labels…"); await draw();
   assert.equal(panel.picking?.number, 1);
   // Another panel's request is not this one's, and one for a repository no longer shown does nothing.
   menu.request({ panel: "another", source: spec.props.menu.source, number: 2, op: "edit" }); await draw();
   assert.ok(!panel.drafts.has(2));
   app.folder = "/b"; app.issues = [own(1)]; await draw();
-  choose("Edit Title and Description"); await draw();
+  choose("Edit…"); await draw();
   assert.deepEqual([panel.repo, panel.drafts.size], ["me/b", 0]);
   // Before an agent is chosen, the menu says so.
-  assert.equal(menu.rows({ ...spec.props.menu, start: null })[1].label, "Start Agent…");
+  assert.equal(menu.rows({ ...spec.props.menu, start: null })[1].label, "Start agent…");
 });
 
 test("opened as a menu, the mod reads nothing and starts no timer", async () => {

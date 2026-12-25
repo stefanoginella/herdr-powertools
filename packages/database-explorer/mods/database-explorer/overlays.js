@@ -11,6 +11,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { closeOverlay, layout, notify, openOverlay, run, setShared, shared, theme } from "herdr";
+import * as C from "./controls.js";
 import { panelPath, secretOf } from "./model.js";
 import { CHROME, ICON } from "./ui.js";
 
@@ -143,21 +144,7 @@ export class Confirm {
       closeOverlay(overlay);
       ask("forget", c);
     };
-    const button = (id, label, bg, fg, border, act) =>
-      h_flex()
-        .id(id)
-        .h(32)
-        .px(14)
-        .items_center()
-        .rounded(8)
-        .border_1()
-        .border_color(border)
-        .bg(bg)
-        .text_color(fg)
-        .cursor_pointer()
-        .hover((s) => s.opacity(0.88))
-        .on_click(act)
-        .child(label);
+    const no = () => closeOverlay(overlay);
     return v_flex()
       .id("confirm")
       .track_focus(this.handle)
@@ -165,7 +152,7 @@ export class Confirm {
         // Not the Enter that chose this in the menu, still held down.
         if (e.key === "enter") {
           if (!e.is_held) yes();
-        } else if (e.key === "escape") closeOverlay(overlay);
+        } else if (e.key === "escape") no();
         else return;
         cx.stop_propagation();
       })
@@ -190,7 +177,7 @@ export class Confirm {
               .text_color(t.foreground)
               .child("Forget “" + c.label + "”?"),
           )
-          .child(div().flex_none().text_size(11).text_color(t.dim).child("Esc")),
+          .child(C.esc(t, no)),
       )
       .child(
         div()
@@ -207,9 +194,8 @@ export class Confirm {
         h_flex()
           .justify_end()
           .gap(8)
-          .text_size(12)
-          .child(button("no", "Cancel", t.raised, t.foreground, t.input, () => closeOverlay(overlay)))
-          .child(button("yes", "Forget", t.solid, t.solid_foreground, t.solid, yes)),
+          .child(C.button(t, "no", "Cancel", no))
+          .child(C.button(t, "yes", "Forget", yes, { kind: "primary" })),
       );
   }
 }

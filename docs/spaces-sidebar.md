@@ -9,7 +9,7 @@ See each space’s branch, agents and containers, open local project tools, and 
 Each machine has folders of its own, drawn under its header, and a folder holds only that machine's spaces.
 
 - **Add a folder:** the folder button next to `+` in the Spaces header, or right-click the header or the empty area under the list: the folder goes on the machine of the space shown. Right-click a machine's header for a folder on that machine. For a folder inside another, right-click that folder: **New subfolder…**.
-- **Move a space:** drag it onto a folder to put it in, onto a row to place it before or after that row, or under the list to take it out of every folder. Or right-click it: Move to, Out of folder, New folder.
+- **Move a space:** drag it onto a folder to put it in, onto a row to place it before or after that row, or under the list to take it out of every folder. Or right-click it: **Move to**, **Out of folder**, **New folder…**.
 - **Move a folder:** drag its header. Drop it on another folder's header to put it inside, or on that header's top edge to place it before. Or right-click it: **Move to** lists the folders it can go into, and **Top level** takes it out of every folder. A folder never goes into itself or a folder inside it.
 - **New space in a folder:** the `+` on a folder's header, shown while the pointer is on it, makes a space in that machine's home folder and files it there. The folder menu’s **New space here** uses the same action. Both file the specific space they create.
 - **Rename or remove a folder:** right-click it. Removing a folder hands its spaces and folders to the folder that held it, or leaves them at the root. Nothing is closed.
@@ -27,7 +27,7 @@ Turn off **Git state in Spaces** in **[Power Tools Settings](powertools-settings
 - Rows show no branch and no ahead and behind counts.
 - Worktree spaces are no longer drawn under their repo's space.
 - A space is filed and remembered by its folder, not its repo. A new space in another folder of the same repo does not join that repo's folder by itself.
-- The space menu has no New, Open or Remove worktree. **New worktree…** and **Open worktree…** in the tab bar's **+** menu still work.
+- The space menu has no **New worktree…**, **Open worktree…** or **Remove worktree…**. **New worktree…** and **Open worktree…** in the tab bar's **+** menu still work.
 - Containers are looked for, and **Open in** opens, the space's current folder, not its repo's top folder. A terminal in a subfolder finds no Compose file at the repo's root.
 
 Turn off **Docker and DDEV in Spaces** in **[Power Tools Settings](powertools-settings.md) → Features** to stop scanning project folders and checking containers on every machine. The buttons and menu items disappear. Running containers keep running. To also skip Docker when the usage dashboard opens, turn off [Collect devcontainer usage](usage.md#collection) or disable Agent Usage.
@@ -38,9 +38,9 @@ Right-click a running local DDEV project for **Open site** and **Open Mailpit**.
 
 Right-click a space, folder or subfolder. Pick a color or icon directly in the menu to change it immediately. Each row has seven choices, with recent colors and built-in icons first. Use Up and Down to select a row, Left and Right to move across it, and Enter to apply.
 
-For more choices, open **Color & Icon…**. Click a color or icon to apply it immediately. The picker stays open so you can try combinations. **Done** or **Esc** closes it and keeps your changes. Each item keeps its own choices when moved or renamed. Icons and names line up at each folder depth. Folder colors affect only the icon and never pass to children.
+For more choices, open **Color & icon…**. Click a color or icon to apply it immediately. The picker stays open so you can try combinations. **Done** or **Esc** closes it and keeps your changes. Each item keeps its own choices when moved or renamed. Icons and names line up at each folder depth. Folder colors affect only the icon and never pass to children.
 
-![The sidebar and the Color & Icon dialog with a teal layers icon selected](images/space-appearance.webp)
+![The sidebar and the Color & icon dialog with a teal layers icon selected](images/space-appearance.webp)
 
 - Pick one of 36 colors, drag the red, green and blue sliders to preview a color and release to apply it, or enter a six-digit color such as `#FF5733`.
 - Browse 108 icons under **Symbols**, **Development** and **Tools**. Folder icons use the selected color. Space icons sit on a square filled with that color.

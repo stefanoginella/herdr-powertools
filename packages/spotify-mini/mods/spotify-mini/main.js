@@ -184,7 +184,7 @@ export default class SpotifyMini extends View {
   openLikeMenu(track, at, allowToggle = false) {
     if (!enabled() || !this.mac || !track?.startsWith("spotify:track:")) return;
     openOverlay({
-      mod: MOD, kind: "popup", at, width: 242, height: allowToggle ? 66 : 38,
+      mod: MOD, kind: "popup", at, width: 242, height: allowToggle ? 74 : 43,
       props: { likeMenu: { track, allowToggle } },
     });
   }
@@ -197,7 +197,7 @@ export default class SpotifyMini extends View {
     cx.spawn(async () => {
       try {
         await spotify("toggle-liked-song", menu.track);
-        if (enabled()) notify({ title: "Spotify", body: "Sent Like / Unlike to Spotify.", timeout: 1800 });
+        if (enabled()) notify({ title: "Spotify", body: "Sent like / unlike to Spotify.", timeout: 1800 });
       } catch (e) { if (enabled()) notify({ title: "Spotify", body: message(e), level: "warning" }); }
       finally { this.closePanel(); }
     });
@@ -330,6 +330,7 @@ export default class SpotifyMini extends View {
 
   editPin(cx) {
     this.pinError = "";
+    this.pinWrong = null;
     this.nameField = InputState.new({ placeholder: "Playlist name" });
     this.linkField = InputState.new({ placeholder: "Paste Spotify playlist link" });
     this.nameField.on("submit", () => this.linkField.focus());
@@ -365,7 +366,7 @@ export default class SpotifyMini extends View {
         if (!enabled()) return;
         this.pins = pins;
         this.endEdit(cx);
-      } catch (e) { this.pinError = message(e); }
+      } catch (e) { this.pinError = message(e); this.pinWrong = e?.field; }
       finally { this.saving = false; cx.notify(); }
     });
   }

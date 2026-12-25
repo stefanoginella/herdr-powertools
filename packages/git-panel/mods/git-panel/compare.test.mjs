@@ -140,7 +140,7 @@ test("a file of a comparison asks Git Diff for both commits", (t) => {
 
 test("a file's menu opens its history in Git Diff, at the commit the file is of", async (t) => {
   const { panel, rows, first, third, cx, sent, forget, requested } = fixture(t);
-  const item = (m) => rows({ root: panel.root, on: null, tab: "tab", kind: "file", ...m }).find((r) => r.label === "Open History");
+  const item = (m) => rows({ root: panel.root, on: null, tab: "tab", kind: "file", ...m }).find((r) => r.label === "Open history");
   // No commit changed a file git doesn't have yet: one not tracked, or only just added.
   assert.equal(item({ path: "new.txt", mark: "U", work: true, staged: false }), undefined);
   assert.equal(item({ path: "new.txt", mark: "A", work: true, staged: true }), undefined);
@@ -174,7 +174,7 @@ test("a file's menu opens its history in Git Diff, at the commit the file is of"
 
 test("the commit menu compares with the selected commit, through a request", async (t) => {
   const { panel, rows, first, second, third, cx, settle, overlay, requested, sent, forget } = fixture(t);
-  const find = (menu) => rows(menu).find((row) => row.label === "Compare with Selected Commit");
+  const find = (menu) => rows(menu).find((row) => row.label === "Compare with selected commit");
   const about = { root: panel.root, on: null, kind: "commit", sha: first, subject: "First", branches: [] };
   assert.equal(find({ ...about, selected: null }), undefined);
   assert.equal(find({ ...about, selected: first }), undefined);

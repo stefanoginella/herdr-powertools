@@ -3,6 +3,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, settings, theme } from "herdr";
 import { dur, levelColor, shortWhen } from "./limits.js";
+import * as C from "./controls.js";
 import { button } from "./settings-ui.js";
 import { agentIcon } from "./usage-icon.js";
 
@@ -32,15 +33,15 @@ export function compactView(view, poll) {
   const list = v_flex().px(16).pb(16).gap(8);
   for (const row of rows) list.child(limit(t, poll, row, now));
   if (!rows.length) {
-    list.child(v_flex().items_center().gap(10).p(18).rounded(11).border(1).border_color(t.border).bg(t.surface)
-      .child(div().text_color(t.muted).child(poll.allHidden ? "Limits hidden" : "No reading yet"))
-      .child(button(t, "manage-limits", "Manage subscriptions", () => view.openSettings())));
+    list.child(v_flex().items_center().gap(2).px(18).pt(10).pb(18).rounded(11).border(1).border_color(t.border).bg(t.surface)
+      .child(C.message(t, poll.allHidden ? "Limits hidden" : "No reading yet"))
+      .child(button(t, "manage-limits", "Manage subscriptions…", () => view.openSettings())));
   }
   const close = () => closeOverlay(view.overlay);
   const refresh = cx => view.refreshLimits(cx);
   // Reserve the header and bottom inset, then one card and gap per
   // window. Long names and smaller viewports can scroll inside the list.
-  const size = rows.length ? rows.reduce((h, row) => h + (row.reset ? 55 : 94), 65) : 180;
+  const size = rows.length ? rows.reduce((h, row) => h + (row.reset ? 55 : 94), 65) : 168;
   return v_flex().id("usage-limits").w_full().h(Math.min(size, Math.max(1, height * 0.85 - 2))).min_h(0)
     .bg(t.popover).text_color(t.foreground).text_size(13).track_focus(view.handle).tab_index(0).tab_stop(false)
     .on_key_down((e, cx) => {
@@ -49,9 +50,9 @@ export function compactView(view, poll) {
       if (e.key === "h") { cx.stop_propagation(); view.flipNames(); }
     })
     .child(h_flex().flex_none().px(16).py(14).gap(6).items_center().flex_wrap()
-      .child(div().flex_1().min_w(100).font_semibold().text_size(17).child("Agent limits"))
-      .child(button(t, "limits-settings", "Settings", () => view.openSettings()))
+      .child(div().flex_1().min_w(100).font_semibold().text_size(15).child("Agent Usage"))
+      .child(button(t, "limits-settings", "Settings…", () => view.openSettings()))
       .child(button(t, "limits-refresh", poll.refreshing ? "Refreshing…" : "Refresh", refresh))
-      .child(button(t, "limits-close", "Close Agent Usage", close, "x")))
+      .child(C.icon(t, "limits-close", C.chrome("x"), "Close", close, { place: "close" })))
     .child(body.child(list));
 }

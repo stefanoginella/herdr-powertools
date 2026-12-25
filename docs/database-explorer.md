@@ -27,7 +27,7 @@ The panel's header has three buttons. Hover one to read what it does.
 
 - **Open a SQLite file…** opens an existing database file.
 - **Add a server…** connects to 127.0.0.1. Choose MySQL, MariaDB or PostgreSQL and enter the database, user, local port and optional password. Press Enter in a field to connect. Use this for standalone Docker containers too.
-- **Look for this space's databases again** discovers the running containers of the project the space is in. The space is where its terminals are now, not the folder it was made in. A DDEV project or a Compose folder is found from any folder inside it, and from up to three levels above it. A project can sit as high as two levels under the root, as `/opt/shop`. The root, a folder just under it, a disk root, a home folder, and a folder holding more than four database services find nothing. On Linux, ordinary project folders under `/mnt` work when the mount table is readable. Otherwise the explorer treats folders directly under `/mnt` as disk roots. The panel looks again by itself when a terminal moves to another folder. Publish port 3306 or 5432 to the host. If one container port maps to multiple local ports, discovery skips it. Use **Add a server…** to choose the intended port. DDEV uses its default database and login. MariaDB uses the MySQL protocol. For custom credentials or ports use **Add a server…**. Stopped or unpublished services stay unavailable.
+- **Look for this space's databases again** shows a spinner while it looks. It discovers the running containers of the project the space is in. The space is where its terminals are now, not the folder it was made in. A DDEV project or a Compose folder is found from any folder inside it, and from up to three levels above it. A project can sit as high as two levels under the root, as `/opt/shop`. The root, a folder just under it, a disk root, a home folder, and a folder holding more than four database services find nothing. On Linux, ordinary project folders under `/mnt` work when the mount table is readable. Otherwise the explorer treats folders directly under `/mnt` as disk roots. The panel looks again by itself when a terminal moves to another folder. Publish port 3306 or 5432 to the host. If one container port maps to multiple local ports, discovery skips it. Use **Add a server…** to choose the intended port. DDEV uses its default database and login. MariaDB uses the MySQL protocol. For custom credentials or ports use **Add a server…**. Stopped or unpublished services stay unavailable.
 
 The connections you added are listed under **Saved**, and the ones found running under **Found**. A row shows the database (or a SQLite file's name), then its engine and port in dimmer text. A found service that has no database yet is called by its container. Hover a row for the whole of it. Click a row to open or fold it.
 
@@ -63,7 +63,7 @@ Nothing runs by itself when the tabs come back. A table tab loads its first page
 
 ## Validation and writes
 
-**Cmd+Enter** never executes a write. For a write it opens the same confirmation as **Run**, and while the confirmation is open it does nothing. Enter does not confirm either: click **Execute**.
+**Cmd+Enter** never executes a write. For a write it opens the same confirmation as **Run**, and while the confirmation is open it does nothing. Enter in the editor or in the table's name does not confirm either: press **Execute**.
 
 The editor checks the statement after a pause. If you type during Execute, the result stays visible until you edit again or request another check. **Validate** asks the engine to compile it and reports errors below the editor. Checks depend on the engine. **Explain** requests a plan without ANALYZE. For MySQL and MariaDB writes it can only explain a supported preview.
 
@@ -81,6 +81,8 @@ Use trusted local databases and SQL. Read-only transactions cannot isolate exter
 |---|---|
 | Ctrl+Cmd+D | Show or hide the Databases panel. `ctrl-cmd-d` in `global`, run by the Power Tools tab bar |
 | Cmd+Enter in the SQL editor | Run, as the button. `cmd-enter` in the section `mod:database-explorer > Input` |
+| Tab, Shift+Tab | Go to the next or previous button or field of the panel or the pane that has the keyboard. In the SQL editor, Tab indents |
+| Enter or Space on a button | Press it |
 | Enter in the filter field | Apply the filter |
 | Enter in the server form | Connect or Save |
 | Arrows on the grid | Move the highlighted cell |

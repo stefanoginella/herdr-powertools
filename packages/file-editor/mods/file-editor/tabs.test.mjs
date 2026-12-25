@@ -176,6 +176,20 @@ test("a restored pinned tab has to be unpinned before it can close", () => {
   assert.equal(left.length, 1);
 });
 
+test("a tab's menu is as tall as its rows, the lines between their groups, and the frame", () => {
+  const overlays = [];
+  const { editor, cx, open } = editorTabs({ openOverlay: overlay => overlays.push(overlay) });
+  const note = open("note.md");
+  open("other");
+  const menu = () => { editor.openTabMenu(note); const { height, props } = overlays.at(-1); return [height, props.tabMenu.items.map(item => item[1]).join(" | ")]; };
+  assert.deepEqual(menu(), [9 * 31 + 2 * 9 + 12, "Close | Pin | Close others | Close to the right | Close all | Split right | Split down | Copy path | Copy relative path"]);
+  note.state = { release() {} };
+  editor.previewAside(note, cx);
+  editor.diffThere = true;
+  assert.deepEqual(menu(), [10 * 31 + 3 * 9 + 12,
+    "Close | Pin | Close others | Close to the right | Close all | Move to other side | Close preview to the side | Copy path | Copy relative path | Open history"]);
+});
+
 test("pinning a tab cancels its pending close and keeps its unsaved text", () => {
   const { editor, cx, open } = editorTabs();
   const d = open("draft");
@@ -566,7 +580,7 @@ function pathMenu(path, on = null, windows = false) {
 test("the clicked tab copies immediately and requires a fresh Files answer for relative paths", async () => {
   const { popup, cx, copied, publish, board } = pathMenu("/project/sub/docs/my note.md", "remote");
   assert.deepEqual(popup.menu.items.filter(([name]) => name.startsWith("copy-")).map(item => item[1]),
-    ["Copy Path", "Copy Relative Path"]);
+    ["Copy path", "Copy relative path"]);
   popup.copyPath(false, cx);
   popup.copyPath(true, cx);
   assert.deepEqual(copied, ["/project/sub/docs/my note.md"]);

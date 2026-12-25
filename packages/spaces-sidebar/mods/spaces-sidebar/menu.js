@@ -66,8 +66,8 @@ function rows(p, apps, adminer) {
   const worktree = (action, size) => () => openOverlay({ mod: "worktree", kind: "dialog", ...size, props: { space: tg.id, action } });
   const target = { id: tg.id, folder: p.menu === "folder", nested: Boolean(tg.nested) };
   const appearance = () => [
-    { label: "Color & Icon…", icon: "layers",
-      act: () => openOverlay({ mod: MOD, kind: "dialog", width: 400, height: 516, props: { appearance: target } }) },
+    { label: "Color & icon…", icon: "layers",
+      act: () => openOverlay({ mod: MOD, kind: "dialog", width: 400, height: 522, props: { appearance: target } }) },
     ...["color", "icon"].map(field => ({
       key: "quick-" + field, quick: field, items: quickChoices(field), target,
       act: value => applyStyle(target, { [field]: value }),
@@ -84,12 +84,12 @@ function rows(p, apps, adminer) {
     const move = (dest) => () => change((m) => model.file(m, tg.id, dest, opts));
     const actions = tg.open ? external.choices(apps, tg.open, { reveal: false }) : [];
     return [
-      { label: "Rename", icon: "square-pen", hint: shortcut("space.rename", tg.id), act: () => run("space.rename", { id: tg.id }) },
+      { label: "Rename…", icon: "square-pen", hint: shortcut("space.rename", tg.id), act: () => run("space.rename", { id: tg.id }) },
       ...(tg.git ? [
-        { label: "New worktree", icon: "git-branch", act: worktree("new", small) },
-        { label: "Open worktree", icon: "git-branch", act: worktree("open", { width: 560, height: 480 }) },
+        { label: "New worktree…", icon: "git-branch", act: worktree("new", small) },
+        { label: "Open worktree…", icon: "git-branch", act: worktree("open", { width: 560, height: 480 }) },
       ] : []),
-      ...(tg.git === "linked" ? [{ label: "Remove worktree", icon: "git-branch", act: worktree("remove", small) }] : []),
+      ...(tg.git === "linked" ? [{ label: "Remove worktree…", icon: "git-branch", act: worktree("remove", small) }] : []),
       ...appearance(),
       ...actions.map(({ id, label }, i) => ({
         label, icon: "open", rule: i === 0, act: () => opening.request({ app: id, ...tg.open }),
@@ -120,7 +120,7 @@ function rows(p, apps, adminer) {
         ...(at ? [{ label: "Out of folder", icon: "minus", act: move(model.parentOf(m, at.id) ? { folder: model.parentOf(m, at.id) } : { folder: null, after: at.id }) }] : []),
         { label: "New folder…", icon: "folder-plus", act: () => naming({ title: "New folder", around: tg.id, ...opts }) },
       ]),
-      { label: "Close", icon: "x", rule: true, hint: shortcut("space.close", tg.id), act: () => run("space.close", { id: tg.id }) },
+      { label: "Close…", icon: "x", rule: true, hint: shortcut("space.close", tg.id), act: () => run("space.close", { id: tg.id }) },
       ...(apps?.settingsInstalled ? [{ label: "Configure external apps…", icon: "settings", rule: true,
         act: () => run("mod.open", { name: "powertools-settings" }) }] : []),
     ];
@@ -138,7 +138,7 @@ function rows(p, apps, adminer) {
     return [
       { label: "New space here", icon: "plus", act: () => setShared(model.CREATE, { folder: f.id, at: Date.now() }) },
       { label: "New subfolder…", icon: "folder-plus", act: () => naming({ title: "New subfolder", parent: f.id, on: f.on }) },
-      { label: "Rename", icon: "square-pen", act: () => naming({ title: "Rename folder", folder: f.id, value: f.name }) },
+      { label: "Rename…", icon: "square-pen", act: () => naming({ title: "Rename folder", folder: f.id, value: f.name }) },
       ...appearance(),
       ...(targets.length || up ? [{ section: "Move to", rule: true }] : []),
       ...targets.map((g) => ({ key: g.id, label: shown(g.id), icon: "folder", many: true, act: moveTo({ into: g.id }) })),
@@ -155,7 +155,7 @@ function rows(p, apps, adminer) {
   }
   const on = tg.machine !== undefined ? tg.machine : spaces().find((s) => s.active)?.machine ?? null;
   return [
-    { label: "New folder", icon: "folder-plus", hint: names.machine(on) ?? "", act: () => naming({ title: on ? `New folder on ${names.machine(on)}` : "New folder", on }) },
+    { label: "New folder…", icon: "folder-plus", hint: names.machine(on) ?? "", act: () => naming({ title: on ? `New folder on ${names.machine(on)}` : "New folder", on }) },
     { label: "New space", icon: "plus", hint: shortcut("space.new"), act: () => run("space.new", { machine: on ?? "" }) },
   ];
 }

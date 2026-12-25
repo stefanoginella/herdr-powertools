@@ -7,9 +7,10 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, closeOverlay, focused, layout, nextCommand, openOverlay, panes, props, run, shared, spaces, theme } from "herdr";
 import * as alias from "./alias.js";
+import * as C from "./controls.js";
 import * as H from "./history.js";
 
-const ROW_HEIGHT = 28;
+const ROW_HEIGHT = 31;
 const STORE = "history";
 // The tab bar puts back each space's own panel on the render after a space switch; the
 // step's panel has to land after that, or the tab bar's restore replaces it.
@@ -90,7 +91,7 @@ export default class BackForward extends View {
     const row = (space) => {
       const name = hidden ? alias.project(space.name) : space.name;
       const machine = hidden ? alias.machine(space.machine) : space.machine;
-      return h_flex().id(`recent-${space.id}`).h(ROW_HEIGHT).flex_none().items_center().gap(7).px(7).rounded(5)
+      return h_flex().id(`recent-${space.id}`).h(ROW_HEIGHT).flex_none().items_center().gap(9).px(8).rounded(7)
         .cursor_pointer().hover((s) => s.bg(t.hover))
         .tooltip(machine ? `${name} · ${machine}` : name)
         .on_click(() => {
@@ -102,26 +103,21 @@ export default class BackForward extends View {
         .child(div().flex_1().min_w(0).truncate().child(name))
         .when(Boolean(machine), (el) => el.child(div().max_w(100).truncate().text_size(11).text_color(t.muted).child(machine)));
     };
-    return v_flex().w_full().min_h(0).p(5).bg(t.popover).text_size(13).text_color(t.foreground)
-      .child(div().px(7).py(4).flex_none().text_size(11).font_semibold().text_color(t.muted).child("Recent workspaces"))
+    return v_flex().w_full().min_h(0).p(5).bg(t.popover).text_size(12.8).text_color(t.foreground)
+      .child(div().px(8).py(4).flex_none().text_size(11).font_semibold().text_color(t.muted).child("Recent spaces"))
       .child(recent.length
         ? v_flex().id("recent-list").min_h(0).h(ROW_HEIGHT * Math.min(10, recent.length)).overflow_y_scrollbar().children(recent.map(row))
-        : div().px(7).py(6).text_color(t.muted).child("No recent workspaces"));
+        : C.message(t, "No recent spaces"));
   }
 
   button(t, id, icon, direction, label, available) {
     const enabled = H.nextIndex(this.history, direction, available) !== null;
-    return div().id(id).size(28).flex_none().flex().items_center().justify_center().rounded(7)
-      .text_color(enabled ? t.foreground : t.dim).opacity(enabled ? 1 : 0.45)
-      .when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
-      .tooltip(`${label} · Right-click for recent workspaces`)
+    // Disabled, it still opens the menu on a right-click.
+    return C.icon(t, id, C.chrome(icon), `${label} · Right-click for recent spaces`, (cx) => this.go(direction, cx), { place: "status", off: !enabled })
       .on_mouse_down("right", (e, cx) => {
         cx.stop_propagation();
         openOverlay({ mod: "back-and-forward", kind: "popup", at: e.position, width: 260, props: { recent: this.history.recent } });
-      })
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => this.go(direction, cx))
-      .child(svg(`mods/workspace-chrome/${icon}.svg`).size(18));
+      });
   }
 
   render() {

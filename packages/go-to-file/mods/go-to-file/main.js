@@ -21,12 +21,13 @@
 //
 // Key commands (keys.json, section `mod:go-to-file > Input`): up, down. The field binds those
 // keys and passes nothing on, so they come as commands; Enter is the field's own `submit`.
-import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
+import { View, div } from "gpui-kit";
+import { v_flex, h_flex, InputState, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, theme, props, closeOverlay, run, shared, setShared, nextCommand, checking } from "herdr";
 import * as match from "./match.js";
 import * as ops from "./ops.js";
 import * as fieldKeys from "./fieldkeys.js";
+import * as C from "./controls.js";
 
 // The mod that shows a file, one pane a tab, and what it reads in shared state (its header).
 const EDITOR = "file-editor";
@@ -252,21 +253,21 @@ export default class GoToFile extends View {
     else run("pane.split", { pane: beside.pane, direction: "right", mod: EDITOR, props: { tab } });
   }
 
-  // What the line under the list says.
+  // What the line under the list says, or with no rows the text in the place of the list.
   status(q) {
     if (this.error) return this.error;
-    if (this.loading) return "Reading the files…";
+    if (this.loading) return "Loading files…";
     if (!this.ix) return "";
     const where = this.on ?? "this computer";
     if (!q.terms.length) {
-      if (!this.cut) return count(this.total, "file", "files");
-      if (this.filling) return "Reading the files…";
+      if (!this.cut) return this.total ? count(this.total, "file", "files") : "No files";
+      if (this.filling) return "Loading files…";
       return this.on ? `Showing a sample from ${where}. Type to search all files.` : `More than ${num(match.MOST)} files: type to have ${where} look for one`;
     }
     // Also before the machine is asked: what shows is from its last answer, or from the list.
     if (this.cut && (this.asking || this.poolKey !== queryKey(q))) return "Looking…";
     if (this.cut && this.more && this.poolKey === queryKey(q)) return `Many matches on ${where}. Type more to narrow them.`;
-    if (!this.rows.length) return "No file matches";
+    if (!this.rows.length) return "No files match";
     return this.total > this.rows.length ? `The best ${num(this.rows.length)} of ${count(this.total, "match", "matches")}` : count(this.total, "match", "matches");
   }
 
@@ -281,7 +282,7 @@ export default class GoToFile extends View {
       .items_center()
       .rounded(7)
       .cursor_pointer()
-      .when(i === this.at, (el) => el.bg(t.hover))
+      .when(i === this.at, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
       .on_click(() => this.pick(r))
       .child(h_flex().flex_none().max_w(360).overflow_hidden().text_color(t.foreground)
@@ -304,7 +305,7 @@ export default class GoToFile extends View {
       .p(18)
       .gap(10)
       .bg(t.popover)
-      .text_size(13)
+      .text_size(12.8)
       // For a key no binding took. The rest count only with the keyboard on the popup itself:
       // Enter in the field comes here too, after its `submit`.
       .on_key_down((e, cx) => {
@@ -320,15 +321,14 @@ export default class GoToFile extends View {
       .child(h_flex().items_center().gap(8)
         .child(div().flex_none().text_size(15).font_semibold().text_color(t.foreground).child("Go to File"))
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(name))
-        .child(div().id("gtf-esc").flex_none().px(6).py(2).rounded(5).text_size(11).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child("Esc")))
-      .child(h_flex().h(36).flex_none().px(10).gap(8).items_center().rounded(9).border_1().border_color(t.accent).bg(t.background)
-        .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none().text_color(t.dim))
-        .child(Input.new(this.input).flex_1().h_full().text_size(12.8).text_color(t.foreground))
+        .child(C.esc(t, () => this.close())))
+      .child(C.picker(t, this.input)
         .when(Boolean(q.line), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`line ${num(q.line)}`))))
       .when(rows.length > 0, (el) => el.child(v_flex().id("gtf-list").flex_none().h(Math.min(rows.length, TALL) * ROW).overflow_y_scrollbar().track_scroll(this.scroll)
         .children(rows.map((r, i) => this.row(t, r, i)))))
-      .child(h_flex().flex_none().px(4).gap(10).text_size(11).text_color(this.error ? t.blocked : t.dim)
-        .child(div().flex_1().min_w(0).truncate().child(says))
+      .when(!rows.length && Boolean(says), (el) => el.child(C.message(t, says, Boolean(this.error))))
+      .child(h_flex().flex_none().px(4).gap(10).text_size(11).text_color(this.error ? t.ansi1 : t.dim)
+        .child(div().flex_1().min_w(0).truncate().child(rows.length ? says : ""))
         .child(div().flex_none().text_color(t.dim).child("name:12 goes to a line")));
   }
 }

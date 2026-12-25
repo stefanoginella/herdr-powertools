@@ -1,10 +1,11 @@
 // The menu opens this dialog for one id. Apply each choice without closing it.
 import { div } from "gpui-kit";
-import { h_flex, v_flex, InputState, Input, TextareaState, Textarea, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
+import { h_flex, v_flex, InputState, TextareaState, SliderState, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { appHome, closeOverlay, exec, pickFiles, props, settings, shared, setShared, spaces, theme, window } from "herdr";
 import { mkdir, unlink, readFile, writeFile } from "fs/promises";
 import { pastedSvg } from "./pasted-svg.js";
 import { sh } from "./sh.js";
+import * as C from "./controls.js";
 import * as model from "./model.js";
 import * as names from "./names.js";
 import { PALETTE, DEFAULT_COLOR, lettersOn, markFill } from "./colors.js";
@@ -300,10 +301,6 @@ export default class Appearance {
   render() {
     const t = theme(), problem = this.problem();
     const path = svgAsset(this.icon);
-    const button = (label, action, primary = false) => h_flex().id(label).px(10).h(30).rounded(7).items_center()
-      .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
-      .cursor_pointer().hover(s => s.opacity(0.82)).on_click((_, cx) => { action(cx); cx.notify(); }).child(label);
-    const input = (state, width) => (state === this.emoji ? Textarea.new(state).py(6) : Input.new(state)).w(width).h(30).px(8).rounded(6).border_1().border_color(t.input).bg(t.background);
     const grid = (items, columns, draw) => v_flex().gap(4).children(
       Array.from({ length: Math.ceil(items.length / columns) }, (_, i) =>
         h_flex().justify_between().children(items.slice(i * columns, (i + 1) * columns).map(draw))));
@@ -312,8 +309,8 @@ export default class Appearance {
       .on_click((_, cx) => { action(); cx.notify(); });
     return v_flex().size_full().p(18).gap(8).bg(t.popover).text_color(t.foreground).text_size(12)
       .child(h_flex().items_center().justify_between()
-        .child(div().font_semibold().text_size(15).child("Color & Icon"))
-        .child(div().text_color(t.dim).child("Esc")))
+        .child(div().font_semibold().text_size(15).child("Color & icon"))
+        .child(C.esc(t, () => closeOverlay(this.overlay))))
       .child(this.preview(t))
       .child(grid(COLORS, 12, ([token, name]) =>
         tile(token, token === this.color, () => this.setColor(token)).tooltip(name)
@@ -325,31 +322,30 @@ export default class Appearance {
               .range_style(s => s.rounded(3).bg(CHANNELS[i]))
               .child(SliderThumb.new(state).size(12).rounded(6).bg(CHANNELS[i]).ml(-6).mt(-4)))))))
         .child(div().size(30).rounded(7).bg(this.fill()))
-        .child(input(this.hex, 94)))
+        .child(C.field(t, this.hex).w(94).flex_none()))
       .child(h_flex().gap(4).children(Object.keys(ICON_GROUPS).map(key =>
-        h_flex().id("icons-" + key).h(24).flex_1().items_center().justify_center().rounded(6)
+        C.control(t, "icons-" + key, () => { this.group = key; }, { name: key === this.group ? key + ", chosen" : key, role: "tab", hover: s => s.bg(t.hover) })
+          .h(24).flex_1().rounded(6)
           .text_color(key === this.group ? t.foreground : t.muted)
-          .when(key === this.group, el => el.bg(t.selected))
-          .cursor_pointer().hover(s => s.bg(t.hover))
-          .on_click((_, cx) => { this.group = key; cx.notify(); }).child(key))))
+          .when(key === this.group, el => el.bg(t.selected)).child(key))))
       .child(grid(ICON_GROUPS[this.group], 12, key => tile(key, key === this.icon, () => this.setIcon(key))
         .tooltip(key).child(customMark(key, key === this.icon ? this.fill() : t.muted, 16))))
-      .child(h_flex().justify_between().child(button("Default icon", () => this.setIcon(null)))
-        .child(input(this.emoji, 138)).child(button(this.busy ? "Choosing…" : "Choose file…", cx => this.pick(cx))))
+      .child(h_flex().items_center().justify_between().child(C.button(t, "icon-default", "Default icon", () => this.setIcon(null)))
+        // 4 px over and under the text keep the one line of this Textarea in the middle.
+        .child(C.field(t, this.emoji).w(138).h(30).py(4).flex_none())
+        .child(C.button(t, "icon-file", this.busy ? "Choosing…" : "Choose file…", cx => this.pick(cx))))
       .child(path && !problem
-        ? div().id("tint-svg").text_color(t.accent).cursor_pointer()
-          .on_click((_, cx) => { this.setIcon(this.icon.tint ? path : { tint: path }); cx.notify(); })
-          .child(this.icon.tint ? "Use original SVG colors" : this.target.folder ? "Tint SVG with selected color" : "Match SVG to tile contrast")
+        ? C.link(t, "tint-svg", this.icon.tint ? "Use original SVG colors" : this.target.folder ? "Tint SVG with selected color" : "Match SVG to tile contrast",
+          () => this.setIcon(this.icon.tint ? path : { tint: path })).self_start()
         : div().text_color(problem ? t.ansi1 : t.dim).text_size(11)
           .child(problem || "Emoji and SVG, PNG or JPEG files keep their colors."))
       .child(div().flex_1())
       .child(h_flex().gap(8).items_center()
-        .child(button("Reset to default", () => {
+        .child(C.button(t, "reset", "Reset to default", () => {
           this.setIcon(null);
           this.setColor(this.target.folder ? null : automatic(this.target.id));
         }))
         .child(div().flex_1())
-        .child(button("Done", () => { if (!this.busy) closeOverlay(this.overlay); }, true)
-          .when(Boolean(this.busy), el => el.opacity(0.5))));
+        .child(C.button(t, "done", "Done", () => closeOverlay(this.overlay), { kind: "primary", off: Boolean(this.busy) })));
   }
 }

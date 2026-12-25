@@ -3,6 +3,7 @@ import { h_flex, v_flex, InputState, TextareaState } from "gpui-base";
 import { layoutOptions, appHome, checking, closeOverlay, pickFolder, props, readTextFile, settings, shared, setShared, theme, window, writeTextFile } from "herdr";
 import * as apps from "./apps.js";
 import { readBirthday, showBirthday } from "./birthday.js";
+import * as C from "./controls.js";
 import { segmented } from "./settings-ui.js";
 import UsageSettings from "./settings.js";
 import { supportsMistral } from "./usage-agents.js";
@@ -23,7 +24,7 @@ const DEFAULT_DIR = "~/.config/herdr-app/data/quick-actions/scripts";
 const FEATURES = "powertools.features";
 const featurePrefs = () => shared(FEATURES) ?? layoutOptions();
 const intervals = [["10", "10s"], ["30", "30s"], ["60", "60s"]];
-const sections = { apps: ["External Apps", "layers"], features: ["Features", "settings"], quick: ["Quick Actions", "terminal"], usage: ["Agent Usage", "usage"], tabs: ["Tab Bar", "square"] };
+const sections = { apps: ["External apps", "layers"], features: ["Features", "settings"], quick: ["Quick Actions", "terminal"], usage: ["Agent Usage", "usage"], tabs: ["Tab bar", "square"] };
 const osNames = { macos: "macOS", linux: "Linux", windows: "Windows" };
 const message = err => String(err?.message ?? err);
 const effectiveTimeout = () => Number(shared(TIMEOUT)) > 0 ? Number(shared(TIMEOUT)) : 30;
@@ -80,9 +81,9 @@ export default class PowerToolsSettings extends View {
     try { apps.readApps(text); }
     catch (e) { this.error = message(e); cx.notify(); return; }
     this.busy = true;
-    // The buttons of the form and the question are off during a save, so the one that started it
-    // can't hold the keyboard. Herdr would give the keyboard to the dialog's frame, outside this
-    // view, where Escape closes the dialog.
+    // The form and the question leave the screen after a save, and the button that started it with
+    // them. Herdr would give its keyboard to the dialog's frame, outside this view, where Escape
+    // closes the dialog.
     if (this.asking()) this.handle.focus();
     cx.spawn(async cx => {
       try {
@@ -162,9 +163,9 @@ export default class PowerToolsSettings extends View {
       .when(!f.bundle, el => el.child(field("Arguments · one per line", "args", true))
         .child(field("Search match arguments · optional, one per line", "at", true))
         .child(div().text_size(12).text_color(t.dim).child("Use {path} and {repo} for paths, and {line} and {column} for search matches.")))
-      .child(h_flex().gap(8)
-        .child(button(t, "save-launcher", "Save launcher", this.busy ? null : cx => this.finish(cx), null, true))
-        .child(button(t, "cancel-launcher", "Cancel", this.busy ? null : cx => { this.form = null; this.error = ""; cx.notify(); })));
+      .child(h_flex().gap(8).justify_end()
+        .child(button(t, "cancel-launcher", "Cancel", this.busy ? null : cx => { this.form = null; this.error = ""; cx.notify(); }))
+        .child(button(t, "save-launcher", "Save launcher", this.busy ? null : cx => this.finish(cx), null, true)));
   }
 
   appRow(t, entry, i, on) {
@@ -175,14 +176,14 @@ export default class PowerToolsSettings extends View {
       controls.child(button(t, id + "-up", "Move up", action(i > 0 && (cx => this.save(cx, apps.move(this.doc, i, -1)))), "up"))
         .child(button(t, id + "-down", "Move down", action(i < this.doc.apps.length - 1 && (cx => this.save(cx, apps.move(this.doc, i, 1)))), "down"));
     }
-    if (typeof entry !== "string") controls.child(button(t, id + "-edit", "Edit launcher", action(cx => this.edit(entry, cx)), "square-pen"));
+    if (typeof entry !== "string") controls.child(button(t, id + "-edit", "Edit launcher…", action(cx => this.edit(entry, cx)), "square-pen"));
     controls.child(toggle(t, id + "-toggle", (on ? "Disable " : "Enable ") + label, on, cx => this.save(cx, apps.toggle(this.doc, entry, !on))));
     return row(t, label, typeof entry === "string" ? "Built-in preset" : entry.launch[this.platform]?.command ?? entry.launch[this.platform]?.bundle ?? "Configured for another platform", controls);
   }
 
   external(t) {
     if (this.form) return this.formView(t);
-    if (!this.doc) return div().text_size(13).child(`Check ${FILE} and reload it to edit the menu.`);
+    if (!this.doc) return C.message(t, `Check ${FILE} and reload it to edit the menu.`, true);
     const act = fn => this.busy ? null : fn;
     const disabled = apps.inactive(this.doc);
     const enabled = this.doc.apps.map((entry, i) => this.appRow(t, entry, i, true));
@@ -227,7 +228,7 @@ export default class PowerToolsSettings extends View {
         "Enter the local file extensions to open externally. Single-click still previews them in File Editor.",
         h_flex().gap(6).items_center().child(div().w(155).child(input(t, this.extensions)))
           .child(button(t, "save-extensions", "Apply", cx => this.saveExtensions(cx))))]))
-      .when(Boolean(this.extensionsError), el => el.child(caption(t, this.extensionsError, t.blocked)));
+      .when(Boolean(this.extensionsError), el => el.child(caption(t, this.extensionsError, t.ansi1)));
   }
 
   saveTimeout(cx) {
@@ -261,7 +262,7 @@ export default class PowerToolsSettings extends View {
       row(t, "Background job timeout", "Minutes before Quick Actions stops a new background job. Default is 30.",
         h_flex().gap(6).items_center().child(div().w(66).child(input(t, this.timeout)))
           .child(button(t, "save-timeout", "Apply", cx => this.saveTimeout(cx))))]))
-      .when(Boolean(this.quickError), el => el.child(caption(t, this.quickError, t.blocked)));
+      .when(Boolean(this.quickError), el => el.child(caption(t, this.quickError, t.ansi1)));
   }
 
   // The old package can still configure collection and prices while it is
@@ -328,7 +329,7 @@ export default class PowerToolsSettings extends View {
       return row(t, title, detail, toggle(t, "feature-" + key, title, on, () => this.setFeature(key, !on)));
     };
     const seconds = intervals.some(([value]) => value === prefs.stats_interval) ? prefs.stats_interval : "10";
-    const stats = [feature("machine_stats", "Machine stats", "Show resource use for each connected machine in the sidebar.")];
+    const stats = [feature("machine_stats", "Machine Stats", "Show resource use for each connected machine in the sidebar.")];
     if (this.available?.machine_stats && prefs.machine_stats !== false) {
       stats.push(row(t, "Stats refresh", "How often to read stats while Herdr is active.",
         segmented(t, "stats-refresh", intervals, seconds, value => this.setFeature("stats_interval", value))));
@@ -353,7 +354,7 @@ export default class PowerToolsSettings extends View {
         feature("issues", "Issues", "Show the open GitHub issues of the focused repository. Needs gh."),
       ])))
       .child(v_flex().w_full().child(heading(t, "Tabs and pane headers")).child(card(t, goodies))
-        .when(festive && Boolean(this.birthdayError), el => el.child(caption(t, this.birthdayError, t.blocked))))
+        .when(festive && Boolean(this.birthdayError), el => el.child(caption(t, this.birthdayError, t.ansi1))))
       .child(v_flex().w_full().child(heading(t, "Status bar")).child(card(t, [
         feature("spotify_mini", "Spotify Mini", "Show playback controls and enable the player and its shortcuts."),
       ])).child(caption(t, "Turning a feature off stops its background work across layouts. Commands already running can finish.")));
@@ -390,9 +391,9 @@ export default class PowerToolsSettings extends View {
     }
     const usage = this.section === "usage";
     const header = h_flex().items_center().gap(8).flex_wrap()
-      .child(div().flex_1().min_w(145).text_size(21).font_semibold().child(sections[this.section][0]))
+      .child(div().flex_1().min_w(145).text_size(16).font_semibold().child(sections[this.section][0]))
       .when(usage && !compact, el => el.child(this.usage.tabs(t)))
-      .child(button(t, "close-settings", "Close settings", () => closeOverlay(this.overlay), "x"));
+      .child(C.icon(t, "close-settings", C.chrome("x"), "Close", () => closeOverlay(this.overlay), { place: "close" }));
     const body = v_flex().px(compact ? 14 : 28).py(compact ? 16 : 22).gap(18);
     if (!usage) body.child(header);
     if (this.section === "features") body.child(this.features(t));
@@ -400,7 +401,7 @@ export default class PowerToolsSettings extends View {
     else if (usage) body.child(this.usage.content(t, cx));
     else if (this.section === "tabs") body.child(this.tabBar(t));
     else {
-      if (this.error) body.child(card(t, [row(t, "External apps could not be saved or loaded", this.error,
+      if (this.error) body.child(card(t, [row(t, div().text_color(t.ansi1).child("External apps could not be saved or loaded"), div().text_color(t.ansi1).child(this.error),
         button(t, "reload-apps", "Reload", cx => this.load(cx)))]));
       body.child(this.external(t));
       if (!this.form) body.child(this.fileDoubleClick(t));

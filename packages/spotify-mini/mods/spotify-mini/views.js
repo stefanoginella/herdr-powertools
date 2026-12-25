@@ -1,16 +1,18 @@
 import { div, svg, image } from "gpui-kit";
-import { h_flex, v_flex, Input, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
+import { h_flex, v_flex, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 
 import { keys, settings, window } from "herdr";
+import * as C from "./controls.js";
 import { scrollDistance } from "./display.js";
 import { formatShortcut } from "./shortcut.js";
 
 const GREEN = "#1ed760";
 const STATUS_SCROLL_PAUSE_MS = 2000;
-const icon = (name, size) => svg("mods/spotify-mini/" + name + ".svg").size(size).flex_none();
+const file = name => "mods/spotify-mini/" + name + ".svg";
+const icon = (name, size) => svg(file(name)).size(size).flex_none();
 const label = (text, size, color) => div().min_w(0).truncate().text_size(size).text_color(color).child(text);
 const canLike = s => Boolean(s.track?.id?.startsWith("spotify:track:"));
-const likeTip = "Save song in Spotify · Right-click for Like / Unlike";
+const likeTip = "Save song in Spotify · Right-click for like / unlike";
 // A key as Herdr's own labels write it ("ctrl-cmd-p": "⌃⌘P"). `mac` is the view's: the local OS.
 function globalChord(command, bindings, mac) {
   const key = bindings.find(binding => binding.section === "global" && binding.action === "spotify-mini." + command);
@@ -68,22 +70,30 @@ function marquee(v, id, text, size, color, { bold = false, statusContext } = {})
     .on_size_change(measure("clip")).child(line);
 }
 
-function button(t, id, title, action, { glyph, size = 24, primary = false, disabled = false, pressed = false, text, onRightClick } = {}) {
-  let el = h_flex().id(id).h(size).flex_none().items_center().justify_center().rounded(primary ? size / 2 : 5)
-    .text_size(12).gap(6).text_color(primary ? "#082412" : t.foreground)
-    .role("button").accessibility_label(title).tooltip(title);
-  el = text ? el.px(8) : el.w(size);
-  if (primary) el = el.bg(GREEN);
-  else if (pressed) el = el.bg(t.hover);
-  if (glyph) el = el.child(icon(glyph, size >= 36 ? 19 : 14));
-  if (text) el = el.child(text);
-  if (disabled) return el.opacity(0.4);
-  return el.cursor_pointer().hover(s => primary ? s.opacity(0.85) : s.bg(t.hover))
-    .when(Boolean(onRightClick), button => button.on_mouse_down("right", (e, cx) => {
-      cx.stop_propagation();
-      onRightClick(e.position);
-    }))
-    .on_click((_e, cx) => { cx.stop_propagation(); action(cx); });
+// A press on a control stops there. In the player it gives the player the keyboard, for its keys.
+// In the pin form a field that has it keeps it.
+const toPlayer = v => () => { if (!v.editing || ![v.nameField, v.linkField].some(state => C.hasKeyboard(state))) v.focus.focus(); };
+
+// `status`: one of the status row's icon buttons. The player's have a look of their own.
+function button(t, id, title, action, { glyph, size = 24, primary = false, disabled = false, pressed = false, status = false, name, text, press, onRightClick } = {}) {
+  let el;
+  if (status) {
+    el = C.icon(t, id, file(glyph), title, action, { place: "status", name, off: disabled });
+    if (pressed) el.bg(t.hover).text_color(t.foreground);
+  } else {
+    el = C.control(t, id, action, { name, tip: title, off: disabled, press, hover: s => primary ? s.opacity(0.85) : s.bg(t.hover) })
+      .h(size).rounded(primary ? size / 2 : 5).text_size(12).gap(6).text_color(primary ? "#082412" : t.foreground);
+    if (text) el.px(7); else el.w(size);
+    if (primary) el.bg(GREEN);
+    else if (pressed) el.bg(t.hover);
+    if (glyph) el.child(icon(glyph, size >= 36 ? 19 : 14));
+    if (text) el.child(text);
+  }
+  if (onRightClick && !disabled) el.on_mouse_down("right", (e, cx) => {
+    cx.stop_propagation();
+    onRightClick(e.position);
+  });
+  return el;
 }
 
 function controls(v, t, small) {
@@ -105,7 +115,7 @@ function controls(v, t, small) {
     group.child(button(t, cmd, key ? tip + " (" + key + ")" : tip,
       cx => v.control(action, cx, cmd === "like" ? s.track.id : undefined), {
       glyph, disabled: !v.mac || disabled, pressed: v.pressed === cmd || v.desktopAction === cmd,
-      size: small ? 27 : cmd === "toggle" ? 46 : 36, primary: !small && cmd === "toggle",
+      status: small, press: toPlayer(v), name: tip, size: cmd === "toggle" ? 46 : 36, primary: !small && cmd === "toggle",
       onRightClick: cmd === "like" ? at => v.openLikeMenu(s.track.id, at, true) : undefined,
     }));
   }
@@ -114,15 +124,15 @@ function controls(v, t, small) {
 
 export function likedSongMenu(v, t) {
   const row = (id, title, action) =>
-    h_flex().id(id).h(28).px(8).gap(7).items_center().rounded(4)
-      .text_size(13).text_color(t.foreground).role("button").accessibility_label(title)
+    h_flex().id(id).h(31).px(8).gap(9).items_center().rounded(7)
+      .text_size(12.8).text_color(t.foreground).role("button").accessibility_label(title)
       .when(!v.desktopAction, row => row.cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => action(cx)))
-      .child(icon("like", 14)).child(title);
-  return v_flex().size_full().p(4).bg(t.popover)
+      .child(icon("like", 14).text_color(t.muted)).child(title);
+  return v_flex().size_full().p(5).bg(t.popover)
     .child(row("open-track", "Open song in Spotify to save", cx => v.openUri(v.likeMenu.track, cx)))
     .when(v.likeMenu.allowToggle, menu => menu.child(
-      row("toggle-liked-song", v.desktopAction ? "Sending shortcut…" : "Toggle Like / Unlike", cx => v.toggleLikedSong(cx))));
+      row("toggle-liked-song", v.desktopAction ? "Sending shortcut…" : "Toggle like / unlike", cx => v.toggleLikedSong(cx))));
 }
 
 export function statusBar(v, t, hidden, cx) {
@@ -130,16 +140,16 @@ export function statusBar(v, t, hidden, cx) {
   const bar = h_flex().size_full().min_w(0).px(3).items_center().bg(t.chrome);
   if (!v.mac) return bar;
   const open = h_flex().id("open-spotify-mini").h_full().min_w(0).flex_1().items_center().gap(6).px(3).rounded(4)
-    .cursor_pointer().role("button").accessibility_label("Open Spotify Mini")
+    .cursor_pointer().role("button").accessibility_label("Open Spotify Mini…")
     .hover(h => h.bg(t.hover)).on_click(() => v.openPanel()).child(playingMark(s.playing, t.muted));
   if (s.running && s.track) {
     const song = hidden ? "Spotify" : [s.track.title, s.track.artist].filter(Boolean).join(" · ") || "Spotify";
-    open.tooltip(song + " — Open player").child(div().flex_1().min_w(0)
+    open.tooltip(song + " — Open player…").child(div().flex_1().min_w(0)
       .child(marquee(v, "status-title", song, 11.5, t.foreground, { statusContext: cx })));
   } else {
     const marquee = v.marquees.get("status-title");
     if (marquee) marquee.motion = null;
-    open.tooltip("Open Spotify Mini");
+    open.tooltip("Open Spotify Mini…");
   }
   bar.child(open);
   if (s.running && s.track) bar.child(controls(v, t, true));
@@ -161,12 +171,10 @@ function volume(v, t) {
 function pinList(v, t) {
   const area = v_flex().flex_1().min_h(0).gap(6);
   if (v.editing) {
-    const field = state => Input.new(state).w_full().h(30).px(9).rounded(6).bg(t.background)
-      .border_1().border_color(t.input).text_size(13).text_color(t.foreground);
-    area.child(field(v.nameField)).child(field(v.linkField))
+    area.child(C.field(t, v.nameField, { error: v.pinWrong === "name" })).child(C.field(t, v.linkField, { error: v.pinWrong === "link" }))
       .child(h_flex().gap(4).justify_end()
         .child(button(t, "cancel", "Cancel", cx => v.endEdit(cx), { text: "Cancel", disabled: v.saving }))
-        .child(button(t, "save", "Save pinned playlist", cx => v.savePin(cx), { text: "Save pin", primary: true, disabled: v.saving })));
+        .child(button(t, "save", "Save pinned playlist", cx => v.savePin(cx), { text: "Save pin", primary: true, press: toPlayer(v), disabled: v.saving })));
   } else {
     const list = v_flex().id("pins").w_full().flex_1().min_h(0).overflow_y_scrollbar();
     const hues = ["#2b594b", "#61455b", "#635035", "#355269", "#564a70"];
@@ -179,12 +187,12 @@ function pinList(v, t) {
           .child(h_flex().size(29).flex_none().rounded(4).bg(color).text_color("#ffffff").items_center().justify_center().child(icon("playlist", 16)))
           .child(label(pin.name, 13, t.foreground).font_medium()))
         .child(button(t, "remove-" + pin.id, "Unpin " + pin.name, cx => v.updatePins(cx, pins => pins.filter(p => p.id !== pin.id)),
-          { text: "−", disabled: v.saving })));
+          { text: "−", name: "Unpin " + pin.name, press: toPlayer(v), disabled: v.saving })));
     }
-    if (!v.pins.length) list.child(label("Pin a playlist with its Spotify share link.", 12, t.muted));
+    if (!v.pins.length) list.child(C.message(t, "Pin a playlist with its Spotify share link."));
     area.child(list);
   }
-  if (v.pinError) area.child(div().text_size(12).text_color(t.blocked).child(v.pinError));
+  if (v.pinError) area.child(div().text_size(12).text_color(t.ansi1).child(v.pinError));
   return area;
 }
 
@@ -206,6 +214,8 @@ function playingMark(playing, restingColor = PLAYER.muted) {
 
 export function panel(v, t) {
   const s = v.player, track = s.track;
+  // What the shared controls take from the theme, in the player's dark colors.
+  const dark = { ...PLAYER, dim: PLAYER.muted, accent: t.accent };
   const status = !v.mac ? "Requires macOS" : s.error ? "Unavailable" : s.playing ? "Now playing" :
     track ? "Paused" : s.running ? "Idle" : s.running === false ? "Spotify closed" : "Connecting";
   const title = track?.title || "Spotify Mini";
@@ -221,7 +231,7 @@ export function panel(v, t) {
   const head = h_flex().h(46).flex_none().px(17).gap(10).items_center().bg("#101512")
     .child(image("mods/spotify-mini/spotify-logo.svg").w(84).h(23).flex_none())
     .child(div().flex_1()).child(playingMark(s.playing)).child(label(status, 11, PLAYER.muted))
-    .child(button(PLAYER, "close", "Close (" + formatShortcut("escape", v.mac) + ")", () => v.closePanel(), { text: "×" }));
+    .child(C.esc(dark, cx => v.editing ? v.endEdit(cx) : v.closePanel()));
   const info = v_flex().flex_1().min_w(0).gap(5)
     .child(marquee(v, "player-title", title, 22, PLAYER.foreground, { bold: true }));
   if (subtitle) info.child(track ? marquee(v, "player-artist", subtitle, 14, "#cee6d6") :
@@ -239,14 +249,14 @@ export function panel(v, t) {
       .child(label(clock(track.duration), 10, "#cee6d6")));
   }
   const deck = h_flex().h(62).flex_none().px(18).gap(16).items_center().bg(PLAYER.background)
-    .child(controls(v, PLAYER, false));
+    .child(controls(v, dark, false));
   if (s.running) deck.child(div().flex_1().min_w(0).child(volume(v, PLAYER)));
   return root.child(head).child(hero).child(deck)
     .child(v_flex().flex_1().min_h(0).px(18).pt(10).pb(5).gap(6)
       .child(h_flex().h(28).items_center().justify_between().child(label("Pinned playlists", 14, t.foreground).font_semibold())
-        .when(!v.editing, el => el.child(button(t, "new-pin", "Pin a playlist", cx => v.editPin(cx), { text: "+ Pin" }))))
+        .when(!v.editing, el => el.child(button(t, "new-pin", "Pin a playlist", cx => v.editPin(cx), { text: "+ Pin", press: toPlayer(v) }))))
       .child(pinList(v, t)))
     .child(h_flex().h(38).px(10).items_center().justify_between().border_t(1).border_color(t.border)
-      .child(button(t, "search", "Open search in Spotify", cx => v.openUri("spotify:search", cx), { text: "Spotify Search ↗", disabled: !v.mac }))
-      .child(button(t, "playlists", "Open playlists in Spotify", cx => v.control("playlists", cx), { text: "My Playlists ↗", disabled: !v.mac })));
+      .child(button(t, "search", "Open search in Spotify", cx => v.openUri("spotify:search", cx), { glyph: "open", text: "Spotify search", press: toPlayer(v), disabled: !v.mac }))
+      .child(button(t, "playlists", "Open playlists in Spotify", cx => v.control("playlists", cx), { glyph: "open", text: "My playlists", press: toPlayer(v), disabled: !v.mac })));
 }

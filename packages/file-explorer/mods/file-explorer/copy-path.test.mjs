@@ -23,10 +23,10 @@ test("a file's menu copies its path, absolute and under the folder shown, apart 
   const menu = { root: "/work/demo", path: "src/app.js", dir: false };
   const all = labels(menu);
   // Their own group, after the file clipboard's and before the Trash.
-  assert.deepEqual(all.slice(all.indexOf("Copy")), ["Copy", "Paste in “src”", "Add Files…", "Copy Path", "Copy Relative Path", "Move to Trash"]);
-  assert.equal(rows(menu).find(row => row.label === "Copy Path").rule, true);
-  choose(menu, "Copy Path");
-  choose(menu, "Copy Relative Path");
+  assert.deepEqual(all.slice(all.indexOf("Copy")), ["Copy", "Paste in “src”", "Add files…", "Copy path", "Copy relative path", "Move to Trash"]);
+  assert.equal(rows(menu).find(row => row.label === "Copy path").rule, true);
+  choose(menu, "Copy path");
+  choose(menu, "Copy relative path");
   assert.deepEqual(clipboard, ["/work/demo/src/app.js", "src/app.js"]);
   assert.deepEqual(JSON.parse(JSON.stringify(toasts)), [
     { title: "Copied the path of “app.js”", body: "/work/demo/src/app.js" },
@@ -39,9 +39,9 @@ test("a folder on a connected machine copies its path as it is there, with no fi
   const menu = { root: "/srv/app", on: "vps", path: "lib/util", dir: true };
   const all = labels(menu);
   assert.ok(!all.includes("Copy"));
-  assert.deepEqual(all.slice(all.indexOf("Duplicate")), ["Duplicate", "Copy Path", "Copy Relative Path", "Delete Permanently…"]);
-  choose(menu, "Copy Path");
-  choose(menu, "Copy Relative Path");
+  assert.deepEqual(all.slice(all.indexOf("Duplicate")), ["Duplicate", "Copy path", "Copy relative path", "Delete permanently…"]);
+  choose(menu, "Copy path");
+  choose(menu, "Copy relative path");
   assert.deepEqual(clipboard, ["/srv/app/lib/util", "lib/util"]);
 });
 
@@ -50,9 +50,9 @@ test("with nothing clicked, the menu copies the folder shown, and has no relativ
   for (const root of ["/work/demo", "/"]) {
     const menu = { root, path: null, project: root };
     const all = labels(menu);
-    assert.equal(all.at(-1), "Copy Path");
-    assert.ok(!all.includes("Copy Relative Path"));
-    choose(menu, "Copy Path");
+    assert.equal(all.at(-1), "Copy path");
+    assert.ok(!all.includes("Copy relative path"));
+    choose(menu, "Copy path");
   }
   assert.deepEqual(clipboard, ["/work/demo", "/"]);
   assert.deepEqual(toasts.map(t => t.title), ["Copied the path of “demo”", "Copied the path of “/”"]);

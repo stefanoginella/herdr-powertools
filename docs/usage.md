@@ -31,7 +31,7 @@ Using another app? It can [write a local quota file](#add-a-local-quota-source) 
 
 To stop Agent Usage checks in every layout, turn off **Agent Usage** in **[Power Tools Settings](powertools-settings.md) → Features**. The widget disappears and the dashboard closes. Shortcuts and the command palette cannot restart collection. This includes local quota files, online checks and remote scans. A command already running can finish. Your history and preferences stay saved. Helpers you configured separately in Claude Code or Pi still run there.
 
-Click **Settings** in Agent Usage or open [Power Tools Settings](powertools-settings.md) → **Agent Usage** from the command palette. If Power Tools Settings is absent or lacks the new panel, Agent Usage opens the same four tabs in a standalone dialog. The steps below work in either dialog.
+Click **Settings…** in Agent Usage or open [Power Tools Settings](powertools-settings.md) → **Agent Usage** from the command palette. If Power Tools Settings is absent or lacks the new panel, Agent Usage opens the same four tabs in a standalone dialog. The steps below work in either dialog.
 
 **Upgrading?** Update both packages if you have both installed. Your agent switches, devcontainer preference, model rules, custom prices and history carry over. Keep a working Claude statusline. Agent Usage includes local Mistral Vibe and Antigravity sessions by default when present. Claude, Codex, Copilot, Mistral Vibe and Antigravity online checks stay off unless you enable them separately. An older Copilot link without a recorded cache and machine needs [confirmation](#online-quota-checks) before the readings combine.
 
@@ -46,7 +46,7 @@ Click **Settings** in Agent Usage or open [Power Tools Settings](powertools-sett
 
 ![Power Tools Settings showing the Claude, Codex, Copilot, Mistral Vibe and Antigravity CLI limits with online checks off, and the omp section below](images/providers.webp)
 
-- **Show** controls the sidebar and both views of Agent Usage. Hidden readings still update. If you hide every available limit, **Manage subscriptions** takes you back here. In the full dashboard, usage totals stay visible.
+- **Show** controls the sidebar and both views of Agent Usage. Hidden readings still update. If you hide every available limit, **Manage subscriptions…** takes you back here. In the full dashboard, usage totals stay visible.
 - **Check online** allows an enabled CLI to contact its provider [here and on connected machines](#online-quota-checks). Hiding a limit leaves this permission unchanged. The **Check online** switch in the **omp** section is different: with it on, [omp contacts every service it has a login for](#omp), from this computer only.
 - **Additional sources** lists quota files and readings from Codex CLI and Copilot CLI found by the dashboard or sidebar. If a source is missing, press `r` in Agent Usage. For Pi, send a message first. Some replies contain no limits.
 
@@ -85,7 +85,7 @@ A reading that isn’t linked to a built-in row has no project shares or **Burni
 
 **If Claude limits already appear, keep your current setup.** Claude Code session history works without a statusline. The offline quota reader needs a compatible cache. You can use the included helper without writing a script.
 
-Open **Subscriptions → Set up Claude**. The dashboard also offers **Set up Claude** when it detects Claude Code projects without a reading. Check the settings file shown, normally `~/.claude/settings.json`, for an existing `statusLine` entry before choosing a path below.
+Open **Subscriptions → Set up Claude**. The dashboard also offers **Set up Claude…** when it detects Claude Code projects without a reading. Check the settings file shown, normally `~/.claude/settings.json`, for an existing `statusLine` entry before choosing a path below.
 
 - **No statusline yet?** Choose **Copy JSON**. Merge just the `statusLine` entry into your settings, keeping your other entries. Leave the helper at the installed path shown. It displays the weekly percentage, or the five-hour percentage when only that window is available.
 - **Already have a custom display?** If it writes the [compatible cache](#limits-from-a-statusline-of-your-own), leave it in place. Otherwise save your existing command and choose **Custom statusline → Copy example**. Replace `node /path/to/previous.mjs` with your executable and arguments. Keep the helper path and the ` -- ` separator in the copied command, then update the existing `statusLine` entry.
@@ -221,7 +221,7 @@ Agent Usage skips full session, project, cost and devcontainer scans on all mach
 
 Under **Agents**, choose which apps Agent Usage reads on this computer and connected machines. All six agents are on by default. Turning off an agent skips its files and online checks and preserves its history. Imported subscriptions still work. The dashboard refreshes immediately. The sidebar also checks again when you change an agent with a quota.
 
-**Collect devcontainer usage** is on by default for Claude Code and Codex. If you only run agents on the host, turn it off to skip Docker on every machine at the next refresh. Turning it back on restores saved container usage. A Docker warning’s **Open settings** link takes you straight to this switch.
+**Collect devcontainer usage** is on by default for Claude Code and Codex. If you only run agents on the host, turn it off to skip Docker on every machine at the next refresh. Turning it back on restores saved container usage. A Docker warning’s **Open settings…** link takes you straight to this switch.
 
 ### Models
 
@@ -229,7 +229,7 @@ The **Other models** list includes third-party models found through Claude Code 
 
 Choose **Set price…** beside an unpriced third-party model on the dashboard, or **Price…** in **Models**. Enter input and output prices in USD per million tokens. If you leave cached input blank, it uses the input price. Press Enter or **Save**. Switching to another price keeps your unfinished entries under **Resume draft** until you close Settings. **Cancel** discards the current draft. Estimates are marked ≈. A saved price applies only while a model counts as Other.
 
-**Patterns** apply a choice, a price or both to multiple names. Use `*` for any characters, as in `qwen*`. Choose **Other**, **Claude or Codex** or **Price…**. Matching ignores case. An exact name wins over a pattern, then the pattern with the most non-wildcard characters wins. The × removes a pattern and its price. Changes refresh the open dashboard.
+**Patterns** apply a choice, a price or both to multiple names. Use `*` for any characters, as in `qwen*`. Choose **Other**, **Claude or Codex** or **Price…**. Matching ignores case. An exact name wins over a pattern, then the pattern with the most non-wildcard characters wins. The X removes a pattern and its price. Changes refresh the open dashboard.
 
 ### Forecast
 
@@ -237,7 +237,7 @@ One weekly schedule applies to all agents in the dashboard, sidebar and Simple m
 
 ![Forecast settings with a weekday lunch break, a shorter Saturday and Sunday off](images/usage-forecast.webp)
 
-1. Choose **Edit** beside a day. Enter start and end times in 24-hour format. Use `24:00` for the end of the day.
+1. Choose **Edit…** beside a day. Enter start and end times in 24-hour format. Use `24:00` for the end of the day.
 2. Choose **Add period** for each stretch after a break. For example, enter `09:00–12:30` and `13:30–18:00` for a one-hour lunch. Split overnight shifts at midnight across two days.
 3. Remove every period for a day off. Keep at least one active period in the week.
 4. Under **Also apply to**, select any other days that should use the same hours. **Save** replaces the hours for those days too. **Restore defaults** resets the whole week.
@@ -281,7 +281,7 @@ Each subscription gets a row for its most urgent limit. Click the readings to op
 
 - **Simple mode** — `r` refreshes local limits, `h` toggles Hide Names and Escape closes the list.
 - **Dashboard** — `1` to `4` select the range, `r` refreshes, and `h` [hides names](hide-names.md). Escape clears a project filter first, then closes the dashboard.
-- **Settings** — Tab and Shift-Tab move between controls. Enter or Space activates a focused button or switch. Escape goes back from setup or link confirmation before closing Settings. The × closes Settings directly.
+- **Settings** — Tab and Shift-Tab move between controls. Enter or Space activates a focused button or switch. Escape goes back from setup or link confirmation before closing Settings. The X closes Settings directly.
 
 The default `keys.json` binds `cmd-shift-u` to `mod.open:agent-usage` in `global`. You can also bind `agent-usage.refresh`, `agent-usage.day`, `agent-usage.week`, `agent-usage.month`, `agent-usage.all`, `agent-usage.names`, `agent-usage.claude`, `agent-usage.codex`, `agent-usage.copilot`, `agent-usage.mistral`, `agent-usage.agy` and `agent-usage.settings` (also available as `agent-usage.providers`).
 
@@ -310,7 +310,7 @@ On the first scan, the dashboard shows local figures as soon as they are ready a
 
 If the local collector fails, hover over the error beside **Try again** for details. **Hide Names** conceals error details that could include personal paths.
 
-On refresh, the previous complete figures stay visible until the scan finishes. If those figures no longer match your agent selection, the dashboard shows partial results as on the first scan. The dashboard keeps your project filter while waiting for replies, with its **×** to clear it, and clears it if the finished scan no longer includes that project. The full dashboard refreshes every five minutes while open and Herdr is active, or every two minutes while an agent is working.
+On refresh, the previous complete figures stay visible until the scan finishes. If those figures no longer match your agent selection, the dashboard shows partial results as on the first scan. The dashboard keeps your project filter while waiting for replies, with its X to clear it, and clears it if the finished scan no longer includes that project. The full dashboard refreshes every five minutes while open and Herdr is active, or every two minutes while an agent is working.
 
 ### How automatic model classification works
 

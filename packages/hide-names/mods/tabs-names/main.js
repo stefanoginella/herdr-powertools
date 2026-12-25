@@ -563,7 +563,7 @@ export default class Tabs extends View {
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         // names: Editor, then the panels of panels.js.
         .when(panelIcons && editor, el => el.child(toolButton("toggle-editor", "Editor", "mods/workspace-chrome/square-pen.svg", editorOpen,
-          () => this.editorAction(selected, "toggle-editor"), editorOpen ? "Close this tab’s file editor" : "Open this tab’s file editor").mr(EDITOR_GAP)))
+          () => this.editorAction(selected, "toggle-editor"), editorOpen ? "Close this tab’s File Editor" : "Open this tab’s File Editor").mr(EDITOR_GAP)))
         .when(panelIcons, el => el.children(buttons.map(panelButton)))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))

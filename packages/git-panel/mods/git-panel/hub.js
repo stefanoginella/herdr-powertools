@@ -13,7 +13,7 @@ const MOST = 60;
 
 // What the panel, its menu and the failure window call things, and where they are on the web.
 // gitlab.js has the same for GitLab.
-export const WORDS = { name: "GitHub", pull: "Pull Request", sign: "#", run: "Workflow Run", step: "Failed Step" };
+export const WORDS = { name: "GitHub", pull: "pull request", sign: "#", run: "workflow run", step: "failed step" };
 export const links = {
   commit: (url, sha) => `${url}/commit/${sha}`,
   branch: (url, path) => `${url}/tree/${path}`,

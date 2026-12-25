@@ -137,7 +137,7 @@ function canvas() {
     return el;
   };
   const host = { div: element, h_flex: element, v_flex: element, svg: element, settings: () => ({}), theme: () => colors,
-    Scrollbar: { vertical: element }, Editor: { new: element }, git, forgeOf: () => github };
+    Scrollbar: { vertical: element }, Editor: { new: element }, C: new Proxy({}, { get: () => element }), git, forgeOf: () => github };
   return { drawn, colors, host, dots: () => drawn.filter((n) => ["working", "blocked", "ansi1", "ansi2", "ansi4"].includes(n.bg)) };
 }
 const github = functionsFrom(new URL("./hub.js", import.meta.url), {}, ["WORDS"]);
@@ -165,7 +165,7 @@ test("the run in a commit's details has the same color, and its state beside the
     panel.detail(colors);
     assert.deepEqual(dots().map((d) => d.bg), [color]);
     assert.ok(drawn.some((n) => n.text === word), word);
-    assert.equal(drawn.find((n) => n.id === "git-run").tooltip, start + (state === "fail" ? "Show failed step" : `${word} · Open workflow run`));
+    assert.equal(drawn.find((n) => n.id === "git-run").tooltip, start + (state === "fail" ? "Show failed step…" : `${word} · Open workflow run`));
   }
 });
 
@@ -174,7 +174,7 @@ test("a pull request's number says the state of its checks, and a failed one wha
     const { host, colors, drawn, dots } = canvas(), panel = view(main, host);
     panel.pr(colors, { number: 7, checks: state, failure: state === "fail" ? { id: "3" } : null });
     assert.deepEqual(dots().map((d) => d.bg), [color]);
-    assert.equal(drawn.find((n) => n.id === "ci-pr-7").tooltip, state === "fail" ? "Show failed step" : `Checks ${word}`);
+    assert.equal(drawn.find((n) => n.id === "ci-pr-7").tooltip, state === "fail" ? "Show failed step…" : `Checks ${word}`);
   }
   const { host, colors, drawn } = canvas(), panel = view(main, host);
   panel.pr(colors, { number: 7, checks: null, failure: null });
@@ -187,4 +187,16 @@ test("a failed job has the color of a failed check in the failure window", () =>
   Object.assign(failure, { target: { run: { name: "CI", url: "" } }, forge: github, message: "Loading", jobs: [{ id: "3", name: "Tests", conclusion: "failure", steps: [] }] });
   failure.render();
   assert.deepEqual(dots().map((d) => d.bg), ["ansi1"]);
+});
+
+test("the text in the graph's place looks like an error only when something failed", () => {
+  const said = (error, loading = false) => {
+    let out;
+    const el = new Proxy({}, { get: () => () => el });
+    const panel = view(main, { div: () => el, C: { message: (_t, text, failed) => { out = [text, failed]; return el; } } });
+    Object.assign(panel, { error, loading }).blank({}, "No commits yet");
+    return out;
+  };
+  assert.deepEqual([said(null), said(null, true)], [["No commits yet", false], ["Loading the repository…", false]]);
+  assert.deepEqual([said("Not a git repository"), said("Machine unreachable")], [["Not a git repository", false], ["Machine unreachable", true]]);
 });

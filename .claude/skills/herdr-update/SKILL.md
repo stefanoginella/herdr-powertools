@@ -90,6 +90,8 @@ The shipped mods that other custom mods stand in for. Nothing was copied from th
 | `go-to-file` | `defaults/mods/picker/main.js` | `mods/picker/main.js` |
 | `file-editor` | the `file-explorer` diff, read again for the preview | |
 
+Compare the core values in `docs/agents/design.md`, the design guide, with the new version of the files it lists under "Where the core values come from": a value that changed is a hunk, to port into the guide and the mods that use it, or to set aside with a reason. The version the guide names changes after the report, once these are settled.
+
 Done when: every hunk is either a change to port (what it does, where it lands in the clone) or set aside with a reason.
 
 ## 4. The changelog
@@ -116,7 +118,7 @@ The changelog misses things. 0.1.17 changed how a `keys.json` section name is re
 
 For a missing or incomplete patch, compare the tagged files in the scratchpad. Use the old path for a rename and the existing side for an addition or deletion. For binary assets, check the asset and its consumers.
 
-On each release check, inspect the Settings implementation (shipped as `frame/settings/main.js`), mod manifest support and the script API at the installed tag. Can a mod add its own section or controls to Herdr’s built-in Settings dialog? If the dialog still accepts only Herdr’s own sections and controls, say so in **Health**. If support was added, cite the extension point under **Lifts a limit** and say which External Apps and Quick Actions controls could move there and whether their existing entry points could open the right section. Use `docs/agents/powertools-settings.md` for the behavior to preserve.
+On each release check, inspect the Settings implementation (shipped as `frame/settings/main.js`), mod manifest support and the script API at the installed tag. Can a mod add its own section or controls to Herdr’s built-in Settings dialog? If the dialog still accepts only Herdr’s own sections and controls, say so in **Health**. If support was added, cite the extension point under **Lifts a limit** and say which External apps and Quick Actions controls could move there and whether their existing entry points could open the right section. Use `docs/agents/powertools-settings.md` for the behavior to preserve.
 
 For File Editor’s optional renderer patch, read `docs/native/README.md`. Check the stock renderer for both guide placement on literal tabs and guide continuation on wrapped lines. Run `git apply --check` with the documented patch against clean installed-tag sources in the scratchpad. In **The originals**, report which behaviors upstream provides and whether the patch applies. A clean apply proves only that the hunks fit. If the patch needs porting or retiring, propose the corresponding patch and documentation changes for the owner.
 

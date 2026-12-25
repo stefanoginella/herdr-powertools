@@ -53,6 +53,24 @@ test("menu and confirmation act only on the originating panel and result revisio
   assert.deepEqual(calls, [["main.js", "same"], [null, null]]);
 });
 
+test("the list takes the keyboard with no rows, and Down then starts at the first row found", () => {
+  const panel = view(main, { ops: { base: path => path } });
+  const cx = { notify() {}, stop_propagation() {} };
+  let at = "query";
+  Object.assign(panel, { result: null, cursor: null, folded: new Set(), limit: 100, scroll: { scroll_to_item() {} },
+    handle: { focus() { at = "list"; }, is_focused: () => at === "list" }, query: { focus() { at = "query"; } } });
+  panel.command("list", cx);
+  assert.equal(at, "list");
+  for (const key of ["enter", "down", "left", "right", "delete", "backspace"]) panel.key({ key, modifiers: { platform: key === "backspace" } }, cx);
+  assert.deepEqual([at, panel.cursor], ["list", null]);
+  panel.key({ key: "up", modifiers: {} }, cx);
+  assert.equal(at, "query");
+  panel.command("list", cx);
+  panel.result = { files: [{ path: "a.js", matches: [{ id: "1" }] }] };
+  panel.key({ key: "down", modifiers: {} }, cx);
+  assert.equal(panel.cursor, "\na.js");
+});
+
 test("the menu's icons are Herdr's or in this mod's folder", () => {
   const { ICON } = functionsFrom(new URL("./menu.js", import.meta.url), {}, ["ICON"]);
   for (const icon of Object.values(ICON)) {

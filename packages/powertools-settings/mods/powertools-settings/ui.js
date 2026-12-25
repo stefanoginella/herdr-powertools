@@ -1,26 +1,17 @@
 import { div, svg } from "gpui-kit";
-import { h_flex, v_flex, Input, Textarea } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
+import * as C from "./controls.js";
 
-export const icon = (name, size) => svg(`mods/${["up", "down", "usage"].includes(name) ? "powertools-settings" : "workspace-chrome"}/${name}.svg`).size(size).flex_none();
+const path = name => ["up", "down", "usage"].includes(name) ? `mods/powertools-settings/${name}.svg` : C.chrome(name);
+export const icon = (name, size) => svg(path(name)).size(size).flex_none();
 
+// Without an action it is disabled. With a `glyph` it is an icon button, and the label is its tooltip.
 export function button(t, id, label, action, glyph, primary = false) {
-  const b = h_flex().id(id).h(28).flex_none().items_center().justify_center().rounded(7)
-    .text_size(12.5).text_color(primary ? t.solid_foreground : t.foreground)
-    .when(Boolean(action), el => el.tab_index(0).role("button").accessibility_label(label).focus(s => s.border_1().border_color(t.accent))
-      .cursor_pointer().hover(s => s.bg(primary ? t.accent : t.hover)).on_click((_e, cx) => action(cx)))
-    .when(!action, el => el.opacity(0.35));
-  return glyph ? b.w(28).tooltip(label).child(icon(glyph, 14))
-    : b.px(10).border_1().border_color(t.border).bg(primary ? t.solid : t.raised).child(label);
+  return glyph ? C.icon(t, id, path(glyph), label, action, { off: !action })
+    : C.button(t, id, label, action, { place: "window", kind: primary ? "primary" : null, off: !action });
 }
 
-export function toggle(t, id, label, on, action) {
-  return h_flex().id(id).w(32).h(18).p(2).items_center().flex_none().rounded(10)
-    .bg(on ? t.accent : t.input).when(on, el => el.justify_end())
-    .cursor_pointer().tooltip(label)
-    .tab_index(0).role("switch").accessibility_label(label + (on ? ", on" : ", off"))
-    .focus(s => s.border_1().border_color(t.foreground)).on_click((_e, cx) => action(cx))
-    .child(div().size(14).rounded(7).bg(on ? t.accent_foreground : t.foreground));
-}
+export const toggle = (t, id, label, on, action) => C.toggle(t, id, label, on, action, { tip: label });
 
 // The pieces of Herdr 0.1.19's Settings (frame/settings/main.js): a row says what a
 // setting is on the left with its control on the right, and wraps when narrow.
@@ -46,6 +37,6 @@ export function caption(t, text, color = t.muted) {
 }
 
 export function input(t, state, multiline = false) {
-  return (multiline ? Textarea.new(state).h(55).py(4) : Input.new(state).h(30))
-    .w_full().px(8).rounded(6).bg(t.background).border_1().border_color(t.input).text_size(13).text_color(t.foreground);
+  const field = C.field(t, state);
+  return multiline ? field.h(55) : field;
 }

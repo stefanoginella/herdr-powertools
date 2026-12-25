@@ -7,10 +7,10 @@ See which subscription will run out first and where your tokens went. The sideba
 ## What you see
 
 - Above Spaces, start at 62 px for up to two rows. Grow to 84 px for three, then add 20 px per row through six. Scroll extra rows and respect a custom height. In the collapsed sidebar, keep the icons and percentages.
-- Open a 1280 px dashboard at 93% of the window height. The header shows the working-agent count, Settings, Hide names, refresh time and close button. Use the theme’s text colors and Geist Mono for figures.
+- Open a 1280 px dashboard at 93% of the window height. The header shows the working-agent count, Settings…, Hide names, the refresh time, a refresh icon and a close button. Name the keys of Hide names, refresh and the ranges in their tooltips. Use the theme’s text colors and Geist Mono for figures.
 - Give weekly and monthly forecasts a left border in the risk color. Give each limit a ruler with an even-pace marker and hatched projection. Include shorter limits such as five hours. Show Copilot Free Chat and Completions separately.
 - Fit two charts side by side from 900 px and three from 1200 px. Otherwise stack forecasts and switch charts. Show project segments and **Burning now** where usage can be attributed. Keep imported, online and linked readings free of project estimates.
-- Below the limits, show range totals, projects, sessions, models, machines and a calendar of daily usage. When every available limit is hidden, show one **Manage subscriptions** link above the totals. Leave out empty forecasts and charts.
+- Below the limits, show range totals, projects, sessions, models, machines and a calendar of daily usage. When every available limit is hidden, show one **Manage subscriptions…** link above the totals. Leave out empty forecasts and charts.
 
 ## How it behaves
 
@@ -26,7 +26,7 @@ Start all machines together and give each 120 seconds including remote setup. On
 
 While Herdr is active, refresh the dashboard every five minutes, or every two while an agent works. Publish results to the widget. Poll local Claude and Copilot caches and imported files every minute, Codex every five. The widget’s refresh button requests an immediate local poll. Treat 0% as a reading. Show **Awaiting reading** after the last known window expires.
 
-**Settings** opens Agent Usage inside Power Tools Settings. If the integrated section is unavailable, open the same tabs in a standalone dialog. Tab and Shift-Tab move focus. Enter or Space activates a control. Escape backs out of setup, day editing or confirmation before closing Settings.
+**Settings…** opens Agent Usage inside Power Tools Settings. If the integrated section is unavailable, open the same tabs in a standalone dialog. Tab and Shift-Tab move focus. Enter or Space activates a control. Escape backs out of setup, day editing or confirmation before closing Settings.
 
 - **Subscriptions** separates visibility from online permission. Show the machine, check progress, result, last success and retry guidance. Always list **Additional sources**, with refresh instructions when empty. Offer separate setup paths for a new Claude statusline and an existing display. Show both Pi paths, profile guidance and reload steps.
 - **Same account, one row.** A reading that names its account (a SHA-256 digest, never the ID) joins the row of the same account by itself: the built-in Claude or Codex row first, known also by the sources linked into it, else the other sources of that account. Show such a source as merged automatically, with **Keep separate** (a self-link) and its reverse. Different accounts, hidden sources and readings without an account never merge by themselves.

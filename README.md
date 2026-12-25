@@ -42,13 +42,13 @@ Each feature has a page with everything it does: every key, limit and edge case.
 
 The `herdr-powertools` layout puts Editor, Files, Search, Git, Issues and Databases together on the tab bar and shows all of the above, with the panes you're not in faded and the dividers lit on hover. The repository also includes my key bindings and settings, notes for coding agents, and the [scripts that take these pictures](docs/screenshots/README.md).
 
-Open **[Power Tools Settings](docs/powertools-settings.md) → Features** from the command palette to turn Spotify Mini, Machine stats, Agent Usage, Docker and DDEV in Spaces or Git state in Spaces on or off. You can also choose how often to refresh stats. These preferences apply across layouts. **Settings → Look** controls pane gaps, the sidebar button, space marks and how agents and helpers appear.
+Open **[Power Tools Settings](docs/powertools-settings.md) → Features** from the command palette to turn Spotify Mini, Machine Stats, Agent Usage, Docker and DDEV in Spaces or Git state in Spaces on or off. You can also choose how often to refresh stats. These preferences apply across layouts. **Settings → Look** controls pane gaps, the sidebar button, space marks and how agents and helpers appear.
 
 ## The tour
 
 ### Agent Usage
 
-**Will your limits last?** Follow weekly and monthly forecasts. Open **Settings** on the dashboard to choose subscriptions, see readings of the same account merged (or link them), control collection and set model prices. [See what each agent reports](docs/usage.md#what-works-out-of-the-box) and how to set up [Claude Code](docs/usage.md#set-up-claude-code) or [Pi](docs/usage.md#set-up-pi). Online checks for Claude, Codex, Copilot, Mistral Vibe and Antigravity are off by default.
+**Will your limits last?** Follow weekly and monthly forecasts. Open **Settings…** on the dashboard to choose subscriptions, see readings of the same account merged (or link them), control collection and set model prices. [See what each agent reports](docs/usage.md#what-works-out-of-the-box) and how to set up [Claude Code](docs/usage.md#set-up-claude-code) or [Pi](docs/usage.md#set-up-pi). Online checks for Claude, Codex, Copilot, Mistral Vibe and Antigravity are off by default.
 
 ![The Usage dialog: a forecast and ruler for each agent split by project, and the Claude and Codex weekly charts and Copilot monthly chart, with the sidebar widget over it](docs/images/usage.webp)
 
@@ -104,7 +104,7 @@ Browse SQLite, MySQL, MariaDB and PostgreSQL in the current space. Check SQL and
 - **Everyday git, by click:** stage, commit, fetch, pull, push, switch, branch, tag and stash.
 - **A message written for you:** ask Copilot, Claude or Codex for the commit message, then edit it.
 - **GitHub at a glance:** with [`gh`](https://cli.github.com), a branch shows its pull request and a commit its checks. Open a failed check to read and copy the job log.
-- **Go to Open Checkout** takes you from a checked-out branch to its open space.
+- **Go to open checkout** takes you from a checked-out branch to its open space.
 - **Nothing drastic:** it never rebases, merges, resets or forces. Those stay in a terminal.
 
 [Everything about the Git panel](docs/git-panel.md)
@@ -192,9 +192,9 @@ Search in any view, and unfold an issue to read it. **Start agent** opens an age
 
 Right-click an agent or terminal and select **Equalize panes** to give every pane in its tab an equal share of the space, including the editor and diff. [Equalize panes](docs/pane-menu.md)
 
-Use the status bar arrows, <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> or a mouse side button over a terminal to return to the tab, pane and side panel you left, even after a restart. Right-click either arrow to jump to a recent workspace. **Quick Actions** opens with <kbd>Alt</kbd>+<kbd>Q</kbd> or the adjacent status button. Save a project command once and run it in a new terminal tab on that project’s machine.
+Use the status bar arrows, <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> or a mouse side button over a terminal to return to the tab, pane and side panel you left, even after a restart. Right-click either arrow to jump to a recent space. **Quick Actions** opens with <kbd>Alt</kbd>+<kbd>Q</kbd> or the adjacent status button. Save a project command once and run it in a new terminal tab on that project’s machine.
 
-![Quick Actions with saved DDEV commands, the recent workspaces menu, and the Back and Forward arrows in the status row](docs/images/workspace-tools.webp)
+![Quick Actions with saved DDEV commands, the recent spaces menu, and the Back and Forward arrows in the status row](docs/images/workspace-tools.webp)
 
 [Back and Forward](docs/back-forward.md) · [Quick Actions](docs/quick-actions.md)
 
@@ -219,7 +219,7 @@ All in `keys.json`. A feature's page says what each key does; this is what to co
 | For | Copy |
 |---|---|
 | Undo in the Files panel | `"cmd-z": "file-explorer.undo"` in `global` |
-| Copy Path, Copy Relative Path and Move to Trash in the Files panel | the section `mod:file-explorer` |
+| Copy path, Copy relative path and Move to Trash in the Files panel | the section `mod:file-explorer` |
 | The editor | the sections `mod:file-editor` and `mod:file-editor > Input`, plus `cmd-shift-e` from `global` to toggle its pane with the Power Tools tab bar |
 | Git Panel | `ctrl-cmd-g` from `global` to toggle Git with the Power Tools tab bar |
 | Database Explorer | `ctrl-cmd-d` from `global` to toggle Databases with the Power Tools tab bar, and the section `mod:database-explorer > Input` |
@@ -285,7 +285,7 @@ The feature recipes explain where to place the mods and which companion tools th
 
 - The mods run their file and Git scripts with Git for Windows' `sh.exe`: Herdr's own `exec` finds no `sh` on the Windows PATH (`sh.js`).
 - Move to Recycle Bin, its undo, and Copy and Paste of files go through File Explorer's Recycle Bin and clipboard. On a drive with no Recycle Bin (a network drive, a USB stick) Move to Recycle Bin refuses, rather than have Windows delete the file for good, and a file too big for the bin gets Windows' own question, as in File Explorer.
-- The shortcuts are `keys.windows.json`: Alt+P Go To, Alt+Shift+P next agent needing attention, Alt+O Go to File, Alt+E Editor, Alt+G Git, Alt+Shift+D Databases, Alt+Shift+F Search (F4 and Shift+F4 step through matches), Alt+Shift+U Usage, Ctrl+Shift+H hide names, Alt+Shift+Left and Right Back and Forward, Alt+Shift+Z undo in Files, Alt+Shift+C and Alt+Shift+R Copy Path and Copy Relative Path in Files, Delete to move the selected entries to the Recycle Bin in Files, Alt+Shift+1 to 9 an agent, Alt+Q Quick Actions; in the editor Ctrl+S, Ctrl+F, Ctrl+H, F3, Ctrl+D and the rest as in VS Code. Ctrl+Enter commits in the Git panel and runs the SQL in Database Explorer. Herdr's own Windows keys are left as they are.
+- The shortcuts are `keys.windows.json`: Alt+P Go To, Alt+Shift+P next agent needing attention, Alt+O Go to File, Alt+E Editor, Alt+G Git, Alt+Shift+D Databases, Alt+Shift+F Search (F4 and Shift+F4 step through matches), Alt+Shift+U Usage, Ctrl+Shift+H hide names, Alt+Shift+Left and Right Back and Forward, Alt+Shift+Z undo in Files, Alt+Shift+C and Alt+Shift+R Copy path and Copy relative path in Files, Delete to move the selected entries to the Recycle Bin in Files, Alt+Shift+1 to 9 an agent, Alt+Q Quick Actions; in the editor Ctrl+S, Ctrl+F, Ctrl+H, F3, Ctrl+D and the rest as in VS Code. Ctrl+Enter commits in the Git panel and runs the SQL in Database Explorer. Herdr's own Windows keys are left as they are.
 - Not on Windows yet: the pictures in Markdown previews, and Hide Names showing names again when Herdr starts (its check uses `ps`): names hidden when Herdr closed stay hidden until you switch them back.
 
 ### Upgrading an earlier install
@@ -304,12 +304,12 @@ If you use both Agent Usage and Power Tools Settings, update both packages for t
 - The layout can load without `agent-usage`. When installed, it needs Node.js 18 or later on each machine it reads. [OpenCode](docs/usage.md#where-the-figures-come-from) needs either Node’s read-only SQLite support or the `sqlite3` command.
 - `editor-links` is turned on by the layout's `"link_handlers": ["editor-links"]` (Herdr adds it to a layout of your own the first time it sees the mod).
 - `go-to`, `go-to-file` and the `agent-usage` dialog are in no layout: their keys open them.
-- `machine-stats` draws nothing itself in the layout: `spaces-sidebar` draws its rows. The layout does without it, as with Spotify Mini: its **Machine stats** switch hides the collector's block. On a Mac, temperature and power need [macmon](https://github.com/vladkens/macmon); GPU figures on Linux and Windows need `nvidia-smi`.
+- `machine-stats` draws nothing itself in the layout: `spaces-sidebar` draws its rows. The layout does without it, as with Spotify Mini: its **Machine Stats** switch hides the collector's block. On a Mac, temperature and power need [macmon](https://github.com/vladkens/macmon); GPU figures on Linux and Windows need `nvidia-smi`.
 - `spotify-mini` works on macOS only. Without it, the layout leaves its space free.
 - The layout can load without `issues`. Its **Issues** switch shows and hides the panel's block.
 - The Hide Names package provides the toggle. Agent Usage, Power Tools Settings and other participating mods [disguise names](docs/hide-names.md) when it’s on.
 
-To place an individual mod in your layout, set the `spaces` block to `{ "mod": "spaces-sidebar" }`, the `agents` block to `{ "mod": "mark-agents-unread" }`, the `files` block to `{ "mod": "file-explorer" }`, or the `changes` block to `{ "mod": "git-panel" }`. The usage widget takes a 62 px block with `{ "mod": "agent-usage", "props": { "role": "side" } }`. Machine stats takes a 0 px block with `{ "mod": "machine-stats", "props": { "headless": true } }`, and `spaces-sidebar` draws the rows. As shown in `herdr-powertools.json`, `project-search` needs the panel and an always-visible block with props `{ "keys": true, "show": { ... } }`. That block can be 0 px tall and handles Cmd+Shift+F. Clone a shipped layout before editing it.
+To place an individual mod in your layout, set the `spaces` block to `{ "mod": "spaces-sidebar" }`, the `agents` block to `{ "mod": "mark-agents-unread" }`, the `files` block to `{ "mod": "file-explorer" }`, or the `changes` block to `{ "mod": "git-panel" }`. The usage widget takes a 62 px block with `{ "mod": "agent-usage", "props": { "role": "side" } }`. Machine Stats takes a 0 px block with `{ "mod": "machine-stats", "props": { "headless": true } }`, and `spaces-sidebar` draws the rows. As shown in `herdr-powertools.json`, `project-search` needs the panel and an always-visible block with props `{ "keys": true, "show": { ... } }`. That block can be 0 px tall and handles Cmd+Shift+F. Clone a shipped layout before editing it.
 
 ```sh
 herdr-app do layout.clone '{"name":"main","as":"my-layout"}'
@@ -334,7 +334,7 @@ python3 docs/sync-mods.py
 
 The `packages/`, `docs/` and other repository files left in the home can then be deleted.
 
-To keep those copies in step with git, turn on the repository's hooks once in each clone: `git config core.hooksPath .githooks`. After a pull, a checkout or a rebase they sync the home. Before a push they check that the home holds what the checkout does (`python3 docs/sync-mods.py --check`), that shared helper copies match (`python3 docs/check-shared.py`), that the tests of every package the push changes pass, and that the gallery files are up to date; `git push --no-verify` skips the checks. The home holds the main checkout's copies: in a linked worktree (`git worktree add`) the hooks neither sync it nor compare it, unless `POWERTOOLS_SYNC=1` is set.
+To keep those copies in step with git, turn on the repository's hooks once in each clone: `git config core.hooksPath .githooks`. After a pull, a checkout or a rebase they sync the home. Before a push they check that the home holds what the checkout does (`python3 docs/sync-mods.py --check`), that shared helper copies match (`python3 docs/check-shared.py`), that the mods follow the rules of the design guide that a script can test (`python3 docs/check-ui.py`), that the tests of every package the push changes pass, and that the gallery files are up to date; `git push --no-verify` skips the checks. The home holds the main checkout's copies: in a linked worktree (`git worktree add`) the hooks neither sync it nor compare it, unless `POWERTOOLS_SYNC=1` is set.
 
 The gallery check needs Pillow. Set it up once from the repository root so Herdr and your terminal use the same Python for the gallery check.
 

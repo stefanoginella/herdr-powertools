@@ -25,6 +25,7 @@ function shortcut(name) {
   return formatShortcut(keys().find((b) => b.action === name)?.keys, window()?.platform === "macos");
 }
 
+// Rows: { label, icon, act, hint?, rule? (a line above) }.
 function rows(address, mod) {
   // Drawn as the list draws it: a pin just asked for shows at once (agent-pins.js).
   const a = pins.drawn(agents().filter((a) => a.address === address))[0];
@@ -36,7 +37,7 @@ function rows(address, mod) {
     ...(unread ? [{ label: "Mark as read", icon: `mods/${mod}/read.svg`, hint, act: () => unmark(address) }]
       : a.status === "idle" ? [{ label: "Mark as unread", icon: `mods/${mod}/unread.svg`, hint, act: () => mark(address) }] : []),
     { label: a.pinned ? "Unpin" : "Pin to the top", icon: `mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`, act: () => pins.toggle(a) },
-    ...(!a.pinned && a.status === "idle" && !unread && a.pane ? [{ label: "Close", icon: "mods/pane/close.svg", act: () => run("pane.close", { pane: a.pane }) }] : []),
+    ...(!a.pinned && a.status === "idle" && !unread && a.pane ? [{ label: "Close", icon: "mods/workspace-chrome/x.svg", rule: true, act: () => run("pane.close", { pane: a.pane }) }] : []),
   ];
 }
 
@@ -72,21 +73,23 @@ export default class AgentMenu {
         else return;
         cx.notify();
       })
-      .children(list.map((r, i) => h_flex()
-        .id(`mi-${i}`)
+      .children(list.map((r, i) => v_flex()
         .flex_none()
-        .h(31)
-        .px(8)
-        .gap(9)
-        .rounded(7)
-        .items_center()
-        .justify_between()
-        .text_color(t.foreground)
-        .when(i === this.at, (el) => el.bg(t.selected))
-        .hover((s) => s.bg(t.hover))
-        .on_click(() => choose(r))
-        .child(svg(r.icon).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).truncate().child(r.label))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(r.hint ?? ""))));
+        .when(Boolean(r.rule), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+        .child(h_flex()
+          .id(`mi-${i}`)
+          .h(31)
+          .px(8)
+          .gap(9)
+          .rounded(7)
+          .items_center()
+          .justify_between()
+          .text_color(t.foreground)
+          .when(i === this.at, (el) => el.bg(t.selected))
+          .hover((s) => s.bg(t.hover))
+          .on_click(() => choose(r))
+          .child(svg(r.icon).size(14).flex_none().text_color(t.muted))
+          .child(div().flex_1().min_w(0).truncate().child(r.label))
+          .child(div().flex_none().text_size(11).text_color(t.dim).child(r.hint ?? "")))));
   }
 }

@@ -2,12 +2,12 @@
 
 Press **Alt+Q** or click the terminal icon in the status bar to open the saved commands for your projects. The header identifies the checkout and machine. Select an action and press Enter or click **Run**. A foreground action opens a named terminal tab in the space and folder where you opened the picker. The output stays there after it finishes.
 
-![Saved project commands in Quick Actions, with the recent workspaces menu and the Back and Forward arrows](images/workspace-tools.webp)
+![Saved project commands in Quick Actions, with the recent spaces menu and the Back and Forward arrows](images/workspace-tools.webp)
 
 ## A DDEV example
 
 1. Open a terminal in a DDEV project and press **Alt+Q**.
-2. Click **New action**. Enter **DDEV project details** for the name and `ddev describe` for the script.
+2. Click **New action…**. Enter **DDEV project details** for the name and `ddev describe` for the script.
 3. Choose **New tab**. To limit the action to this project, enter its repository folder name in **Only in**. Save it, then select **Run**.
 
 In the empty list, **Add 2 examples** saves two built-in presets locally: `git status --short --branch` and `ddev describe`. Choose **Run** to execute one.
@@ -22,7 +22,7 @@ Use the same pattern for an existing project test, lint or build command. A proj
 - **Background** starts a separate core terminal and shows its output and stop control in the picker. The default timeout is 30 minutes. Use a foreground tab for commands that read input.
 - In the edit form, **Key** gives the action's command for a custom global binding. The status bar item receives those commands.
 - The trash icon asks before it deletes an action. A deleted action can't be brought back. The script file of an action stays.
-- Esc, the back arrow and **Cancel** in the form go back to the list. They ask first when you changed something. The X and a click beside the dialog close it without asking. After you close another dialog or popup over the form, click in the form before you press Esc: until then Esc closes Quick Actions without asking. In the output of a job, Esc goes back to the list, or to the form when you opened it there. In the question before a run, Esc goes back to the list, and closes a question that the action's own shortcut opened. Tab goes to the next text field and Shift+Tab to the one before. In the script and in the description for the agent, Tab indents and Shift+Tab takes the indent away, so click another field to leave those two.
+- Esc, the back arrow and **Cancel** in the form go back to the list. They ask first when you changed something. The X and a click beside the dialog close it without asking. After you close another dialog or popup over the form, click in the form before you press Esc: until then Esc closes Quick Actions without asking. In the output of a job, Esc goes back to the list, or to the form when you opened it there. In the question before a run, Esc goes back to the list, and closes a question that the action's own shortcut opened. Tab goes to the next text field, button, choice or switch and Shift+Tab to the one before. Enter or Space presses a button, a choice or a switch. The icons of the **Icon** row and the variables under the script need a click. In the list, Up and Down select an action, and Tab then goes to its buttons. In the script and in the description for the agent, Tab indents and Shift+Tab takes the indent away, so click another field to leave those two.
 - **Write with an agent** is optional. It starts the selected agent locally to create or change the script file. Review the result in the form before running it.
 
 The gear in the picker opens **Power Tools Settings → Quick Actions** when that mod is installed. Choose a folder for agent-written scripts or enter a background job timeout in minutes and click **Apply**. The default is 30 minutes. Running jobs keep their original deadline.

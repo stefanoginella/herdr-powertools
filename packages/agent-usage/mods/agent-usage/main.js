@@ -37,12 +37,13 @@
 // then made (build()'s shapes) would be that mod's, and released when it reloads. A sleep
 // resumes as this view, out of the draw, so the cx.notify() that follows is not refused.
 
-import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
+import { View, div, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { layoutOptions, notify, exec, readTextFile, writeTextFile, home, appHome, checking, machines, spaces, panes, agents, theme, settings, shared, setShared, run, props, nextCommand, openOverlay, closeOverlay, window as app } from "herdr";
 import { prepare, importedViews, onlineViews, windowDigest, digestRows, weekView, rangeView, yearView, burning, tokens, weekSpan, weekSlots, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
 import { HOUR_MS, localMidnight, nextLocalMidnight, chartForecast, WEEK_MS } from "./pace.js";
 import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, widgetRows, shortWhen as whenShort } from "./limits.js";
+import * as C from "./controls.js";
 import { agentIcon } from "./usage-icon.js";
 import Glance, { publishLimits, DASHBOARD_LIMITS } from "./glance.js";
 import * as alias from "./alias.js";
@@ -72,7 +73,6 @@ const modelRules = () => cleanRules(shared(RULES));
 const modelPrices = () => cleanPrices(shared(PRICES));
 const rulesNow = () => rulesSig(modelRules(), modelPrices());
 const SETTINGS_MOD = "powertools-settings";
-const SPINNER = "mods/workspace-chrome/spinner.svg";
 // Collected again while open, only while Herdr is the active app: every EVERY, or every
 // EVERY_BUSY while an agent is working.
 const EVERY = 5 * 60_000;
@@ -117,11 +117,13 @@ const CHART_MIN = 120, CHART_MAX = 180, CHART_GAP = 36, CHART_TITLE = 20;
 const burnH = (lines) => 10 + 20 + lines * ROW_H_;
 // The chart row's fixed part, without Burning now: its margins, a title.
 const CHART_FIXED = 14 + 12 + CHART_TITLE + 6;
+// A segmented control: the range tabs in the toolbar, and the chart choice in the place of a chart's title.
+const SEGMENTED_H = 38;
 // The chart's margins: the axis labels on the left, the weekday names under it.
 const AXIS_W = 40, AXIS_B = 20, CHART_T = 6, CHART_R = 8;
 // Zone two: the toolbar, the columns' least and most height, the bars' height and the gutter for
 // their amounts.
-const TOOLBAR_H = 10 + 34, LOWER_MIN = 290, LOWER_MAX = 380, BARS_H = 100, BAR_GUTTER = 44;
+const TOOLBAR_H = 10 + SEGMENTED_H, LOWER_MIN = 290, LOWER_MAX = 380, BARS_H = 100, BAR_GUTTER = 44;
 // Widths, px at zoom 1, below which the charts take turns, the lower zone has two columns and the
 // year two rows, and the toolbar leaves out the tokens' split.
 // WIDE_THREE: the three charts side by side, when three agents have a limit.
@@ -137,8 +139,7 @@ const EARLIER_H = 28, EARLIER_W_MIN = 220, EARLIER_LABEL = 58, EARLIER_PCT = 30,
 // A session row.
 const SESSION_H = 32, SESSION_GAP = 6;
 // A group's child rows in Models and Machines start here: under the header's name.
-const CHILD = 16;
-const CHEVRON = { open: "mods/workspace-chrome/chevron-down.svg", shut: "mods/workspace-chrome/chevron-right.svg" };
+const CHILD = 17;
 
 // ---------------------------------------------------------------- words
 
@@ -438,6 +439,7 @@ export default class Usage extends View {
     }
     this.handle = cx.focus_handle();
     this.handle.focus();
+    this.unfilter = cx.focus_handle(); // the X of the project filter
     if (this.simple) {
       compact = this;
       if (!sidebar?.timer) this.startPoll(cx);
@@ -854,6 +856,7 @@ export default class Usage extends View {
     this.partial = status.some(m => m.pending);
     // A pending machine may still supply the filtered project.
     if (!this.partial && this.filter && !projects[this.filter]) {
+      this.leaveFilter();
       this.filter = null;
       this.hoverBar = null;
     }
@@ -1022,6 +1025,7 @@ export default class Usage extends View {
 
   hoverOn(key, cx, ruler = null) {
     if (this.hoverProject === key && this.hoverRuler === ruler) return;
+    if (key) this.leaveFilter();
     this.hoverProject = key; this.hoverRuler = ruler; cx.notify();
   }
   hoverOff(key, cx) {
@@ -1072,10 +1076,15 @@ export default class Usage extends View {
   toggle(key, cx) {
     if (key !== null && !this.data) return;
     this.filter = this.filter === key ? null : key;
+    if (!this.filter) this.leaveFilter();
     this.filterName = this.snap?.projects?.[this.filter]?.name ?? null;
     this.hoverBar = null;
     cx.notify();
   }
+
+  // The X of the filter leaves the screen with it, and while hovered figures stand in its place. If
+  // it has the keyboard, the dialog takes it: with nobody to hold it, no key works.
+  leaveFilter() { if (this.unfilter?.is_focused()) this.handle.focus(); }
 
   goTo(key) {
     const id = this.links.get(key);
@@ -1234,34 +1243,19 @@ export default class Usage extends View {
     el.child(div().flex_1());
     const setup = s?.claudeInstalled && !s.weeks.claude?.at && !s.imports?.claude && !this.cliViews?.claude && !quotaPrefs(shared).hidden.claude;
     if (setup) {
-      el.child(div().id("usage-setup-claude").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).px(7).py(3).rounded(4).cursor_pointer().text_size(LABEL)
-        .text_color(t.accent).hover(st => st.bg(t.hover))
-        .on_click(() => this.openSettings("subscriptions", { setup: "claude" })).child("Set up Claude"));
+      el.child(C.tool(t, "usage-setup-claude", "Set up Claude…", () => this.openSettings("subscriptions", { setup: "claude" })));
     }
-    el.child(h_flex().id("usage-settings-button").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).items_center().gap(5).px(7).py(4).rounded(4).cursor_pointer()
-      .text_size(LABEL).text_color(t.muted).hover(st => st.bg(t.hover).text_color(t.foreground))
-      .on_click(() => this.openSettings())
-      .child(svg("mods/workspace-chrome/settings.svg").size(14)).child("Settings"));
-    const hidden = this.hidden();
-    el.child(div().id("usage-names").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).px(7).py(3).rounded(4).cursor_pointer().text_size(LABEL).text_color(hidden ? t.foreground : t.muted)
-      .when(hidden, (d) => d.bg(t.selected))
-      .hover((st) => st.bg(t.hover).text_color(t.foreground))
-      .on_click(() => this.flipNames())
-      .child(hidden ? "Show names" : "Hide names"));
+    el.child(C.tool(t, "usage-settings-button", "Settings…", () => this.openSettings(), { icon: C.chrome("settings"), tip: "Agent Usage settings" }));
+    const hidden = this.hidden(), names = hidden ? "Show names" : "Hide names";
+    el.child(C.tool(t, "usage-names", names, () => this.flipNames(), { on: hidden, tip: names + " (H)", name: "Hide names" }));
     const progress = this.waiting ? `waiting for ${this.waiting} ${this.waiting === 1 ? "machine" : "machines"}…` : "";
     const age = s ? `updated ${ago(s.at, now)}` : this.busy ? "reading…" : "";
     el.child(div().text_size(LABEL).text_color(t.muted).child(this.partial ? `Partial · ${progress || "updating…"}` : progress || age))
-      .child(h_flex().id("usage-refresh").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).gap(5).items_center().px(5).py(3).ml(-8).rounded(4).cursor_pointer().text_color(t.muted)
-        .hover((st) => st.bg(t.hover).text_color(t.foreground))
-        .on_click((_e, cx) => cx.spawn(async (cx) => this.collect(cx)))
-        .child(this.busy ? svg(SPINNER).size(13).spin(900) : svg("mods/agent-usage/refresh.svg").size(13))
-        .child(div().text_size(LABEL).text_color(t.dim).child("R")));
+      .child(C.icon(t, "usage-refresh", "mods/agent-usage/refresh.svg", "Refresh (R)", (cx) => { cx.spawn(async (cx) => this.collect(cx)); },
+        { spin: this.busy, still: this.busy }).ml(-8));
     // Closes the dialog, as Escape does once no project filter is on.
     if (this.overlay) {
-      el.child(div().id("usage-close").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).accessibility_label("Close Agent Usage").p(4).ml(-6).rounded(4).cursor_pointer().text_color(t.muted)
-        .hover((st) => st.bg(t.hover).text_color(t.foreground))
-        .on_click((_e, cx) => { cx.stop_propagation(); closeOverlay(this.overlay); })
-        .child(svg("mods/pane/close.svg").size(14)));
+      el.child(C.icon(t, "usage-close", C.chrome("x"), "Close", () => closeOverlay(this.overlay), { place: "close" }).ml(-8));
     }
     return el;
   }
@@ -1302,14 +1296,12 @@ export default class Usage extends View {
         const w = size.width / this.zoom() - 2 * PAD;
         if (Math.abs((this.rulerW ?? 0) - w) > 1) { this.rulerW = w; cx.notify(); }
       });
-    if (!this.snap) return this.failed ? el : el.pb(12).child(div().text_color(t.muted).child("Reading transcripts…"));
+    if (!this.snap) return this.failed ? el : el.child(C.message(t, "Reading transcripts…"));
     const { rulers, waiting, allHidden } = this.reading();
     if (!rulers.length && !waiting.length) {
-      return el.child(h_flex().h(NAME_H + 12).items_center().gap(10).text_size(BODY).text_color(t.muted)
-        .child(allHidden ? "Limits hidden" : "No limit reading yet")
-        .child(div().id("manage-subscriptions").text_color(t.accent).cursor_pointer().hover(st => st.underline())
-          .tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent))
-          .on_click(() => this.openSettings("subscriptions")).child("Manage subscriptions")));
+      return el.child(h_flex().h(NAME_H + 12).items_center().gap(2).text_size(12)
+        .child(C.message(t, allHidden ? "Limits hidden" : "No limit reading yet"))
+        .child(C.link(t, "manage-subscriptions", "Manage subscriptions…", () => this.openSettings("subscriptions"))));
     }
     const W = this.rulerW;
     const half = W ? (W - PAIR_GAP) / 2 : null;
@@ -1603,35 +1595,21 @@ export default class Usage extends View {
 
   // The switch of the weekly limits, when the charts take turns (narrow).
   switcher(t) {
-    const el = h_flex().gap(16).items_center().text_size(BODY);
     const list = this.weekly();
     const f = list.includes(this.focused()) ? this.focused() : list[0];
     const label = id => windowName(id, this.reading().weeks[id]);
-    const required = list.reduce((width, id) => width + textW(label(id), BODY) + 40, 260);
+    const required = list.reduce((width, id) => width + textW(label(id), BODY) + 50, 260);
     if (required > (this.dims?.width ?? 1280)) {
       const i = list.indexOf(f);
-      const step = (n, arrow) => div().id(`usage-chart-${n}`).cursor_pointer().px(5).text_size(18)
-        .tab_index(0).role("button").accessibility_label(n < 0 ? "Previous chart" : "Next chart")
-        .focus(st => st.border_1().border_color(t.accent))
-        .hover(st => st.text_color(t.accent)).on_click((_e, cx) => {
-          this.focus = list[(i + n + list.length) % list.length];
-          cx.notify();
-        }).child(arrow);
-      return el.min_w(0).child(step(-1, "‹")).child(agentIcon(f, 14))
+      const step = (n, arrow, tip) => C.icon(t, `usage-chart-${n}`, C.chrome(arrow), tip, () => {
+        this.focus = list[(i + n + list.length) % list.length];
+      });
+      return h_flex().gap(16).items_center().text_size(BODY).min_w(0).child(step(-1, "chevron-left", "Previous chart")).child(agentIcon(f, 14))
         .child(div().min_w(0).truncate().id("current-chart").tooltip(label(f)).child(label(f)))
-        .child(div().text_color(t.dim).child(`${i + 1} / ${list.length}`)).child(step(1, "›"));
+        .child(div().text_color(t.dim).child(`${i + 1} / ${list.length}`)).child(step(1, "chevron-right", "Next chart"));
     }
-    for (const agent of list) {
-      const on = agent === f;
-      el.child(h_flex().id(`usage-focus-${agent}`).gap(7).items_center().cursor_pointer().text_color(on ? t.foreground : t.muted)
-        .tab_index(0).role("button").accessibility_label(label(agent)).focus(st => st.border_1().border_color(t.accent))
-        .when(on, (d) => d.font_semibold())
-        .when(!on, (d) => d.hover((st) => st.text_color(t.foreground)))
-        .on_click((_e, cx) => { this.focus = agent; cx.notify(); })
-        .child(agentIcon(agent, 14))
-        .child(div().child(windowName(agent, this.reading().weeks[agent]))));
-    }
-    return el;
+    const named = agent => h_flex().gap(7).items_center().child(agentIcon(agent, 14)).child(label(agent));
+    return C.segmented(t, "usage-focus", list.map(agent => [agent, named(agent), { name: label(agent) }]), f, agent => { this.focus = agent; });
   }
 
   // Show equal chart columns, or just the selected chart with a switch when narrow.
@@ -1651,7 +1629,7 @@ export default class Usage extends View {
 
   // The last chart carries the note on breaks.
   column(t, agent, lay, tabs, last) {
-    const title = h_flex().flex_none().h(CHART_TITLE).mb(6).gap(8).items_center()
+    const title = h_flex().flex_none().h(tabs ? SEGMENTED_H : CHART_TITLE).mb(6).gap(8).items_center()
       .child(tabs ? this.switcher(t) : h_flex().min_w(0).gap(7).items_center().text_size(BODY).font_semibold()
         .child(agentIcon(agent, 14)).child(div().min_w(0).truncate().child(windowName(agent, this.reading().weeks[agent]))))
       .child(div().flex_1());
@@ -1828,8 +1806,7 @@ export default class Usage extends View {
     // What one percent of the limit costs at API prices, once there is enough to say; of
     // Copilot's, in its unit (its plan's, else what its calls were charged).
     const w = this.reading().weeks[agent];
-    if (w?.source && !w.split) return el.child(div().text_size(BODY).text_color(t.muted)
-      .child(`Account quota from ${w.source}. No project breakdown for this reading.`));
+    if (w?.source && !w.split) return el.child(C.message(t, `Account quota from ${w.source}. No project breakdown for this reading.`));
     const per = w?.month ? (w.entitlement ? w.entitlement / 100 : !w.none && w.pct >= 5 && w.pr > 0 ? w.pr / w.pct : null) : null;
     if (per !== null) {
       head.child(h_flex().gap(5).items_center().text_size(LABEL).text_color(t.muted)
@@ -1842,8 +1819,8 @@ export default class Usage extends View {
     }
     el.child(head);
     const recent = this.snap.recent;
-    if (!recent) return el.child(div().h(ROW_H).text_size(BODY).text_color(t.dim).child("Needs a newer collector."));
-    if (agent === "agy" && !recent.agy) return el.child(div().h(ROW_H).text_size(BODY).text_color(t.dim).child("Refresh to see Agy activity."));
+    if (!recent) return el.child(C.message(t, "Needs a newer collector."));
+    if (agent === "agy" && !recent.agy) return el.child(C.message(t, "Refresh to see Agy activity."));
     return el.child(this.burning(t, agent, recent[agent] ?? { rows: [], more: 0, moreTok: 0 }));
   }
 
@@ -1864,13 +1841,13 @@ export default class Usage extends View {
   // An agent's projects that spent most in the last hour, with its Herdr agents working in them.
   burning(t, agent, b) {
     const el = v_flex().flex_none();
-    if (!b.rows.length) return el.child(div().h(ROW_H).flex().items_center().text_size(BODY).text_color(t.dim).child("Nothing in the last hour."));
+    if (!b.rows.length) return el.child(C.message(t, "Nothing in the last hour."));
     const at = this.working();
     b.rows.forEach((x, i) => {
       const list = (at.get(x.p) ?? []).filter((a) => kindOf(a) === agent);
       const quiet = Date.now() - x.last > QUIET_MS;
       const ph = this.perHour(agent, x);
-      const row = h_flex().id(`usage-burn-${agent}-${i}`).flex_none().h(ROW_H).px(6).mx(-6).gap(8).items_center().rounded(4).text_size(BODY)
+      const row = h_flex().id(`usage-burn-${agent}-${i}`).flex_none().h(ROW_H).px(6).mx(-6).gap(8).items_center().rounded(7).text_size(BODY)
         .text_color(quiet ? t.muted : t.foreground)
         .child(div().size(8).rounded(4).flex_none().bg(this.color(x.p, t)))
         .child(div().min_w(0).truncate().child(this.name(x.p)))
@@ -1901,7 +1878,7 @@ export default class Usage extends View {
   toolbar(t, rv, range, lay) {
     const hb = this.hoverBar !== null && rv?.bars?.[this.hoverBar] ? rv.bars[this.hoverBar] : null;
     const hp = !hb && this.hoverProject && rv ? rv.projects.find((p) => p.key === this.hoverProject) : null;
-    const line = h_flex().flex_none().h(34).px(PAD).gap(16).items_center().text_size(BODY).child(this.tabs(t));
+    const line = h_flex().flex_none().h(SEGMENTED_H).px(PAD).gap(16).items_center().text_size(BODY).child(this.tabs(t));
     let fig = null;
     if (hb) {
       line.child(div().text_size(SECTION).font_semibold().whitespace_nowrap().child(this.barTitle(rv, hb)));
@@ -1910,15 +1887,12 @@ export default class Usage extends View {
       line.child(div().text_size(SECTION).font_semibold().max_w(220).truncate().child(this.name(hp.key)));
       fig = { T: hp.T, tok: hp.tok, cost: hp.cost, est: hp.est };
     } else {
-      // Shown for any filter, also one a preview lacks the project of: the × stays in reach.
+      // Shown for any filter, also one a preview lacks the project of: its X stays in reach.
       if (this.filter) {
-        line.child(h_flex().gap(4).items_center().px(8).h(24).rounded(5).bg(t.selected)
+        line.child(h_flex().gap(4).items_center().pl(8).pr(2).h(24).rounded(5).bg(t.selected)
           .child(div().size(8).rounded(4).flex_none().bg(this.color(this.filter, t)))
           .child(div().ml(2).max_w(200).truncate().font_semibold().child(this.name(this.filter)))
-          .child(div().id("usage-unfilter").px(4).rounded(4).cursor_pointer().text_color(t.muted)
-            .hover((st) => st.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => this.toggle(null, cx))
-            .child("×")));
+          .child(C.icon(t, "usage-unfilter", C.chrome("x"), "Clear the filter (Esc)", (cx) => this.toggle(null, cx), { place: "row" }).track_focus(this.unfilter)));
       }
       if (rv && !rv.empty) fig = { T: rv.T, tok: rv.tokens, cost: rv.cost, est: rv.est, prev: rv.prev };
     }
@@ -1935,7 +1909,7 @@ export default class Usage extends View {
       const [i, o, w, r] = fig.tok;
       const part = (v, words) => h_flex().gap(4).child(div().font_family(MONO).child(tokens(v))).child(div().text_color(t.muted).child(words));
       if (lay.W >= TOOLBAR_SPLIT) line.child(h_flex().gap(12).items_center().text_size(12).child(part(i, "input")).child(part(o, "output")).child(part(w, "cache write")).child(part(r, "cache read")));
-    } else if (rv?.empty) line.child(div().text_color(t.muted).child(range.empty));
+    } else if (rv?.empty) line.child(C.message(t, range.empty));
     line.child(div().flex_1());
     if (fig && fig.cost > 0) {
       line.child(h_flex().gap(5).items_baseline().text_color(t.muted)
@@ -1949,18 +1923,9 @@ export default class Usage extends View {
     return line;
   }
 
-  // The range tabs, each with its key.
+  // The range tabs, each with its key in its tooltip.
   tabs(t) {
-    return h_flex().gap(2).items_center().children(RANGES.map((r, i) => {
-      const on = r.id === this.range;
-      return h_flex().id(`usage-range-${r.id}`).gap(5).px(9).py(3).rounded(5).text_size(BODY).cursor_pointer()
-        .text_color(on ? t.foreground : t.muted)
-        .when(on, (d) => d.bg(t.selected))
-        .when(!on, (d) => d.hover((st) => st.bg(t.hover).text_color(t.foreground)))
-        .on_click((_e, cx) => this.choose(r.id, cx))
-        .child(div().child(r.label))
-        .child(div().text_size(LABEL).text_color(t.dim).child(String(i + 1)));
-    }));
+    return C.segmented(t, "usage-range", RANGES.map((r, i) => [r.id, r.label, { tip: `${r.title} (${i + 1})` }]), this.range, (id, cx) => this.choose(id, cx));
   }
 
   barTitle(rv, b) {
@@ -1981,7 +1946,7 @@ export default class Usage extends View {
   // ---------------------------------------------------------------- the columns
 
   title(text, right, t) {
-    const el = h_flex().flex_none().h(22).mb(6).items_center().child(div().flex_1().text_size(SECTION).font_semibold().child(text));
+    const el = h_flex().flex_none().h(22).mb(6).items_center().child(div().flex_1().text_size(BODY).font_semibold().child(text));
     if (right) el.child(div().min_w(0).truncate().text_size(LABEL).text_color(t.dim).child(right));
     return el;
   }
@@ -2031,7 +1996,7 @@ export default class Usage extends View {
       // folders come first: rows on one machine differ there, and a mark too long is cut at its end.
       const mark = [pr.dim, pr.far ? this.machineName(pr.machine) : ""].filter(Boolean).join(", ");
       if (mark && (count.get(pr.name) ?? 0) >= 2) name.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(mark));
-      const row = h_flex().id(`usage-p-${i}`).flex_none().h(ROW_H).gap(8).px(6).items_center().rounded(4).cursor_pointer().text_size(BODY)
+      const row = h_flex().id(`usage-p-${i}`).flex_none().h(ROW_H).gap(8).px(6).items_center().rounded(7).cursor_pointer().text_size(BODY)
         .child(name).child(this.spark(rv, p.key, t));
       list.child(this.figures(t, row, { T: p.T, cost: p.cost, est: p.est, part: p.share })
         .when(on, (d) => d.bg(t.selected))
@@ -2042,10 +2007,10 @@ export default class Usage extends View {
     if (rv.projects.length > LIST_FIRST) {
       const more = rv.projects.slice(LIST_FIRST);
       const T = more.reduce((a, p) => a + p.T, 0);
-      list.child(div().id("usage-more").flex_none().h(ROW_H).px(6).rounded(4).flex().items_center().cursor_pointer().text_size(LABEL).text_color(t.muted)
+      list.child(div().id("usage-more").flex_none().h(ROW_H).px(6).rounded(7).flex().items_center().cursor_pointer().text_size(LABEL).text_color(t.muted)
         .hover((st) => st.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => { this.open = !this.open; cx.notify(); })
-        .child(this.open ? "fewer" : `${more.length} more, ${tokens(T)} tokens`));
+        .child(this.open ? "Show fewer" : `${more.length} more, ${tokens(T)} tokens`));
     }
     return el.child(this.contain("usage-projects-wheel", list, this.projectsScroll));
   }
@@ -2071,7 +2036,7 @@ export default class Usage extends View {
       el.child(div().h(12).flex_none());
       // "All" has no sessions older than the collector's 31 days.
       el.child(this.title(rv.id === "all" ? "Biggest sessions, last 31 days" : "Biggest sessions", null, t));
-      if (!rv.biggest?.length) el.child(div().h(ROW_H).text_size(BODY).text_color(t.dim).child("None in this range"));
+      if (!rv.biggest?.length) el.child(C.message(t, "None in this range"));
       // As many whole rows as the column holds under the bars, SESSION_GAP apart.
       const left = lay.lower - 14 - (BARS_H + 16 + (rv.older ? 19 : 0)) - 12 - 28 - 4;
       const room = Math.floor((left + SESSION_GAP) / (SESSION_H + SESSION_GAP));
@@ -2099,7 +2064,7 @@ export default class Usage extends View {
   bars(t, rv) {
     const range = RANGES.find((r) => r.id === rv.id);
     const el = v_flex().flex_none();
-    if (rv.empty) return el.child(div().h(BARS_H + 16).flex().items_center().text_size(BODY).text_color(t.muted).child(range.empty));
+    if (rv.empty) return el.child(div().h(BARS_H + 16).flex().items_center().child(C.message(t, range.empty)));
     const order = rv.segKeys ?? [];
     // The tallest bar reaches the top; faint lines at round amounts under it.
     const scaleTop = rv.most || 1;
@@ -2139,7 +2104,7 @@ export default class Usage extends View {
       bars.child(h_flex().id(`usage-bar-${i}`).flex_1().min_w(0).h_full().px(gap / 2).items_end().justify_center()
         .when(this.hoverBar === i, (d) => d.bg(fade(t.hover, 0.7)))
         .on_hover((on, cx) => {
-          if (on && this.hoverBar !== i) { this.hoverBar = i; cx.notify(); }
+          if (on && this.hoverBar !== i) { this.leaveFilter(); this.hoverBar = i; cx.notify(); }
           else if (!on && this.hoverBar === i) { this.hoverBar = null; cx.notify(); }
         })
         .child(stack));
@@ -2172,11 +2137,11 @@ export default class Usage extends View {
   // folded); a click folds or unfolds it. `big`: drawn as a column's title.
   groupHead(t, id, name, agent, figures, big = false) {
     const shut = Boolean(this.folds[id]);
-    const el = h_flex().id(`usage-fold-${id}`).flex_none().h(big ? 22 : ROW_H).when(big, (d) => d.mb(6)).gap(6).px(4).mx(-4).rounded(4)
+    const el = h_flex().id(`usage-fold-${id}`).flex_none().h(big ? 22 : ROW_H).when(big, (d) => d.mb(6)).gap(6).px(4).mx(-4).rounded(7)
       .items_center().text_size(big ? SECTION : BODY).cursor_pointer()
       .hover((st) => st.bg(t.hover))
       .on_click((_e, cx) => this.fold(id, cx))
-      .child(svg(shut ? CHEVRON.shut : CHEVRON.open).size(10).flex_none().text_color(t.dim));
+      .child(C.chevron(t, !shut));
     if (agent) el.child(agentIcon(agent, 13));
     el.child(div().flex_1().min_w(0).truncate().font_semibold().child(name));
     for (const f of figures) el.child(f);
@@ -2188,12 +2153,8 @@ export default class Usage extends View {
     const name = m.from === "copilot" ? "Copilot (BYOK)" : agentOf(m.from)?.long ?? "Claude Code";
     const label = div().flex_none().text_size(LABEL).text_color(t.dim);
     if (m.priced || !m.id || !agentOf(m.from)?.otherRules) return label.child(name + (m.priced ? "" : ", no price"));
-    return label.id(`usage-price-${m.from}-${m.id}`).tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).text_color(t.accent).cursor_pointer()
-      .hover(st => st.underline()).tooltip(`Set the price for ${m.id}`)
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
-        this.openSettings("models", { agent: m.from, model: m.id });
-      }).child(name + " · Set price…");
+    return C.link(t, `usage-price-${m.from}-${m.id}`, name + " · Set price…", () => this.openSettings("models", { agent: m.from, model: m.id }),
+      { tip: `Set the price for ${m.id}` }).text_size(LABEL);
   }
 
   // The models, by agent. With three columns, the third, the models scrolling over the machines
@@ -2288,12 +2249,12 @@ export default class Usage extends View {
         // folded when folded.
         const folded = [...(boxes ? [`${boxes} ${boxes === 1 ? "container" : "containers"}`] : []), ...(evals ? ["plugin evals"] : [])].join(", ");
         const name = [
-          folded ? svg(shut ? CHEVRON.shut : CHEVRON.open).size(10).flex_none().text_color(t.dim) : div().w(10).flex_none(),
+          folded ? C.chevron(t, !shut) : div().w(11).flex_none(),
           div().min_w(0).truncate().font_semibold().child(this.machineName(m.m)),
           ...(folded && shut ? [div().flex_none().text_size(LABEL).text_color(t.dim).child(folded)] : []),
         ];
         const row = this.barRow(t, { id: folded ? `usage-fold-${id}` : null, name, indent: 0, bar: m.T / topM, T: m.T, part: m.share });
-        if (folded) row.px(4).mx(-4).rounded(4).cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => this.fold(id, cx));
+        if (folded) row.px(4).mx(-4).rounded(7).cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => this.fold(id, cx));
         el.child(row);
         return;
       }
@@ -2318,18 +2279,15 @@ export default class Usage extends View {
     const docker = this.dockerWarnings();
     docker.forEach(([m, v], i) => {
       const said = `${this.machineName(m)}: ${v === "timeout" ? "Docker did not answer" : `Docker failed: ${v}`}`;
-      el.child(div().id(`usage-docker-${i}`).flex_none().min_w(0).truncate().text_size(LABEL).text_color(t.dim).mt(2).tooltip(said).child(said));
+      el.child(div().id(`usage-docker-${i}`).flex_none().min_w(0).truncate().text_size(LABEL).text_color(t.ansi1).mt(2).tooltip(said).child(said));
     });
-    if (!docker.length && this.snap.blocked) el.child(div().flex_none().truncate().text_size(LABEL).text_color(t.dim).mt(2).child("OrbStack did not answer"));
+    if (!docker.length && this.snap.blocked) el.child(div().flex_none().truncate().text_size(LABEL).text_color(t.ansi1).mt(2).child("OrbStack did not answer"));
     if (docker.length || this.snap.blocked) {
       el.child(h_flex().flex_none().min_w(0).mt(4).gap(6).items_center().text_size(LABEL)
         .child(div().id("usage-devcontainers-hint").min_w(0).truncate().text_color(t.muted)
-          .tooltip("Don’t use devcontainers for Claude Code or Codex? Turn off Collect devcontainer usage in Agent Usage Settings → Collection.")
+          .tooltip("Don’t use devcontainers for Claude Code or Codex? Turn off Collect devcontainer usage in Agent Usage settings → Collection.")
           .child("No devcontainers?"))
-        .child(div().id("usage-open-settings").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).flex_none().text_color(t.accent).cursor_pointer()
-          .hover(s => s.text_color(t.foreground))
-          .on_click(() => this.openSettings("collection", { setup: "devcontainers" }))
-          .child("Open settings")));
+        .child(C.link(t, "usage-open-settings", "Open settings…", () => this.openSettings("collection", { setup: "devcontainers" }))));
     }
     if (rv.sub !== null && rv.sub !== undefined) {
       el.child(h_flex().flex_none().mt(4).text_size(BODY).text_color(t.muted)
@@ -2549,7 +2507,9 @@ export default class Usage extends View {
     const notes = this.reading().verdicts.length;
     const stackNotes = W < wideAt && notes > 1;
     const headlineH = !notes ? 0 : stackNotes ? STACKED_HEADLINE_H + (notes - 2) * STACKED_NOTE_H : HEADLINE_H;
-    const one = HEAD_H + headlineH + rulersH + (count ? CHART_FIXED + burnH(burn) : 0) + (this.failed ? 36 : 0);
+    // While the charts take turns, the chart choice stands in the place of the title.
+    const choice = count > 1 && W < wideAt ? SEGMENTED_H - CHART_TITLE : 0;
+    const one = HEAD_H + headlineH + rulersH + (count ? CHART_FIXED + choice + burnH(burn) : 0) + (this.failed ? 41 : 0);
     const spare = H - one - 1 - TOOLBAR_H - yearH;
     let chart, lower;
     if (!count) {
@@ -2574,14 +2534,14 @@ export default class Usage extends View {
   }
 
   // Burning now's lines, the same for every chart: as many as the fuller agent has (its rows and
-  // its "N more" line), at least one.
+  // its "N more" line). The text of an empty list takes two.
   burnLines() {
     const r = this.snap?.recent;
-    if (!r) return 1;
+    if (!r) return 2;
     let most = 1;
     for (const agent of activityColumns(this.weekly()).keys()) {
       const b = r[agent];
-      if (b) most = Math.max(most, b.rows.length + (b.more > 0 ? 1 : 0));
+      most = Math.max(most, b?.rows.length ? b.rows.length + (b.more > 0 ? 1 : 0) : 2);
     }
     return most;
   }
@@ -2651,10 +2611,7 @@ export default class Usage extends View {
       body.child(h_flex().flex_none().px(PAD).py(8).gap(12).items_center().border_b(1).border_color(t.border).text_size(BODY)
         .child(div().id("usage-failure").flex_1().min_w(0).truncate().text_color(t.ansi1)
           .when(!hidden, el => el.tooltip(this.failed)).child(failureMessage(this.failed, hidden)))
-        .child(div().id("usage-retry").tab_index(0).role("button").focus(s => s.border_1().border_color(t.accent)).px(8).py(3).rounded(5).cursor_pointer().text_color(t.muted)
-          .hover((st) => st.bg(t.hover).text_color(t.foreground))
-          .on_click((_e, cx) => cx.spawn(async (cx) => this.collect(cx)))
-          .child("Try again")));
+        .child(C.tool(t, "usage-retry", "Try again", (cx) => { cx.spawn(async (cx) => this.collect(cx)); })));
     }
     // Totals combine agents. While their selection changes, show just the individual
     // readings we already have until the collector returns that selection's totals.
@@ -2668,7 +2625,7 @@ export default class Usage extends View {
       for (const row of rows) {
         list.child(this.quotaRow(t, row.agent, row.reset ? row.words : `${row.pct}%`, row.label));
       }
-      if (!this.failed) list.child(div().text_size(BODY).text_color(t.muted).child("Updating usage…"));
+      if (!this.failed) list.child(C.message(t, "Updating usage…"));
       return root.child(body.child(list));
     }
     this.relink(cx);

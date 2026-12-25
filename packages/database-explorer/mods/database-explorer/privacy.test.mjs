@@ -461,3 +461,54 @@ test("the pane is named once, when it has no name, and a name someone gave it st
     assert.deepEqual(ran, name ? [] : [["pane.rename", { pane: "db", name: "Databases" }]]);
   }
 });
+
+test("the panel is looking for databases until the last search answers", async () => {
+  const answers = [];
+  const jobs = [];
+  const { Explorer } = load("main", "Explorer", {
+    View: class {},
+    panes: () => [],
+    home: () => "/home/me",
+    discover: () => new Promise((resolve) => answers.push(resolve)),
+  });
+  let drawn = 0;
+  const cx = { notify: () => void drawn++, spawn: (fn) => void jobs.push(fn(cx)) };
+  const panel = Object.assign(new Explorer(), { discovery: {}, saved: [], found: [] });
+  const space = { folder: "/srv/shop", tabs: [] };
+  panel.find(space, cx);
+  assert.equal(drawn, 1, "the spinner shows at once");
+  panel.find(space, cx);
+  answers[0]([Conn]);
+  await jobs[0];
+  assert.ok(panel.looking, "an older answer is dropped");
+  answers[1]([]);
+  await jobs[1];
+  assert.equal(panel.looking, null);
+  assert.equal(panel.found.length, 0);
+});
+
+test("a press on a control of the pane makes it the focused one, and one in the panel does not", () => {
+  const ran = [];
+  let own = { space: "s", tab: "t" };
+  let focused = false;
+  const { segmented } = load("ui", "segmented", {
+    theme: () => ({}),
+    props: () => own,
+    panes: () => [
+      { pane: "other", mod: "database-explorer", tab: "elsewhere" },
+      { pane: "db", mod: "database-explorer", tab: "t", focused },
+    ],
+    run: (command, args) => ran.push([command, { ...args }]),
+    C: { segmented: (_t, _id, _items, _current, _pick, o) => o },
+  });
+  const draw = () => segmented("mode", [], "data", () => {}, { still: false, again: true });
+  const { press, ...rest } = draw();
+  assert.deepEqual({ ...rest }, { still: false, again: true, place: "panel" });
+  press();
+  focused = true;
+  press();
+  assert.deepEqual(ran, [["pane.focus", { pane: "db" }]]);
+  // The panel has no tab of its own, and leaves the keyboard where it is.
+  own = null;
+  assert.equal(draw().press, undefined);
+});

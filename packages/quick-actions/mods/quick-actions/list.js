@@ -8,6 +8,7 @@ import { filterMatches, filterParts, asksOf } from "./vars.js";
 import { SHELL_LABEL, actionShortcuts } from "./store.js";
 import { jobOf, isRunning } from "./jobs.js";
 import { jobState } from "./output.js";
+import * as C from "./controls.js";
 import * as U from "./ui.js";
 
 /** The actions that the search shows. */
@@ -55,13 +56,18 @@ function row(v, t, a, i, selected) {
   const ok = allowed(v, a);
   const running = v.running === a.id;
   const color = ok ? t.accent : t.dim;
+  // All but the Run button: that one is dimmed by itself while it is disabled.
+  const dim = (el) => (ok ? el : el.opacity(0.7));
+  // Tab goes to the buttons of the selected row only: Up and Down keep that row in sight.
+  const stop = (el) => (selected ? el : el.tab_stop(false));
   const tile = div().size(36).flex_none().rounded(10).flex().items_center().justify_center().bg(U.tint(color, "1f"))
     .child(svg(U.icon(a.icon)).size(17).text_color(color));
   const shortcuts = v.demo ? [] : actionShortcuts(a.id);
+  const asks = a.confirm || (a.source === "inline" && asksOf(a.script).length > 0);
   const metas = h_flex().gap(6).flex_wrap()
     .child(meta(t, a.source === "file" ? "file" : "code", sourceText(a)))
     .child(meta(t, ...(WHERE[a.where] ?? WHERE.terminal)))
-    .when(a.confirm || (a.source === "inline" && asksOf(a.script).length > 0), (el) => el.child(meta(t, "check", "asks first")))
+    .when(asks, (el) => el.child(meta(t, "check", "asks first")))
     .when(Boolean(a.filter.trim()), (el) => el.child(meta(t, "filter", filterParts(a.filter).join(", "), ok ? "Runs only here" : "Not for this terminal")))
     .children(shortcuts.map((s) => div().h(20).px(7).flex().items_center().rounded(5)
       .bg(t.raised).border_1().border_color(t.input).font_family(U.mono()).text_size(10.5).font_semibold().text_color(t.foreground)
@@ -69,28 +75,25 @@ function row(v, t, a, i, selected) {
     .children([jobChip(v, t, a, i, "run"), jobChip(v, t, a, i, "write")].filter(Boolean));
   // While the action runs in the background, the button shows its output (Stop is there).
   const bg = !v.demo && isRunning(jobOf("run", a.id));
-  const runButton = h_flex().id(`qa-run-${i}`).h(28).px(10).gap(5).items_center().flex_none().rounded(7)
-    .bg(U.tint(ok ? t.accent : t.dim, "1a")).text_color(ok ? t.accent : t.dim).text_size(12).font_medium()
-    .when(bg, (el) => el.cursor_pointer().hover((s) => s.bg(U.tint(t.accent, "33")))
-      .on_click((_e, cx) => { cx.stop_propagation(); v.openOutput(cx, "run", a); }))
-    .when(!bg && ok, (el) => el.cursor_pointer().hover((s) => s.bg(U.tint(t.accent, "33")))
-      .on_click((_e, cx) => { cx.stop_propagation(); v.runNow(cx, a); }))
-    .tooltip(bg ? "It runs in the background: click to see the output" : ok ? "Run (Enter)" : `Runs only in: ${filterParts(a.filter).join(", ")}`)
-    .child(running || bg ? svg(U.icon("refresh")).size(12).spin(900).text_color(t.accent) : svg(U.icon("play")).size(12).text_color(ok ? t.accent : t.dim))
-    .child(bg ? "Output" : "Run");
+  const runButton = U.button(t, `qa-run-${a.id}`, bg ? "Output" : asks ? "Run…" : "Run", (cx) => (bg ? v.openOutput(cx, "run", a) : v.runNow(cx, a)), {
+    kind: "primary", iconName: "play", spin: running || bg, disabled: !bg && !ok,
+    tip: bg ? "It runs in the background: click to see the output" : ok ? "Run (Enter)" : `Runs only in: ${filterParts(a.filter).join(", ")}`,
+  });
   const actions = h_flex().gap(4).items_center().flex_none()
-    .child(runButton)
-    .child(U.iconButton(t, `qa-pin-${i}`, "pin", a.pinned ? "Remove from favorites" : "Favorite", (cx) => v.pin(cx, a), a.pinned ? t.accent : null))
-    .child(U.iconButton(t, `qa-edit-${i}`, "pencil", "Edit", (cx) => v.edit(cx, a)))
-    .child(U.iconButton(t, `qa-del-${i}`, "trash", "Delete…", () => v.askDelete(a)));
-  return h_flex().id(`qa-row-${i}`).w_full().px(12).py(10).gap(12).items_center().rounded(10)
-    .border_1().border_color(selected ? t.accent : t.border).bg(selected ? t.hover : t.surface)
-    .when(!ok, (el) => el.opacity(0.7))
-    .hover((s) => s.border_color(selected ? t.accent : t.input))
+    .child(stop(runButton))
+    .children([
+      U.iconButton(t, `qa-pin-${a.id}`, "pin", a.pinned ? "Remove from favorites" : "Favorite", (cx) => v.pin(cx, a), { place: "row", on: a.pinned, name: "Favorite" }),
+      U.iconButton(t, `qa-edit-${a.id}`, "pencil", "Edit…", (cx) => v.edit(cx, a), { place: "row" }),
+      U.iconButton(t, `qa-del-${a.id}`, "trash", "Delete…", () => v.askDelete(a), { place: "row" }),
+    ].map((el) => stop(dim(el))));
+  // By the action, not by its place: the keyboard stays on a button when the list gets another order.
+  return h_flex().id(`qa-row-${a.id}`).w_full().px(12).py(10).gap(12).items_center().rounded(10)
+    .border_1().border_color(t.border).bg(selected ? t.selected : t.surface)
+    .hover((s) => s.bg(t.hover))
     .cursor_pointer()
-    .on_click((_e, cx) => { v.selected = i; v.keepKeys(); cx.notify(); })
-    .child(tile)
-    .child(v_flex().flex_1().min_w(0).gap(5)
+    .on_click((_e, cx) => { v.selected = i; v.listScroll.scroll_to_item(i); v.keepKeys(); cx.notify(); })
+    .child(dim(tile))
+    .child(dim(v_flex().flex_1().min_w(0).gap(5))
       .child(div().min_w(0).truncate().text_size(13.5).font_semibold().text_color(t.foreground).child(a.name || "(no name)"))
       .child(metas))
     .child(actions);
@@ -107,7 +110,7 @@ function empty(v, t) {
       .child(U.button(t, "qa-examples", "Add 2 examples", (cx) => v.addExamples(cx), {
         iconName: "file", tip: "Save the built-in Git status and DDEV project details commands",
       }))
-      .child(U.button(t, "qa-new-empty", "New action", (cx) => v.edit(cx, null), { kind: "primary", iconName: "plus" })));
+      .child(U.button(t, "qa-new-empty", "New action…", (cx) => v.edit(cx, null), { kind: "primary", iconName: "plus" })));
 }
 
 /** The line under the title: the target terminal. */
@@ -124,33 +127,33 @@ export function listView(v, t, notice) {
   const list = visible(v);
   if (v.selected >= list.length) v.selected = Math.max(0, list.length - 1);
   const all = v.shownList();
-  const header = h_flex().w_full().h(58).px(16).gap(12).items_center().flex_none().border_b(1).border_color(t.border)
+  const header = h_flex().w_full().h(58).px(18).gap(12).items_center().flex_none().border_b(1).border_color(t.border)
     .child(div().size(32).flex_none().rounded(9).flex().items_center().justify_center().bg(U.tint(t.accent, "1f"))
       .child(svg(U.icon("actions")).size(16).text_color(t.accent)))
     .child(v_flex().flex_1().min_w(0).gap(1)
       .child(div().text_size(15).font_semibold().child("Quick Actions"))
-      .child(div().text_size(11.5).text_color(t.dim).truncate().child(targetText(v))))
-    .when(v.hasSettings, el => el.child(U.iconButton(t, "qa-settings", "gear", "Quick Actions settings", () =>
+      .child(div().text_size(11.5).text_color(v.targetError && !v.demo ? t.ansi1 : t.dim).truncate().child(targetText(v))))
+    .when(v.hasSettings, el => el.child(U.iconButton(t, "qa-settings", "gear", "Quick Actions settings…", () =>
       openOverlay({ mod: "powertools-settings", kind: "dialog", width: 880, props: { section: "quick" } }))))
-    .child(U.button(t, "qa-new", "New", (cx) => v.edit(cx, null), { kind: "primary", iconName: "plus" }))
+    .child(U.button(t, "qa-new", "New action…", (cx) => v.edit(cx, null), { kind: "primary", iconName: "plus" }))
     .when(Boolean(U.closeX(t)), (e) => e.child(U.closeX(t)));
 
-  const search = h_flex().w_full().px(16).pt(12).flex_none()
-    .child(div().w_full().key_context("QuickActionsSearch").child(U.field(t, v.search)));
+  // Under the header, the frame of a picker: 18 px around it and 10 px between its parts.
+  const search = h_flex().w_full().px(18).pt(notice ? 10 : 18).flex_none()
+    .child(div().w_full().key_context("QuickActionsSearch").child(C.picker(t, v.search)));
+  const alarm = v.listError ? t.ansi1 : t.blocked;
 
   return v_flex().size_full().min_h(0)
     .child(header)
-    .when(Boolean(notice), (e) => e.child(h_flex().mx(16).mt(12).gap(8).items_center().p(10).rounded(8).bg(U.tint(t.blocked, "1c"))
-      .child(svg(U.icon("alert")).size(14).flex_none().text_color(t.blocked))
-      .child(div().flex_1().min_w(0).text_size(12).text_color(t.foreground).child(notice))))
+    .when(Boolean(notice), (e) => e.child(h_flex().mx(18).mt(18).gap(8).items_center().p(10).rounded(8).bg(U.tint(alarm, "1c"))
+      .child(svg(U.icon("alert")).size(14).flex_none().text_color(alarm))
+      .child(div().flex_1().min_w(0).text_size(12).text_color(v.listError ? t.ansi1 : t.foreground).child(notice))))
     .when(all.length > 0, (e) => e
       .child(search)
       .child(list.length
-        ? v_flex().id("qa-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(v.listScroll).p(16).gap(6)
+        ? v_flex().id("qa-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(v.listScroll).mt(10).px(18).gap(6)
           .children(list.map((a, i) => row(v, t, a, i, i === v.selected)))
-        : v_flex().flex_1().items_center().justify_center().text_size(12.5).text_color(t.dim).child("No action has this name."))
-      .child(h_flex().w_full().h(34).px(16).gap(14).items_center().flex_none().border_t(1).border_color(t.border)
-        .text_size(11).text_color(t.dim)
-        .child("↑ ↓ select").child("Enter run").child("Esc close")))
+        : C.message(t, "No action has this name.").mx(18).mt(10))
+      .child(div().flex_none().px(18).pt(10).pb(18).text_size(11).text_color(t.dim).child("↑ ↓ Navigate · Enter Run · Esc Close")))
     .when(all.length === 0, (e) => e.child(empty(v, t)));
 }

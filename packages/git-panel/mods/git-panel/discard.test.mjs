@@ -47,7 +47,7 @@ const fixture = (t) => {
   };
 };
 
-test("Delete Anyway needs a second confirmation and rechecks the original branch tip", async (t) => {
+test("Delete anyway needs a second confirmation and rechecks the original branch tip", async (t) => {
   const { root, git, perform } = fixture(t);
   const name = "feat/preview";
   git("switch", "-c", name);
@@ -55,23 +55,24 @@ test("Delete Anyway needs a second confirmation and rechecks the original branch
   const sha = git("rev-parse", "HEAD");
   git("switch", "main");
   const head = git("rev-parse", "HEAD");
-  let overlay, requested, keydown, click;
+  let overlay, requested, keydown, click, kind;
   const make = () => {
-    let id;
     const el = new Proxy({}, { get: (_, method) => (...args) => {
-      if (method === "id") id = args[0];
       if (method === "when" && args[0]) args[1](el);
       if (method === "on_key_down") keydown = args[0];
-      if (method === "on_click" && id === "yes") click = args[0];
       return el;
     } });
     return el;
   };
   const cx = { focus_handle: () => ({ focus() {} }), stop_propagation() {}, notify() {} };
   const host = {
-    div: make, h_flex: make, v_flex: make, theme: () => ({}), props: () => overlay.props,
+    div: make, h_flex: make, v_flex: make, svg: make, Checkbox: { new: make }, theme: () => ({}), props: () => overlay.props,
     openOverlay: data => { overlay = data; }, closeOverlay() { overlay = null; },
     ops: { perform, request: data => { requested = data; } }, forgeOf: () => ({}),
+    C: { esc: make, button: (_t, id, _label, action, o) => {
+      if (id === "yes") { click = e => action(cx, e); kind = o.kind; }
+      return make();
+    } },
   };
   const open = () => {
     const dialog = view(source("confirm"), host);
@@ -82,17 +83,19 @@ test("Delete Anyway needs a second confirmation and rechecks the original branch
   const panel = view(source("main"), host);
   Object.assign(panel, { drafts: new Map(), draftKey: JSON.stringify([null, root]), refresh() {} });
   rows({ kind: "branch", root, on: null, name, sha, branch: "main", head })
-    .find(row => row.label === "Delete Branch…").act();
+    .find(row => row.label === "Delete branch…").act();
   open();
+  assert.equal(kind, "primary");
   keydown({ key: "enter" }, cx);
   assert.equal(requested.force, undefined);
   await panel.act(requested, cx);
   requested = undefined;
   assert.equal(panel.busy, null);
-  assert.equal(overlay.props.confirm.button, "Delete Anyway");
+  assert.equal(overlay.props.confirm.button, "Delete anyway");
   assert.match(overlay.props.confirm.detail, /may lose commits/);
   const warning = overlay;
   open();
+  assert.equal(kind, "red");
   keydown({ key: "enter", is_held: true }, cx);
   click({ click_count: 2 });
   keydown({ key: "escape" }, cx);
@@ -114,6 +117,13 @@ test("Delete Anyway needs a second confirmation and rechecks the original branch
   assert.equal(panel.note, null);
   assert.equal(git("branch", "--list", name), "");
   assert.equal(git("rev-parse", "HEAD"), head);
+
+  // A dropped stash is gone too. What a discard takes is kept as one.
+  for (const [menu, label, color] of [[{ kind: "stash", ref: "stash@{0}", sha }, "Drop stash…", "red"], [{ kind: "work", staged: 1 }, "Discard all…", "primary"]]) {
+    rows({ root, on: null, branch: "main", head, ...menu }).find(row => row.label === label).act();
+    open();
+    assert.equal(kind, color, label);
+  }
 });
 
 test("merged branches delete normally and a checked-out branch gets no override", async (t) => {
@@ -129,7 +139,7 @@ test("merged branches delete normally and a checked-out branch gets no override"
 });
 
 for (const includeUntracked of [false, true]) {
-  test(`Discard All is recoverable with untracked files ${includeUntracked ? "included" : "excluded"}`, async (t) => {
+  test(`Discard all is recoverable with untracked files ${includeUntracked ? "included" : "excluded"}`, async (t) => {
     const { root, git, put, discard } = fixture(t);
     put("tracked.txt", "staged");
     git("add", "tracked.txt");
@@ -166,7 +176,7 @@ test("the untracked-only case is a no-op until explicitly included", async (t) =
   assert.equal(git("status", "--short"), "?? untracked.txt");
 });
 
-test("Discard All refuses a moved HEAD on the same branch", async (t) => {
+test("Discard all refuses a moved HEAD on the same branch", async (t) => {
   const { git, put, discard } = fixture(t);
   git("commit", "--allow-empty", "-m", "New tip");
   put("tracked.txt", "keep me");
@@ -175,7 +185,7 @@ test("Discard All refuses a moved HEAD on the same branch", async (t) => {
   assert.match(git("diff"), /\+keep me/);
 });
 
-test("Discard All protects a replacement for a staged deletion", async (t) => {
+test("Discard all protects a replacement for a staged deletion", async (t) => {
   const { root, git, put, discard } = fixture(t);
   git("rm", "tracked.txt");
   put("tracked.txt", "untracked replacement");
@@ -186,7 +196,7 @@ test("Discard All protects a replacement for a staged deletion", async (t) => {
   }
 });
 
-test("Discard All protects ignored files under a deleted tracked path", async (t) => {
+test("Discard all protects ignored files under a deleted tracked path", async (t) => {
   const { root, git, put, discard } = fixture(t);
   rmSync(join(root, "tracked.txt"));
   mkdirSync(join(root, "tracked.txt"));
@@ -196,7 +206,7 @@ test("Discard All protects ignored files under a deleted tracked path", async (t
   assert.equal(git("stash", "list"), "");
 });
 
-test("Discard All uses the same repository-wide confirmation from each changed file", () => {
+test("Discard all uses the same repository-wide confirmation from each changed file", () => {
   let overlay;
   const openOverlay = data => { overlay = data; };
   const { rows, any, height } = functionsFrom(source("menu"), { openOverlay, forgeOf: () => ({}) }, ["rows", "any", "height"]);
@@ -213,13 +223,13 @@ test("Discard All uses the same repository-wide confirmation from each changed f
   };
   const action = (rows, label) => rows.find(row => row.label === label);
   const unstaged = options(file());
-  assert.ok(action(unstaged, "Discard Changes…"));
+  assert.ok(action(unstaged, "Discard changes…"));
   const staged = options(file({ staged: true }));
   assert.ok(action(staged, "Unstage"));
-  assert.ok(!action(staged, "Discard Changes…"));
+  assert.ok(!action(staged, "Discard changes…"));
 
   for (const choices of [unstaged, staged, options(file({ mark: "U" }))]) {
-    action(choices, "Discard All…").act();
+    action(choices, "Discard all…").act();
     const { request, title, untrackedOnly } = overlay.props.confirm;
     assert.match(title, /all changes in this repository/);
     assert.equal(request.op, "discard-all");
@@ -229,11 +239,11 @@ test("Discard All uses the same repository-wide confirmation from each changed f
     assert.equal(request.expect.refs[0][1], "tip");
     assert.equal(untrackedOnly, false);
   }
-  assert.ok(!action(options(file({ work: false })), "Discard All…"));
+  assert.ok(!action(options(file({ work: false })), "Discard all…"));
 
   panel.status.staged = [];
   panel.status.unstaged = [{ mark: "U" }];
-  action(options(file({ mark: "U" })), "Discard All…").act();
+  action(options(file({ mark: "U" })), "Discard all…").act();
   assert.equal(overlay.props.confirm.untrackedOnly, true);
 });
 
@@ -249,7 +259,7 @@ test("the work menu opens a confirmation that opts into untracked files per requ
     return el;
   };
   const cx = { focus_handle: () => ({ focus() {} }), stop_propagation() {}, notify() {} };
-  const host = { ScrollHandle: { new: () => ({ scroll_to_item() {} }) }, div: make, h_flex: make, v_flex: make, svg: make, Checkbox: { new: make },
+  const host = { ScrollHandle: { new: () => ({ scroll_to_item() {} }) }, div: make, h_flex: make, v_flex: make, svg: make, Checkbox: { new: make }, C: { esc: make, button: make },
     theme: () => ({}), closeOverlay() {}, openOverlay: data => { overlay = data; },
     ops: { request: data => { requested = data; } }, forgeOf: () => ({}) };
   const menu = view(source("menu"), { ...host, props: () => ({ menu: {
@@ -260,7 +270,7 @@ test("the work menu opens a confirmation that opts into untracked files per requ
   keydown({ key: "up" }, cx);
   keydown({ key: "enter" }, cx);
   assert.equal(overlay.kind, "dialog");
-  assert.equal(overlay.props.confirm.button, "Discard All");
+  assert.equal(overlay.props.confirm.button, "Discard all");
   assert.equal(requested, undefined);
 
   const open = (extra = {}) => {

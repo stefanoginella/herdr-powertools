@@ -126,7 +126,7 @@ function toggleLikedSong(expected) {
   const key = 0x0b; // kVK_ANSI_B
   const down = $.CGEventCreateKeyboardEvent(null, key, true);
   const up = $.CGEventCreateKeyboardEvent(null, key, false);
-  if (!down || !up) throw new Error("macOS could not create Spotify's Like/Unlike shortcut. Try again.");
+  if (!down || !up) throw new Error("macOS could not create Spotify's like / unlike shortcut. Try again.");
   const flags = $.kCGEventFlagMaskAlternate | $.kCGEventFlagMaskShift;
   $.CGEventSetFlags(down, flags);
   $.CGEventSetFlags(up, flags);

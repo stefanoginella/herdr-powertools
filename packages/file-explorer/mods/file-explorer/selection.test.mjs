@@ -341,10 +341,10 @@ test("the menu of several selected acts on all of them, and nothing for one alon
   const cx = { write_to_clipboard: text => clipboard.push(text) };
   const menu = { root: "/p", path: null, project: "/p", paths: ["a", "a/x", "b"], selection: [{ path: "a", dir: true }, { path: "b", dir: false }] };
   const local = make(true)(menu);
-  assert.deepEqual(Array.from(local).map(r => r.section ?? r.label), ["3 items", "Copy", "Copy Path", "Copy Relative Path", "Move to Trash"]);
+  assert.deepEqual(Array.from(local).map(r => r.section ?? r.label), ["3 items", "Copy", "Copy path", "Copy relative path", "Move to Trash"]);
   const choose = (rows, label) => rows.find(r => r.label === label).act(cx);
-  choose(local, "Copy Path");
-  choose(local, "Copy Relative Path");
+  choose(local, "Copy path");
+  choose(local, "Copy relative path");
   assert.deepEqual(clipboard, ["/p/a\n/p/a/x\n/p/b", "a\na/x\nb"]);
   assert.equal(toasts[0].title, "Copied the paths of 3 items");
   choose(local, "Copy");
@@ -354,8 +354,8 @@ test("the menu of several selected acts on all of them, and nothing for one alon
     { op: "trash", root: "/p", paths: ["a", "b"] },
   ]);
   const remote = make(false)({ ...menu, on: "vps" });
-  assert.deepEqual(Array.from(remote).map(r => r.section ?? r.label), ["3 items", "Copy Path", "Copy Relative Path", "Delete Permanently…"]);
-  choose(remote, "Delete Permanently…");
+  assert.deepEqual(Array.from(remote).map(r => r.section ?? r.label), ["3 items", "Copy path", "Copy relative path", "Delete permanently…"]);
+  choose(remote, "Delete permanently…");
   assert.deepEqual(plain(asked), [["/p", "vps", [{ path: "a", dir: true }, { path: "b", dir: false }]]]);
   // One item's menu: to the Trash at once where there is one, else the question.
   const one = make(true)({ root: "/p", path: "b", dir: false });

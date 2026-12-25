@@ -24,7 +24,7 @@ function items(target) {
   const toProgram = term?.labels?.["herdr.right-click"] === "program";
   return [
     ...(inTab ? [
-      ["Rename", "square-pen", "pane.rename", { pane }],
+      ["Rename…", "square-pen", "pane.rename", { pane }],
       ["Split right", "panel-right", "pane.split", { direction: "right", pane }],
       ["Split down", "panel-bottom", "pane.split", { direction: "down", pane }],
       ["Zoom", "square", "pane.zoom", { pane }],

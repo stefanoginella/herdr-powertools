@@ -287,7 +287,7 @@ test("the rail ends with the expand row only while the agents are under their sp
   };
   const idle = { enabled: () => false, waiting: () => false };
   const panel = view(source("./main.js"), {
-    h_flex: element, v_flex: element, div: element, svg: element,
+    h_flex: element, v_flex: element, div: element, svg: element, C: { icon: element, chrome: (name) => name },
     model: {}, stacks: idle, opening: idle, checking: () => true, theme: () => ({}),
     layout: () => ({ cloned_from: { name: "main" }, children: [{ id: "sidebar", size: { px: width } }] }),
     shared: (key) => state[key], run: (...args) => ran.push(args),

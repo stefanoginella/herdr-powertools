@@ -18,6 +18,7 @@ import {
   theme,
 } from "herdr";
 import { cancel, discover, request } from "./client.js";
+import * as C from "./controls.js";
 import * as fieldKeys from "./fieldkeys.js";
 import { ENGINE, connection, describe, panelPath, secretOf, shownTable, spaceFolders, unclaimed } from "./model.js";
 import { Confirm, Launch, Menu, menuHeight } from "./overlays.js";
@@ -58,7 +59,9 @@ export default class Explorer extends View {
     const Other = p?.menu ? Menu : p?.confirm ? Confirm : p?.overlay && !p.tab ? Launch : null;
     if (Other) return void (this.other = new Other(p, cx));
     if (p?.tab) this.viewer = new Viewer(p, cx);
-    // A layout may say outright that the panel has no frame of its own (render()).
+    // Where Tab starts and ends in the panel, whose list takes no keys (draw()).
+    this.handle = cx.focus_handle();
+    // A layout may say outright that the panel has no frame of its own (draw()).
     this.bare = p?.bare === true;
     // Keyring entries of `keyring:new` being deleted (sweep()), and those deleted, whose
     // notes the next render drops: after an await, localStorage may answer for another copy.
@@ -123,15 +126,18 @@ export default class Explorer extends View {
   }
 
   // Looks for the databases of the project the space is in now: where its terminals are,
-  // not the folder it was made in. Asked again when a terminal moves (render()).
+  // not the folder it was made in. Asked again when a terminal moves (draw()). `looking` is set
+  // until the answer is there: the header's spinner.
   find(space, cx) {
     const folders = spaceFolders(space, panes());
     this.at = folders.join("\n");
     const current = this.discovery;
     const looking = (this.looking = {});
+    cx.notify();
     cx.spawn(async (cx) => {
       const found = await discover(folders, home()).catch(() => []);
       if (current !== this.discovery || looking !== this.looking) return;
+      this.looking = null;
       // The open connection stays the same object, so it stays open.
       const kept = (c) => this.found.find((x) => JSON.stringify(x) === JSON.stringify(c)) ?? c;
       this.found = found.filter((c) => !this.saved.some((s) => s.Port === c.Port)).map(kept);
@@ -141,7 +147,8 @@ export default class Explorer extends View {
     });
   }
 
-  // `conn`: the connection an error belongs to, drawn under its row. None: at the top.
+  // `conn`: the connection an error belongs to, drawn under its row. None: at the top. An error
+  // about what is in the form names its `fields`.
   work(cx, fn, conn = null) {
     const ticket = this.discovery;
     this.error = null;
@@ -149,7 +156,7 @@ export default class Explorer extends View {
       try {
         await fn(() => ticket === this.discovery && focused()?.space === this.space, cx);
       } catch (e) {
-        if (ticket === this.discovery) this.error = { text: e.message, conn };
+        if (ticket === this.discovery) this.error = { text: e.message, conn, fields: e.fields };
       }
       cx.notify();
     });
@@ -413,7 +420,7 @@ export default class Explorer extends View {
         .min_w(0)
         .gap(3)
         .child(div().text_size(11).text_color(t.muted).child(FIELDS[i]))
-        .child(field(this.fields[i]));
+        .child(field(this.fields[i], this.error?.fields?.includes(i)));
     const from = c.Source && c.Source !== "Host" ? " · " + c.Source : "";
     return v_flex()
       .id("server")
@@ -485,7 +492,7 @@ export default class Explorer extends View {
       .pr(8)
       .gap(6)
       .items_center()
-      .rounded(6)
+      .rounded(7)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .active((s) => s.bg(t.selected))
@@ -508,11 +515,11 @@ export default class Explorer extends View {
           .child([d.engine, d.where, d.from].filter(Boolean).join(" · ")),
       );
     if (this.hidden || !this.saved.includes(c)) return el;
-    const tip = c.Engine === "sqlite" ? "Forget this connection…" : "Edit or forget this connection…";
+    const tip = c.Engine === "sqlite" ? "Forget this connection" : "Edit or forget this connection";
     return el
       .pr(2)
       .on_mouse_down("right", () => this.menu(c))
-      .child(icon("more" + i, ICON("more"), tip, () => this.menu(c), { size: 22, color: t.dim }));
+      .child(icon("more" + i, ICON("more"), tip, () => this.menu(c), { place: "row" }));
   }
 
   // What an open connection holds: a new query, then its tables, the one the pane shows
@@ -524,7 +531,7 @@ export default class Explorer extends View {
       .id("query")
       .h(ROW)
       .flex_none()
-      .pl(19)
+      .pl(20)
       .pr(2)
       .gap(4)
       .items_center()
@@ -552,7 +559,7 @@ export default class Explorer extends View {
       tables.child(
         h_flex()
           .id("table" + j)
-          .h(24)
+          .h(ROW)
           .flex_none()
           .w_full()
           .min_w(0)
@@ -560,7 +567,7 @@ export default class Explorer extends View {
           .pr(8)
           .gap(7)
           .items_center()
-          .rounded(6)
+          .rounded(7)
           .cursor_pointer()
           .when(on, (e) => e.bg(t.selected))
           .hover((s) => s.bg(t.hover))
@@ -574,7 +581,6 @@ export default class Explorer extends View {
           .child(div().flex_1().min_w(0).truncate().when(on, (e) => e.font_medium()).child(title)),
       );
     });
-    const note = (text) => div().flex_none().pl(27).pr(8).py(5).text_size(12).text_color(t.dim).child(text);
     const turn = (id, text, page) =>
       div()
         .id(id)
@@ -596,14 +602,20 @@ export default class Explorer extends View {
           cx.notify();
         })
         .child(text);
-    if (this.tables && !this.tables.length) tables.child(note(this.filter ? "No tables match" : "No tables"));
+    if (this.tables && !this.tables.length)
+      tables.child(C.message(t, this.filter ? "No tables match" : "No tables").flex_none().pl(27));
     if (this.tables && this.page) tables.child(turn("prev", "Previous tables", this.page - 1));
     if (this.tables && this.more) tables.child(turn("more", "More tables", this.page + 1));
     out.push(tables);
     return out;
   }
 
+  // Tab goes around the controls and the fields of the panel, or of the pane.
   render(cx) {
+    return C.tabbed(this, cx, this.viewer?.keys ?? this.handle, () => this.draw(cx));
+  }
+
+  draw(cx) {
     if (this.other) return this.other.render();
     if (this.store) this.persist(cx);
     if (this.cleared.size || this.settled.size) {
@@ -641,8 +653,11 @@ export default class Explorer extends View {
     const root = v_flex().id("databases").size_full().min_h(0).overflow_hidden();
     root.text_size(12.5).text_color(t.foreground);
     if (!bare) root.rounded(10).bg(t.background).border_1().border_color(t.border);
+    // Not on the list: a click there would take the keyboard from the terminal.
+    root.child(div().id("keys").size(0).flex_none().track_focus(this.handle));
     if (none) return root.child(this.head(t, bare)).child(none);
-    const say = (text) => div().px(14).py(8).text_size(12).text_color(t.dim).child(text);
+    // Under the title.
+    const say = (text, error) => div().flex_none().px(6).child(C.message(t, text, error));
     if (space.id !== this.space && !checking()) {
       if (this.loading !== space.id) {
         this.loading = space.id;
@@ -683,7 +698,9 @@ export default class Explorer extends View {
         this.hidden
           ? []
           : [
-              icon("reload", ICON("refresh"), "Look for this space's databases again", (cx) => this.load(space, cx)),
+              icon("reload", ICON("refresh"), "Look for this space's databases again", (cx) => this.load(space, cx), {
+                spin: Boolean(this.looking),
+              }),
               icon("host", ICON("add-server"), "Add a server…", () => this.edit()),
               icon("file", ICON("add-file"), "Open a SQLite file…", (cx) => this.pick(cx)),
             ],
@@ -693,14 +710,7 @@ export default class Explorer extends View {
     const found = this.found || [];
     const all = [...saved, ...found];
     if (this.error && (this.form || !all.includes(this.error.conn)))
-      root.child(
-        div()
-          .px(14)
-          .py(5)
-          .text_size(11.5)
-          .text_color(t.blocked)
-          .child(this.hidden ? "Database request failed" : this.error.text),
-      );
+      root.child(say(this.hidden ? "Database request failed" : this.error.text, true));
     if (this.hidden) root.child(say("Names hidden · Browse only"));
     if (this.form && !this.hidden) return root.child(this.server(t, this.form, this.editing));
     if (!all.length && this.hidden) return root.child(say("No databases yet"));
@@ -721,29 +731,23 @@ export default class Explorer extends View {
           },
         ),
       );
+    if (!this.hidden) root.child(h_flex().flex_none().px(12).pb(6).child(finder(this.search)));
     const list = v_flex().id("connections").flex_1().min_h(0).px(5).pb(5).overflow_y_scrollbar();
     // Saved by the person, then found running: each part under its own small heading.
     const part = (name, tip, items, from) => {
       if (!items.length) return;
-      list.child(heading(name, tip));
+      list.child(heading(name, items.length, tip));
       items.forEach((c, n) => {
         list.child(this.row(t, c, from + n));
         if (this.error?.conn === c)
           list.child(
-            div()
-              .pl(27)
-              .pr(8)
-              .pb(4)
-              .text_size(11.5)
-              .text_color(t.blocked)
-              .child(this.hidden ? "Database request failed" : this.error.text),
+            C.message(t, this.hidden ? "Database request failed" : this.error.text, true).flex_none().pl(27),
           );
         if (this.active === c) list.children(this.inside(t, c));
       });
     };
     part("Saved", "Connections you added in this space", saved, 0);
     part("Found", "Running DDEV and Docker Compose databases of this space's folder", found, saved.length);
-    if (!this.hidden) root.child(h_flex().flex_none().px(12).pb(6).child(finder("find", this.search)));
     return root.child(list);
   }
 }

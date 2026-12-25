@@ -3,6 +3,7 @@ import { EditorState, Editor, InputState, h_flex, v_flex, ScrollHandle, Scrollba
 import { focused, shared, setShared, theme, window as app } from "herdr";
 import { alias, MASK, privateCell, privateConnection, privateType } from "./privacy.js";
 import { cancel, request } from "./client.js";
+import * as C from "./controls.js";
 import {
   cellText,
   columnWidths,
@@ -60,7 +61,7 @@ export class Viewer {
     this.count = 0;
     this.serial = 0;
     this.history = [];
-    // The grid's keyboard, which a click on a cell gives it.
+    // The grid's keyboard, which a click on a cell gives it. With no grid, the pane's.
     this.keys = cx.focus_handle();
     const kept = sessionFrom(localStorage.getItem(STORE));
     this.count = kept.count;
@@ -364,28 +365,13 @@ export class Viewer {
       const on = item === tab;
       const title = hidden ? (item.Table ? alias("table", item.Table) : "Query " + item.n) : item.title;
       const connection = hidden ? privateConnection(item.Conn) : describe(item.Conn);
-      const close = h_flex()
-        .id("close" + i)
-        .size(18)
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .rounded(5);
-      if (on || this.hot === item.n) {
-        close.text_color(t.dim).child(svg(CHROME("x")).size(11).flex_none());
-        if (item.task) close.opacity(0.4);
-        else
-          close
-            .cursor_pointer()
-            .tooltip("Close")
-            .hover((s) => s.bg(t.raised).text_color(t.foreground))
-            .active((s) => s.bg(t.hover))
-            .on_click((_, cx) => {
-              cx.stop_propagation();
-              this.shut(item);
-              cx.notify();
-            });
-      }
+      const close =
+        on || this.hot === item.n
+          ? icon("close" + i, "mods/pane/close.svg", "Close", () => this.shut(item), {
+              place: "row",
+              off: Boolean(item.task),
+            })
+          : div().size(20).flex_none();
       list.child(
         h_flex()
           .id("tab" + i)
@@ -469,8 +455,8 @@ export class Viewer {
   }
 
   // A write waits for its review: what it is and the engine's warning, the connection in
-  // full, the exact statement in the terminals' font, and the buttons at the end. Nothing
-  // here runs on Enter.
+  // full, the exact statement in the terminals' font, and the buttons at the end. Enter in
+  // its field runs nothing.
   review(t, tab) {
     const p = tab.pending;
     // The statement's box is as tall as its lines, up to six: a scroll area has no height of
@@ -538,7 +524,7 @@ export class Viewer {
     return el.child(
       actions.child(
         button("apply", "Execute " + p.Write, (cx) => this.load(tab, cx, "apply", p.sql), {
-          kind: "danger",
+          kind: "red",
           tip: "Run this statement on the database",
         }),
       ),
@@ -564,7 +550,9 @@ export class Viewer {
     this.show(cx);
     const tab = this.current;
     if (!tab)
-      return root.child(empty("No table or query open", "Choose a table or New SQL query in the Databases panel."));
+      return root
+        .track_focus(this.keys)
+        .child(empty("No table or query open", "Choose a table or New SQL query in the Databases panel."));
     // A table tab that came back with the pane asks for its rows the first time it is
     // shown. A refused request (the pane left meanwhile) leaves it for the next time.
     if (tab.resumed && !tab.task && !tab.asking) {
@@ -588,17 +576,22 @@ export class Viewer {
     root.child(this.tabStrip(t, tab, hidden)).child(this.where(t, tab, hidden));
     // One spot, always there: the running request and its Cancel, else what went wrong, else
     // what the last request said. Under the editor, or under a table's toolbars.
-    const status = h_flex().id("status").min_h(28).flex_none().items_center().px(12).text_size(11.5);
-    const say = (text, color) => status.child(div().flex_1().min_w(0).py(4).text_color(color).child(text));
-    if (busy) status.child(working("Working…", () => cancel(tab.task)));
-    else if (tab.error) say(hidden ? "Database request failed" : tab.error, t.blocked);
-    else if (hidden) say(tab.editor ? "SQL and history hidden · Run disabled" : "Names hidden · Browse only", t.muted);
-    else if (tab.message) say(tab.message, t.muted);
-    if (tab.editor && hidden) root.child(status);
+    // Built where it is drawn: Tab goes in the order the controls are built.
+    const status = () => {
+      const el = h_flex().id("status").min_h(28).flex_none().items_center().px(12).text_size(11.5);
+      const say = (text, color) => el.child(div().flex_1().min_w(0).py(4).text_color(color).child(text));
+      if (busy) return el.child(working("Working…", () => cancel(tab.task)));
+      if (tab.error) return say(hidden ? "Database request failed" : tab.error, t.ansi1);
+      if (hidden) return say(tab.editor ? "SQL and history hidden · Run disabled" : "Names hidden · Browse only", t.muted);
+      return tab.message ? say(tab.message, t.muted) : el;
+    };
+    // Tab stops at `keys` too: with no grid to have it (grid()), the keyboard would be lost.
+    if (pending || !g) root.track_focus(this.keys);
+    if (tab.editor && hidden) root.child(status());
     else if (tab.editor) {
       root
         .child(div().flex_none().border_t(1).border_b(1).border_color(t.border).child(Editor.new(tab.editor).h(145)))
-        .child(status);
+        .child(status());
       if (!pending) {
         const run = (action) => (cx) => this.load(tab, cx, action, selection(tab.editor));
         const tools = rest(bar("actions"))
@@ -637,7 +630,8 @@ export class Viewer {
               this.uncount(tab);
               this.load(tab, cx);
             },
-            busy,
+            // A click on the view that is shown reads its rows again.
+            { ...still, again: true },
           ),
         ),
       );
@@ -652,7 +646,7 @@ export class Viewer {
               }),
             ),
         );
-      root.child(status);
+      root.child(status());
     }
     if (pending) return root.child(this.review(t, tab));
     if (!g) return root;
@@ -723,9 +717,7 @@ export class Viewer {
     list.border_color(t.border).overflow_y_scrollbar();
     const mine = this.history.filter((h) => JSON.stringify(h.Conn) === JSON.stringify(tab.Conn));
     if (!mine.length)
-      return list.child(
-        div().px(7).py(5).text_size(12).text_color(t.dim).child("No query has run on this connection yet."),
-      );
+      return list.child(C.message(t, "No query has run on this connection yet."));
     mine.forEach(({ SQL }, i) => {
       const row = h_flex().id("history" + i).h(22).flex_none().w_full().min_w(0).px(7).items_center().rounded(5);
       row

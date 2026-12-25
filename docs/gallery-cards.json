@@ -96,7 +96,7 @@
     ]
   },
   "back-and-forward": {
-    "caption": "Return to the tab and pane you left, or jump to a recent workspace.",
+    "caption": "Return to the tab and pane you left, or jump to a recent space.",
     "shots": [
       {"picture": "workspace-tools", "crop": [422, 793, 464, 213], "at": [613, 208], "width": 574},
       {"picture": "workspace-tools", "crop": [941, 857, 209, 78], "at": [900, 491], "width": 300}

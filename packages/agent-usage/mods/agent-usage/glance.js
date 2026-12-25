@@ -21,10 +21,11 @@
 // Each subscription has a row for its most urgent window. The shared footer previews the
 // hovered row. The rail keeps every icon and percentage, with the full reading on hover.
 
-import { div, svg } from "gpui-kit";
+import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { layoutOptions, readTextFile, exec, home, theme, settings, layout, run, checking, agents, shared, setShared, window as app } from "herdr";
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, limitRows, widgetForecast, levelColor, dur } from "./limits.js";
+import * as C from "./controls.js";
 import { agentIcon } from "./usage-icon.js";
 import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
 import { quotaPrefs, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, settingsSources, mergeAgy, codexFiveHour, ompFlags, MISTRAL_LOGIN, logInToMistral } from "./subscriptions.js";
@@ -65,6 +66,8 @@ function find(node, id) {
 }
 // The sidebar's rail goes by its width, as in spaces-sidebar.
 const sidebarWidth = () => find(layout(), "sidebar")?.size?.px ?? Infinity;
+// The least width of a rail in which "Log in" stands beside its icon.
+const RAIL_ONE_LINE = 72;
 
 function snapshotCodex(s) {
   const w = s?.weeks?.codex;
@@ -586,14 +589,10 @@ export default class Glance {
   open() { run("mod.open", { name: "agent-usage" }); }
 
   refreshButton(t) {
-    const b = div().id("usage-refresh").size(18).flex_none().flex().items_center().justify_center().rounded(4).text_color(t.muted)
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
-        if (!this.inFlight) cx.spawn(async (cx) => this.look(cx, true, true));
-      });
-    if (this.refreshing) return b.tooltip("Refreshing usage").child(svg("mods/workspace-chrome/spinner.svg").size(12).spin(900));
-    return b.cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground))
-      .tooltip("Refresh usage").child(svg("mods/agent-usage/refresh.svg").size(12));
+    const busy = Boolean(this.refreshing);
+    return C.icon(t, "usage-refresh", "mods/agent-usage/refresh.svg", busy ? "Refreshing usage" : "Refresh usage", (cx) => {
+      if (!this.inFlight) cx.spawn(async (cx) => this.look(cx, true, true));
+    }, { place: "row", spin: busy, still: busy }).text_color(t.dim);
   }
 
   // The widget itself opens the dialog on a click.
@@ -602,11 +601,10 @@ export default class Glance {
     logInToMistral(run, setShared, home());
   }
 
-  loginButton(t, h = 15) {
-    return h_flex().id("usage-mistral-login").h(h).px(7).flex_none().items_center().rounded(4)
-      .bg(t.solid).text_color(t.solid_foreground).text_size(10.5).font_semibold()
-      .tab_index(0).role("button").accessibility_label("Log in to Mistral").cursor_pointer()
-      .hover((st) => st.bg(t.accent)).on_click((_e, cx) => this.logIn(cx)).child("Log in");
+  // In the narrowest rail (44 px) the button has less padding, or its ends would be cut.
+  loginButton(t) {
+    const b = C.button(t, "usage-mistral-login", "Log in", (cx) => this.logIn(cx), { kind: "primary", place: "panel", name: "Log in to Mistral" }).h(20);
+    return sidebarWidth() < RAIL_ONE_LINE ? b.px(4) : b;
   }
 
   track(t, x, h, tickH) {
@@ -630,11 +628,15 @@ export default class Glance {
   }
 
   side(t, rows, width) {
-    const el = v_flex().id("usage-side").size_full().px(16).justify_center().gap(4).cursor_pointer()
+    // The part that lights up is as wide as a space's row, and its content starts and ends where a row's does.
+    const block = (inner) => v_flex().size_full().px(8).child(inner);
+    const el = v_flex().id("usage-side").size_full().px(8).rounded(7).justify_center().gap(4).cursor_pointer()
       .hover((st) => st.bg(t.hover)).on_click(() => this.open());
-    if (!rows.length) return el.child(h_flex().items_center()
-      .child(div().flex_1().text_size(11.5).text_color(t.dim).child(this.allHidden ? "Limits hidden" : "No reading yet"))
-      .child(this.refreshButton(t)));
+    // The icon in the button ends on that line, not the button's box.
+    const refresh = this.refreshButton(t).mr(-4);
+    if (!rows.length) return block(el.child(h_flex().items_center()
+      .child(div().flex_1().text_size(12).text_color(t.dim).child(this.allHidden ? "Limits hidden" : "No reading yet"))
+      .child(refresh)));
 
     const mono = MONO();
     const preview = (row, x) => row.id(`usage-row-${x.agent}`)
@@ -655,14 +657,15 @@ export default class Glance {
       if (!x.reset && !x.login) row.child(this.track(t, x, 4, 8));
       el.child(row);
     } else {
-      el.gap(5);
+      // With a "Log in" row the block still fits in SIDE_H.
+      el.gap(rows.some((x) => x.login) ? 4 : 5);
       // The names' column is as wide as the longest name ("Copilot Chat"), up to 45% of the row,
       // and the bars start a clear gap after it.
       const longest = Math.max(...rows.map((x) => x.label.length));
       const nameW = Math.min(Math.round((width - 32) * 0.45), Math.max(width < 210 ? 62 : 74, 17 + Math.ceil(longest * 11.5 * 0.56)));
       const list = this.scrollRows(rows) ? v_flex().id("usage-scroll").flex_1().min_h(0).gap(5).overflow_y_scroll() : el;
       for (const x of rows) {
-        const row = preview(h_flex().h(x.login ? 15 : 13).flex_none().gap(width < 210 ? 6 : 10).items_center(), x);
+        const row = preview(h_flex().h(x.login ? 20 : 13).flex_none().gap(width < 210 ? 6 : 10).items_center(), x);
         row.child(h_flex().w(nameW).flex_none().gap(5).items_center()
           .child(agentIcon(x.agent, 12))
           .child(div().min_w(0).truncate().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.label)))
@@ -690,19 +693,21 @@ export default class Glance {
     const working = agents().filter((a) => a.status === "working").length;
     if (working) footer.child(div().size(5).rounded(2.5).flex_none().bg(t.working).loop("opacity", { from: 0.25, to: 1, period: 1600 }))
       .child(div().flex_none().text_color(t.muted).child(String(working)));
-    return el.child(footer.child(this.refreshButton(t)));
+    return block(el.child(footer.child(refresh)));
   }
 
   rail(t, rows) {
-    const el = v_flex().id("usage-rail").flex_1().min_h(0).w_full().items_center().gap(2).cursor_pointer()
+    const el = v_flex().id("usage-rail").flex_1().min_h(0).w_full().rounded(6).items_center().gap(2).cursor_pointer()
       .hover((st) => st.bg(t.hover)).on_click(() => this.open());
-    if (this.scrollRows(rows)) el.overflow_y_scroll();
+    // In the narrowest rail "Log in" stands under its icon, and that leaves too little room for another row.
+    const tall = sidebarWidth() < RAIL_ONE_LINE && rows.length > 1 && rows.some((x) => x.login);
+    if (tall || this.scrollRows(rows)) el.overflow_y_scroll();
     else el.justify_center();
     if (!rows.length) return el.tooltip(this.allHidden ? "Limits hidden" : "No reading yet").child(div().text_size(11.5).text_color(t.dim).child("—"));
     for (const x of rows) {
       if (x.login) {
-        el.child(v_flex().id("usage-rail-login").flex_none().items_center().gap(1).tooltip(this.tip(x))
-          .child(agentIcon(x.agent, 10)).child(this.loginButton(t, 13)));
+        el.child(h_flex().id("usage-rail-login").w_full().flex_none().flex_wrap().items_center().justify_center().gap(2).tooltip(this.tip(x))
+          .child(agentIcon(x.agent, 10)).child(this.loginButton(t)));
         continue;
       }
       el.child(v_flex().id(`usage-rail-${x.agent}`).flex_none().items_center().tooltip(this.tip(x))

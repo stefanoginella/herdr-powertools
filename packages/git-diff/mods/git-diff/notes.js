@@ -1,15 +1,14 @@
 // The editor and the list of saved feedback both belong to the branch comparison
 // that opened them. Clipboard output always identifies that comparison's pinned tip.
 import { div } from "gpui-kit";
-import { v_flex, h_flex, Textarea, TextareaState, Scrollbar } from "gpui-base";
+import { v_flex, h_flex, TextareaState, Scrollbar } from "gpui-base";
 import { closeOverlay, shared, setShared, theme } from "herdr";
+import * as C from "./controls.js";
 import * as diff from "./diff.js";
 import * as review from "./review.js";
 
 const read = (key) => shared(key) ?? {};
 const notesOf = (key) => read(key).notes ?? [];
-const button = (id, label, t, action, enabled = true) => div().id(id).flex_none().px(9).py(5).rounded(6).text_size(12)
-  .text_color(enabled ? t.foreground : t.dim).when(enabled, (e) => e.bg(t.raised).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(action)).child(label);
 
 export default class ReviewNotes {
   init(p, git, cx) {
@@ -93,50 +92,58 @@ export default class ReviewNotes {
     const key = this.info.key, state = read(key);
     this.copied = false;
     setShared(key, { ...state, notes: (state.notes ?? []).filter((n) => n.id !== id) });
+    // The button is gone with its note: the dialog keeps the keyboard.
+    this.handle.focus();
     cx.notify();
   }
 
   render(cx) {
     const t = theme(), i = this.info;
-    const panel = v_flex().id("review-notes").track_focus(this.handle).w_full().h_full().min_h(0).p(14).gap(9)
+    const panel = v_flex().id("review-notes").track_focus(this.handle).w_full().h_full().min_h(0).p(18).gap(9)
       .bg(t.popover).text_color(t.foreground).text_size(12.5);
-    const title = (s) => div().font_semibold().text_size(15).truncate().child(s);
+    const title = (s) => h_flex().flex_none().gap(8).items_center()
+      .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(s)).child(C.esc(t, () => closeOverlay(this.id)));
     if (this.input) {
       const a = this.anchor;
       return panel.child(title("Add review note"))
         .child(h_flex().gap(6).items_center().child(div().flex_1().truncate().child(i.path))
-          .children(i.choices.map((at) => button("side-" + at.side, (a === at ? "✓ " : "") + at.side + " line " + at.line, t,
-            (_e, cx) => { this.anchor = at; this.input.focus(); cx.notify(); }))))
+          .children(i.choices.map((at) => {
+            const label = (at.side === "old" ? "Old" : "New") + " line " + at.line;
+            return C.button(t, "side-" + at.side, label, () => { this.anchor = at; this.input.focus(); },
+              a === at ? { icon: C.chrome("check"), name: label + ", chosen" } : {});
+          })))
         .child(div().truncate().text_color(t.dim).child(a.text || "(empty line)"))
-        .child(Textarea.new(this.input).flex_1().min_h(40).px(8).py(6).border_1().border_color(t.input).rounded(6).bg(t.background))
-        .child(h_flex().gap(6).justify_end().child(button("cancel", "Cancel", t, () => closeOverlay(this.id)))
-          .child(button("save", "Save note", t, () => this.save(), Boolean(this.input.value().trim()))));
+        .child(C.field(t, this.input).flex_none().h(56))
+        .child(h_flex().gap(8).justify_end().child(C.button(t, "cancel", "Cancel", () => closeOverlay(this.id)))
+          .child(C.button(t, "save", "Save note", () => this.save(), { kind: "primary", off: !this.input.value().trim() })));
     }
     const notes = notesOf(i.key), chosen = notes.filter((n) => this.checked.get(n.id)?.line && !this.excluded.has(n.id));
     this.checkNew(notes, cx);
     return panel.child(title("Review notes · " + review.branchName(i.source.branch)))
       .child(div().text_color(t.dim).child("Reviewed revision " + i.tip.slice(0, 12)))
       .child(div().flex_1().min_h(0).relative().child(v_flex().id("review-note-list").absolute().inset_0().overflow_y_scroll().gap(8)
-        .when(!notes.length, (e) => e.child(div().text_color(t.dim).child("Click a changed line to add a note.")))
+        .when(!notes.length, (e) => e.child(C.message(t, "Click a changed line to add a note.")))
         .children(notes.map((n) => {
           const c = this.checked.get(n.id), loc = c?.line || n.anchor.line;
           const status = c?.stale ? "Outdated" : c?.error ? "Could not verify" : c?.line ? "" : "Checking…";
+          const at = n.path + ":" + loc + " (" + n.anchor.side + ")", ready = Boolean(c?.line), path = div().truncate().child(at);
+          // The path is the checkbox's label, cut at the room it has in this dialog. A disabled
+          // checkbox is dimmed: there the path is beside it, and stays readable.
+          const pick = C.checkbox(t, "pick-" + n.id, ready ? path.flex_none().max_w(360) : "", ready && !this.excluded.has(n.id), (_cx, yes) => {
+            if (yes) this.excluded.delete(n.id); else this.excluded.add(n.id);
+            this.copied = false;
+          }, { off: !ready, name: "Copy the note on " + at });
           return v_flex().flex_none().p(7).gap(4).rounded(5).bg(t.surface)
             .child(h_flex().items_center().gap(5)
-              .child(button("pick-" + n.id, this.excluded.has(n.id) || !c?.line ? "□" : "✓", t, (_e, cx) => {
-                if (this.excluded.has(n.id)) this.excluded.delete(n.id); else this.excluded.add(n.id);
-                this.copied = false; cx.notify();
-              }, Boolean(c?.line)))
-              .child(div().flex_1().min_w(0).truncate().child(n.path + ":" + loc + " (" + n.anchor.side + ")"))
-              .when(Boolean(status), (e) => e.child(div().text_color(t.blocked).tooltip(c?.error || status).child(status)))
-              .child(button("remove-" + n.id, "Remove", t, (_e, cx) => this.drop(n.id, cx))))
+              .child(h_flex().flex_1().min_w(0).gap(5).items_center().child(pick).when(!ready, (e) => e.child(path.flex_1().min_w(0))))
+              .when(Boolean(status), (e) => e.child(div().text_color(c?.error ? t.ansi1 : t.blocked).tooltip(c?.error || status).child(status)))
+              .child(C.button(t, "remove-" + n.id, "Remove", (cx) => this.drop(n.id, cx))))
             .child(div().text_color(t.dim).truncate().child(n.anchor.text || "(empty line)")).child(div().child(n.body));
         }))).child(Scrollbar.vertical("review-note-list").absolute().inset_0()))
-      .child(h_flex().justify_end().gap(5)
-        .child(button("close", "Close", t, () => closeOverlay(this.id)))
-        .child(button("copy", this.copied ? "Copied" : `Copy review notes (${chosen.length})`, t, (_e, cx) => {
+      .child(h_flex().justify_end().gap(8)
+        .child(C.button(t, "copy", this.copied ? "Copied" : `Copy review notes (${chosen.length})`, (cx) => {
           cx.write_to_clipboard(review.feedback(i.source, i.tip, chosen.map((note) => ({ note, line: this.checked.get(note.id).line }))));
-          this.copied = true; cx.notify();
-        }, chosen.length > 0 && notes.every((n) => this.checked.has(n.id)))));
+          this.copied = true;
+        }, { off: !chosen.length || !notes.every((n) => this.checked.has(n.id)) })));
   }
 }

@@ -134,7 +134,7 @@ export default class ModelSettings {
         .child(button(t, `${id}-price-save`, "Save", cx => this.savePrice(cx), null, true))
         .when(Boolean(ownPrice(key)), el => el.child(button(t, `${id}-price-remove`, "Remove price", cx => { this.setPrice(key, null); stop(cx); })))
         .child(button(t, `${id}-price-cancel`, "Cancel", stop)))
-      .when(Boolean(this.usageError), el => el.child(caption(t, this.usageError, t.blocked)));
+      .when(Boolean(this.usageError), el => el.child(caption(t, this.usageError, t.ansi1)));
     // A model the last collection saw: what Agent Usage judged it, the person's say, and its
     // price when it counts as other.
     const judged = models.map(m => {
@@ -201,6 +201,6 @@ export default class ModelSettings {
               .child(button(t, "pattern-agent", "Claude or Codex", cx => this.addPattern("agent", cx)))
               .child(button(t, "pattern-price", "Price…", cx => this.pricePattern(prices, cx)))),
         ]))
-      .when(!this.pricing && Boolean(this.usageError), el => el.child(caption(t, this.usageError, t.blocked)));
+      .when(!this.pricing && Boolean(this.usageError), el => el.child(caption(t, this.usageError, t.ansi1)));
   }
 }

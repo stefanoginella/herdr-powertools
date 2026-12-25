@@ -1,4 +1,4 @@
-// Workspace spaces: stable colored avatars, worktrees under their checkout,
+// The spaces: stable colored avatars, worktrees under their checkout,
 // grouped by machine when more than one is known. After a space's name, the repo
 // its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list (or under each space, below). Click to
 // switch, right-click for its menu, drag to reorder.
@@ -23,6 +23,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, agents, terminals, setAgentOrder, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, layoutOptions, props, home, nextCommand, notify, checking } from "herdr";
+import * as C from "./controls.js";
 import * as model from "./model.js";
 import { needsGit, sh } from "./sh.js";
 import * as opening from "./open.js";
@@ -1002,8 +1003,8 @@ export default class Spaces extends View {
         || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
-    // Machine stats: a row under each machine header, from what the machine-stats package publishes.
-    // None in the rail, with the Machine stats switch off, or before a machine's first read
+    // Machine Stats: a row under each machine header, from what the machine-stats package publishes.
+    // None in the rail, with the Machine Stats switch off, or before a machine's first read
     // (so without the package, nothing shows).
     const showStats = !collapsed && (shared("powertools.features") ?? layoutOptions()).machine_stats !== false;
     // Not an old sample (stats-row.js, currentStats).
@@ -1060,15 +1061,15 @@ export default class Spaces extends View {
         .when(!collapsed, el => el.child(div().flex_1().truncate().child(shownM ?? "This computer"))
           .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
           .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
-            .child(div().max_w(140).truncate().child(repair?.error || "rebuilt ·"))
-            .child(div().id(`machine-connect-${m}`).text_color(repair?.error ? t.blocked : t.muted)
+            .child(div().max_w(140).truncate().when(Boolean(repair?.error), el => el.text_color(t.ansi1)).child(repair?.error || "rebuilt ·"))
+            .child(div().id(`machine-connect-${m}`).text_color(repair?.error ? t.ansi1 : t.muted)
               .hover(s => s.text_color(t.foreground))
               .tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.")
               .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
               .child(repair?.busy ? "Connecting…" : "Connect"))))
           .when(Boolean(side), el => el.child(side))
-          .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
+          .when(connected, el => el.child(h_flex().id(`machine-add-${m ?? "local"}`).w(14).h(18).flex_none().items_center().justify_center().rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child(svg("mods/workspace-chrome/plus.svg").size(12).flex_none())))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().rounded(7)
@@ -1299,13 +1300,13 @@ export default class Spaces extends View {
     return h_flex()
       .relative()
       .id(`folder-empty-${f.id}`)
-      .h(24)
       .flex_none()
       .pl(8 + INDENT * (depth + 1) + MARK_SIZE + MARK_GAP)
       .pr(8)
+      .py(8)
       .items_center()
       .rounded(7)
-      .text_size(11.5)
+      .text_size(12)
       .text_color(t.dim)
       .when(aimed && o.pos === "into", (el) => el.bg(t.selected))
       .when(aimed && o.pos === "after", (el) => el.child(this.line(t, "bottom", 0)))
@@ -1606,14 +1607,6 @@ export default class Spaces extends View {
     if (changed) setShared("space.colors", colors);
   }
 
-  // A heading button, as sheet-side draws them.
-  button(t, id, glyph, label, action) {
-    return h_flex().id(id).size(26).flex_none().items_center().justify_center().rounded(7)
-      .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(label)
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action)
-      .child(svg(`mods/workspace-chrome/${glyph}.svg`).size(15).flex_none());
-  }
-
   close() {
     return this.other?.close?.();
   }
@@ -1694,8 +1687,8 @@ export default class Spaces extends View {
         .on_mouse_down("right", () => this.menu("root"))
         .when(collapsed, el => el.justify_center())
         .when(!collapsed, el => el.child(div().flex_1().child("Spaces"))
-          .child(this.button(t, "folder-new", "folder-plus", "New folder", () => naming({ title: "New folder", on: here() }))))
-        .child(this.button(t, "space-new", "plus", "New space", () => run("space.new"))))
+          .child(C.icon(t, "folder-new", C.chrome("folder-plus"), "New folder…", () => naming({ title: "New folder", on: here() }), { place: "sidebar" })))
+        .child(C.icon(t, "space-new", C.chrome("plus"), "New space", () => run("space.new"), { place: "sidebar" })))
       .child(v_flex().id("spaces-list").flex_1().min_h(0).px(collapsed ? 0 : 8).pb(4).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
         // A block above (another mod's) growing, or the window resizing, shrinks this list and can push the active space out.
         .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })

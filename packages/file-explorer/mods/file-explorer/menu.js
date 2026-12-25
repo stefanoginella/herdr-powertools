@@ -37,22 +37,22 @@ function rows(m, apps, diffInstalled, localCopy) {
   const paste = (to, rule) => ({ label: `Paste in “${ops.base(to || m.root)}”`, icon: "paste", rule, act: () => ops.request({ op: "paste", root: m.root, on: m.on, to }) });
   // The same, for files picked in the system's file picker, which the panel opens: this copy is
   // gone before the person has picked anything.
-  const add = (to) => ({ label: "Add Files…", icon: "add", act: () => ops.request({ op: "pick", root: m.root, on: m.on, to }) });
+  const add = (to) => ({ label: "Add files…", icon: "add", act: () => ops.request({ op: "pick", root: m.root, on: m.on, to }) });
   const naming = (n) => openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 214, props: { naming: { root: m.root, on: m.on, ...n } } });
   // `into`: the folder, under root, the new file or folder is made in ("": root itself).
   const create = (into, rule) => [
-    { label: "New File…", icon: "file", rule, act: () => naming({ into, make: "file" }) },
-    { label: "New Folder…", icon: "folder", act: () => naming({ into, make: "folder" }) },
+    { label: "New file…", icon: "file", rule, act: () => naming({ into, make: "file" }) },
+    { label: "New folder…", icon: "folder", act: () => naming({ into, make: "folder" }) },
   ];
   // `folder`: the one, under root, the Search panel is asked to search ("": root itself).
-  const find = (folder) => ({ label: "Find in Folder…", icon: "find", act: () => {
+  const find = (folder) => ({ label: "Find in folder", icon: "find", act: () => {
     setShared(`${SEARCH}.ask`, { folder: folder ? ops.under(m.root, folder) : m.root, on: m.on ?? null, at: Date.now() });
     run(`${SEARCH}.open`);
   } });
   // The path as text, as Search's menu words and copies it: written here, with the click's `cx`,
   // on every system and for every machine. Its own group, apart from Copy (the file itself).
   const copyPath = (path, relative, rule) => ({
-    label: relative ? "Copy Relative Path" : "Copy Path", icon: "copy", rule,
+    label: relative ? "Copy relative path" : "Copy path", icon: "copy", rule,
     act: (cx) => ops.copyPath(cx, m.root, path, relative),
   });
   const share = ops.canShare(m.on);
@@ -62,9 +62,9 @@ function rows(m, apps, diffInstalled, localCopy) {
     ? { label: `Move to ${ops.trashName()}`, icon: "trash", rule, act: () => ops.request(items.length === 1
       ? { op: "trash", root: m.root, on: m.on, from: items[0].path }
       : { op: "trash", root: m.root, on: m.on, paths: items.map(i => i.path) }) }
-    : { label: "Delete Permanently…", icon: "trash", rule, act: () => askToDelete(m.root, m.on, items) };
+    : { label: "Delete permanently…", icon: "trash", rule, act: () => askToDelete(m.root, m.on, items) };
   // Several rows selected (`paths`, two or more, in the order drawn): what can be done to all of
-  // them at once. Nothing that takes one item (Rename, Open Diff, the apps). Their paths are
+  // them at once. Nothing that takes one item (Rename, Open diff, the apps). Their paths are
   // copied as text, all of them; what goes on the file clipboard or away is `selection`
   // ([{ path, dir }]), where a folder's own contents are left out: they go with it.
   if (m.paths?.length > 1) {
@@ -74,8 +74,8 @@ function rows(m, apps, diffInstalled, localCopy) {
       ? { op: "clip", root: m.root, on: m.on, from: outer[0].path }
       : { op: "clip", root: m.root, on: m.on, paths: outer.map(i => i.path) }) });
     out.push(
-      { label: "Copy Path", icon: "copy", rule: share, act: (cx) => ops.copyPaths(cx, m.root, paths, false) },
-      { label: "Copy Relative Path", icon: "copy", act: (cx) => ops.copyPaths(cx, m.root, paths, true) },
+      { label: "Copy path", icon: "copy", rule: share, act: (cx) => ops.copyPaths(cx, m.root, paths, false) },
+      { label: "Copy relative path", icon: "copy", act: (cx) => ops.copyPaths(cx, m.root, paths, true) },
       remove(outer, true),
     );
     return out;
@@ -83,13 +83,13 @@ function rows(m, apps, diffInstalled, localCopy) {
   if (m.path) {
     const name = ops.base(m.path), abs = ops.under(m.root, m.path);
     const actions = opening({ path: abs, dir: m.dir });
-    // The commits that changed the file, in the diff pane: under Open Diff, when there is one.
+    // The commits that changed the file, in the diff pane: under Open diff, when there is one.
     if (!m.dir && m.tab && m.history && diffInstalled) actions.unshift({
-      label: "Open History", icon: "history",
+      label: "Open history", icon: "history",
       act: () => ops.openPane(DIFF, m.tab, { root: m.history.root, on: m.on ?? null, source: { kind: "history", path: m.history.path } }),
     });
     if (!m.dir && m.tab && m.diff && diffInstalled) actions.unshift({
-      label: "Open Diff", icon: "diff",
+      label: "Open diff", icon: "diff",
       act: () => ops.openPane(DIFF, m.tab, { ...m.diff, on: m.on ?? null, source: { kind: "work" } }),
     });
     out.push({ section: name }, ...actions);
@@ -109,7 +109,7 @@ function rows(m, apps, diffInstalled, localCopy) {
       const open = app => ops.request({ op: "open", app, path: abs, dir: false, on: null, localCopy: true });
       out.push(
         { section: "Local copy on this Mac", rule: true },
-        { label: "Open with Default App", icon: "open", act: () => open("default") },
+        { label: "Open with default app", icon: "open", act: () => open("default") },
         { label: "Reveal in Finder", icon: "reveal", act: () => open("reveal") },
       );
     }

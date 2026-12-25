@@ -7,6 +7,7 @@ import * as rules from "./model-rules.js";
 import { readBirthday, showBirthday } from "./birthday.js";
 import { config } from "./app-config.js";
 import { view, events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
+import { controls } from "../../../../docs/tests/usage-host.mjs";
 
 const custom = { id: "studio", label: "Studio", targets: ["file"], extensions: [".js"],
   launch: { linux: { command: "studio", args: ["{path}"] }, macos: { bundle: "app.studio" } } };
@@ -31,7 +32,7 @@ test("Agent Usage renders inside the existing dialog with the saved preferences 
     return el;
   };
   const h = {
-    ...rules, ...registry, showBirthday, seenList: rules.seen, apps, shared: key => state[key], checking: () => false,
+    ...rules, ...registry, C: controls(node), showBirthday, seenList: rules.seen, apps, shared: key => state[key], checking: () => false,
     theme: () => ({}), settings: () => ({}), window: () => null, appHome: () => "/demo",
     props: () => ({ overlay: "o1", section: "usage", tab: "models", agent: "claude", model: "local-chat" }),
     div: node, h_flex: node, v_flex: node, icon: node, button: node, caption: node, segmented: node, input: node, row: node, section: node,
@@ -82,7 +83,7 @@ test("Settings checks the installed registry even when an old installation has a
   assert.equal(mod.usage.helpers.mistral, true);
 });
 
-test("Settings without Agent Usage falls back to External Apps on an old section link", async () => {
+test("Settings without Agent Usage falls back to External apps on an old section link", async () => {
   const mod = view(new URL("./main.js", import.meta.url), { ...registry, appHome: () => "/demo", readTextFile: async () => null });
   const { cx, settle } = events();
   mod.section = "usage";
@@ -157,7 +158,7 @@ test("Escape closes an open launcher form or the Restore question before the dia
   };
   const field = { new: ({ value }) => ({ value: () => value, focus: () => { keyboard = "field"; } }) };
   const mod = view(new URL("./main.js", import.meta.url), {
-    apps, theme: () => ({}), settings: () => ({}), shared: () => undefined, appHome: () => "/demo",
+    apps, C: controls(node), theme: () => ({}), settings: () => ({}), shared: () => undefined, appHome: () => "/demo",
     writeTextFile: () => new Promise((resolve, reject) => { write = { resolve, reject }; }),
     div: node, h_flex: node, v_flex: node, icon: node, caption: node, card: node, heading: node, input: node, row: node, toggle: node,
     button: (_t, id, _label, action) => { buttons.set(id, action); return node(); }, InputState: field, TextareaState: field,
@@ -217,7 +218,7 @@ test("Escape closes an open launcher form or the Restore question before the dia
   write.resolve();
   await settle();
 
-  // A form left open under External Apps is not on screen in another section.
+  // A form left open under External apps is not on screen in another section.
   mod.edit(null, cx);
   mod.section = "usage";
   keyboard = "dialog";

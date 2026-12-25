@@ -48,7 +48,7 @@ const texts = (node) => (node == null || node === false ? [] : typeof node === "
 // The row itself: a Popover's trigger (its first child), not the card.
 const rowTexts = (s) => texts(statsRow(s, {}).kids[0]);
 // A theme whose colors are their own names, to read which one an element took.
-const THEME = Object.fromEntries(["foreground", "muted", "dim", "border", "hover", "popover", "ansi4", "ansi5", "ansi13"].map((k) => [k, k]));
+const THEME = Object.fromEntries(["foreground", "muted", "dim", "border", "hover", "popover", "ansi1", "ansi4", "ansi5", "ansi13"].map((k) => [k, k]));
 // A row's columns as drawn: each figure's color and its bar's fill ("" for an empty bar).
 const columns = (s) => statsRow(s, THEME).kids[0].kids.map((col) => {
   const [top, bar] = col.kids;
@@ -64,6 +64,12 @@ test("a cut read that kept the disk shows the disk, with dashes for CPU and RAM"
 test("no figures at all: reading stats…", () => {
   assert.deepEqual(texts(statsRow(parseSh("os=mac\n"), {})), ["reading stats…"]);
   assert.deepEqual(texts(statsRow(null, {})), ["reading stats…"]);
+});
+
+test("a failed read says so in the error color, and a first read that is still to come does not", () => {
+  const failed = statsRow({ error: "timed out" }, THEME);
+  assert.deepEqual([texts(failed), failed.inks.text_color], [["stats unavailable"], "ansi1"]);
+  assert.equal(statsRow(null, THEME).inks.text_color, "dim");
 });
 
 test("the row: an icon and a figure for CPU, RAM and the disk, and for the GPU when it is read", () => {

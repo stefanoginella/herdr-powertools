@@ -137,7 +137,7 @@ test("both menus offer independent quick picks, with seven distinct choices and 
   for (const kind of ["space", "folder"]) {
     const choices = list(kind);
     assert.ok(!choices.some(r => r.label === "Color"));
-    assert.ok(choices.some(r => r.label === "Color & Icon…"));
+    assert.ok(choices.some(r => r.label === "Color & icon…"));
     for (const field of ["icon", "color"]) {
       const row = choices.find(r => r.quick === field);
       assert.equal(new Set(row.items).size, 7);

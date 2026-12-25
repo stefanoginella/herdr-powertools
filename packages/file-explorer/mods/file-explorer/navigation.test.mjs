@@ -204,7 +204,7 @@ function checkouts() {
 
 test("the Git diff action targets the clicked checkout, path and change group", () => {
   const { rows, menuFor, requests, commands, root, checkout, shown } = checkouts();
-  const diff = (menu, installed = true) => rows(menu, null, installed).find(row => row.label === "Open Diff");
+  const diff = (menu, installed = true) => rows(menu, null, installed).find(row => row.label === "Open diff");
   for (const path of ["clean.txt", "ignored.txt", "nested"]) assert.equal(diff(menuFor(path)), undefined);
   assert.equal(diff(menuFor("staged.txt"), false), undefined);
 
@@ -230,14 +230,14 @@ test("the Git diff action targets the clicked checkout, path and change group", 
 test("a file git has opens its history in the diff pane, by its checkout and its path there", () => {
   const { rows, menuFor, requests, commands, root, checkout, shown } = checkouts();
   const labels = (menu, installed = true) => Array.from(rows(menu, null, installed)).filter(row => row.act).map(row => row.label);
-  const history = (menu, installed = true) => rows(menu, null, installed).find(row => row.label === "Open History");
+  const history = (menu, installed = true) => rows(menu, null, installed).find(row => row.label === "Open history");
   // No commit changed a file git doesn't have yet, or one it ignores; a folder has no history.
   for (const path of ["new.txt", "ignored.txt", "nested"]) assert.equal(history(menuFor(path)), undefined);
   // The diff pane is not installed: nothing would show it.
   assert.equal(history(menuFor("clean.txt"), false), undefined);
   // A changed file has both, the diff first.
-  assert.deepEqual(labels(menuFor("both.txt")).slice(0, 2), ["Open Diff", "Open History"]);
-  assert.equal(labels(menuFor("clean.txt"))[0], "Open History");
+  assert.deepEqual(labels(menuFor("both.txt")).slice(0, 2), ["Open diff", "Open history"]);
+  assert.equal(labels(menuFor("clean.txt"))[0], "Open history");
 
   history(menuFor("clean.txt")).act();
   assert.deepEqual(JSON.parse(JSON.stringify(commands.at(-1))), ["pane.split", { pane: "terminal", direction: "right", mod: "git-diff", props: { tab: "tab" } }]);
@@ -276,7 +276,10 @@ test("keyboard navigation follows visible tree rows and the explicit reveal open
   const opened = [], scrolled = [], toggled = [];
   let file = "lib/src/main.js", refreshed = 0;
   const parent = p => p.slice(0, Math.max(0, p.lastIndexOf("/")));
-  const panel = view(new URL("./main.js", import.meta.url), { ops: { parent }, notify() {} });
+  const left = [];
+  const panel = view(new URL("./main.js", import.meta.url), {
+    ops: { parent }, notify() {}, focused: () => ({ pane: "pane" }), panes: () => [], run: name => left.push(name),
+  });
   const cx = { notify() {}, stop_propagation() {} };
   Object.assign(panel, {
     handle: { focus() {}, is_focused: () => true }, scroll: { scroll_to_item(i) { scrolled.push(i); } },
@@ -295,4 +298,9 @@ test("keyboard navigation follows visible tree rows and the explicit reveal open
   key("up"); key("left"); assert.deepEqual(toggled, ["lib/src"]);
   key("down"); assert.equal(scrolled.at(-1), 3);
   file = null; panel.reveal(cx); assert.equal(refreshed, 1);
+  // On a button of the header only Escape counts.
+  panel.handle.is_focused = () => false;
+  const at = panel.cursor;
+  key("up"); assert.equal(panel.cursor, at);
+  key("escape"); assert.deepEqual(left, ["pane.focus"]);
 });

@@ -4,7 +4,7 @@ Go to a file of the project by typing some of its name: what Cmd+P is in VS Code
 
 ![The Go to File popup listing the files that match](images/go-to-file.webp)
 
-*Go to file, with two words typed. The names in the pictures are made up.*
+*Go to File, with two words typed. The names in the pictures are made up.*
 
 - **Open:** Cmd+O, from a terminal or the editor. Cmd+O again or Escape closes it.
 - **The project:** the repository the focused pane is in, else its folder: the same files the [search panel](project-search.md) searches. Dotfiles are listed; what git ignores is not.

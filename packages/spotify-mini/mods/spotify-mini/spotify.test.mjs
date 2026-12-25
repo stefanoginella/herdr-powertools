@@ -134,7 +134,8 @@ test("a different host, track, corrupted store, or empty name cannot replace the
     "https://open.spotify.com/playlist/" + id + "/more", "file:///tmp/playlist"]) {
     assert.equal(playlistId(url), null);
   }
-  assert.throws(() => pinPlaylist([], " ", uri));
+  assert.throws(() => pinPlaylist([], " ", uri), { field: "name" });
+  assert.throws(() => pinPlaylist([], "Name", "https://example.com"), { field: "link" });
   for (const bad of ["", "{}", '[{"id":"x","name":"track"}]']) assert.throws(() => readPins(bad));
 });
 
@@ -464,8 +465,9 @@ test("the old queue expires even if no input follows re-enable", async () => {
   await Promise.all(tasks);
 });
 
-test("Escape ends the edit of a pin before it closes the player", () => {
-  const actions = new Map();
+test("Escape ends the edit of a pin before it closes the player, and a press on a button gives the player its keys", () => {
+  const actions = new Map(), presses = new Map();
+  let esc;
   const element = () => {
     const el = new Proxy({}, { get: (_, method) => (a, b) => {
       if (method === "on_action") actions.set(a, b);
@@ -475,8 +477,9 @@ test("Escape ends the edit of a pin before it closes the player", () => {
     return el;
   };
   const { panel } = functionsFrom(new URL("./views.js", import.meta.url), { div: element, h_flex: element, v_flex: element,
-    svg: element, image: element, Input: { new: element }, keys: () => [], settings: () => ({}), scrollDistance, formatShortcut: () => "" }, ["panel"]);
-  const { v, cx } = controlHarness();
+    svg: element, image: element, C: { field: element, message: element, hasKeyboard: () => keyboard === "field",
+      control: (_t, id, _action, o) => { presses.set(id, o.press); return element(); }, esc: (_t, action) => { esc = action; return element(); } }, keys: () => [], settings: () => ({}), scrollDistance, formatShortcut: () => "" }, ["panel"]);
+  const { v, cx, closed } = controlHarness();
   let keyboard;
   Object.assign(v, { player: {}, marquees: new Map(), pins: [], focus: { focus() { keyboard = "player"; } } });
   const taken = () => { actions.clear(); panel(v, {}); return actions.get("overlay.close"); };
@@ -485,4 +488,22 @@ test("Escape ends the edit of a pin before it closes the player", () => {
   taken()({}, { ...cx, stop_propagation() {} });
   assert.deepEqual([v.editing, keyboard], [false, "player"]);
   assert.equal(taken(), undefined);
+  keyboard = "elsewhere";
+  presses.get("next")();
+  assert.equal(keyboard, "player");
+  // In the pin form a field that has the keyboard keeps it, and "Esc" ends the form as the key does.
+  v.editing = true;
+  v.overlay = "o1";
+  keyboard = "field";
+  taken();
+  presses.get("next")();
+  assert.equal(keyboard, "field");
+  keyboard = "elsewhere";
+  presses.get("next")();
+  assert.equal(keyboard, "player");
+  esc(cx);
+  assert.deepEqual([v.editing, closed.length], [false, 0]);
+  taken();
+  esc(cx);
+  assert.deepEqual(closed, ["o1"]);
 });

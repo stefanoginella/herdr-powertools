@@ -3,6 +3,7 @@ import { appHome, home, run, shared, setShared, window as app } from "herdr";
 import { QUOTA_AGENTS, ONLINE_QUOTAS, OMP_QUOTAS, OMP_QUOTA_NETWORK, agentOn } from "./usage-agents.js";
 import { settingsSources, ONLINE_CHECKS, copilotTarget, hostName, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, subscriptionName, linkTargets, sourceGroups, cliId, isCli, isCodexCli, pollReadings, pollNative, logInToMistral } from "./subscriptions.js";
 import { simpleMode } from "./usage-mode.js";
+import * as C from "./controls.js";
 import { button, caption, pathRow, row, section, toggle } from "./settings-ui.js";
 
 function change(key, id, value) {
@@ -46,7 +47,8 @@ function scheduleCheckDeadline(view, cx, now) {
   });
 }
 
-function checkStatus(online, enabled, masked, now) {
+// `failed` gets the lines about a check that failed.
+function checkStatus(online, enabled, masked, now, failed = []) {
   if (shared(online.key) !== true) return "Online checks off.";
   if (!enabled) return "Online checks are paused.";
   const checks = (shared(ONLINE_CHECKS) ?? []).filter(c => c.id === online.id);
@@ -58,7 +60,9 @@ function checkStatus(online, enabled, masked, now) {
     const pending = c.ok == null && now - c.started < CHECK_DEADLINE;
     if (!pending && !c.signedOut) retry = true;
     const status = pending ? "Checking…" : (c.signedOut ? "Signed out · checked" : c.ok == null ? "Check interrupted" : "No quota returned") + " " + age(c.started, now);
-    return `${host} · ${status}${c.success ? " · last success " + age(c.success, now) : ""}`;
+    const line = `${host} · ${status}${c.success ? " · last success " + age(c.success, now) : ""}`;
+    if (!pending && !c.signedOut) failed.push(line);
+    return line;
   });
   // What the person installs and signs in to: for these two, `method` is the command that is run.
   const program = { agy: online.name, mistral: online.name + " CLI" }[online.id] ?? online.method;
@@ -76,7 +80,7 @@ function linkPage(view, t, source, targets, cache, prefs, name) {
     .child(h_flex().child(button(t, "back-subscriptions", "Back to subscriptions", back)));
   const { id, cacheTarget } = view.linking;
   if (!source || !targets.length || (isCli(id) && cacheTarget !== copilotTarget(cache))) {
-    return page.child(caption(t, "The available sources changed. Go back and check the accounts again."));
+    return page.child(caption(t, "The available sources changed. Go back and check the accounts again.", t.ansi1));
   }
   page.child(section(t, "Link " + name(id),
     "Choose a subscription only if you’ve confirmed it uses the same account. Each window uses the freshest available reading. The combined quota has no project estimates."));
@@ -190,7 +194,7 @@ export function subscriptionSettings(view, t, cx) {
       .map(r => r?.resets).filter(Boolean);
     const expired = resets.length && resets.every(time => time <= now);
     const online = ONLINE_QUOTAS.find(q => q.id === a.id);
-    const actions = [];
+    const actions = [], failed = [];
     const enabled = agentOn(shared, a.id);
     let detail = !enabled ? "To read this agent, turn it on in Collection." : a.limit;
     if (online) {
@@ -203,7 +207,7 @@ export function subscriptionSettings(view, t, cx) {
       if (enabled && a.id === "copilot" && cache?.at) {
         detail = `${cacheTarget ? "Cache" : "Session reading"} · ${hostName(cache.cacheMachine, prefs.masked)}`;
       }
-      detail += "\n" + checkStatus(online, enabled, prefs.masked, now);
+      detail += "\n" + checkStatus(online, enabled, prefs.masked, now, failed);
       if (a.id === "mistral" && prefs.mistralSignedOut) {
         actions.push(button(t, "mistral-login", "Log in", () => {
           run("overlay.close"); // This dialog would cover the sign-in.
@@ -216,7 +220,7 @@ export function subscriptionSettings(view, t, cx) {
     if (expired) detail += "\nWaiting for a new reading after reset.";
     if (incoming.has(a.id)) detail += "\n" + combined(a.id);
     actions.push(visibility(a.id));
-    subs.child(row(t, online?.name ?? a.name, detail, controls(actions), a.id));
+    subs.child(row(t, online?.name ?? a.name, detail, controls(actions), a.id, failed));
     if (a.id === "claude") for (const { id } of prefs.claudeSources) {
       if (id !== "claude") subs.child(row(t, name(id), "Separate weekly limit from Claude Code.", controls([visibility(id)]), id));
     }
@@ -224,7 +228,7 @@ export function subscriptionSettings(view, t, cx) {
   const accounts = section(t, "Additional sources",
     (simple ? "To refresh local limits, open Agent Usage and press R." : "To refresh, press R in Agent Usage.") +
       " Sources that name their account merge with the same account by themselves. Link others only for the same account.");
-  if (!sources.size) accounts.child(caption(t, "No additional readings yet. For Pi, send a message after setup. Some replies contain no limits."));
+  if (!sources.size) accounts.child(C.message(t, "No additional readings yet. For Pi, send a message after setup. Some replies contain no limits."));
   for (const [id, q] of sources) {
     const saved = prefs.links[id];
     const self = saved === id;

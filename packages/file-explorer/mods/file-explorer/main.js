@@ -9,9 +9,9 @@
 // terminal to paste its path there: its name follows the pointer (Herdr's own file drag).
 // Cmd-click (Ctrl-click off macOS) and Shift-click select several rows (selection.js), and so do
 // Shift+↑/↓: a drag, the menu and the delete key then take all of them.
-// Files dropped from Finder, pasted from the clipboard or picked (the menu's "Add Files…") are
+// Files dropped from Finder, pasted from the clipboard or picked (the menu's "Add files…") are
 // copied in.
-// The header's lens, and a folder's "Find in Folder…", go to the Search panel (`project-search`).
+// The header's lens, and a folder's "Find in folder", go to the Search panel (`project-search`).
 // The key command `file-explorer.undo` takes back the last move, rename or Trash (all the items
 // of one, when there were several); `file-explorer.copy-path` and
 // `file-explorer.copy-relative-path` copy the selected rows' paths; `file-explorer.delete` moves
@@ -26,6 +26,7 @@ import Confirm, { askToDelete } from "./confirm.js";
 import { toggle, range, ordered, prune, outermost, landing, plan, steps, undoOf, names } from "./selection.js";
 import { fileIcon, folderIcon } from "./icons.js";
 import * as ops from "./ops.js";
+import * as C from "./controls.js";
 import { formatShortcut } from "./shortcut.js";
 import { sh } from "./sh.js";
 
@@ -519,7 +520,7 @@ export default class Files extends View {
     const m = {
       root: this.root, on: this.on, path: entry?.path ?? null, dir: Boolean(entry?.dir),
       project, repo: this.top, tab: focused()?.tab ?? null, diff: entry?.diff ?? null, history: entry?.history ?? null,
-      // Several selected: all of them (Copy Path), and the outermost (the Trash, Copy).
+      // Several selected: all of them (Copy path), and the outermost (the Trash, Copy).
       ...(entry?.paths ? { paths: entry.paths, selection: entry.selection } : {}),
     };
     // A popup is as tall as its items; height is only the most.
@@ -685,8 +686,8 @@ export default class Files extends View {
   }
 
   // The keys `file-explorer.copy-path` and `file-explorer.copy-relative-path`: the paths of the
-  // rows selected (one a line), else of the keyboard's row, as the menu's Copy Path and Copy
-  // Relative Path copy them. They count only while the tree has the keyboard: without it,
+  // rows selected (one a line), else of the keyboard's row, as the menu's Copy path and Copy
+  // relative path copy them. They count only while the tree has the keyboard: without it,
   // nothing is copied.
   copySelected(cx, relative) {
     if (!this.root || !this.handle.is_focused()) return;
@@ -977,8 +978,9 @@ export default class Files extends View {
     cx.notify();
   }
 
+  // The keys of the tree, while it has the keyboard. Escape also from a button of the header.
   treeKey(e, cx) {
-    if (!this.handle.is_focused()) return;
+    if (!this.handle.is_focused() && e.key !== "escape") return;
     this.pendingPreview = null;
     const m = e.modifiers ?? {};
     const at = this.tree.indexOf(this.cursor), path = this.tree[at];
@@ -1083,7 +1085,7 @@ export default class Files extends View {
         })
         .on_drop((e, cx) => this.dropped(e.paths, into, cx))
         .child(entry.dir ? svg(`mods/file-explorer/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
-        .child(image(icon).size(16).flex_none().when(ignored, el => el.opacity(0.45)))
+        .child(image(icon).size(14).flex_none().when(ignored, el => el.opacity(0.45)))
         .child(div().flex_1().min_w(0).truncate().text_color(ignored ? t.dim : t.foreground).child(entry.name))
         .when(Boolean(entry.repo) && ignored, el => el.child(div().id(`repo-${path}`).size(14).flex_none()
           .tooltip("Nested Git repository · ignored by the enclosing repository")
@@ -1155,6 +1157,10 @@ export default class Files extends View {
   }
 
   render(cx) {
+    return C.tabbed(this, cx, this.handle, () => this.draw(cx));
+  }
+
+  draw(cx) {
     if (this.other) return this.other.render(cx);
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
@@ -1196,6 +1202,8 @@ export default class Files extends View {
     // Bare in the sheet, as Herdr's own Files: no frame of its own, a 32 px header with no line.
     // A window (`props().overlay`) is never in the sheet; `props().bare` says so outright.
     const p = props(), bare = this.bare = p?.bare === true || (!p?.overlay && inSheet());
+    // A press on a header button stops there, so panelPress() doesn't see it.
+    const press = (cx) => { this.pendingPreview = null; this.still(cx); };
     return v_flex().id("files").track_focus(this.handle).on_key_down((e, cx) => this.treeKey(e, cx)).size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       // Only while an entry is pressed: every move in the window is a call into the script.
@@ -1209,21 +1217,15 @@ export default class Files extends View {
       // Space), so this stays beside follow()'s.
       .on_mouse_down("left", (e, cx) => this.panelPress(e, cx))
       .on_mouse_down_out((_e, cx) => { this.pendingPreview = null; this.still(cx); })
-      .child(h_flex().id("files-head").h(bare ? BARE_HEAD : 42).flex_none().px(14).gap(8).items_center()
+      .child(h_flex().id("files-head").h(bare ? BARE_HEAD : 42).flex_none().pl(14).pr(8).gap(2).items_center()
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))
         .on_mouse_down("right", () => this.menu())
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.root?.split(/[\\/]/).pop() ?? ""))
-        .when(Boolean(active), el => el.child(h_flex().id("files-reveal").size(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
-          .hover(st => st.bg(t.hover)).tooltip("Reveal active file in Files").on_click((_e, cx) => this.reveal(cx))
-          .child(svg("mods/file-explorer/reveal.svg").size(15).text_color(t.muted))))
+        .child(div().flex_1().min_w(0).truncate().text_right().px(6).text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.root?.split(/[\\/]/).pop() ?? ""))
+        .when(Boolean(active), el => el.child(C.icon(t, "files-reveal", "mods/file-explorer/reveal.svg", "Reveal active file in Files", cx => this.reveal(cx), { press })))
         // To the Search panel, which takes this one's place.
-        .child(h_flex().id("files-search").size(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
-          .hover(st => st.bg(t.hover))
-          .tooltip(searchKey() ? `Search in the project (${searchKey()})` : "Search in the project")
-          .on_click(() => run(`${SEARCH}.open`))
-          .child(svg("mods/workspace-chrome/search.svg").size(15).flex_none().text_color(t.muted))))
+        .child(C.icon(t, "files-search", C.chrome("search"), searchKey() ? `Search in the project (${searchKey()})` : "Search in the project", () => run(`${SEARCH}.open`), { press })))
       .child(v_flex().id("files-tree").track_scroll(this.scroll).flex_1().min_h(0).overflow_y_scrollbar().p(5).border_1().border_color(this.over?.dir === "" ? t.accent : CLEAR).rounded_b(10)
         // A release here that no row took (the padding) ends the drag at once; ended() would a
         // step later, once it watches the window (the draw after the press).
@@ -1231,7 +1233,7 @@ export default class Files extends View {
         // From Finder, anywhere a row didn't take it: the top folder.
         .on_drop((e, cx) => this.dropped(e.paths, "", cx))
         .children(list)
-        .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
+        .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(C.message(t, this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"), Boolean(this.error))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))
         .child(this.tail()));
   }

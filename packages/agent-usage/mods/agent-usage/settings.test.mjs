@@ -4,6 +4,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { events, view, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
+import { controls } from "../../../../docs/tests/usage-host.mjs";
 import * as rules from "./model-rules.js";
 import * as registry from "./usage-agents.js";
 
@@ -30,7 +31,7 @@ function host(state) {
     },
   };
   return {
-    ...mode, ...rules, ...registry, HOUR_MS: 3600000, AGENT_LIST: registry.AGENTS, seenList: rules.seen, InputState, rows, clicks, actions,
+    ...mode, ...rules, ...registry, HOUR_MS: 3600000, AGENT_LIST: registry.AGENTS, seenList: rules.seen, InputState, rows, clicks, actions, C: controls(element),
     shared: key => state[key], setShared: (key, value) => { state[key] = value; },
     v_flex: element, h_flex: element, div: element, svg: element, input: element, section: element,
     segmented: element, caption: element, agentIcon: element,
@@ -106,7 +107,7 @@ test("dashboard links open the requested settings without starting another colle
   dashboard.filter = "selected";
   dashboard.openSettings("collection");
   dashboard.modelOrigin({}, { id: "same", from: "codex", priced: false });
-  h.clicks.get("usage-price-codex-same")({}, { stop_propagation() {} });
+  h.clicks.get("usage-price-codex-same")({}, cx);
   dashboard.modelOrigin({}, { id: "byok", from: "copilot", priced: false });
   assert.equal(h.clicks.has("usage-price-copilot-byok"), false);
   assert.equal(opened[0].props.tab, "collection");
@@ -130,16 +131,16 @@ test("dashboard links open the requested settings without starting another colle
 });
 
 test("the header and Docker warning target settings in standalone Agent Usage", () => {
-  const h = host({}), opened = [];
+  const h = host({}), opened = [], { cx } = events();
   const dashboard = view(moduleOf("main"), { ...h, agents: () => [], quotaPrefs: () => ({ hidden: {} }),
     openOverlay: spec => opened.push(plain(spec.props)) });
   dashboard.snap = { weeks: {}, at: Date.now(), claudeInstalled: true, blocked: true };
   dashboard.header({});
-  h.clicks.get("usage-settings-button")();
-  h.clicks.get("usage-setup-claude")();
+  h.clicks.get("usage-settings-button")({}, cx);
+  h.clicks.get("usage-setup-claude")({}, cx);
   dashboard.title = h.div;
   dashboard.machines({}, {}, false);
-  h.clicks.get("usage-open-settings")();
+  h.clicks.get("usage-open-settings")({}, cx);
   assert.deepEqual(opened, [
     { role: "settings", tab: "subscriptions" },
     { role: "settings", tab: "subscriptions", setup: "claude" },
@@ -212,7 +213,7 @@ test("switching price editors keeps unsaved model and pattern text until save or
   assert.equal(models.drafts.size, 0);
 });
 
-test("actions and unselected tabs expose native keyboard activation and visible focus", () => {
+test("buttons, switches and tabs can be reached and named, and show the keyboard's place", () => {
   const elements = new Map(), clicks = [];
   const node = () => {
     const props = {};
@@ -224,19 +225,46 @@ test("actions and unselected tabs expose native keyboard activation and visible 
     } });
     return el;
   };
-  const ui = functionsFrom(moduleOf("settings-ui"), { h_flex: node, div: node }, ["button", "toggle", "segmented"]);
+  const ui = functionsFrom(moduleOf("settings-ui"), { C: controls(node) }, ["button", "toggle", "segmented"]);
   ui.button({}, "copy", "Copy path", () => clicks.push("copy"));
   ui.toggle({}, "opt", "Check online", false, () => clicks.push("opt"));
   ui.segmented({}, "tab", [["a", "One"], ["b", "Two"]], "a", id => clicks.push(id));
-  assert.equal(elements.get("tab-a").tab_index, undefined);
-  for (const id of ["copy", "opt", "tab-b"]) {
+  const labels = ["copy", "opt", "tab-a", "tab-b"].map(id => {
     const props = elements.get(id);
-    assert.equal(props.tab_index, 0);
-    assert.ok(props.accessibility_label);
-    assert.equal(typeof props.focus, "function");
-    props.on_click({}, events().cx);
-  }
-  assert.deepEqual(clicks, ["copy", "opt", "b"]);
+    assert.deepEqual([props.tab_index, props.tab_stop, typeof props.focus], [0, true, "function"], id);
+    (props.on_click ?? props.on_change)?.({}, events().cx);
+    return props.accessibility_label;
+  });
+  assert.deepEqual(labels, ["Copy path", "Check online, off", "One", "Two"]);
+  assert.equal(elements.get("opt").role, "switch");
+  assert.deepEqual(clicks, ["copy", "opt", "b"]); // The tab that is open does nothing.
+});
+
+test("the dashboard's header and range tabs name their keys in tooltips only", () => {
+  const tips = [], words = [], calls = [];
+  const node = () => {
+    const el = new Proxy({}, { get: (_, method) => a => {
+      if (method === "tooltip") tips.push(a);
+      if (method === "child" && typeof a === "string") words.push(a);
+      if (method === "on_change" || method === "on_click") calls.push(a);
+      return el;
+    } });
+    return el;
+  };
+  const h = host({}), { cx } = events();
+  const { RANGES } = functionsFrom(moduleOf("reduce"), { HOUR_MS: 3600000 }, ["RANGES"]);
+  const dashboard = view(moduleOf("main"), { ...h, div: node, h_flex: node, C: controls(node), RANGES, agents: () => [], quotaPrefs: () => ({ hidden: {} }) });
+  dashboard.overlay = "o1";
+  dashboard.header({});
+  assert.deepEqual(tips, ["Agent Usage settings", "Hide names (H)", "Refresh (R)", "Close"]);
+  assert.deepEqual(words.filter(Boolean), ["Agent Usage", "Settings…", "Hide names"]);
+  for (const list of [tips, words, calls]) list.length = 0;
+  dashboard.range = "week";
+  dashboard.tabs({});
+  assert.deepEqual(tips, ["Last 24 hours (1)", "Last 7 days (2)", "Last 30 days (3)", "Everything on record (4)"]);
+  assert.deepEqual(words, ["24 hours", "7 days", "30 days", "All"]);
+  calls[0](true, cx);
+  assert.equal(dashboard.range, "day");
 });
 
 test("resuming an unseen model from a saved range keeps its price editor attached", () => {
@@ -373,8 +401,18 @@ test("Escape clears the dashboard's project filter before it closes the dialog",
     followSettings() {}, followOnline() {} });
   const taken = () => { h.actions.clear(); dashboard.draw(cx); return h.actions.get("overlay.close"); };
   assert.equal(taken(), undefined);
+  // The X that has the keyboard leaves: the dialog takes the keyboard.
+  let keyboard;
+  dashboard.unfilter = { is_focused: () => keyboard === "X" };
+  dashboard.handle = { focus: () => { keyboard = "dialog"; } };
   dashboard.toggle("app", cx);
-  taken()({}, cx);
+  for (const leave of [() => taken()({}, cx), () => dashboard.toggle(null, cx), () => dashboard.hoverOn("other", cx)]) {
+    dashboard.filter = "app";
+    keyboard = "X";
+    leave();
+    assert.equal(keyboard, "dialog");
+  }
+  dashboard.toggle(null, cx);
   assert.equal(dashboard.filter, null);
   assert.equal(taken(), undefined);
 });

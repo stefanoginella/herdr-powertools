@@ -3,7 +3,8 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, settings, theme } from "herdr";
-import { button, segmented } from "./settings-ui.js";
+import * as C from "./controls.js";
+import { segmented } from "./settings-ui.js";
 import { subscriptionSettings } from "./settings-subscriptions.js";
 import { collectionSettings } from "./settings-collection.js";
 import ForecastSettings from "./settings-forecast.js";
@@ -62,7 +63,7 @@ export default class UsageSettings {
 
   content(t, cx) {
     if (this.tab === "forecast") {
-      if (this.helpers?.forecast === false) return div().child("Update Agent Usage to customize forecast hours.");
+      if (this.helpers?.forecast === false) return C.message(t, "Update Agent Usage to customize forecast hours.");
       this.forecast ??= new ForecastSettings(this.handle);
       return this.forecast.render(t);
     }
@@ -88,9 +89,9 @@ export default class UsageSettings {
         if (!this.back(cx)) close();
       })
       .child(h_flex().flex_none().px(22).pt(16).pb(14).gap(12).items_center().flex_wrap()
-        .child(div().flex_1().min_w(165).text_size(19).font_semibold().child("Agent Usage Settings"))
+        .child(div().flex_1().min_w(165).text_size(16).font_semibold().child("Agent Usage settings"))
         .child(this.tabs(t))
-        .child(button(t, "close-usage-settings", "Close settings", close, "x")))
+        .child(C.icon(t, "close-usage-settings", C.chrome("x"), "Close", close, { place: "close" })))
       .child(div().id("usage-tab-body-" + this.pageId()).flex_1().min_h(0).overflow_y_scrollbar()
         .child(v_flex().px(22).pt(4).pb(24).child(this.content(t, cx))));
   }

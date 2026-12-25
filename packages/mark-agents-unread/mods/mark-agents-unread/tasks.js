@@ -379,7 +379,7 @@ export class TaskView {
       })
       .when(all, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(10).flex_none().text_color(t.ansi2)))
       .child(`${done}/${tasks.length}`)
-      .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(10).flex_none());
+      .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none());
   }
 
   glyph(t, status) {
@@ -461,7 +461,7 @@ export class TaskView {
       .border_color(t.border)
       .when(view.earlier > 0, (el) => el.child(more("earlier", folded.text, hidden ? null : folded.tip)))
       .children(view.shown.map(line))
-      .when(view.more > 0, (el) => el.child(more("more", `${view.more} more…`)))
+      .when(view.more > 0, (el) => el.child(more("more", `${view.more} more`)))
       .when(Boolean(this.all[a.address]) && tasks.length > 8, (el) => el.child(more("less", "Show less")))];
   }
 }

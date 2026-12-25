@@ -8,11 +8,11 @@ Turn features on and off and configure project menu apps, Quick Actions and tab 
 
 Open an 880 px dialog, up to 620 px tall or 85% of a shorter window. Keep the title on one line. Use a 212 px section list on the left, narrowing to 174 px below 700 px. Scroll the right page independently. Group settings in rounded cards with short headings, muted descriptions and controls that wrap when narrow.
 
-- **External Apps** lists enabled launchers in menu order, switches and reorder arrows. Its File Explorer field lists extensions to open with the system default app on double-click.
-- **Features** controls Agent Usage, Machine stats, Docker and DDEV in Spaces, Agent tasks and Spotify Mini in shared `powertools.features`. Offer 10, 30 and 60 seconds for Stats refresh while Machine stats is enabled. Show unavailable packages and platform requirements in place of their switches.
+- **External apps** lists enabled launchers in menu order, switches and reorder arrows. Its File Explorer field lists extensions to open with the system default app on double-click.
+- **Features** controls Agent Usage, Machine Stats, Docker and DDEV in Spaces, Agent tasks and Spotify Mini in shared `powertools.features`. Offer 10, 30 and 60 seconds for Stats refresh while Machine Stats is enabled. Show unavailable packages and platform requirements in place of their switches.
 - **Quick Actions** shows the script directory and background timeout in minutes.
 - **Agent Usage** keeps Subscriptions, Collection, Models and Forecast visible above the scrolling page. Show the section only when the mod is installed.
-- **Tab Bar** controls toolbar labels.
+- **Tab bar** controls toolbar labels.
 
 ## How it behaves
 
@@ -20,7 +20,7 @@ Open **Power Tools Settings…** from the palette. Tab and Shift-Tab move focus.
 
 Enable, disable and reorder apps, edit a custom launcher or restore presets after confirmation. Pick the script folder with the system picker. Apply a new timeout to future jobs.
 
-The **Settings** button in either Agent Usage view opens its section directly. Show the same setup instructions, quota sources, account confirmations and online status as standalone Agent Usage. Keep **Show**, **Check online** and agent collection independent. Offer one weekly schedule across agents, with multiple active periods and days off. Preserve price drafts when switching models, tabs or sections until the dialog closes.
+The **Settings…** button in either Agent Usage view opens its section directly. Show the same setup instructions, quota sources, account confirmations and online status as standalone Agent Usage. Keep **Show**, **Check online** and agent collection independent. Offer one weekly schedule across agents, with multiple active periods and days off. Preserve price drafts when switching models, tabs or sections until the dialog closes.
 
 ## Built from
 
@@ -39,4 +39,4 @@ Preserve other platforms’ launcher definitions. Leave a changed file untouched
 - Opening preferences preserves the current configuration. Disabling and re-enabling a custom app keeps its arguments. A stale write preserves the disk version.
 - Quick Actions opens its own section. The Agent Usage dashboard opens the requested tab and returns to the same project filter on close.
 - A link confirmation opens in view. Escape returns without linking. A model price draft survives a trip to another section.
-- Without Agent Usage the other sections work, and an old link to its section opens External Apps.
+- Without Agent Usage the other sections work, and an old link to its section opens External apps.

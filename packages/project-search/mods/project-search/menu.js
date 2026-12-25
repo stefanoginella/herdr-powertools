@@ -14,7 +14,7 @@ const MOD = "project-search";
 const ROW = 31;
 const ICON = {
   settings: "mods/workspace-chrome/settings.svg",
-  open: "mods/workspace-chrome/file-text.svg", app: `mods/${MOD}/open.svg`, reveal: "mods/workspace-chrome/folder.svg",
+  open: "mods/workspace-chrome/square-pen.svg", app: `mods/${MOD}/open.svg`, reveal: "mods/workspace-chrome/folder.svg",
   copy: `mods/${MOD}/copy.svg`, replace: `mods/${MOD}/replace.svg`, dismiss: "mods/workspace-chrome/x.svg",
 };
 
@@ -23,14 +23,14 @@ function rows(m, apps) {
   if (!m.path) return [];
   const target = { panel: m.panel, revision: m.revision, root: m.root, on: m.on, path: m.path, id: m.id ?? null }, abs = ops.under(m.root, m.path);
   const out = [{ section: m.id ? `${ops.base(m.path)} · line ${m.line}` : ops.base(m.path) }];
-  out.push({ label: "Open in Editor", icon: "open", act: () => ops.request({ op: "open", ...target }) });
+  out.push({ label: "Open in File Editor", icon: "open", act: () => ops.request({ op: "open", ...target }) });
   for (const { id, label } of external.choices(apps, { path: abs })) {
     out.push({ label, icon: external.isReveal(id) ? "reveal" : "app", act: () => ops.request({ op: "app", app: id, ...target }) });
   }
-  out.push({ label: "Copy Path", icon: "copy", rule: true, act: (cx) => cx.write_to_clipboard(abs) });
-  out.push({ label: "Copy Relative Path", icon: "copy", act: (cx) => cx.write_to_clipboard(m.path) });
-  if (m.id && typeof m.text === "string") out.push({ label: "Copy Line", icon: "copy", act: (cx) => cx.write_to_clipboard(m.text) });
-  if (m.replace) out.push({ label: m.id ? "Replace" : "Replace in File", icon: "replace", rule: true, act: () => ops.request({ op: "replace", ...target }) });
+  out.push({ label: "Copy path", icon: "copy", rule: true, act: (cx) => cx.write_to_clipboard(abs) });
+  out.push({ label: "Copy relative path", icon: "copy", act: (cx) => cx.write_to_clipboard(m.path) });
+  if (m.id && typeof m.text === "string") out.push({ label: "Copy line", icon: "copy", act: (cx) => cx.write_to_clipboard(m.text) });
+  if (m.replace) out.push({ label: m.id ? "Replace" : "Replace in file", icon: "replace", rule: true, act: () => ops.request({ op: "replace", ...target }) });
   out.push({ label: "Dismiss", icon: "dismiss", rule: !m.replace, act: () => ops.request({ op: "dismiss", ...target }) });
   if (apps?.settingsInstalled) out.push({ label: "Configure external apps…", icon: "settings", rule: true,
     act: () => run("mod.open", { name: "powertools-settings" }) });

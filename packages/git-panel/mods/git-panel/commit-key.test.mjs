@@ -3,15 +3,16 @@
 // key with a line break first, so the panel binds it before the field gets it.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { view, events } from "../../../../docs/tests/mod-view.mjs";
+import { view, events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
 const main = new URL("./main.js", import.meta.url);
+const controls = new URL("./controls.js", import.meta.url);
 
 // A text field that knows its handlers, and answers Cmd+Enter as Herdr 0.1.21's does.
 function field() {
   const on = {};
   let text = "";
-  const say = (name, e) => (on[name] ?? []).forEach(f => f(e, { notify() {} }));
+  const say = (name, e) => (on[name] ?? []).forEach(f => f(e, { notify() {}, timer: { after() {} } }));
   return {
     on(name, f) { (on[name] ??= []).push(f); }, value: () => text, set_value(v) { text = v; }, set_auto_grow() {}, say,
     type(v) { text = v; say("change"); },
@@ -26,7 +27,7 @@ async function start(platform = "macos") {
   let arrive;
   const input = field();
   const panel = view(main, {
-    props: () => null, checking: () => false, keys: () => app.keymap, app: () => ({ platform }),
+    props: () => null, checking: () => false, keys: () => app.keymap, app: () => ({ platform }), C: functionsFrom(controls, { window: () => null }, ["hasKeyboard"]),
     localStorage: { getItem: () => null, setItem() {} }, nextCommand: () => new Promise(done => { arrive = done; }),
     VirtualListScrollHandle: { new: () => ({}) }, TextareaState: { new: () => input }, InputState: { new: field },
     git: { parseStatus: () => ({ staged: [], unstaged: [] }) }, write: { kept: () => ({}), available: async () => { throw new Error("no writer"); } },
@@ -50,16 +51,17 @@ test("the Commit button's tooltip names the key of the platform", () => {
   for (const [platform, key] of [["macos", "Cmd"], ["windows", "Ctrl"], ["linux", "Ctrl"]]) {
     const tips = new Map();
     const element = () => {
-      let id;
       const el = new Proxy({}, { get: (_, method) => (...args) => {
-        if (method === "id") id = args[0];
         if (method === "when" && args[0]) args[1](el);
-        if (method === "tooltip") tips.set(id, args[0]);
         return el;
       } });
       return el;
     };
-    const panel = view(main, { app: () => ({ platform }), div: element, h_flex: element, v_flex: element, svg: element,
+    const C = new Proxy({}, { get: (_, kind) => (_t, id, _label, _action, o) => {
+      if (kind === "button") tips.set(id, o.tip);
+      return element();
+    } });
+    const panel = view(main, { C, app: () => ({ platform }), div: element, h_flex: element, v_flex: element, svg: element,
       Scrollbar: { vertical: element }, Textarea: { new: element } });
     Object.assign(panel, { status: { staged: [], unstaged: [], branch: "main" }, message: "", drafts: new Map(),
       pushTarget: () => null, current: () => null, writerButton: element });

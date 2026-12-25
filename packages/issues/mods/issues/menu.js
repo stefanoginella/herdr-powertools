@@ -51,13 +51,13 @@ export function rows(m) {
   const ask = op => () => request({ panel: m.panel, source: m.source, number: m.number, op });
   return [
     { section: `#${m.number} ${m.title ?? ""}` },
-    { label: m.start ? `Start ${m.start}` : "Start Agent…", icon: "start", key: "S", act: ask("start") },
-    { label: "Copy for Agent", icon: "copy", key: "C", act: ask("copy") },
+    { label: m.start ? `Start ${m.start}` : "Start agent…", icon: "start", key: "S", act: ask("start") },
+    { label: "Copy for agent", icon: "copy", key: "C", act: ask("copy") },
     { label: "Open on GitHub", icon: "open", key: "O", act: cx => cx.open_url(m.url) },
-    { label: "Copy Link", icon: "copy", rule: true, act: cx => cx.write_to_clipboard(m.url) },
-    { label: "Copy Number", icon: "copy", act: cx => cx.write_to_clipboard(`#${m.number}`) },
-    { label: "Edit Title and Description", icon: "edit", rule: true, act: ask("edit") },
-    { label: "Edit Labels", icon: "labels", act: ask("labels") },
+    { label: "Copy link", icon: "copy", rule: true, act: cx => cx.write_to_clipboard(m.url) },
+    { label: "Copy number", icon: "copy", act: cx => cx.write_to_clipboard(`#${m.number}`) },
+    { label: "Edit…", icon: "edit", rule: true, act: ask("edit") },
+    { label: "Edit labels…", icon: "labels", act: ask("labels") },
   ];
 }
 

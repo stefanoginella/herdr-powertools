@@ -7,38 +7,38 @@ import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs
 const source = name => new URL(`./${name}.js`, import.meta.url);
 const S = functionsFrom(source("store"), {}, ["KEY", "MOD", "blank", "normalize"]);
 const FORM = functionsFrom(source("form"), {}, ["draftText", "errors"]);
-// A text field. One at a time has the keyboard, and hears it.
-let typing = null;
-const text = ({ value }) => {
-  const on = {};
-  const s = { value: () => value, set_value(v) { value = v; }, on(event, fn) { on[event] = fn; }, blur() { typing = null; on.blur?.(); },
-    focus() { typing?.blur(); typing = s; on.focus?.(); } };
-  return s;
-};
+// A text field.
+const text = ({ value }) => ({ value: () => value, set_value(v) { value = v; }, on() {}, focus() {} });
 const ACTION = { id: "q1", name: "Run tests", icon: "play", script: "npm test", filter: "app", where: "tab", confirm: true };
 
 /** The dialog with a list of two, and the overlays it opens: `shown()` is the question on top. */
-function setup({ save = async () => true } = {}) {
+function setup({ save = async () => true, buttons = () => [] } = {}) {
   const h = events();
   const open = [], commands = [];
   const host = { openOverlay: spec => { open.push(spec); return `o${open.length}`; }, closeOverlay() {}, MOD: S.MOD };
   const Q = functionsFrom(source("ask"), host, ["ask", "tell", "waiting", "deleteQuestion", "discardQuestion"]);
   const actions = {};
+  // Herdr's own Tab goes through every stop of the window. One thing has the keyboard.
+  const tabs = { stops: [], at: null };
+  const stop = name => ({ name, focus() { tabs.at = this; }, is_focused() { return tabs.at === this; } });
+  const go = by => () => { const { stops } = tabs; tabs.at = stops.at((stops.indexOf(tabs.at) + by) % stops.length); };
   const el = new Proxy({}, { get: (_, method) => (...args) => {
     if (method === "when" && args[0]) args[1](el);
     if (method === "on_action") actions[args[0]] = args[1];
     return el;
   } });
   const mod = {
-    S, ...FORM, ...Q, InputState: { new: text }, TextareaState: { new: text }, window: () => null, shared: () => null,
+    S, ...FORM, ...Q, InputState: { new: text }, TextareaState: { new: text }, window: Object.assign(() => null, { focus_next: go(1), focus_prev: go(-1) }), U: { onPress() {} }, shared: () => null,
     run: command => commands.push(command), closeOverlay: id => { v.closed = id; }, props: () => ({}),
-    theme: () => ({}), v_flex: () => el, editView: () => null, outputView: () => null, confirmView: () => null, listView: () => null,
+    theme: () => ({}), div: () => el, v_flex: () => el, editView: v => { buttons().forEach(name => v.keep(name)); }, outputView: v => { buttons().forEach(name => v.keep(name)); }, confirmView: () => null, listView: () => null,
     jobKey: (kind, id) => `${kind}-${id}`, allJobs: () => ({}), isRunning: () => false, jobOutput: async () => "", allowed: () => true, scriptText: async a => ({ text: a.script }), asksOf: () => [],
-    runAction: async () => ({ background: true }),
+    runAction: async () => ({ background: true }), visible: v => [...v.list].sort((a, b) => Number(b.pinned) - Number(a.pinned)),
   };
   const v = view(source("main"), mod);
   Object.assign(v, {
-    props: {}, view: "list", asking: null, agreed: null, selected: 1, handle: { focus() { v.keys = "dialog"; } },
+    props: {}, view: "list", asking: null, agreed: null, selected: 1, handle: { ...stop("dialog"), focus() { tabs.at = this; v.keys = "dialog"; } },
+    ends: [stop("start"), stop("end")], goes: { output: stop("output"), stop: stop("stop"), change: stop("change") }, marks: [],
+    listScroll: { scroll_to_item() {} }, formScroll: { scroll_to_item(i) { v.row = i; } },
     search: { focus() { v.keys = "search"; } }, list: [S.normalize(ACTION), S.normalize({ id: "q2", name: "Lint", script: "npm run lint" })],
     async change(cx, fn) { if (!await save()) return; v.list = fn(v.list); return true; },
   });
@@ -48,14 +48,19 @@ function setup({ save = async () => true } = {}) {
     Q.tell(yes);
     for (const c of commands.splice(0)) if (c === "quick-actions.answered") v.answered(h.cx);
   };
+  /** The actions that what is drawn now takes. */
+  const drawn = () => {
+    for (const name of Object.keys(actions)) delete actions[name];
+    v.render(h.cx);
+    return Object.keys(actions);
+  };
   // Herdr closes the dialog when nothing drawn takes its binding of Escape.
   const escape = () => {
-    delete actions["overlay.close"];
-    v.render(h.cx);
+    drawn();
     if (actions["overlay.close"]) actions["overlay.close"]({}, { ...h.cx, stop_propagation() {} });
     else v.closed = "dialog";
   };
-  return { ...h, v, mod, answer, escape, tell: Q.tell, commands, shown: () => open.at(-1)?.props.ask ?? null };
+  return { ...h, v, mod, answer, escape, drawn, actions, tabs, stop, tell: Q.tell, commands, shown: () => open.at(-1)?.props.ask ?? null };
 }
 
 test("a draft is changed when a field differs from what the form opened with", () => {
@@ -224,39 +229,92 @@ test("Escape in the question before a run goes back to the list, and closes the 
   assert.equal(runner.v.closed, "dialog");
 });
 
-test("Tab goes around the fields of the question before a run, and stays in the output", async () => {
-  const { v, cx, settle } = setup();
-  v.runNow(cx, v.list[0]);
-  await settle();
-  v.tab(1); // no fields: the keyboard stays on the dialog
-  assert.equal(v.keys, "dialog");
-  v.buildAsks(cx, [{ label: "Branch", def: "" }, { label: "Name", def: "v1" }]);
-  const at = by => { v.tab(by); return v.askFields.find(f => f.state === v.field)?.label; };
-  assert.deepEqual([at(1), at(1), at(1), at(-1)], ["Branch", "Name", "Branch", "Name"]);
+test("Tab and Shift+Tab go around inside the view, and never to what is behind it", () => {
+  const { v, cx, drawn, actions, tabs, stop } = setup();
   v.edit(cx, v.list[0]);
-  v.openOutput(cx, "write", v.list[0]);
-  const { field } = v;
-  v.tab(1);
-  assert.equal(v.field, field);
+  drawn();
+  tabs.stops = [stop("behind"), v.ends[0], stop("back"), stop("name"), stop("save"), v.ends[1], stop("outside")];
+  const press = (key, n) => Array.from({ length: n }, () => { actions[`quick-actions.${key}`]({}, cx); return tabs.at.name; });
+  v.handle.focus();
+  assert.deepEqual(press("tab", 5), ["back", "name", "save", "back", "name"]);
+  assert.deepEqual(press("shift-tab", 3), ["back", "save", "name"]);
+  v.handle.focus();
+  assert.deepEqual(press("shift-tab", 1), ["save"]);
 });
 
-test("Tab goes around the text fields of the form, and not while a question is open", () => {
-  const { v, cx } = setup();
-  const at = () => Object.entries({ name: v.f.name, file: v.f.file, filter: v.f.filter, script: v.script, desc: v.writer?.desc }).find(([, s]) => s === v.field)?.[0];
-  const keys = (by, n) => Array.from({ length: n }, () => { v.tab(by); return at(); });
+test("the form, the output and the question before a run take Tab; the list and the runner's question leave it to Herdr", async () => {
+  const { v, cx, settle, drawn } = setup();
+  const takes = () => drawn().includes("quick-actions.tab");
+  assert.equal(takes(), false);
   v.edit(cx, v.list[0]);
-  assert.deepEqual(keys(1, 4), ["name", "script", "filter", "name"]);
-  assert.deepEqual(keys(-1, 3), ["filter", "script", "name"]);
-  v.set(cx, d => { d.source = "file"; });
-  typing.blur(); // the keyboard is on the dialog
-  assert.deepEqual(keys(-1, 3), ["filter", "file", "name"]);
+  assert.equal(takes(), true);
+  v.openOutput(cx, "write", v.list[0]);
+  assert.equal(takes(), true);
+  v.leave(cx);
+  v.runNow(cx, v.list[0]);
+  await settle();
+  assert.deepEqual([v.view, takes()], ["confirm", true]);
+  v.props = { confirm: "q1" };
+  assert.equal(takes(), false);
+});
+
+test("in the form, Tab scrolls to the row it comes to, and leaves the marks between the rows out", () => {
+  const { v, cx, drawn, actions, tabs, stop } = setup();
+  v.edit(cx, v.list[0]);
+  drawn();
+  v.marks = [0, 1, 2, 3].map(i => stop(`mark ${i}`));
+  const [name, icons, script, end] = v.marks;
+  tabs.stops = [v.ends[0], stop("back"), name, stop("name"), icons, script, stop("source"), stop("agent"), end, stop("save"), v.ends[1]];
+  const press = (key, n) => Array.from({ length: n }, () => { v.row = null; actions[`quick-actions.${key}`]({}, cx); return [tabs.at.name, v.row]; });
+  v.handle.focus();
+  assert.deepEqual(press("tab", 6), [["back", null], ["name", 0], ["source", 2], ["agent", 2], ["save", null], ["back", null]]);
+  assert.deepEqual(press("shift-tab", 4), [["save", null], ["agent", 2], ["source", 2], ["name", 0]]);
+});
+
+test("the dialog keeps the keyboard when the button that had it goes away", async () => {
+  let drawnButtons = ["change", "stop"];
+  const { v, cx, settle, drawn, tabs } = setup({ buttons: () => drawnButtons });
+  v.edit(cx, v.list[0]);
+  for (const name of ["stop", "change"]) {
+    drawnButtons = ["change", "stop"];
+    v.goes[name].focus();
+    drawn();
+    await settle();
+    assert.equal(tabs.at.name, name);
+    drawnButtons = drawnButtons.filter(n => n !== name);
+    drawn();
+    await settle();
+    assert.equal(tabs.at.name, "dialog");
+  }
+  v.openOutput(cx, "write", v.list[0]);
+  v.goes.stop.focus();
+  v.closeOutput(cx);
+  assert.deepEqual([v.view, tabs.at.name], ["edit", "dialog"]);
+});
+
+test("a favorite moves, and the selection moves with it", async () => {
+  const { v, cx, settle, mod } = setup();
+  v.pin(cx, v.list[1]);
+  await settle();
+  assert.equal(v.selected, 0);
+  v.selected = 1;
+  v.pin(cx, v.list[1]);
+  await settle();
+  assert.equal(v.selected, 0);
+
+  v.list = ["a", "b", "c"].map(id => S.normalize({ id }));
+  v.pin(cx, v.list[2]);
+  v.selected = 2; // before the list is saved
+  await settle();
+  assert.equal(mod.visible(v)[v.selected].id, "c");
+});
+
+test("the panel for the agent takes the keyboard from the button that opened it at once", () => {
+  const { v, cx, tabs } = setup();
   Object.assign(v, { agentList: [] });
+  v.edit(cx, null);
   v.openWriter(cx, "new");
-  assert.deepEqual(keys(1, 3), ["file", "desc", "filter"]);
-  v.f.name.set_value("Other");
-  v.back(cx);
-  v.tab(1);
-  assert.equal(at(), "filter");
+  assert.equal(tabs.at.name, "dialog");
 });
 
 test("nothing runs under a question", async () => {
@@ -298,10 +356,10 @@ test("Enter answers when it is let go, and only when it was pressed in the quest
   const el = new Proxy({}, { get: (_, method) => (...args) => { if (method.startsWith("on_key")) on[method] = args[0]; return el; } });
   const make = () => el;
   let closed = 0;
-  const { askView, discardQuestion } = functionsFrom(source("ask"), { div: make, h_flex: make, v_flex: make, closeOverlay() { closed++; } },
+  const { askView, discardQuestion } = functionsFrom(source("ask"), { div: make, h_flex: make, v_flex: make, C: { esc: make, button: make }, closeOverlay() { closed++; } },
     ["askView", "discardQuestion"]);
   const cx = { stop_propagation() {} };
-  const v = { props: { ask: discardQuestion(true), overlay: "o1" } };
+  const v = { props: { ask: discardQuestion(true), overlay: "o1" }, tabs: root => root };
   askView(v, {});
   on.on_key_down({ key: "enter", is_held: true }, cx);
   on.on_key_up({ key: "enter" }, cx);

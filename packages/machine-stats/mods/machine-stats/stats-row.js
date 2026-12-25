@@ -325,7 +325,7 @@ function card(s, t, { title, local, mod, namesHidden }) {
   const power = s.watts != null && heading(mod, "power", "Power", t, { detail: words([s.wattsFrom, ...split].filter(Boolean).join(" · "), t.muted), value: `${int(s.watts)} W`, ink });
   const temp = s.temp != null && heading(mod, "temp", "Temperature", t, { detail: s.tempFrom && words(s.tempFrom, t.muted), value: `${int(s.temp)}°C`, ink });
   const vitals = (power || temp) && section(power, temp);
-  const err = failed && h_flex().gap(6).items_center().child(span("!", t.ansi5)).child(words(namesHidden ? "last read failed" : `last read failed: ${s.error}`, t.dim));
+  const err = failed && h_flex().gap(6).items_center().child(span("!", t.ansi1)).child(words(namesHidden ? "last read failed" : `last read failed: ${s.error}`, t.ansi1));
 
   // Sections apart, each under a hairline: the space between two is wider than inside one.
   const parts = [cpu, gpu, ram, disk, vitals, err].filter(Boolean).flatMap((part) => [rule(), part]);
@@ -363,7 +363,7 @@ export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHid
   const size = compact ? SIZE_COMPACT : SIZE;
   // Any figure is worth a row: a cut read can bring the disk alone ("–" for the rest).
   if (!s || (s.cpu == null && s.ram == null && s.disk == null && s.gpu == null && !s.more?.gpus?.length && !s.more?.gpuName)) {
-    return h_flex().id(`stats-${id}`).flex_none().px(px).pb(5).text_size(size).text_color(t.dim)
+    return h_flex().id(`stats-${id}`).flex_none().px(px).pb(5).text_size(size).text_color(s?.error ? t.ansi1 : t.dim)
       .when(Boolean(s?.error), (el) => el.tooltip(namesHidden ? "couldn't read this machine" : s.error))
       .child(s?.error ? "stats unavailable" : "reading stats…");
   }
@@ -374,7 +374,7 @@ export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHid
   const pair = (a, b) => h_flex().flex_1().min_w(compact ? PAIR_W_COMPACT : PAIR_W).gap(GAP).items_start().child(a).child(b);
   const multi = s.more?.gpus?.length > 1;
   const row = h_flex().id(`stats-${id}`).flex_none().px(px).pt(3).pb(5).mb(2).gap_x(GAP).gap_y(6).items_start().text_size(size)
-    .rounded(6).cursor_pointer().hover((st) => st.bg(t.hover))
+    .rounded(7).cursor_pointer().hover((st) => st.bg(t.hover))
     // Four columns: two pairs, which wrap into two lines on a very narrow sidebar.
     .when(multi || s.gpu != null, (el) => el.flex_wrap().child(pair(cpu, col("gpu", multi ? "Average GPU utilization" : "GPU", s.gpu, "load", t, o))).child(pair(ram, disk)))
     // No GPU reading (no NVIDIA GPU on Linux or Windows): no GPU column, and three columns fit

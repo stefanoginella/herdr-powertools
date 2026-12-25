@@ -6,7 +6,7 @@ Find an agent waiting for input, preview its question and go straight to the rig
 
 ## What you see
 
-Open a 660 px wide popup near the top of the window. Put a search field and Esc above a scrolling list. Use 27 px section headings with counts, 45 px rows with the program icon, title, project and program, and a time on the right. Show a short preview below the list for the selected agent and a footer with arrow and Enter hints.
+Open a 668 px wide popup near the top of the window. Put a search field, with Esc at its right end, above a scrolling list. Use 27 px section headings with counts, 45 px rows with the program icon, title, project and program, and a time on the right. Show a short preview below the list for the selected agent and a footer with arrow, Enter and Esc hints.
 
 ## How it behaves
 
