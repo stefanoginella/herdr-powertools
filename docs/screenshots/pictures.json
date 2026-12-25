@@ -5,8 +5,8 @@
   "pictures": {
     "database-explorer": {
       "cards": [
-        {"src": "raw/database.png", "crop": [12, 64, 1350, 1000], "at": [60, 68], "scale": 0.87},
-        {"src": "raw/database.png", "crop": [1768, 64, 440, 640], "at": [1198, 147], "scale": 0.94}
+        {"src": "raw/database.png", "crop": [406, 64, 1356, 1000], "at": [39, 68], "scale": 0.87, "radius": 16},
+        {"src": "raw/database.png", "crop": [1768, 64, 440, 640], "at": [1258, 147], "scale": 0.87, "radius": 16}
       ]
     },
     "pane-menu": {
@@ -18,8 +18,8 @@
     "spotify-mini": {
       "cards": [
         {"src": "raw/spotify-player.png", "crop": [650, 237, 920, 936], "at": [300, 42], "scale": 0.92},
-        {"src": "raw/spotify-bar.png", "crop": [1360, 1356, 640, 54], "at": [865, 925]},
-        {"src": "raw/spotify-paused.png", "crop": [1360, 1356, 640, 54], "at": [175, 925]}
+        {"src": "raw/spotify-bar.png", "crop": [1396, 1356, 640, 54], "at": [865, 925]},
+        {"src": "raw/spotify-paused.png", "crop": [1396, 1356, 640, 54], "at": [175, 925]}
       ]
     },
     "powertools-settings": {
@@ -34,9 +34,9 @@
     },
     "workspace-tools": {
       "cards": [
-        {"src": "raw/quick-actions.png", "crop": [372, 360, 1476, 689], "at": [98, 43]},
-        {"src": "raw/recent-workspaces.png", "crop": [1000, 700, 468, 217], "at": [420, 791]},
-        {"src": "raw/navigation.png", "crop": [1893, 1329, 327, 81], "at": [930, 857]}
+        {"src": "raw/quick-actions.png", "crop": [372, 361, 1476, 688], "at": [98, 43]},
+        {"src": "raw/recent-workspaces.png", "crop": [1000, 700, 468, 231], "at": [448, 778]},
+        {"src": "raw/navigation.png", "crop": [1947, 1329, 273, 81], "at": [958, 854]}
       ]
     },
     "file-history": {
@@ -100,26 +100,26 @@
     },
     "spaces-sidebar": {
       "cards": [
-        {"src": "raw/side-spaces.png", "crop": [0, 325, 725, 820], "at": [80, 115]},
-        {"src": "raw/side-folded.png", "crop": [0, 325, 725, 520], "at": [875, 265]}
+        {"src": "raw/side-spaces.png", "crop": [0, 325, 725, 760], "at": [80, 145]},
+        {"src": "raw/side-folded.png", "crop": [0, 325, 725, 460], "at": [875, 295]}
       ]
     },
     "space-appearance": {
       "cards": [
-        {"src": "raw/side-spaces.png", "crop": [0, 325, 725, 820], "at": [80, 115]},
-        {"src": "raw/side-appearance.png", "crop": [750, 269, 720, 871], "at": [880, 89]}
+        {"src": "raw/side-spaces.png", "crop": [0, 325, 725, 760], "at": [80, 145]},
+        {"src": "raw/side-appearance.png", "crop": [750, 213, 720, 983], "at": [880, 33]}
       ]
     },
     "agents-under-spaces": {
       "canvas": [1680, 1120],
       "cards": [
-        {"src": "raw/agents-under-spaces.png", "crop": [0, 234, 580, 1012], "at": [52, 54]},
+        {"src": "raw/agents-under-spaces.png", "crop": [0, 234, 580, 968], "at": [52, 76]},
         {"src": "raw/agents-option.png", "crop": [778, 317, 949, 749], "at": [679, 185]}
       ]
     },
     "machine-stats": {
       "cards": [
-        {"src": "raw/machine-stats.png", "crop": [0, 325, 725, 373], "at": [477, 338]}
+        {"src": "raw/machine-stats.png", "crop": [0, 325, 725, 312], "at": [477, 369]}
       ]
     },
     "unread-agents": {
@@ -148,7 +148,7 @@
     "image-diff": {
       "canvas": [1550, 820],
       "cards": [
-        {"src": "raw/image-diff.png", "crop": [408, 367, 1404, 676], "at": "center", "radius": 13}
+        {"src": "raw/image-diff.png", "crop": [409, 368, 1404, 676], "at": "center", "radius": 13}
       ]
     },
     "editor-guides": {
@@ -177,24 +177,24 @@
     },
     "go-to": {
       "cards": [
-        {"src": "raw/switcher.png", "crop": [615, 60, 990, 945], "at": "center", "radius": 14}
+        {"src": "raw/switcher.png", "crop": [609, 60, 1002, 963], "at": "center", "radius": 14}
       ]
     },
     "go-to-file": {
       "cards": [
-        {"src": "raw/goto.png", "crop": [534, 72, 1152, 801], "at": "center", "radius": 14}
+        {"src": "raw/goto.png", "crop": [534, 72, 1152, 837], "at": "center", "radius": 14}
       ]
     },
     "file-actions": {
       "cards": [
-        {"src": "raw/file-actions.png", "crop": [863, 67, 846, 1302], "at": [160, 70], "radius": 16},
-        {"src": "raw/file-actions.png", "crop": [1715, 67, 493, 1302], "at": [1020, 70], "radius": 16}
+        {"src": "raw/file-actions.png", "crop": [863, 67, 846, 1302], "at": [160, 40], "radius": 16},
+        {"src": "raw/file-actions.png", "crop": [1715, 67, 493, 1302], "at": [1020, 40], "radius": 16}
       ]
     },
     "hide-names": {
       "cards": [
-        {"src": "raw/hero.png", "crop": [0, 0, 1015, 540], "at": [90, 70], "radius": 13, "lights": [16, 21, 12, 20]},
-        {"src": "raw/hidden.png", "crop": [0, 0, 1015, 540], "at": [575, 440], "radius": 13, "lights": [16, 21, 12, 20]}
+        {"src": "raw/hero.png", "crop": [0, 0, 1015, 567], "at": [90, 56], "radius": 13, "lights": [16, 21, 12, 20]},
+        {"src": "raw/hidden.png", "crop": [0, 0, 1015, 567], "at": [575, 426], "radius": 13, "lights": [16, 21, 12, 20]}
       ]
     }
   }
