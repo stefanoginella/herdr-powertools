@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as H from "./history.js";
+import { formatShortcut } from "./shortcut.js";
 import { view } from "../../../../docs/tests/mod-view.mjs";
 
 const spaceList = (layout) => Object.entries(layout).map(([id, tabs]) => ({ id, tabs: tabs.map((tab) => ({ id: tab })) }));
@@ -174,4 +175,26 @@ test("the history is kept and a new copy reads it back", () => {
   t.m.keep();
   const again = mod({ focus: () => where, store: t.store });
   assert.deepEqual(again.m.history.steps, [{ ...where, panel: "files" }]);
+});
+
+test("the tooltips show the keys bound to the arrows, and nothing for an unbound one", () => {
+  let tip;
+  const el = new Proxy({}, { get: (_, name) => (...args) => {
+    if (name === "tooltip") tip = args[0];
+    return el;
+  } });
+  const parts = (id, platform, bound) => {
+    const m = view(new URL("./main.js", import.meta.url), {
+      H, formatShortcut, div: () => el, svg: () => el, window: () => ({ platform }),
+      keys: () => Object.entries(bound).map(([keys, action]) => ({ section: "global", keys, action })),
+    });
+    m.history = H.create();
+    m.button({}, id, "chevron", -1, "Label", ALL);
+    return tip.split(" · ");
+  };
+  const bound = { "cmd-shift-left": "back-and-forward.back", "alt-shift-right": "back-and-forward.forward" };
+  assert.equal(parts("back", "macos", bound)[1], "⇧⌘Left");
+  assert.equal(parts("forward", "windows", bound)[1], "Alt ⇧ Right");
+  assert.equal(parts("back", "macos", {}).length, parts("back", "macos", bound).length - 1);
+  assert.ok(parts("back", "macos", {}).every(Boolean));
 });

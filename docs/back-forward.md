@@ -10,7 +10,7 @@ In the Power Tools layout, point at a terminal and press the mouse’s **Back** 
 
 Switching panes or opening another side panel within one tab updates where you return. Going back and then choosing a different tab starts a new path. Closed tabs are skipped. If a pane has closed, the arrow opens its tab with the pane Herdr selects. If the panel is no longer in the layout, the arrow leaves the panel as it is.
 
-The history keeps up to 100 tab visits and 100 distinct recent workspaces, and survives restarts, layout switches and reloads of the mod. A tab on a machine that is offline stays in the history and is skipped until it is back. **Go Back** and **Go Forward** are also in the command palette. The keys run `back-and-forward.back` and `back-and-forward.forward` from the global section of `keys.json`.
+The history keeps up to 100 tab visits and 100 distinct recent workspaces, and survives restarts, layout switches and reloads of the mod. A tab on a machine that is offline stays in the history and is skipped until it is back. **Go Back** and **Go Forward** are also in the command palette. The keys run `back-and-forward.back` and `back-and-forward.forward` from the global section of `keys.json`. Point at an arrow to see its shortcut, including one you changed.
 
 Adapted from the MIT-licensed [PostHog mod](https://github.com/PostHog/herdr/tree/8b0be111696030a626c47f90dceb77a579d33768/back-forward).
 

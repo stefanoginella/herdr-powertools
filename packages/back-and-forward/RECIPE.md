@@ -6,7 +6,7 @@ Return to the tab, pane and side panel you left when you switched workspaces or 
 
 ## What you see
 
-Place two 28 px buttons side by side in the status bar, Back on the left and Forward on the right. Center an 18 px chevron in each. Highlight the button background on hover when a visit is available, and dim the arrow when it reaches the end of history. The 260 px wide **Recent workspaces** popup lists one row per open workspace you’ve visited, most recent first. Check the current workspace and show the machine name beside remote workspaces. After ten rows the list scrolls.
+Place two 28 px buttons side by side in the status bar, Back on the left and Forward on the right. Center an 18 px chevron in each. Highlight the button background on hover when a visit is available, and dim the arrow when it reaches the end of history. The tooltip names the button and its shortcut from `keys.json`. The 260 px wide **Recent workspaces** popup lists one row per open workspace you’ve visited, most recent first. Check the current workspace and show the machine name beside remote workspaces. After ten rows the list scrolls.
 
 ## How it behaves
 

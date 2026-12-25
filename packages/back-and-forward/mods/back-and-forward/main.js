@@ -5,9 +5,10 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, closeOverlay, focused, layout, nextCommand, openOverlay, panes, props, run, shared, spaces, theme } from "herdr";
+import { checking, closeOverlay, focused, keys, layout, nextCommand, openOverlay, panes, props, run, shared, spaces, theme, window } from "herdr";
 import * as alias from "./alias.js";
 import * as H from "./history.js";
+import { formatShortcut } from "./shortcut.js";
 
 const ROW_HEIGHT = 28;
 const STORE = "history";
@@ -111,10 +112,12 @@ export default class BackForward extends View {
 
   button(t, id, icon, direction, label, available) {
     const enabled = H.nextIndex(this.history, direction, available) !== null;
+    const binding = keys().find((b) => b.action === `back-and-forward.${id}`);
+    const shortcut = formatShortcut(binding?.keys, window()?.platform === "macos");
     return div().id(id).size(28).flex_none().flex().items_center().justify_center().rounded(7)
       .text_color(enabled ? t.foreground : t.dim).opacity(enabled ? 1 : 0.45)
       .when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
-      .tooltip(`${label} · Right-click for recent workspaces`)
+      .tooltip([label, shortcut, "Right-click for recent workspaces"].filter(Boolean).join(" · "))
       .on_mouse_down("right", (e, cx) => {
         cx.stop_propagation();
         openOverlay({ mod: "back-and-forward", kind: "popup", at: e.position, width: 260, props: { recent: this.history.recent } });
