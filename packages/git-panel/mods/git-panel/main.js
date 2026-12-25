@@ -1140,10 +1140,11 @@ export default class GitPanel extends View {
 
   // Whose commit a row is: the author's initials in a circle, in a color of the theme that is
   // always the same for a name. So one author among others stands out without being read.
-  author(name, t) {
+  // The name itself is in the tooltip.
+  author({ author: name, sha }, t) {
     const palette = [t.ansi4, t.ansi2, t.ansi5, t.ansi3, t.ansi6, t.ansi1, t.ansi12, t.ansi10, t.ansi13, t.ansi11, t.ansi14, t.ansi9];
     const color = palette[Math.abs(git.hash(name)) % palette.length];
-    return div().flex_none().w(AVATAR).h(AVATAR).rounded(AVATAR / 2).bg(color + "30").flex().items_center().justify_center()
+    return div().id(`git-author-${sha}`).tooltip(name).accessibility_label(name).flex_none().w(AVATAR).h(AVATAR).rounded(AVATAR / 2).bg(color + "30").flex().items_center().justify_center()
       .text_size(8.5).font_semibold().text_color(color).child(git.initials(name));
   }
 
@@ -1220,7 +1221,7 @@ export default class GitPanel extends View {
       if (runState) el.child(div().flex_none().w(6).h(6).rounded(3).bg(checkColor(t, runState)));
       // The author, then the date in a column of its own width: the circles line up down
       // the list, whatever the dates are.
-      el.child(this.author(c.author, t));
+      el.child(this.author(c, t));
       el.child(div().flex_none().min_w(AGO).flex().justify_end().text_size(10.5).text_color(t.dim).child(git.ago(c.time)));
     }
     return el;
