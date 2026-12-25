@@ -183,10 +183,15 @@ const indentOf = d => edit.indent(d.text, d.name);
 
 // A key as Herdr's own labels write it ("cmd-shift-z": "⇧⌘Z" on a Mac, "Super ⇧ Z" elsewhere).
 const keyLabel = chord => formatShortcut(chord, app()?.platform === "macos");
+// The key bound to a command, or null. `all`: what keys() says, for several commands at once. It is slow.
+function keyOf(command, all = keys()) {
+  const bound = all.find(k => k.action === `${MOD}.${command}` && !k.keys.includes(" "));
+  return bound ? keyLabel(bound.keys) : null;
+}
 // What a control says when pointed at: what it does, and the key bound to it.
 function hint(text, command) {
-  const bound = keys().find(k => k.action === `${MOD}.${command}` && !k.keys.includes(" "));
-  return bound ? `${text} (${keyLabel(bound.keys)})` : text;
+  const key = keyOf(command);
+  return key ? `${text} (${key})` : text;
 }
 
 export default class FileEditor extends View {
@@ -1354,7 +1359,7 @@ export default class FileEditor extends View {
       }
     };
     const path = find(layout());
-    if (!path) return notify({ title: "This layout has no File Explorer panel" });
+    if (!path) return notify({ title: "This layout has no Files panel" });
     setShared("file-explorer.reveal", { tab: this.tab, path: d.path, on: d.on, at: Date.now() });
     for (let i = 0; i < path.length; i++) {
       const node = path[i];
@@ -1629,15 +1634,16 @@ export default class FileEditor extends View {
     items.push(["copy-path", "Copy path", true], ["copy-relative-path", "Copy relative path", false]);
     if (this.diffThere && src.path) items.push(["history", "Open history", true]);
     const groups = items.filter(([name]) => MENU_GROUPS.has(name)).length;
-    // 12: the menu's padding, and the border Herdr draws inside this height.
-    openOverlay({ mod: MOD, kind: "popup", width: 216, height: items.length * MENU_ROW + groups * MENU_LINE + 12,
+    // 12: the menu's padding, and the border Herdr draws inside this height. The width holds "Close
+    // preview to the side" with a key such as "Ctrl ⇧ V".
+    openOverlay({ mod: MOD, kind: "popup", width: 268, height: items.length * MENU_ROW + groups * MENU_LINE + 12,
       props: { tabMenu: { editor: this.editor, tab: d.n, items, file } } });
   }
 
   renderTabMenu() {
     const t = theme();
     const { editor, tab } = this.menu;
-    const items = this.menu.items;
+    const items = this.menu.items, bound = keys();
     const available = name => {
       if (name === "copy-path" || name === "copy-relative-path") return !!this.copyText(name === "copy-relative-path");
       return items.some(item => item[0] === name && item[2]);
@@ -1662,6 +1668,8 @@ export default class FileEditor extends View {
       })
       .children(items.map(([name, label], i) => {
         const can = available(name), icon = MENU_ICONS[label];
+        // An item has the name of the command that does the same to the file shown. The copies have none.
+        const key = name.startsWith("copy-") ? null : keyOf(name, bound);
         return v_flex().flex_none()
           .when(MENU_GROUPS.has(name), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
           .child(h_flex().id(`fe-menu-${name}`).h(MENU_ROW).px(8).gap(9).items_center().rounded(7).text_color(t.foreground)
@@ -1669,7 +1677,8 @@ export default class FileEditor extends View {
             .when(can, el => el.cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => choose(name, cx)))
             .when(!can, el => el.opacity(0.4))
             .child(icon ? svg(icon).size(14).flex_none().text_color(t.muted) : div().size(14).flex_none())
-            .child(div().flex_1().min_w(0).truncate().child(label)));
+            .child(div().flex_1().min_w(0).truncate().child(label))
+            .when(key !== null, el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(key))));
       }));
   }
 
@@ -1760,7 +1769,7 @@ export default class FileEditor extends View {
     // A button's command is for its own side, which the keyboard may not be on yet.
     const does = name => cx => { this.enter(side); this.command(name, cx); };
     if (d?.state) {
-      if (!d.preview) out.push(this.button(t, `fe-wrap-${k}`, "Wrap", hint(d.wrap ? "Long lines wrap: scroll them sideways instead" : "Long lines scroll sideways: wrap them instead", "wrap"), does("wrap"), { on: d.wrap }));
+      if (!d.preview) out.push(this.button(t, `fe-wrap-${k}`, "Wrap", hint(d.wrap ? "Don't wrap long lines" : "Wrap long lines", "wrap"), does("wrap"), { on: d.wrap }));
       if (d.kind) out.push(this.button(t, `fe-preview-${k}`, "Preview", hint(d.preview ? "Back to the text" : "Show it rendered", "preview"), does("preview"), { on: d.preview }));
       if (d.diff.marks.length > 0 && !d.preview) {
         const says = `${d.diff.marks.length === 1 ? "1 change" : `${d.diff.marks.length} changes`} since the last commit: go to the next`;
@@ -1778,7 +1787,7 @@ export default class FileEditor extends View {
           const { path, on } = d;
           cx.spawn(async () => {
             try { await previews.openExternal(path, on); }
-            catch { notify({ title: "Could not open this file externally", level: "info" }); }
+            catch { notify({ title: "Couldn't open this file externally", level: "info" }); }
           });
         }));
     }
@@ -1812,7 +1821,7 @@ export default class FileEditor extends View {
   finder(t, side, d) {
     const f = side.find, k = side.k, n = f.matches.length, has = Boolean(side.query.value());
     const count = f.error ? "Not a pattern" : !has ? "" : !n ? "No results" : f.at >= 0 ? `${f.at + 1} of ${n}` : `${n} found`;
-    const wrong = Boolean(f.error || (has && !n));
+    const wrong = Boolean(f.error);
     const field = (state, error) => C.field(t, state, { place: "panel", error }).flex_1().min_w(60);
     const can = !d.readonly && !d.preview;
     // The replace field is made right after the search field, for Tab to go there before the buttons.
@@ -1833,8 +1842,11 @@ export default class FileEditor extends View {
       const [act, press] = this.uses(cx => this.goTo(cx, side));
       return C.link(t, `fe-find-go-${k}`, `Go to line ${at.line}`, act, { tip: goTip, press });
     };
-    return v_flex().id(`fe-find-bar-${k}`).flex_none().px(8).py(6).gap(6).border_b(1).border_color(t.border).bg(t.surface)
-      .child(h_flex().gap(4).items_center()
+    // Each row is as tall as a bar, 32 px. The last one leaves 1 px for the line under them.
+    const replacing = f.replacing && can;
+    const row = last => h_flex().h(last ? 31 : 32).flex_none().items_center();
+    return v_flex().id(`fe-find-bar-${k}`).flex_none().px(8).border_b(1).border_color(t.border).bg(t.surface)
+      .child(row(!part && !replacing).gap(4)
         .child(this.button(t, `fe-find-more-${k}`, C.chevron(t, f.replacing), hint("Replace", "replace"), () => {
           f.replacing = !f.replacing;
           // Its field goes, and the press left the keyboard there.
@@ -1847,7 +1859,7 @@ export default class FileEditor extends View {
         .child(this.button(t, `fe-find-prev-${k}`, "↑", hint("Previous match", "find-prev"), () => this.step(-1, side), { off: !n, name: "Previous match" }))
         .child(this.button(t, `fe-find-next-${k}`, "↓", hint("Next match", "find-next"), () => this.step(1, side), { off: !n, name: "Next match" }))
         .child(this.iconButton(t, `fe-find-shut-${k}`, "x", hint("Close", "escape"), () => this.closeFind(side))))
-      .when(Boolean(part), el => el.child(h_flex().id(`fe-find-line-${k}`).ml(26).pl(4).pr(4).h(22).gap(10).items_center().cursor_pointer().text_size(11.5)
+      .when(Boolean(part), el => el.child(row(!replacing).id(`fe-find-line-${k}`).ml(26).pl(4).pr(4).gap(10).cursor_pointer().text_size(11.5)
         .tooltip(goTip)
         .on_click((_e, cx) => { this.goTo(cx, side); cx.notify(); })
         .child(goLink())
@@ -1855,7 +1867,7 @@ export default class FileEditor extends View {
           .child(div().flex_none().child(part.before))
           .child(div().flex_none().px(1).rounded(3).bg(t.selection).text_color(t.foreground).child(part.hit))
           .child(div().flex_1().min_w(0).truncate().child(part.after)))))
-      .when(f.replacing && can, el => el.child(h_flex().gap(4).items_center().pl(28)
+      .when(replacing, el => el.child(row(true).gap(4).pl(28)
         .child(to)
         .child(this.button(t, `fe-find-one-${k}`, "Replace", `Replace this match, and go to the next (${keyLabel("enter")})`, () => this.replaceOne(side), { off: !n }))
         .child(this.button(t, `fe-find-all-${k}`, "Replace all", "Replace every match", () => this.replaceAll(side), { off: !n }))));
@@ -1911,7 +1923,7 @@ export default class FileEditor extends View {
         if (!media) return figure.text_color(t.muted).child(label);
         if (media.error) return figure.child(h_flex().gap(8).items_center()
           .child(div().text_color(t.ansi1).child(label + " — " + media.error))
-          .when(media.retryable, el => el.child(this.button(t, `fe-md-retry-${tab.n}-${block.start}`, "Retry",
+          .when(media.retryable, el => el.child(this.button(t, `fe-md-retry-${tab.n}-${block.start}`, "Try again",
             "Reload this image", cx => { retryMedia(d, block.path, cx); this.focus(); }))));
         const natural = Math.min(media.width, media.displayWidth);
         const width = Math.min(tab.markdownWidth || 600, natural);
@@ -2039,7 +2051,7 @@ export default class FileEditor extends View {
       })
       .child(this.pager(t, d, `Rows ${first + 1}–${first + result.rows.length} of ${result.rowCount}`,
         first > 0, first + result.rows.length < result.rowCount))
-      .when(result.columns > previews.CSV_COLS, el => el.child(h_flex().h(30).flex_none().gap(6).items_center().justify_center()
+      .when(result.columns > previews.CSV_COLS, el => el.child(h_flex().h(32).flex_none().gap(6).items_center().justify_center()
         .text_size(11).text_color(t.muted).border_b(1).border_color(t.border)
         .child(this.iconButton(t, `fe-prev-col-${d.n}`, "chevron-left", "Previous columns", cx => this.csvColumns(d, -1, cx), { off: !firstCol }))
         .child(`Columns ${firstCol + 1}–${firstCol + cols} of ${result.columns}`)
@@ -2055,7 +2067,7 @@ export default class FileEditor extends View {
               range => result.rows.slice(range.start, range.end).map((record, i) => row(record, i + range.start)))
               .track_scroll(d.csvScroll).flex_1().min_h(0))
             .child(Scrollbar.vertical(id).absolute().inset_0()))))
-      .child(h_flex().h(29).flex_none().items_center().px(8).gap(6).border_t(1).border_color(t.border).text_size(11).text_color(t.muted)
+      .child(h_flex().h(32).flex_none().items_center().px(8).gap(6).border_t(1).border_color(t.border).text_size(11).text_color(t.muted)
         .child(div().flex_1().min_w(0).truncate().child(sheet ? "Read-only · drag a column edge to resize" : editing ? "Editing cell · changes are saved with the file" : "Double-click a cell to edit · drag a column edge to resize"))
         .when(Boolean(editing), el => el
           .child(this.button(t, `fe-csv-cancel-${d.n}`, "Cancel", "Discard typing in this cell", cx => this.finishCsv(d, cx, true)))
@@ -2283,7 +2295,7 @@ export default class FileEditor extends View {
     if (!media || d.mediaError) return v_flex().flex_1().min_h(0)
       .child(empty(message, Boolean(d.mediaError)))
       .when(!d.previewJob && Boolean(d.mediaError), el => el.child(h_flex().justify_center().pb(16)
-        .child(this.button(t, `fe-retry-${d.n}`, "Retry", "Try the preview again", cx => { this.refreshPreview(d, cx, true); this.focus(); }))));
+        .child(this.button(t, `fe-retry-${d.n}`, "Try again", "Try the preview again", cx => { this.refreshPreview(d, cx, true); this.focus(); }))));
     if (media.plain != null) return v_flex().flex_1().min_h(0)
       .child(div().px(12).py(6).text_color(t.muted).bg(t.surface).child("Text-only preview"))
       .child(div().id(`fe-plain-${d.n}`).flex_1().min_h(0).overflow_y_scrollbar().p(18)
@@ -2329,7 +2341,7 @@ export default class FileEditor extends View {
         .when(Boolean(media.cut), bar => bar.child(div().id(`fe-cut-${d.n}`).flex_1().min_w(0).truncate()
           .text_size(11).text_color(t.muted).tooltip("Open in browser shows the whole saved page")
           .child(`Preview stops at ${media.height.toLocaleString()} px. Use Open in browser for the whole page.`)))))
-      .when(Boolean(d.sourceLinks?.length), el => el.child(h_flex().id(`fe-source-links-${d.n}`).h(30).flex_none().min_w(0).gap(8).px(8)
+      .when(Boolean(d.sourceLinks?.length), el => el.child(h_flex().id(`fe-source-links-${d.n}`).h(32).flex_none().min_w(0).gap(8).px(8)
         .items_center().overflow_x_scroll().border_b(1).border_color(t.border).text_size(11)
         .child(div().flex_none().text_color(t.muted).child("Source links"))
         .children(d.sourceLinks.map((url, i) => {
@@ -2376,7 +2388,7 @@ export default class FileEditor extends View {
       const [use, press] = this.uses(action);
       return C.button(t, id, label, use, { kind: primary ? "primary" : null, place: "panel", press });
     };
-    const row = (text, ...actions) => h_flex().id(closing ? `fe-close-notice-${d.n}` : `fe-notice-${d.n}`).flex_none().min_h(38).px(12).py(6).gap(8).items_center().border_b(1).border_color(t.border).bg(t.surface)
+    const row = (text, ...actions) => h_flex().id(closing ? `fe-close-notice-${d.n}` : `fe-notice-${d.n}`).flex_none().min_h(32).px(12).py(3).gap(8).items_center().border_b(1).border_color(t.border).bg(t.surface)
       .child(div().flex_1().min_w(0).text_size(12.5).text_color(t.foreground).child(text)).children(actions);
     if (closing) {
       const cancel = act(`fe-n-cancel-${d.n}`, "Cancel", () => this.cancelClose());
@@ -2602,7 +2614,7 @@ export default class FileEditor extends View {
       .on_mouse_down("back", (_e, cx) => { this.cycle(-1, cx, side); cx.notify(); })
       .on_mouse_down("forward", (_e, cx) => { this.cycle(1, cx, side); cx.notify(); })
       .child(narrow ? strip : strip.children(acts))
-      .when(narrow && acts.length > 0, el => el.child(h_flex().id(`fe-acts-${k}`).h(30).flex_none().px(6).gap(2).items_center().justify_end()
+      .when(narrow && acts.length > 0, el => el.child(h_flex().id(`fe-acts-${k}`).h(32).flex_none().px(6).gap(2).items_center().justify_end()
         .border_b(1).border_color(t.border).overflow_hidden().children(acts)))
       .when(Boolean(d?.state && d.markdown && !d.preview && !d.readonly), el => el.child(this.tools(t, side)))
       .when(Boolean(d?.state && side.find.open), el => el.child(this.finder(t, side, d)))

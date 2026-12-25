@@ -21,7 +21,7 @@ const tabName = (tab, panes) => alias.label(tab.name, lead(tab, panes));
 
 // The names that the mods of this repository give their own pane. They say nothing private, so they
 // stay. The same name on any other pane is someone's.
-const PANE_NAMES = { "database-explorer": "Databases", "file-editor": "File Editor", "git-diff": "Git Diff Viewer" };
+const PANE_NAMES = { "database-explorer": "Databases", "file-editor": "File Editor", "git-diff": "Git Diff" };
 
 // Every real name the window draws, by its lower case, with its made-up one. The first kind to
 // claim a name keeps it: spaces, then machines, branches, tabs, panes and terminals. Names that

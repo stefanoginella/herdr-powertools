@@ -167,7 +167,7 @@ export default class ModelSettings {
     else if (rest || this.allModels) modelRows.push(row(t,
       this.allModels ? "All models are shown" : shown.length ? `${rest} more ${rest === 1 ? "model" : "models"}` : "No other models found",
       this.allModels ? "" : `${shown.length ? "Counted" : `${rest} ${rest === 1 ? "model" : "models"}, counted`} as Claude's or Codex's.`,
-      button(t, "models-all", this.allModels ? "Show fewer" : "Show all", cx => { this.allModels = !this.allModels; cx.notify(); })));
+      button(t, "models-all", this.allModels ? "Show less" : "Show all", cx => { this.allModels = !this.allModels; cx.notify(); })));
     // Patterns: every rule and price no seen model has by its own name (a pattern, or a name not
     // seen yet), one row a key in any case, and what the field's Price… opened before it has a price.
     const listed = new Set(models.map(m => m.model.toLowerCase()));

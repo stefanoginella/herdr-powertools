@@ -196,7 +196,7 @@ function panel(state, more = {}) {
   const mod = view(source, { ...mode, prepareRemote, layoutOptions: () => ({}), ...registry, ...subscriptions, ...limits, ...reduce, ...rules, seenList: rules.seen,
     HOUR_MS, WEEK_MS, AGENT_LIST: AGENTS, shared: key => state[key], appHome: () => "/fixture",
     setShared: (key, value) => { state[key] = value; }, machines: () => [], publishLimits() {}, ...more });
-  Object.assign(mod, { version: 1, pending: new Set(), shapes: new Map(), save: async () => {} });
+  Object.assign(mod, { version: 1, pending: new Set(), shapes: new Map(), stops: new Map(), save: async () => {} });
   return mod;
 }
 
@@ -258,7 +258,7 @@ test("Agy distinguishes an older snapshot without a shared list from an idle hou
   const { mod } = agyPanel({ div: el, h_flex: el, v_flex: el });
   await mod.collect(events().cx);
   mod.side({}, "agy", 1);
-  assert.ok(words.includes("Nothing in the last hour."));
+  assert.ok(words.includes("Nothing in the last hour"));
   words.length = 0;
   mod.snap.recent = { "agy:gemini": { rows: [] }, "agy:3p": { rows: [] } };
   mod.side({}, "agy", 1);
@@ -545,6 +545,7 @@ test("linked Codex keeps the plan and all native limits of other durations", () 
     const { rulers } = mod.reading();
     assert.equal(rulers[0].plan, "Plus");
     assert.deepEqual(Array.from(rulers, r => r.block.pct), [42, 10, 100]);
+    assert.deepEqual(Array.from(rulers, r => Boolean(r.headline)), [true, false, false]);
     const [widget] = limits.widgetRows(null, { at: codex.at, shorts: [short, codex.secondary]
       .map(x => ({ ...x, windowMs: x.windowMinutes * 60000 })) }, now, null, null, [q], { links });
     assert.equal(widget.pct, 100);
@@ -684,7 +685,7 @@ test("status distinguishes permissions and failed, pending and completed checks 
   const { checkStatus } = functionsFrom(new URL("settings-subscriptions.js", import.meta.url),
     { ...subscriptions, shared }, ["checkStatus"]);
   const status = (masked = false, at = now) => checkStatus(provider, true, masked, at);
-  assert.match(status(), /checks off/);
+  assert.equal(status(), ""); // The switch beside it says that they are off.
   set(provider.key, true);
   assert.match(status(), /first check/);
   const check = () => subscriptions.beginCheck(shared, set, "copilot", "private-host");

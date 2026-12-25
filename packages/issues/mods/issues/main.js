@@ -41,6 +41,11 @@ const AGE = 24;                // width of a row's age ("13h", "3mo"), so that e
 const INSET = 8;               // where an issue starts: at its group heading's fold mark, not set in under the title
 const NO_FILL = "#00000000";
 const NO_TITLE = "The title can't be empty.";
+// When a menu that M opened last went without giving the keyboard back, and how long after it one
+// `focus` from Herdr is not answered (takeKeys()). For every copy of this mod: the menu is another
+// copy than the panel, and copies share what a module holds.
+let passedAt = 0;
+const PASS_FOR = 500;
 
 function load(name, fallback) {
   try { return JSON.parse(localStorage.getItem(name) ?? "null") ?? fallback; } catch { return fallback; }
@@ -104,7 +109,7 @@ function bindSave(cx) {
 }
 
 // The letter keys of the list, as a Korean keyboard types them.
-const HANGUL = { "ㅊ": "c", "ㅐ": "o", "ㅎ": "g", "ㄱ": "r", "ㄴ": "s" };
+const HANGUL = { "ㅊ": "c", "ㅐ": "o", "ㅎ": "g", "ㄱ": "r", "ㄴ": "s", "ㅡ": "m" };
 
 // Is a block showing this mod on screen: nothing hidden around it, and every stack around it on its
 // child? Null when the layout has no block of this mod, so it was opened some other way (a pane, a window).
@@ -137,7 +142,7 @@ function inSheet(node, inside = false) {
 export default class Issues extends View {
   init(_props, cx) {
     // Opened by itself as a popup: an issue's right-click menu (menu.js). It reads nothing and keeps nothing.
-    if (props()?.menu) { this.other = new Menu(); this.other.init(cx); return; }
+    if (props()?.menu) { this.other = new Menu(); this.other.init(cx); this.refocus = props().refocus === true; return; }
     // This panel's name for what its menu asks of it (`act`).
     this.panelId = token();
     // Repository → the view chosen for it. `view` is the shown repository's (null: none chosen), and
@@ -148,7 +153,8 @@ export default class Issues extends View {
     this.issues = []; this.repo = null; this.root = null; this.on = null; this.key = null;
     // The last repository shown and its machine: what is typed and unfolded is theirs (`show`).
     this.last = { repo: null, on: null };
-    this.loading = false; this.error = null; this.fetched = 0; this.flash = null; this.copied = null;
+    // `error`: what failed. `none`: why there is no repository when nothing did ("No folder").
+    this.loading = false; this.error = null; this.none = null; this.fetched = 0; this.flash = null; this.copied = null;
     this.expanded = new Set();
     // Writes to GitHub: an issue being saved (`id()` → "priority" | "labels" | "edit"), kept
     // across repositories so coming back can't start a second one; the last failure per issue of
@@ -199,10 +205,32 @@ export default class Issues extends View {
       for (;;) {
         const command = await nextCommand();
         if (command === "refresh") this.refresh(cx, true);
-        if (command === "focus") { this.handle.focus(); cx.notify(); }
+        if (command === "focus") this.takeKeys(cx);
         if (command === "save") this.saveTyped(cx);
       }
     });
+  }
+
+  // A menu goes. One that M opened gives the keyboard back to the list, but not after a click beside
+  // it, when the keyboard is for what was clicked, or after a choice the panel does, which says where
+  // it goes (`back`, menu.js, and `act`).
+  async close() {
+    if (!this.refocus) return;
+    if (!this.other.back) { passedAt = Date.now(); return; }
+    passedAt = 0;
+    // With the panel off the screen no copy hears the command, and Herdr shows an error.
+    if (shownInLayout(layout()) || panes().some(p => p.mod === MOD && p.tab === focused()?.tab)) run(`${MOD}.focus`);
+  }
+
+  // The command `focus`. Herdr sends it too: when `pane.go` comes to the panel, and from then on each
+  // time a popup or a dialog closes. The one it sends as a menu goes that did not give the keyboard
+  // back is not answered: it could come after a field or a dialog took the keyboard.
+  takeKeys(cx) {
+    const passed = Date.now() - passedAt < PASS_FOR;
+    passedAt = 0;
+    if (passed) return;
+    this.handle.focus();
+    cx.notify();
   }
 
   // Turned on, on screen, and Herdr the active app.
@@ -267,7 +295,7 @@ export default class Issues extends View {
     const moved = key !== this.key;
     if (this.loading && !moved && !force) return;
     this.key = key;
-    if (!cwd) { this.show(null, null, on); this.error = "No folder is open"; this.ticket = null; this.loading = false; cx.notify(); return; }
+    if (!cwd) { this.show(null, null, on); this.none = "No folder"; this.ticket = null; this.loading = false; cx.notify(); return; }
     // A folder seen before: show its repository's kept issues now, and skip the lookups.
     const place = force ? null : this.places[key];
     if (moved) this.show(place?.repo ?? null, place?.root ?? null, on);
@@ -286,7 +314,7 @@ export default class Issues extends View {
           const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
           if (this.ticket !== ticket) return;
           root = top.code === 0 ? top.stdout.trim() : null;
-          if (!root) { this.forget(key); this.show(null, null, on); this.error = "Not a git repository"; return; }
+          if (!root) { this.forget(key); this.show(null, null, on); this.none = "Not a Git repository"; return; }
           // Several folders share a git root: ask `gh` only for a root not seen yet (or on ↻).
           repo = force ? null : Object.values(this.places).find(p => p.root === root && p.on === on)?.repo;
           if (!repo) {
@@ -305,7 +333,7 @@ export default class Issues extends View {
             if (!found.repo) {
               if (was && isDenied(found.error ?? "")) this.drop(source(was, on), turn);
               this.forget(key); this.show(null, root, on);
-              this.error = /no git remotes/i.test(found.error ?? "") ? "This git repository has no remote. Add one with `git remote add origin <url>`, then refresh." : `Couldn't find the GitHub repository${found.error ? `: ${found.error}` : ""}`;
+              this.error = /no git remotes/i.test(found.error ?? "") ? "This Git repository has no remote. Add one with `git remote add origin <url>`, then refresh." : `Couldn't find the GitHub repository${found.error ? `: ${found.error}` : ""}`;
               return;
             }
             repo = found.repo;
@@ -359,7 +387,7 @@ export default class Issues extends View {
     const kept = repo ? this.kept(repo, on) : null;
     this.view = this.views[repo] ?? null;
     if (kept) this.startOn(kept.ranked, kept.issues);
-    this.repo = repo; this.root = root; this.on = on; this.error = null;
+    this.repo = repo; this.root = root; this.on = on; this.error = null; this.none = null;
     this.issues = kept?.issues ?? []; this.fetched = kept?.fetched ?? 0;
     this.total = kept?.total ?? 0; this.ranked = Boolean(kept?.ranked);
   }
@@ -488,14 +516,15 @@ export default class Issues extends View {
     return out;
   }
 
-  // A row in its frame. The frame of the row the keys act on holds the keyboard, and has a border only
+  // A row in its frame. The frame of the row the keys act on holds the keyboard, and has a background only
   // while it does (the app draws that by itself: the panel isn't drawn again when the keyboard leaves).
   // The frame, not the row: Enter and Space on the element that holds the keyboard also count as a
-  // click on it, which folded again what the key had just unfolded. Its border is in the space around
-  // the list, so that what is in it starts 14 px from the panel's edge, under the title.
-  framed(id, row, active, t) {
-    const frame = div().id(`row-${id}`).flex_none().mx(-1).rounded(7).border_1().border_color("#00000000").child(row);
-    return active ? frame.track_focus(this.handle).focus(s => s.border_color(t.accent)) : frame;
+  // click on it, which folded again what the key had just unfolded. The color of an unfolded card
+  // (`open`) is behind the frame: `t.selected` is see-through, and on the card it can still be seen.
+  framed(id, row, active, t, open = false) {
+    const frame = div().id(`row-${id}`).flex_none().rounded(6).child(row);
+    if (active) frame.track_focus(this.handle).focus(s => s.bg(t.selected));
+    return open ? div().flex_none().rounded(6).bg(t.raised).child(frame) : frame;
   }
 
   // A click on a row: the keys go on from it.
@@ -565,6 +594,7 @@ export default class Issues extends View {
     else if (key === "s" && i) { if (!open) this.expand(i.number, cx); this.begin(i, cx); }   // its questions show in the card
     else if (key === "c" && i) this.copyForAgent(i, cx);
     else if (key === "o" && i) this.open(i.url, cx);
+    else if (key === "m" && i) { this.moveTo(rows, at); this.issueMenu(g, i, true); }
     else if (!moving) return;
     cx.stop_propagation();
     cx.notify();
@@ -883,19 +913,24 @@ export default class Issues extends View {
   }
 
   // An issue's right-click menu: this mod again, as a popup (menu.js). The keys' row goes to the
-  // issue. What the menu can't do by itself comes back as a request (`act`).
-  issueMenu(g, i) {
+  // issue. What the menu can't do by itself comes back as a request (`act`). `refocus`: M opened it, so
+  // the list takes the keyboard back after it (`close`). It opens at the pointer then too: Herdr tells
+  // a mod where a row is only with an event of the mouse.
+  issueMenu(g, i, refocus = false) {
     if (!this.repo) return;
     this.cursor = { group: g.id, number: i.number };
     // A popup is as tall as its rows: `height` is only the most.
     openOverlay({ mod: MOD, kind: "popup", width: 236, height: 330, props: { menu: {
       panel: this.panelId, source: source(this.repo, this.on), number: i.number, title: i.title, url: i.url,
       start: this.startWith ? this.startWith.name ?? this.startWith.agent : null,
-    } } });
+    }, refocus } });
   }
 
   // Do what the menu asked for, if the panel still shows that repository and the issue is still open.
   act(q, cx) {
+    // M opened the menu: the list has the keyboard, until what was chosen gives it to a field, a pane or
+    // a dialog.
+    if (q.refocus) this.handle.focus();
     const i = q.source === source(this.repo, this.on) ? this.issues.find(x => x.number === q.number) : null;
     if (!i) return;
     if (q.op === "copy") return this.copyForAgent(i, cx);
@@ -1037,7 +1072,7 @@ export default class Issues extends View {
     return v_flex().id(`start-${i.number}`).p(8).gap(7).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(11.5)
       .child(c.error ? this.note(t, `Couldn't list the agents: ${c.error}`, true)
         : !list ? this.note(t, "Looking for agents…")
-        : !list.length ? this.note(t, "No agent is installed on this machine.")
+        : !list.length ? this.note(t, "No agent is installed on this machine")
         : line("Agent", list.map(a => pick(`agent-${a.key}`, a.name, a.key === c.agent, cx => { c.agent = a.key; cx.notify(); }))))
       .child(line("In", [place("tab", "New tab"), place("worktree", "New worktree")]))
       .child(div().text_size(10.5).text_color(t.dim).whitespace_normal().child("Kept for every issue. The arrow beside Start changes it."))
@@ -1110,7 +1145,7 @@ export default class Issues extends View {
   }
 
   priorityColors(t) {
-    return [t.ansi1, t.ansi3, t.ansi4, t.dim];
+    return [t.ansi1, t.ansi3, t.ansi4, t.muted];
   }
 
   // The columns every row of the list shares, so that numbers and titles line up: the width of the
@@ -1125,13 +1160,13 @@ export default class Issues extends View {
   // not in the list (`jump`). A pull request's (`pull`) always opens there: the list has none to go to.
   link(id, d, t, tip, pull = false) {
     const leaves = pull || d.elsewhere || !this.listed.has(d.number);
-    return C.link(t, id, `${d.elsewhere ?? ""}#${d.number}${leaves ? " ↗" : ""}`, cx => (pull ? this.open(d.url, cx) : this.jump(d, cx)), { tip }).px(3);
+    return C.link(t, id, `${d.elsewhere ?? ""}#${d.number}${leaves ? " ↗" : ""}`, cx => (pull ? this.open(d.url, cx) : this.jump(d, cx)), { tip }).min_w(20).px(3);
   }
 
   // The color of what a pull request needs (data.js, `pullState`): red for what stops it, yellow
   // for what it waits for, green for what is done.
   pullColor(state, t) {
-    return { failing: t.ansi1, changes: t.ansi3, running: t.ansi3, approved: t.ansi2, passing: t.ansi2, draft: t.dim }[state] ?? t.muted;
+    return { failing: t.ansi1, changes: t.ansi3, running: t.ansi3, approved: t.ansi2, passing: t.ansi2 }[state] ?? t.muted;
   }
 
   // A pull request that closes an issue, in the issue's card: its number, its title and what it
@@ -1202,7 +1237,6 @@ export default class Issues extends View {
     const title = (open ? div().whitespace_normal().font_medium() : div().id(`title-${i.number}`).truncate().tooltip(i.title))
       .flex_1().min_w(0).text_color(isBlocked(i) ? t.muted : t.foreground).child(i.title);
     return v_flex().id(`issue-${i.number}`).w_full().pl(INSET).pr(8).py(4).gap(2).rounded(6).cursor_pointer()
-      .when(open, el => el.bg(t.raised))
       .when(this.flash === i.number, el => el.bg(t.selected))
       .when(!open, el => el.hover(s => s.bg(t.hover)))
       .on_click((_e, cx) => { this.clicked(g, i); this.expand(i.number, cx); })
@@ -1210,11 +1244,11 @@ export default class Issues extends View {
       // From the top, each a little lower than the title to stand on its first line: by their
       // baselines, they stood on the last line of a title that takes two.
       .child(h_flex().w_full().gap(7).items_start()
-        .child(div().flex_none().w(cols.number).mt(1).text_size(11.5).text_color(t.dim).child(`#${i.number}`))
+        .child(div().flex_none().w(cols.number).mt(1).text_size(11.5).text_color(t.muted).child(`#${i.number}`))
         .when(Boolean(cols.priority), el => el.child(div().flex_none().w(cols.priority).mt(2).text_size(10).font_semibold()
           .when(i.priority !== null, el => el.text_color(PRIORITY[i.priority]).child(`P${i.priority}`))))
         .child(title)
-        .child(div().flex_none().w(AGE).mt(1).text_right().text_size(11).text_color(t.dim).child(age(i.updated))))
+        .child(div().flex_none().w(AGE).mt(1).text_right().text_size(11).text_color(t.muted).child(age(i.updated))))
       .when(marks.length > 0, el => el.child(h_flex().w_full().pl(cols.lead).flex_wrap().gap_x(9).gap_y(1).items_center().text_size(10.5).children(marks)))
       .when(open, el => el.child(this.body(i, t)));
   }
@@ -1277,7 +1311,7 @@ export default class Issues extends View {
         : i.body
           ? div().text_size(12).whitespace_normal().child(TextView.markdown(`md-${i.number}`, i.body).selectable(true)
               .on_link_click((url, cx) => this.open(url, cx)))
-          : this.note(t, "No description."))
+          : this.note(t, "No description"))
       .when(Boolean(failed), el => el.child(this.note(t, failed, true)))
       .when(Boolean(editing), el => el.child(h_flex().gap(6).items_center()
         .child(this.button(t, `save-${i.number}`, saving === "edit" ? "Saving…" : "Save", cx => this.save(i.number, cx),
@@ -1289,7 +1323,7 @@ export default class Issues extends View {
   // Only its buttons answer it: the Enter that asked, pressed twice, must not also say yes.
   question(q, t) {
     return v_flex().id(`ask-${q.number}`).p(8).gap(6).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(11.5)
-      .child(div().whitespace_normal().child(`Create the label "${q.name}" in ${this.repo}?${q.why ? ` ${q.why}` : ""}`))
+      .child(div().whitespace_normal().child(`Create the label “${q.name}” in ${this.repo}?${q.why ? ` ${q.why}` : ""}`))
       .child(h_flex().gap(6)
         .child(this.button(t, `ask-yes-${q.number}`, "Create label", cx => { this.asking = null; q.yes(cx); }, { kind: "primary" }))
         .child(this.button(t, `ask-no-${q.number}`, "Cancel", () => { this.asking = null; })));
@@ -1322,7 +1356,7 @@ export default class Issues extends View {
         .when(on, el => el.child(svg(C.chrome("check")).size(12).flex_none().text_color(t.accent)));
     });
     if (typed && Array.isArray(known) && !this.hasLabel(typed)) {
-      chips.push(this.chip(`new-${i.number}`, `+ Create "${typed}"`, t.accent, t,
+      chips.push(this.chip(`new-${i.number}`, `+ Create “${typed}”`, t.accent, t,
         { strong: true, tip: "Create this label in the repository and add it (asks first)", off: Boolean(saving), click: cx => this.askLabel(i, typed, cx) }));
     }
     return v_flex().gap(6)
@@ -1386,7 +1420,7 @@ export default class Issues extends View {
       if (i) {
         // Tab passes the headings and every row but the one the keyboard is on: the list's keys go to those.
         const row = () => this.row(g, i, t, cols);
-        items.push(this.framed(`${g.id}-${i.number}`, k === at ? row() : C.untabbed(row), k === at, t));
+        items.push(this.framed(`${g.id}-${i.number}`, k === at ? row() : C.untabbed(row), k === at, t, this.expanded.has(i.number)));
         continue;
       }
       // A group's heading, drawn as a section of the Git panel's Refs view: a line above every one
@@ -1399,7 +1433,7 @@ export default class Issues extends View {
     }
 
     // What stands in the place of the list. With issues to show, an error is above them.
-    const empty = issues.length ? (found.length ? null : "No issues match") : this.error ?? (this.loading ? "Loading issues…" : this.repo ? "No open issues" : null);
+    const empty = issues.length ? (found.length ? null : "No issues match") : this.error ?? this.none ?? (this.loading ? "Loading issues…" : this.repo ? "No open issues" : null);
 
     return v_flex().id("issues").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(12.5)
       .on_key_down((e, cx) => this.listKey(e, cx))
@@ -1411,13 +1445,13 @@ export default class Issues extends View {
         .child(div().flex_1().min_w(0).truncate().text_right().px(6).text_color(t.dim).child(this.repo ?? ""))
         .child(refresh))
       // How the list is grouped, the search, and what is in it.
-      .child(h_flex().flex_none().px(10).pb(6).gap(6).items_center()
+      .child(h_flex().flex_none().px(12).pb(6).gap(6).items_center()
         .child(group)
         .child(find))
       .when(issues.length > 0, el => el.child(div().flex_none().px(14).pb(6).truncate().text_size(11).text_color(t.dim).child(summary)))
       .when(Boolean(this.error) && issues.length > 0, el => el.child(C.message(t, this.error, true).flex_none().mx(6)))
       .child(div().flex_1().min_h(0).relative().border_t(1).border_color(t.border)
-        .child(v_flex().id("issues-list").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).p(6).gap(2)
+        .child(v_flex().id("issues-list").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).p(6).gap(4)
           .children(items)
           .when(Boolean(empty), el => el.child(C.message(t, empty, empty === this.error))))
         .when(bar, el => el.child(Scrollbar.vertical("issues-list").absolute().inset_0())));

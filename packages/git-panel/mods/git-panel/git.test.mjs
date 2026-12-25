@@ -13,6 +13,13 @@ const OPTION = "--output=/tmp/forged";
 const subject = `innocent\x1e${OPTION}\x1fHEAD\x1fMallory\x1f1700000000\x1flooks fine`;
 const message = `kept\x1e${OPTION}\x1f${OPTION}\x1f1700000000\x1flooks fine`;
 
+test("a file git doesn't have yet has the letter of a new one and says so, and a conflict has its own", () => {
+  const id = "1".repeat(40), file = (xy, path) => `1 ${xy} N... 100644 100644 100644 ${id} ${id} ${path}`;
+  const { staged, unstaged } = git.parseStatus([file("A.", "added"), file(".A", "meant to be"), "? new one", `u UU N... 100644 100644 100644 100644 ${id} ${id} ${id} both`, ""].join("\0"));
+  assert.deepEqual(staged, [{ path: "added", mark: "A" }]);
+  assert.deepEqual(unstaged, [{ path: "meant to be", mark: "A" }, { path: "new one", mark: "A", untracked: true }, { path: "both", mark: "!" }]);
+});
+
 test("a subject or a stash message can't make a row of its own, and every row is named by commit IDs", (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "git-panel-rows-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));

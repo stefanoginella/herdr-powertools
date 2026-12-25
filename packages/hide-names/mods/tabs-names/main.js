@@ -4,7 +4,7 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
 // names: appHome, readTextFile, focused, nextCommand and notify serve the Editor button and the key commands.
-import { appHome, readTextFile, focused, nextCommand, notify, spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
+import { appHome, readTextFile, focused, nextCommand, notify, spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, keys } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 // names: made-up tab names while shared `names.hidden` is on.
 import * as alias from "./alias.js";
@@ -12,6 +12,8 @@ import * as alias from "./alias.js";
 import { goodie } from "./goodie.js";
 // names: panel buttons in toolbar order.
 import { panelTools } from "./panels.js";
+// names: the key in a toolbar button's tooltip.
+import { formatShortcut } from "./shortcut.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -64,6 +66,11 @@ const EDITOR_WIDTH = 71;
 const TOOL_ICON_WIDTH = 28;
 const TOOLBAR_LABELS = "tabs-names.toolbarLabels";
 const EDITOR_GAP = 4;
+// names: a toolbar button's tooltip, with the key bound to the command of this mod that does the same.
+function tipOf(text, command, bindings) {
+  const bound = command && bindings.find(b => b.section === "global" && b.action === `tabs-names.${command}`)?.keys;
+  return bound ? `${text} (${formatShortcut(bound, window()?.platform === "macos")})` : text;
+}
 // names: how far (px at zoom 1) the pointer moves with a tab held before it is a drag, so a plain
 // click draws nothing new; and how a dragged tab and the place it would land look.
 const DRAG_FROM = 4;
@@ -506,9 +513,10 @@ export default class Tabs extends View {
       .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
       .on_click(click).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
-    const panelButton = ({ id, label, icon }) => {
+    const bindings = panelIcons ? keys() : [];
+    const panelButton = ({ id, label, icon, toggle }) => {
       const on = panel && !panel.hidden && body?.active === id;
-      return toolButton(`panel-${id}`, label, icon, on, (_e, cx) => this.togglePanel(id, cx));
+      return toolButton(`panel-${id}`, label, icon, on, (_e, cx) => this.togglePanel(id, cx), panelLabels ? null : tipOf(label, toggle, bindings));
     };
     const windowIcon = name => svg(`mods/tabs-names/win-${name}.svg`).size(windows && !compact ? 16 : 14);
     const captionSize = compact ? 20 : windows ? 28 : 22;
@@ -563,7 +571,7 @@ export default class Tabs extends View {
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         // names: Editor, then the panels of panels.js.
         .when(panelIcons && editor, el => el.child(toolButton("toggle-editor", "Editor", "mods/workspace-chrome/square-pen.svg", editorOpen,
-          () => this.editorAction(selected, "toggle-editor"), editorOpen ? "Close this tab’s File Editor" : "Open this tab’s File Editor").mr(EDITOR_GAP)))
+          () => this.editorAction(selected, "toggle-editor"), tipOf(editorOpen ? "Close this tab’s File Editor" : "Open this tab’s File Editor", "toggle-editor", bindings)).mr(EDITOR_GAP)))
         .when(panelIcons, el => el.children(buttons.map(panelButton)))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))

@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { app, data, menu, node, open, related, settle, stored, tree } from "../../../../docs/tests/issues-host.mjs";
+import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
 const { NONE } = data;
 const reads = ran => ran.filter(r => r === "gh api").length;
@@ -501,6 +502,29 @@ test("what holds the keyboard takes no clicks", async () => {
   assert.ok(!holding.some(calls => calls.has("on_click")));
 });
 
+// The mark is a background of the frame that the app draws. A card's own color, on the row in the frame,
+// would cover it.
+test("the row the keyboard is on has a background and no border, and an unfolded card does not cover it", async () => {
+  const p = await keyboard(), { panel, cx } = p;
+  panel.handle.focus();
+  for (const key of ["home", "down"]) {   // a heading, then an issue
+    p.press(key);
+    app.drawn = []; await p.draw();
+    const [frame, ...more] = app.drawn.filter(calls => calls.has("track_focus") && calls.id?.startsWith("row-"));
+    assert.deepEqual([more.length, frame.has("focus"), frame.has("border_1"), frame.has("border_color")], [0, true, false, false], key);
+  }
+  panel.expand(3, cx); await settle();
+  app.drawn = []; await p.draw();
+  const row = app.drawn.find(calls => calls.id === "issue-3");
+  assert.ok(!row.has("bg"));
+  app.drawn = null;
+});
+
+test("P3 and the state of a draft have the color of a value, not of a hint", async () => {
+  const { panel } = await open(), t = { muted: "muted", dim: "dim" };
+  assert.deepEqual([panel.priorityColors(t)[3], panel.pullColor("draft", t)], ["muted", "muted"]);
+});
+
 test("keys are left alone without the keyboard, and so are the app's shortcuts", async () => {
   const p = await keyboard();
   p.press("down"); p.press("c");
@@ -955,7 +979,7 @@ test("↻ reads the labels again, and one gone from GitHub isn't made again by a
   app.labels = ["bug", "new name"];
   panel.toggleLabel(issue(), { name: "old name", color: "#000000" }, cx); await settle();
   assert.deepEqual([writes, issue().names], [[], []]);
-  assert.match(panel.failed.get(1), /"old name" is no longer in this repository/);
+  assert.match(panel.failed.get(1), /“old name” is no longer in this repository/);
   assert.deepEqual(names(), ["bug", "new name"], "read again after the failure");
   app.labels = ["bug", "new name", "newest"];
   panel.refresh(cx, true); await settle();
@@ -1394,4 +1418,126 @@ test("S starts an agent on the row's issue, in its unfolded card", async () => {
   assert.deepEqual([panel.expanded.has(3), panel.choosing?.number, app.commands], [true, 3, []]);
   press("ㄴ", { is_held: true });
   assert.equal(panel.choosing?.number, 3, "once a press");
+});
+
+test("no folder, and a folder in no repository, are said as an empty list is, not as an error", async () => {
+  const p = await open(), { panel, cx } = p, exec = app.exec;
+  const says = async () => { app.texts = []; await p.draw(); const t = app.texts; app.texts = null; return t; };
+  app.exec = async (cmd, args, o) => (args[0] === "rev-parse" ? { code: 128, stdout: "", stderr: "fatal" } : exec(cmd, args, o));
+  app.folder = "/none"; await p.draw(); await settle();
+  assert.deepEqual([panel.error, panel.none, panel.loading], [null, "Not a Git repository", false]);
+  assert.ok((await says()).includes("Not a Git repository"));
+  app.folder = null; await p.draw(); await settle();
+  assert.deepEqual([panel.error, panel.none], [null, "No folder"]);
+  assert.ok((await says()).includes("No folder"));
+  // A repository, and what fails in it: that is an error.
+  app.exec = exec; app.folder = "/b"; await p.draw(); await settle();
+  assert.deepEqual([panel.repo, panel.error, panel.none], ["me/b", null, null]);
+  app.exec = async (cmd, args, o) => (args[0] === "api" ? { code: 1, stdout: "", stderr: "offline" } : exec(cmd, args, o));
+  panel.refresh(cx, true); await settle();
+  assert.match(panel.error, /offline/);
+});
+
+test("M opens the menu of the row's issue, also in Korean input, and a heading has none", async () => {
+  const { panel, press } = await keyboard();
+  panel.handle.focus();
+  const opened = () => app.commands.splice(0).map(([kind, spec]) => [kind, spec.props.menu.number, spec.props.refocus]);
+  press("home"); press("m");
+  assert.deepEqual(opened(), []);
+  press("down"); press("m");
+  assert.deepEqual(opened(), [["overlay", 3, true]]);
+  press("ㅡ");
+  assert.deepEqual(opened(), [["overlay", 3, true]]);
+  press("m", { is_held: true }); press("m", { modifiers: { platform: true } });
+  // Asked with a right-click, the menu gives the keyboard to nobody.
+  panel.issueMenu(panel.rows().find(r => r.i?.number === 3).g, panel.issues.find(i => i.number === 3));
+  assert.deepEqual(opened(), [["overlay", 3, false]]);
+});
+
+test("the list has the keyboard again after a menu that M opened, or what was chosen has it", async () => {
+  const { panel, cx, draw } = await open({ kept: { start: claude }, issues: [own(1)], pane: { pane: "p1", tab: "t1" }, panes: [{ pane: "p1", tab: "t1", terminal: "t1", cwd: "/a" }] });
+  await draw();
+  const now = Date.now, at = now();
+  Date.now = () => at;
+  try {
+    // What a copy of the mod asks for as it goes.
+    const closes = async (back, refocus = true) => {
+      await Object.assign(new panel.constructor(), { refocus, other: { back } }).close();
+      return app.commands.splice(0).map(c => c[0]);
+    };
+    const takes = () => { app.focus = null; panel.takeKeys(cx); return app.focus === panel.handle; };
+    assert.deepEqual(await closes(true), ["issues.focus"]);
+    assert.equal(takes(), true);
+    // A choice of the panel's, or a click beside the menu: the `focus` Herdr sends then is not answered.
+    assert.deepEqual(await closes(false), []);
+    assert.deepEqual([takes(), takes()], [false, true]);
+    await closes(false);
+    Date.now = () => at + 600;
+    assert.equal(takes(), true);
+    // After a right-click the mod does nothing about the keyboard, and with the panel off the screen no
+    // copy hears the command.
+    assert.deepEqual([await closes(true, false), await closes(false, false), takes()], [[], [], true]);
+    app.layout = tree({ active: "files" });
+    assert.deepEqual(await closes(true), []);
+  } finally { Date.now = now; app.layout = tree(); }
+  // The panel says where the keyboard goes after what it does: here to the pane, as after `C`.
+  const [one] = panel.issues, g = panel.rows().find(r => r.i).g;
+  panel.issueMenu(g, one, true);
+  const [[, spec]] = app.commands.splice(0), choose = (label, refocus) => {
+    app.props = { ...spec.props, refocus };
+    menu.rows(spec.props.menu).find(r => r.label === label).act(cx);
+    app.props = null;
+  };
+  app.focus = null;
+  choose("Copy for agent", true); await draw();
+  assert.deepEqual(app.commands.splice(0), [["pane.focus", { pane: "p1" }]]);
+  choose("Edit labels…", true); await draw();
+  assert.equal(app.focus, panel.handle);
+  app.later();
+  assert.equal(app.focus, "Filter, or a new label name");
+  // After a right-click the keyboard stays where it is.
+  app.focus = null;
+  choose("Copy for agent", false); await draw();
+  assert.deepEqual([app.focus, app.commands.splice(0)], [null, []]);
+});
+
+test("the issue's menu says whether the list takes the keyboard back", () => {
+  const open = () => {
+    const handlers = {}, closed = [], asked = [], timers = [];
+    const element = new Proxy({}, { get: (_, method) => (...args) => {
+      if (method === "when" && args[0]) args[1](element);
+      if (method === "on_mouse_down_out") handlers.beside = args[0];
+      if (method === "on_key_down") handlers.key = args[0];
+      return element;
+    } });
+    const spec = { panel: "p", source: "s", number: 1, title: "t", url: "https://x/1", start: null };
+    const { Menu, rows } = functionsFrom(new URL("./menu.js", import.meta.url), {
+      props: () => ({ overlay: "o1", refocus: true, menu: spec }), theme: () => ({}), closeOverlay: id => closed.push(id),
+      shared: () => null, setShared: (_key, pending) => asked.push([pending.p.op, pending.p.refocus]), console,
+      div: () => element, v_flex: () => element, h_flex: () => element, svg: () => element,
+    }, ["Menu", "rows"]);
+    const opened = new Menu();
+    opened.init({ focus_handle: () => ({ focus() {} }) });
+    opened.render();
+    const cx = { notify() {}, write_to_clipboard() {}, open_url() {}, timer: { after: (_ms, run) => timers.push(run) } };
+    const choose = label => {
+      opened.at = Array.from(rows(spec)).filter(r => r.act).findIndex(r => r.label === label);
+      handlers.key({ key: "enter" }, cx);
+    };
+    return { opened, closed, asked, choose, beside: () => handlers.beside({}, cx), later: () => timers.splice(0).forEach(run => run()) };
+  };
+  // Escape and Cmd+W: Herdr closes the menu, which does not hear of it.
+  assert.equal(open().opened.back, true);
+  const clicked = open();
+  clicked.beside();
+  assert.deepEqual([clicked.opened.back, clicked.closed], [false, []]);
+  // Still there a step later: the click was for a notification above it.
+  clicked.later();
+  assert.equal(clicked.opened.back, true);
+  for (const [label, back, asked] of [["Copy link", true, []], ["Copy number", true, []], ["Open on GitHub", true, []],
+    ["Start agent…", false, [["start", true]]], ["Copy for agent", false, [["copy", true]]], ["Edit…", false, [["edit", true]]], ["Edit labels…", false, [["labels", true]]]]) {
+    const one = open();
+    one.choose(label);
+    assert.deepEqual([one.opened.back, one.closed, one.asked], [back, ["o1"], asked], label);
+  }
 });

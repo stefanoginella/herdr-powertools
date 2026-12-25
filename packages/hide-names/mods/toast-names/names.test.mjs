@@ -84,7 +84,7 @@ test("any other toast: the home folder is ~, and text with no name stays", () =>
 });
 
 test("any other toast: the name a mod gives its own pane stays, and the same name on another pane does not", () => {
-  const own = { "database-explorer": "Databases", "file-editor": "File Editor", "git-diff": "Git Diff Viewer" };
+  const own = { "database-explorer": "Databases", "file-editor": "File Editor", "git-diff": "Git Diff" };
   const pane = (name, mod) => ({ pane: "p9", tab: "c1", terminal: null, name, mod, branch: null });
   const say = (text, ...panes) => hider({ ...WORLD, panes: [...WORLD.panes, ...panes] })(text);
   for (const [mod, name] of Object.entries(own)) {

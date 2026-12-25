@@ -23,7 +23,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { layoutOptions, readTextFile, exec, home, theme, settings, layout, run, checking, agents, shared, setShared, window as app } from "herdr";
+import { layoutOptions, readTextFile, exec, home, theme, settings, layout, run, checking, shared, setShared, window as app } from "herdr";
 import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, limitRows, widgetForecast, levelColor, dur } from "./limits.js";
 import * as C from "./controls.js";
 import { agentIcon } from "./usage-icon.js";
@@ -609,7 +609,7 @@ export default class Glance {
 
   track(t, x, h, tickH) {
     const color = x.old ? t.dim : levelColor(x.level, t);
-    return div().relative().w_full().h(h).flex_none().rounded(h / 2).bg(t.hover)
+    return div().relative().w_full().h(h).flex_none().rounded(h / 2).bg(t.border)
       .child(div().absolute().left(0).top(0).h_full().w(`${Math.max(0, Math.min(100, x.pct))}%`).rounded(h / 2).bg(color))
       .when(tickH > 0, (d) => d.child(div().absolute().left(`${Math.max(0, Math.min(100, x.even))}%`).top((h - tickH) / 2).w(2).h(tickH).ml(-1).bg(x.old ? t.dim : t.foreground)));
   }
@@ -638,7 +638,6 @@ export default class Glance {
       .child(div().flex_1().text_size(12).text_color(t.dim).child(this.allHidden ? "Limits hidden" : "No reading yet"))
       .child(refresh)));
 
-    const mono = MONO();
     const preview = (row, x) => row.id(`usage-row-${x.agent}`)
       .when(width < 250 || Boolean(x.source) || x.agent.startsWith("q:") || x.agent.startsWith("agy:"), (d) => d.tooltip(this.tip(x)))
       .on_hover((over, cx) => {
@@ -653,7 +652,7 @@ export default class Glance {
         .child(agentIcon(x.agent, 12))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.weekly ? `${x.label} week` : x.month ? `${x.label} month` : x.label))
         .when(Boolean(x.login), (d) => d.child(this.loginButton(t)))
-        .when(!x.reset && !x.login, (d) => d.child(div().font_family(mono).text_size(13).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`))));
+        .when(!x.reset && !x.login, (d) => d.child(div().text_size(12).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`))));
       if (!x.reset && !x.login) row.child(this.track(t, x, 4, 8));
       el.child(row);
     } else {
@@ -672,7 +671,7 @@ export default class Glance {
           .when(Boolean(x.reset), (d) => d.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(x.words)))
           .when(Boolean(x.login), (d) => d.child(div().flex_1()).child(this.loginButton(t)))
           .when(!x.reset && !x.login, (d) => d.child(div().flex_1().min_w(0).child(this.track(t, x, 4, 8)))
-            .child(div().w(32).flex_none().text_right().font_family(mono).text_size(12).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`)));
+            .child(div().w(32).flex_none().text_right().whitespace_nowrap().text_size(12).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`)));
         list.child(row);
       }
       if (list !== el) el.child(list);
@@ -686,13 +685,10 @@ export default class Glance {
       footer.tooltip(x.agent ? this.tip(x) : read.map((r) => this.tip(r)).join("\n"));
       if (x.agent) footer.child(agentIcon(x.agent, 12));
       footer.child(div().flex_1().min_w(0).truncate().text_color(color).child(x.words));
-      if (x.rate && width >= 250) footer.child(div().flex_none().font_family(mono).text_size(11).text_color(t.muted).child(x.rate));
+      if (x.rate && width >= 250) footer.child(div().flex_none().text_size(12).text_color(t.muted).child(x.rate));
     } else {
       footer.child(div().flex_1());
     }
-    const working = agents().filter((a) => a.status === "working").length;
-    if (working) footer.child(div().size(5).rounded(2.5).flex_none().bg(t.working).loop("opacity", { from: 0.25, to: 1, period: 1600 }))
-      .child(div().flex_none().text_color(t.muted).child(String(working)));
     return block(el.child(footer.child(refresh)));
   }
 

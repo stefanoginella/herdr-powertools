@@ -80,14 +80,14 @@ export default class GoTo extends View {
       .when(r.status === "blocked" || r.status === "done", el => el.child(div().size(7).rounded(4).bg(tint)))
       .when(r.fold, el => el.child(C.chevron(t, this.expanded)))
       .child(div().text_size(11.5).font_semibold().text_color(r.status === "idle" ? t.muted : tint).child(r.title))
-      .child(C.badge(t, r.count));
+      .child(div().text_size(11.5).text_color(t.dim).child(String(r.count)));
   }
 
   row(t, r, selected, now) {
     if (r.header) return this.header(t, r, selected);
     return h_flex().id(r.id).h(height(r)).flex_none().rounded(7).items_center().gap(10).px(10)
       .cursor_pointer().when(selected, el => el.bg(t.selected))
-      .hover(s => s.bg(selected ? t.selected : t.hover))
+      .hover(s => s.bg(t.hover))
       .on_click((_e, cx) => this.pick(r, cx))
       .child(h_flex().w(20).flex_none().justify_center().when(Boolean(r.program?.icon), el => el.child(icon(r.program, t))))
       .child(v_flex().flex_1().min_w(0).gap(1)
@@ -127,10 +127,12 @@ export default class GoTo extends View {
       .when(list.length > 0, el => el.child(v_flex().id("destinations").min_h(0).h(Math.min(total, 450))
         .overflow_y_scrollbar().track_scroll(this.scroll)
         .children(list.map((r, i) => this.row(t, r, i === index, now)))))
-      .when(Boolean(show), el => el.child(v_flex().h(71).flex_none().px(11).py(7).rounded(7).bg(t.background).gap(3)
-        .child(div().text_size(11).font_semibold().text_color(t.muted).child("Preview · " + (agent.program?.name || "Agent")))
-        .child(div().h(36).overflow_hidden().text_size(this.preview.text ? 12.5 : 12).line_height("17px").text_color(this.preview.text ? t.foreground : t.dim)
-          .child(this.preview.text || (this.preview.loading ? "Reading…" : "No message available")))))
+      // The box is there for every row, so the popup keeps its height from row to row.
+      .when(!hidden, el => el.child(v_flex().h(71).flex_none().px(11).py(7).rounded(7).bg(t.background).gap(3)
+        .when(!show, box => box.child(div().text_size(12).text_color(t.dim).child("No preview")))
+        .when(Boolean(show), box => box.child(div().text_size(11).font_semibold().text_color(t.muted).child("Preview · " + (agent.program?.name || "Agent")))
+          .child(div().h(36).overflow_hidden().text_size(this.preview.text ? 12.5 : 12).line_height("17px").text_color(this.preview.text ? t.foreground : t.dim)
+            .child(this.preview.text || (this.preview.loading ? "Reading…" : "No message available"))))))
       .child(div().flex_none().px(5).text_size(11).text_color(t.dim).child(`↑ ↓ Navigate · Enter ${verb} · Esc Close`));
   }
 }

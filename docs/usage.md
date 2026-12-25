@@ -240,13 +240,13 @@ One weekly schedule applies to all agents in the dashboard, sidebar and Simple m
 1. Choose **Edit…** beside a day. Enter start and end times in 24-hour format. Use `24:00` for the end of the day.
 2. Choose **Add period** for each stretch after a break. For example, enter `09:00–12:30` and `13:30–18:00` for a one-hour lunch. Split overnight shifts at midnight across two days.
 3. Remove every period for a day off. Keep at least one active period in the week.
-4. Under **Also apply to**, select any other days that should use the same hours. **Save** replaces the hours for those days too. **Restore defaults** resets the whole week.
+4. Under **Also apply to**, select any other days that should use the same hours. **Save** replaces the hours for those days too. **Restore defaults…** asks first, then resets the whole week.
 
 Saving recalculates the current weekly and monthly forecasts, including the time already elapsed. When the clocks change, skipped minutes add no time and repeated minutes count each time they fall within your hours. Actual usage still counts during breaks. If your agents often work through lunch or overnight, include those hours for a better estimate. Five-hour limits, recent surges and terminal statuslines are independent of this schedule.
 
 ## Will it last
 
-**Forecasts** show expected usage at reset, when you may hit the limit or when an exhausted limit resets. Each weekly or monthly forecast has a colored risk indicator. The second line shows the daily budget or a recent surge. The ruler, chart and sidebar round the projected run-out time to the same half hour.
+**Forecasts** show expected usage at reset, when you may hit the limit or when an exhausted limit resets. Each weekly or monthly forecast has a colored risk indicator. From 85% on, it also says “tight”. The second line shows the daily budget or a recent surge. The ruler, chart and sidebar round the projected run-out time to the same half hour.
 
 **Why can I be over pace but still have enough left?** The pace line shows how much you’d have used by now if you spread usage evenly. The projection counts at least one average active day. The daily budget uses that same average, calculated from scheduled hours per week divided by days with active hours. With the default schedule, early on day one, 8% used projects to 56% for the week even if you’ve already passed the pace line.
 
@@ -261,10 +261,11 @@ Saving recalculates the current weekly and monthly forecasts, including the time
 - The **Projects** list shows tokens, cost and share alongside a sparkline. Click a row to filter the dashboard, or an open project’s name to visit its space. The same color identifies a project throughout. Parent folders or machine names distinguish projects with the same name.
 - **Bars and biggest sessions.** The bars stack usage by project for each hour, day or week. The sessions list includes sessions at or above the range’s average.
 - **Models and machines.** Compare tokens and costs by agent, model and machine. Expand a machine to see devcontainers and plugin evals. Copilot’s group includes its Claude and GPT calls. **Other models** includes third-party models used through Claude Code or Codex and Copilot calls on your own key, marked **Copilot (BYOK)**.
+- **Keyboard.** Tab also reaches the rulers, the projects, the rows of **Burning now** with an agent at work, and the groups and machines that fold. Enter or Space does what a click does.
 
 ## The year
 
-The calendar shows the last twelve months, busiest day, active days and longest streak. Separate bars show peak usage in up to six earlier weeks and up to twelve earlier Copilot months. A week without a record, for example because you didn’t use the agent, keeps an empty place with a thin line, so the rows of all agents show the same weeks. Bars turn amber at 85% and red at 100%.
+The calendar shows the last twelve months, busiest day, active days and longest streak. Separate bars show peak usage in up to six earlier weeks and up to twelve earlier Copilot months. A week without a record, for example because you didn’t use the agent, keeps an empty place with a thin line, so the rows of all agents show the same weeks. Bars turn amber at 85% and red at 100%. In a narrow window the calendar scrolls sideways and starts at the newest week.
 
 If Codex briefly reports a later reset and then returns to the original window, the temporary window is omitted. A dashed outline marks a week that ended early. Hover to see how long it lasted and how early it reset.
 

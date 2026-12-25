@@ -28,7 +28,7 @@ const host = {
   Button: made("Button"), Checkbox: made("Checkbox"), Radio: made("Radio"), Input: made("Input"), Textarea: made("Textarea"),
 };
 const C = functionsFrom(new URL("./controls.js", import.meta.url), host,
-  ["spoken", "button", "tool", "icon", "field", "toggle", "segmented", "control", "dropdown", "choices", "hasKeyboard", "tabbed", "untabbed", "viewHasKeyboard"]);
+  ["spoken", "button", "tool", "icon", "field", "toggle", "segmented", "control", "dropdown", "choices", "hasKeyboard", "tabbed", "untabbed", "viewHasKeyboard", "listStop"]);
 const t = new Proxy({}, { get: (_t, name) => String(name) });
 const all = (el, name) => el.calls.filter((c) => c[0] === name).map((c) => c.slice(1));
 const last = (el, name) => all(el, name).at(-1)?.[0];
@@ -365,6 +365,30 @@ test("when the control with the keyboard is gone, the list gets it, unless a dia
   dialog.focus(); // opened between the drawing and the task
   await me.run();
   assert.equal(me.holder, dialog);
+});
+
+test("a second list is a stop where it is drawn, and gives the keyboard to the first one when it goes away", async (t2) => {
+  let drawn = true, files;
+  const me = panel(t2, () => {
+    C.button(t, "new", "New", () => {});
+    if (drawn) C.listStop(files);
+    C.button(t, "old", "Old", () => {});
+  });
+  files = me.handle();
+  me.list.focus();
+  me.key("tab");
+  assert.notEqual(me.holder, files); // the first button
+  me.key("tab");
+  assert.equal(me.holder, files);
+  assert.equal(C.viewHasKeyboard(me.view), true);
+  me.key("tab");
+  assert.ok(me.holder !== files && me.holder !== me.list); // the second button
+  me.key("shift-tab");
+  assert.equal(me.holder, files);
+  drawn = false;
+  assert.equal(last(me.draw(), "track_focus"), files);
+  await me.run();
+  assert.equal(me.holder, me.list);
 });
 
 test("Tab passes what untabbed() draws, and a control that comes to stand there gives the keyboard up", async (t2) => {

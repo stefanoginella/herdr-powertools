@@ -27,7 +27,7 @@ The open GitHub issues of the project you are in, in the right panel: what is re
 - **Start agent** starts an agent on an unfolded issue: see below.
 - **Copy for agent** copies an unfolded issue's title, description and URL, ready to paste into an agent's prompt. Characters that a terminal would act on are left out, and so are HTML comments and characters that draw nothing. An issue written by someone outside the repository asks first, as **Start agent** does: it shows the text as plain text, and **Copy anyway** copies it. On a public repository anyone can write an issue: read one from a stranger before an agent does.
 - **Open on GitHub** shows it in the browser.
-- **Right-click an issue** for a menu, without unfolding it: Start, Copy for agent, Open on GitHub, Copy link, Copy number (`#12`), Edit labels… and Edit… (its title and description). The two edits unfold the issue and open its fields.
+- **Right-click an issue,** or press `M` on its row, for a menu, without unfolding it: Start, Copy for agent, Open on GitHub, Copy link, Copy number (`#12`), Edit labels… and Edit… (its title and description). The two edits unfold the issue and open its fields.
 
 ## Start an agent on an issue
 
@@ -56,7 +56,7 @@ A change shows at once, and the panel then reads GitHub again. Nothing else is w
 
 ## Keys
 
-With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), and so does a click on an issue or a group. A border marks the row the keys act on. They act only while the list has the keyboard. Tab and Shift+Tab go through the refresh button, **Group by**, the search field and the buttons and fields of the marked issue, and back to the list. Enter or Space presses a button.
+With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), and so does a click on an issue or a group. The row the keys act on is highlighted. They act only while the list has the keyboard. Tab and Shift+Tab go through the refresh button, **Group by**, the search field and the buttons and fields of the marked issue, and back to the list. Enter or Space presses a button.
 
 | Key | |
 |---|---|
@@ -68,6 +68,7 @@ With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), 
 | `S` | Start an agent on the issue. It unfolds the issue, where its questions show |
 | `C` | Copy for agent, and back to the pane to paste it. For an outsider's issue it unfolds the issue, where its question shows |
 | `O` | Open on GitHub |
+| `M` | The issue's right-click menu. After Escape the keyboard is back in the list |
 | `R` | Refresh |
 | Escape | Back to the pane |
 

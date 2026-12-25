@@ -64,6 +64,9 @@ test('Claude and Codex each get the forecast for their own weekly ruler', () => 
     const forecast = (pct, burst) => L.verdict(name, L.limitBlock(pct, resets, WEEK_MS, now), burst, now);
     assert.match(forecast(20).one, new RegExp('^' + name + ' is heading for '));
     assert.match(forecast(20).two, /Up to [\d.]+% would last/);
+    // From 85% on it is tight, and says so in words, not by its color alone.
+    assert.equal(forecast(38).one, name + ' is heading for 83%.');
+    assert.equal(forecast(39).one, name + ' is tight, heading for 86%.');
     assert.match(forecast(45).two, /^Using [\d.]+% a day\. [\d.]+% would last\./);
     assert.deepEqual(forecast(100), { one: name + "'s week is dry.", two: 'Resets Sunday 06:00, in 3d 19h.' });
 

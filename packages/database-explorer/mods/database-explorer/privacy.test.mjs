@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import * as privacy from "./privacy.js";
 import * as model from "./model.js";
+import { List } from "./list.js";
 
 const { alias, privateCell, privateConnection, privateType, MASK } = privacy;
 const Conn = { Engine: "postgres", Database: "private", Source: "private-service", User: "private-user", Port: 5432 };
@@ -58,6 +59,9 @@ test("hiding an open query removes sensitive elements, blocks SQL and keeps real
     svg: node,
     bar: node,
     icon: node,
+    control: node,
+    hasRing: () => false,
+    ScrollHandle: { new: () => ({}) },
     tint: node,
     Scrollbar: { horizontal: node, vertical: node },
     button(id, label, action) {
@@ -149,7 +153,7 @@ test("hidden connection overlays keep focus and only Escape closes the overlay",
   ]) {
     const handle = { focus() {} };
     const props = { overlay: kind, [kind]: { label: "private" } };
-    const el = new Role(props, { focus_handle: () => handle }).render();
+    const el = new Role(props, { focus_handle: () => handle, spawn() {} }).render();
     assert.equal(el.handle, handle);
     assert.equal(el.text, "Names hidden · Esc to close");
     el.key({ key: "enter" }, {});
@@ -220,7 +224,7 @@ function panelFixture(request) {
   });
   const panel = Object.assign(new Explorer(), {
     space: "s",
-    key,
+    storedAs: key,
     saved: [saved],
     found: [],
     deleting: new Set(),
@@ -245,7 +249,7 @@ test("replacing a password only retires the old entry after the new connection i
   for (const discard of [true, false]) {
     const calls = [];
     const { panel, cx, saved, storage, settle } = panelFixture(async ({ Action, Conn }) => {
-      calls.push([Action, Conn.Secret, JSON.parse(storage.get(panel.key))[0].Secret]);
+      calls.push([Action, Conn.Secret, JSON.parse(storage.get(panel.storedAs))[0].Secret]);
       if (Action === "save" && discard) panel.discovery = {};
     });
     panel.submit(panel.form, saved, cx);
@@ -511,4 +515,1100 @@ test("a press on a control of the pane makes it the focused one, and one in the 
   // The panel has no tab of its own, and leaves the keyboard where it is.
   own = null;
   assert.equal(draw().press, undefined);
+});
+
+test("Page Up and Page Down move the highlight by the rows on screen, Home and End to the ends of its row", () => {
+  const { Viewer } = load("viewer", "Viewer", { app: () => ({ platform: "macos" }) });
+  const Columns = ["a", "b", "c", "d"];
+  const Rows = Array.from({ length: 100 }, (_, i) => Columns.map((name) => name + i));
+  const sight = [];
+  let shown = null;
+  let height = 285;
+  const tab = {
+    grid: { Rows, Columns, page: 2 },
+    Page: 2,
+    at: null,
+    cell: null,
+    // Ten rows of 27 px, and a part of one more.
+    scroll: { viewport_size: () => ({ width: 300, height }), scroll_to_item: (i) => void sight.push(i) },
+    across: { scroll_to_item: (i) => void sight.push("column " + i) },
+  };
+  const viewer = Object.assign(Object.create(Viewer.prototype), { current: tab });
+  let stopped = 0;
+  const cx = { notify() {}, stop_propagation: () => void stopped++ };
+  const press = (key, modifiers) => {
+    viewer.key({ key, modifiers }, cx);
+    return tab.at && [tab.at.row, tab.at.col];
+  };
+  // With no highlight yet, each of them lands on the first cell.
+  for (const key of ["pageup", "pagedown", "home", "end"]) {
+    tab.at = null;
+    assert.deepEqual(press(key), [0, 0], key);
+  }
+  assert.deepEqual(press("end"), [0, 3]);
+  assert.deepEqual(press("pagedown"), [10, 3]);
+  assert.deepEqual(sight.splice(0).slice(-2), [10, "column 2"], "in sight, down and across");
+  // An open value follows.
+  tab.cell = { set_value: (text) => void (shown = text) };
+  assert.deepEqual(press("home"), [10, 0]);
+  assert.equal(shown, "a10");
+  assert.deepEqual(press("pagedown"), [20, 0]);
+  assert.equal(shown, "a20");
+  assert.deepEqual(press("pageup"), [10, 0]);
+  // The last and the first row of the page are the ends: the page itself stays.
+  for (let k = 0; k < 12; k++) press("pagedown");
+  assert.deepEqual(press("pagedown"), [99, 0]);
+  for (let k = 0; k < 12; k++) press("pageup");
+  assert.deepEqual(press("pageup"), [0, 0]);
+  assert.equal(tab.Page, 2);
+  // Lower than one row, the grid still moves by one.
+  height = 20;
+  assert.deepEqual(press("pagedown"), [1, 0]);
+  // With a modifier the key is not the grid's.
+  stopped = 0;
+  assert.deepEqual(press("pagedown", { shift: true }), [1, 0]);
+  assert.deepEqual(press("home", { platform: true }), [1, 0]);
+  assert.equal(stopped, 0);
+});
+
+// Elements that note what is called on them, in the order they are made.
+function recorder() {
+  const made = [];
+  const node = () => {
+    const calls = [];
+    const el = new Proxy(
+      {},
+      {
+        get:
+          (_, method) =>
+          (...args) => {
+            calls.push([method, ...args]);
+            if (method === "when" && args[0]) args[1](el);
+            return el;
+          },
+      },
+    );
+    made.push({ el, calls, has: (method, value) => calls.some((c) => c[0] === method && (value === undefined || c[1] === value)) });
+    return el;
+  };
+  return { made, node };
+}
+
+test("a NULL is in italics, and the text NULL and a hidden value are not", () => {
+  const { made, node } = recorder();
+  const { Viewer, answer } = load("viewer", "Viewer, answer", {
+    h_flex: node,
+    v_flex: node,
+    div: node,
+    svg: node,
+    ICON: node,
+    tint: node,
+    Scrollbar: { horizontal: node, vertical: node },
+  });
+  const grid = answer({ Columns: ["note"], Rows: [[null], ["NULL"]], Types: ["text"] }, "data", 0);
+  const viewer = Object.create(Viewer.prototype);
+  const t = { dim: "dim", muted: "muted", foreground: "foreground" };
+  const cells = (hidden) => {
+    made.length = 0;
+    viewer.grid({ n: 1, at: null }, grid, t, ["note"], hidden);
+    return made.filter((x) => x.calls[0][0] === "id" && /^cell-/.test(x.calls[0][1]));
+  };
+  const [none, text] = cells(false);
+  // The interface font has no italic face: the font that has one comes with it.
+  assert.ok(none.has("child", "NULL") && none.has("italic") && none.has("font_family", "Geist Mono"));
+  assert.ok(none.has("text_color", "dim") && !none.has("text_size"), "its color and its size stay");
+  assert.ok(text.has("child", "NULL") && !text.has("italic") && !text.has("font_family"));
+  assert.ok(made.some((x) => x.has("text_color", "muted")), "a column's type can be read");
+  for (const cell of cells(true)) assert.ok(cell.has("child", MASK) && !cell.has("italic") && !cell.has("font_family"));
+});
+
+test("the pane takes the keyboard on its grid, else on its SQL, else on itself, always on what is drawn", () => {
+  let hide = false;
+  const { made, node } = recorder();
+  const { Viewer, answer } = load("viewer", "Viewer, answer", {
+    shared: (key) => key === "names.hidden" && hide,
+    theme: () => ({}),
+    ...Object.fromEntries(
+      ["h_flex", "v_flex", "div", "svg", "CHROME", "ICON", "bar", "icon", "control", "tint", "field", "button", "empty", "mono"].map((name) => [name, node]),
+    ),
+    segmented: node,
+    hasRing: () => false,
+    Scrollbar: { horizontal: node, vertical: node },
+    Editor: { new: node },
+  });
+  let on = null;
+  const handle = (name) => ({ focus: () => void (on = name) });
+  const editor = { ...handle("sql"), value: () => "SELECT 1", selected_range: () => ({ start: 0, end: 0 }) };
+  const keys = handle("keys");
+  const query = { Conn, title: "Query 1", n: 1, editor };
+  const table = { Conn, Table: "books", title: "books", n: 2, mode: "data" };
+  const viewer = Object.assign(Object.create(Viewer.prototype), { props: {}, active: () => true, show() {}, keys, tabs: [query, table] });
+  // Draws the pane, then sends the keyboard to it: where it is, and whether that is on screen.
+  const go = (current) => {
+    made.length = 0;
+    viewer.current = current;
+    viewer.draw(node(), {});
+    viewer.focus();
+    if (on === "keys") assert.equal(made.filter((x) => x.has("track_focus", keys)).length, 1);
+    return on;
+  };
+  assert.equal(go(query), "sql");
+  query.grid = answer({ Columns: ["1"], Rows: [["1"]] }, "run", 0);
+  assert.equal(go(query), "keys");
+  query.pending = { sql: "DELETE FROM books", Write: "DELETE", Warning: "" };
+  assert.equal(go(query), "keys", "during a review: a Tab in the SQL would drop it");
+  query.grid = null;
+  assert.equal(go(query), "keys", "and with no grid under it");
+  query.pending = null;
+  hide = true;
+  assert.equal(go(query), "keys", "the SQL is not drawn while names are hidden");
+  hide = false;
+  assert.equal(go(table), "keys", "a table that has no rows yet");
+  assert.equal(go(undefined), "keys");
+  // Drawn with its SQL, then closed or out of sight: nothing that is gone gets the keyboard.
+  assert.equal(go(query), "sql");
+  viewer.current = table;
+  viewer.focus();
+  assert.equal(on, "keys");
+  assert.equal(go(query), "sql");
+  viewer.active = () => false;
+  assert.equal(go(query), "keys");
+});
+
+test("Escape in the SQL gives the keyboard to the pane, and one held down or with a modifier does not", () => {
+  const { made, node } = recorder();
+  const { Viewer } = load("viewer", "Viewer", {
+    shared: () => false,
+    theme: () => ({}),
+    ...Object.fromEntries(["h_flex", "v_flex", "div", "svg", "CHROME", "ICON", "bar", "icon", "control", "button"].map((name) => [name, node])),
+    hasRing: () => false,
+    Editor: { new: node },
+  });
+  let on = "sql";
+  const keys = { focus: () => void (on = "keys") };
+  const query = { Conn, title: "Query 1", n: 1, editor: {} };
+  const viewer = Object.assign(Object.create(Viewer.prototype), { props: {}, active: () => true, show() {}, keys, tabs: [query], current: query });
+  viewer.draw(node(), {});
+  // The one handler of keys on screen is around the SQL: it gets what the editor let through.
+  const [heard, ...more] = made.flatMap((x) => x.calls.filter((c) => c[0] === "on_key_down"));
+  assert.equal(more.length, 0);
+  let stopped = 0;
+  const press = (event) => {
+    on = "sql";
+    heard[1](event, { notify() {}, stop_propagation: () => void stopped++ });
+    return on;
+  };
+  assert.equal(press({ key: "a" }), "sql");
+  assert.equal(press({ key: "escape", is_held: true }), "sql");
+  assert.equal(press({ key: "escape", modifiers: { platform: true } }), "sql");
+  assert.equal(stopped, 0);
+  assert.equal(press({ key: "escape" }), "keys");
+  assert.equal(stopped, 1);
+  // That Escape, still held down, does not close the grid's open value too.
+  const closed = [];
+  Object.assign(query, { grid: {}, cell: {}, at: { row: 0, col: 0 }, scroll: { viewport_size: () => ({ height: 270 }) } });
+  viewer.strip = (_tab, open) => void closed.push(open);
+  for (const is_held of [true, false]) viewer.key({ key: "escape", is_held }, { notify() {}, stop_propagation() {} });
+  assert.deepEqual(closed, [false]);
+});
+
+// The panel with stand-ins for Herdr. `at` is where the keyboard is: "list" is the panel's own handle,
+// "button" a control that Tab reached, a field's name, or something outside the panel.
+function keyboardPanel(more = {}) {
+  const ran = [];
+  const fields = Object.fromEntries(["search", "database", "user", "port", "password"].map((name) => [name, { name, set_value() {} }]));
+  const it = { at: "terminal", pane: { pane: "shell" }, ran: () => ran.splice(0), fields };
+  const { Explorer } = load("main", "Explorer", {
+    View: class {},
+    focused: () => it.pane,
+    panes: () => [{ pane: "shell" }, { pane: "db", mod: "database-explorer" }, { pane: "text", mod: "file-editor" }, { pane: "diff", mod: "git-diff" }],
+    run: (command, args) => void ran.push(args ? [command, { ...args }] : [command]),
+    C: {
+      hasKeyboard: (state) => state.name === it.at,
+      viewHasKeyboard: () => ["list", "button", ...Object.keys(fields)].includes(it.at),
+      message: more.div,
+    },
+    ...more,
+  });
+  const { search, ...form } = fields;
+  const handle = { focus: () => void (it.at = "list"), is_focused: () => it.at === "list" };
+  it.scrolled = [];
+  const list = new List(handle, { scroll_to_item: (i) => void it.scrolled.push(i) });
+  it.panel = Object.assign(new Explorer(), { search, fields: Object.values(form), handle, list, draws: 0 });
+  it.Explorer = Explorer;
+  it.stopped = 0;
+  it.cx = { notify() {}, stop_propagation: () => void it.stopped++, spawn() {} };
+  // A press beside the fields and the controls. One that nobody stops moves the keyboard to the window.
+  it.press = () => {
+    it.stopped = 0;
+    it.panel.pressed();
+    it.panel.press(it.cx);
+    if (!it.stopped) it.at = "window";
+    return it.at;
+  };
+  // A press in a field: heard before the keyboard moves, and by nothing around the field.
+  it.click = (name) => {
+    it.panel.pressed();
+    it.at = name;
+  };
+  it.key = (key, event = {}) => {
+    it.stopped = 0;
+    it.panel.key({ key, ...event }, it.cx);
+    // Let go, unless it is held.
+    if (key === "enter" && !event.is_held) it.panel.keyUp({ key }, it.cx);
+    return ran.splice(0);
+  };
+  return it;
+}
+
+test("after pane.go a press in the panel never leaves the keyboard with nobody", () => {
+  const it = keyboardPanel(), { panel, cx, press, click } = it;
+  // Without pane.go every press goes on to Herdr, which gives the keyboard to the terminal.
+  assert.equal(press(), "window");
+  click("search");
+  assert.equal(press(), "window");
+  for (const name of ["run", "focus-pane"]) panel.command(name, cx);
+  assert.equal(it.at, "window", "the commands of the pane are not the panel's");
+  const go = () => {
+    panel.command("focus", cx);
+    assert.equal(it.at, "list");
+  };
+  go();
+  assert.equal(press(), "list", "from the panel's own handle");
+  it.at = "button";
+  assert.equal(press(), "button", "from a control that Tab reached");
+  it.at = "search";
+  assert.equal(press(), "list", "from a field that Tab reached");
+  for (const name of ["search", "user"]) {
+    click(name);
+    assert.equal(it.at, name);
+    assert.equal(press(), "list", "from a field that was clicked");
+  }
+  // Once the keyboard was elsewhere, a press in the panel is as it is without pane.go.
+  it.at = "terminal";
+  click("search");
+  assert.equal(press(), "window");
+  go();
+  it.at = "terminal";
+  assert.equal(press(), "window");
+});
+
+test("every button of the mouse is heard in the panel, and a press in a field ends there", () => {
+  const { made, node } = recorder();
+  const drawn = [];
+  const own = () => {
+    const el = node();
+    drawn.push(made.at(-1));
+    return el;
+  };
+  const it = keyboardPanel({
+    ...Object.fromEntries(["h_flex", "v_flex", "div", "svg", "CHROME", "ICON", "button", "icon", "segmented", "heading", "empty", "working"].map((name) => [name, node])),
+    field: own,
+    finder: own,
+    theme: () => ({}),
+    checking: () => true,
+    layout: () => null,
+    shared: () => null,
+    spaces: () => [{ id: "s" }],
+  });
+  it.pane = { space: "s", tab: "t", pane: "shell" };
+  Object.assign(it.panel, { cleared: new Set(), settled: new Set(), space: "s", saved: [Conn], found: [] });
+  const presses = (x) => x.calls.filter((c) => c[0] === "on_mouse_down");
+  for (const form of [null, { ...Conn }]) {
+    made.length = drawn.length = 0;
+    it.panel.form = form;
+    it.panel.draw(it.cx);
+    assert.equal(it.panel.formUp, Boolean(form));
+    assert.equal(drawn.length, form ? 4 : 1);
+    for (const field of drawn) {
+      assert.deepEqual(presses(field).map((c) => c[1]), ["left", "right", "middle"]);
+      it.stopped = 0;
+      for (const [, , press] of presses(field)) press({}, it.cx);
+      assert.equal(it.stopped, 3);
+    }
+    const root = made.find((x) => x.has("id", "databases"));
+    assert.deepEqual(presses(root).map((c) => c[1]), ["left", "right", "middle"]);
+    for (const [, , press] of presses(root)) {
+      it.panel.command("focus", it.cx);
+      it.at = "search";
+      press({}, it.cx);
+      assert.equal(it.at, "list");
+    }
+    // What hears a press before the keyboard moves is always drawn.
+    assert.equal(made.filter((x) => x.has("on_mouse_down_out") && x.has("track_focus", it.panel.handle)).length, 1);
+  }
+});
+
+test("Escape in the panel closes the server form first, then gives the keyboard back, once a press", () => {
+  const it = keyboardPanel(), { panel, cx, key } = it;
+  panel.command("focus", cx);
+  // A field keeps its Escape.
+  for (const name of ["search", "password"]) {
+    it.at = name;
+    assert.deepEqual([key("escape"), it.stopped], [[], 0]);
+  }
+  it.at = "list";
+  assert.deepEqual([key("escape", { modifiers: { shift: true } }), key("a"), it.stopped], [[], [], 0]);
+  // Still held since it closed a menu or a question: nothing, and nothing behind the panel hears it.
+  assert.deepEqual([key("escape", { is_held: true }), it.stopped], [[], 1]);
+  // The form: closed as by its Cancel, which does nothing while a password is being saved.
+  const cleared = [];
+  it.fields.password.set_value = (value) => void cleared.push(value);
+  Object.assign(panel, { form: {}, editing: {}, formUp: true, submitting: true });
+  it.at = "button";
+  assert.deepEqual([key("escape"), Boolean(panel.form), it.at], [[], true, "button"]);
+  panel.submitting = false;
+  assert.deepEqual([key("escape"), panel.form, panel.editing, it.at], [[], null, null, "list"]);
+  assert.deepEqual(cleared, [""]);
+  panel.formUp = false;
+  assert.deepEqual(key("escape", { is_held: true }), []);
+  assert.deepEqual(key("escape"), [["pane.focus", { pane: "shell" }]]);
+  assert.equal(it.stopped, 1);
+  // A mod pane takes the keyboard on a command of its own.
+  for (const [pane, command] of [["db", "database-explorer.focus-pane"], ["text", "file-editor.focus"], ["diff", "git-diff.focus"]]) {
+    it.pane = { pane };
+    assert.deepEqual(key("escape"), [["pane.focus", { pane }], [command]]);
+  }
+  it.pane = { pane: null, terminal: "t7" };
+  assert.deepEqual(key("escape"), [["pane.focus", { terminal: "t7" }]]);
+  // The pane: Herdr's command and the panel's both go to it.
+  const heard = [];
+  const pane = Object.assign(new it.Explorer(), { viewer: { focus: () => void heard.push("focus"), run: () => void heard.push("run") } });
+  for (const name of ["focus", "focus-pane", "run", "other"]) pane.command(name, cx);
+  assert.deepEqual(heard, ["focus", "focus", "run"]);
+});
+
+test("the question that a menu opens has the keyboard in the end, and a held Enter does not answer it", async () => {
+  const done = [];
+  const { made, node } = recorder();
+  const { Menu, Confirm } = load("overlays", "Menu, Confirm", {
+    ...Object.fromEntries(["h_flex", "v_flex", "div", "svg", "CHROME", "ICON"].map((name) => [name, node])),
+    C: { esc: node, button: node },
+    theme: () => ({}),
+    shared: () => false,
+    setShared: (_key, value) => void done.push(value.op),
+    openOverlay: ({ props }) => void done.push("open " + Object.keys(props)[0]),
+    closeOverlay: (id) => void done.push("close " + id),
+  });
+  // Herdr does what they ask for in that order, before any task of the question goes on.
+  let on = null;
+  const jobs = [];
+  const cx = {
+    focus_handle: () => ({ focus: () => void (on = "question") }),
+    async sleep() {},
+    spawn: (fn) => void jobs.push(fn(cx)),
+    notify() {},
+    stop_propagation() {},
+  };
+  const keyOf = (overlay) => {
+    made.length = 0;
+    overlay.render();
+    const [, press] = made.flatMap((x) => x.calls).find((c) => c[0] === "on_key_down");
+    return (key, is_held = false) => {
+      press({ key, is_held }, cx);
+      return done.splice(0);
+    };
+  };
+  const at = { space: "s", conn: { Engine: "sqlite", Database: "/a.db" }, label: "a.db" };
+  const menu = keyOf(new Menu({ overlay: "menu", menu: at }, cx));
+  assert.deepEqual(menu("enter", true), [], "the Enter that opened the menu");
+  assert.deepEqual(menu("enter"), ["open confirm", "close menu"], "the question is there when the menu goes");
+  const question = new Confirm({ overlay: "question", confirm: at }, cx);
+  on = "frame"; // The menu closed.
+  await Promise.all(jobs);
+  assert.equal(on, "question");
+  const press = keyOf(question);
+  assert.deepEqual(press("enter", true), [], "the Enter that chose it in the menu");
+  assert.deepEqual(press("enter"), ["close question", "forget"]);
+});
+
+const idOf = (x) => x.calls.find((c) => c[0] === "id" && typeof c[1] === "string")?.[1] ?? "";
+
+// What the panel's list draws: the rows with their IDs, whether each is marked, and its click.
+const LIST = /^(conn|table)\d+$|^(prev|more)$/;
+function panelList(more = {}) {
+  const { made, node } = recorder();
+  const icons = {};
+  const it = keyboardPanel({
+    ...Object.fromEntries(["h_flex", "v_flex", "div", "svg", "CHROME", "ICON", "button", "segmented", "empty", "working", "field"].map((name) => [name, node])),
+    heading: (name) => node().id("head-" + name),
+    icon(id, _path, _tip, action) {
+      icons[id] = action;
+      return node();
+    },
+    finder(_state, clear) {
+      it.clear = clear;
+      return node();
+    },
+    theme: () => ({ selected: "selected", hover: "hover" }),
+    checking: () => true,
+    layout: () => null,
+    shared: (key) => it.shared[key],
+    spaces: () => [{ id: "s" }],
+    setShared: (key, value) => void (it.shared[key] = value),
+    openOverlay: ({ props }) => void (it.opened = props),
+    menuHeight: () => 0,
+    cancel() {},
+    ...more,
+  });
+  it.shared = {};
+  it.icons = icons;
+  it.pane = { space: "s", tab: "t", pane: "shell" };
+  it.saved = [{ Engine: "sqlite", Database: "/shop.db", Source: "File" }, { ...Conn }];
+  Object.assign(it.panel, { cleared: new Set(), settled: new Set(), space: "s", saved: it.saved, found: [] });
+  it.draw = () => {
+    made.length = 0;
+    it.panel.draw(it.cx);
+    it.rows = made.filter((x) => LIST.test(idOf(x)));
+    return it.rows.filter((x) => x.has("bg", "selected")).map(idOf);
+  };
+  // The children of the element that scrolls, by their IDs.
+  it.children = () => {
+    const [, list] = made.find((x) => x.has("track_scroll")).calls.find((c) => c[0] === "children");
+    return [...list].map((el) => idOf(made.find((x) => x.el === el)));
+  };
+  // A key as Herdr sends it: to the handlers on the panel's root, down and then up.
+  it.press = (key) => {
+    const { calls } = made.find((x) => idOf(x) === "databases");
+    for (const [method, heard] of calls) if (method === "on_key_down" || method === "on_key_up") heard({ key }, it.cx);
+  };
+  it.clickOn = (id) => it.rows.find((x) => idOf(x) === id).calls.find((c) => c[0] === "on_click")[1]({}, it.cx);
+  return it;
+}
+const TABLES = [["main", "books", "table"], ["main", "orders", "table"], ["main", "sold", "view"]];
+
+test("the arrows go through the connections, the tables and the rows that turn the page", () => {
+  const it = panelList(), { panel } = it;
+  const asked = [];
+  panel.connect = (c, _cx, page = 0) => void asked.push([it.saved.indexOf(c), page]);
+  panel.search.value = () => "";
+  // Without the keyboard nothing is marked, and the keys are not the list's.
+  assert.deepEqual(it.draw(), []);
+  assert.deepEqual([it.key("down"), it.stopped], [[], 0]);
+  panel.command("focus", it.cx);
+  assert.deepEqual(it.draw(), ["conn0"]);
+  // Right opens a connection, Enter too, and neither asks twice while the key is held.
+  for (const [name, event] of [["right"], ["enter"], ["enter", { is_held: true }], ["left"]]) it.key(name, event);
+  assert.deepEqual(asked.splice(0), [[0, 0], [0, 0]]);
+  Object.assign(panel, { active: it.saved[0], tables: TABLES, page: 1, more: true, filter: "" });
+  it.draw();
+  const seen = ["conn0"];
+  for (let i = 0; i < 7; i++) {
+    it.key("down");
+    assert.equal(it.stopped, 1);
+    seen.push(...it.draw());
+  }
+  assert.deepEqual(seen, ["conn0", "table0", "table1", "table2", "prev", "more", "conn1", "conn1"]);
+  // The list is scrolled to a child of its own: every row is one, "New SQL query" and the headings too.
+  assert.deepEqual(it.children(), ["head-Saved", "conn0", "query", "table0", "table1", "table2", "prev", "more", "conn1"]);
+  assert.equal(it.scrolled.at(-1), 8);
+  it.key("up");
+  it.key("enter");
+  it.key("up");
+  it.key("enter");
+  assert.deepEqual(asked.splice(0), [[0, 2], [0, 0]]);
+  // A filter typed since the list came is a new list.
+  panel.search.value = () => "bo";
+  it.key("enter");
+  assert.deepEqual(asked.splice(0), [[0, 0]]);
+  // Left goes to the connection, then folds it. With a modifier a key is not the list's.
+  it.key("left");
+  assert.deepEqual(it.draw(), ["conn0"]);
+  it.key("left", { modifiers: { alt: true } });
+  assert.equal(it.stopped, 0);
+  it.key("left");
+  assert.equal(panel.active, null);
+  // On a button that Tab reached, and in the filter field, the arrows are not the list's.
+  for (const at of ["button", "search"]) {
+    it.at = at;
+    it.key("down");
+    assert.equal(it.stopped, 0, at);
+  }
+  // Nor while the server form is in the list's place.
+  it.at = "list";
+  panel.form = { ...Conn };
+  it.draw();
+  it.key("down");
+  assert.equal(it.stopped, 0);
+});
+
+test("the keys work on the connections that were read from the store, through the handlers on screen", async () => {
+  const jobs = [];
+  const store = new Map([["connections:s", JSON.stringify([{ Engine: "sqlite", Database: "/shop.db", Source: "File" }, Conn])]]);
+  const it = panelList({
+    localStorage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => void store.set(key, value) },
+    discover: async () => [],
+    home: () => "/home/me",
+  });
+  const { panel } = it;
+  const asked = [];
+  Object.assign(panel, { space: null, saved: undefined, connect: (c) => void asked.push(c) });
+  Object.assign(it.cx, { async sleep() {}, timer: { after() {} }, spawn: (fn) => void jobs.push(fn(it.cx)) });
+  panel.load({ id: "s", folder: "/srv/shop", tabs: [] }, it.cx);
+  await Promise.all(jobs);
+  assert.equal(panel.saved.length, 2);
+  panel.command("focus", it.cx);
+  assert.deepEqual(it.draw(), ["conn0"]);
+  it.press("down");
+  assert.deepEqual(it.draw(), ["conn1"]);
+  it.press("up");
+  assert.deepEqual(it.draw(), ["conn0"]);
+  it.press("enter");
+  it.press("right");
+  assert.deepEqual(asked, [panel.saved[0], panel.saved[0]]);
+  it.press("escape");
+  assert.deepEqual(it.ran(), [["pane.focus", { pane: "shell" }]]);
+});
+
+test("no field of a class has the name of one of its methods, which it would hide", () => {
+  for (const file of ["main", "viewer", "list", "overlays"]) {
+    const src = readFileSync(new URL("./" + file + ".js", import.meta.url), "utf8");
+    for (const body of src.split(/^export (?=(?:default )?class )/m).slice(1)) {
+      const methods = new Set([...body.matchAll(/^  (?:async )?(\w+)\(.*\) \{$/gm)].map((m) => m[1]));
+      const fields = new Set([...body.matchAll(/\bthis\.(\w+) (?:\?\?|\|\|)?= /g)].map((m) => m[1]));
+      assert.ok(methods.size, file);
+      assert.deepEqual([...fields].filter((name) => methods.has(name)), [], file);
+    }
+  }
+  const list = new List({}, {});
+  assert.deepEqual(Object.keys(list).filter((name) => name in List.prototype), []);
+});
+
+test("Enter on a table asks the pane to take the keyboard, and a click on one does not", () => {
+  const it = panelList(), { panel } = it;
+  Object.assign(panel, { active: it.saved[0], tables: TABLES, page: 0, more: false });
+  it.draw();
+  // A click only opens it: the panel takes no keyboard, and gives none away.
+  it.clickOn("table1");
+  assert.deepEqual([it.ran().map(([name]) => name), it.at], [["pane.split"], "terminal"]);
+  assert.deepEqual([it.shared["database.open"].Table, it.shared["database.open"].keys], ["orders", false]);
+  // The keys go on from the row that was clicked.
+  panel.command("focus", it.cx);
+  assert.deepEqual(it.draw(), ["table1"]);
+  it.key("down");
+  assert.deepEqual(it.key("enter").map(([name]) => name), ["pane.split"]);
+  assert.deepEqual([it.shared["database.open"].Table, it.shared["database.open"].keys], ["sold", true]);
+  // The focused space changed under the panel: nothing is asked of its pane.
+  it.pane = { space: "other", tab: "u" };
+  assert.deepEqual(it.key("enter"), []);
+});
+
+test("an Enter that is held down opens nothing until it is let go", () => {
+  const it = panelList(), { panel, cx } = it;
+  Object.assign(panel, { active: it.saved[0], tables: TABLES, page: 0, more: false });
+  panel.command("focus", cx);
+  it.draw();
+  it.key("down");
+  for (const is_held of [false, true, true]) panel.key({ key: "enter", is_held }, cx);
+  assert.deepEqual(it.ran(), []);
+  panel.keyUp({ key: "enter" }, cx);
+  assert.equal(it.ran().length, 1);
+  // Let go again, or after it went down somewhere else, it is nobody's.
+  panel.keyUp({ key: "enter" }, cx);
+  panel.key({ key: "enter" }, cx);
+  it.at = "button";
+  panel.keyUp({ key: "enter" }, cx);
+  assert.deepEqual(it.ran(), []);
+});
+
+test("the table the pane shows is marked until the keyboard is in the list, and keeps its accent", () => {
+  const it = panelList({
+    panes: () => [{ pane: "db", mod: "database-explorer", tab: "t" }],
+    theme: () => ({ selected: "selected", accent: "accent", dim: "dim" }),
+  });
+  const { panel } = it;
+  Object.assign(panel, { active: it.saved[0], tables: TABLES, page: 0, more: false });
+  const show = (Table) => (it.shared["database.shown"] = { space: "s", tab: "t", Conn: it.saved[0], Schema: "main", Table });
+  show("orders");
+  assert.deepEqual(it.draw(), ["table1"]);
+  panel.command("focus", it.cx);
+  assert.deepEqual(it.draw(), ["table1"], "the keys start there");
+  it.key("up");
+  assert.deepEqual(it.draw(), ["table0"]);
+  // The pane is there already.
+  assert.deepEqual(it.key("enter"), [["pane.focus", { pane: "db" }]]);
+  assert.equal(it.shared["database.open"].keys, true);
+});
+
+test("the menu of a row leaves the keys on that row, and the button ends as far in as the text of the others", () => {
+  const it = panelList(), { panel } = it;
+  it.draw();
+  it.icons.more1();
+  assert.equal(it.opened.menu.conn, it.saved[1]);
+  panel.command("focus", it.cx);
+  assert.deepEqual(it.draw(), ["conn1"]);
+  for (const row of it.rows) assert.deepEqual(row.calls.filter((c) => c[0] === "pr"), [["pr", 8]]);
+});
+
+test("the X of the filter field empties it and asks for the tables again", async () => {
+  const it = panelList(), { panel } = it;
+  let text = "bo";
+  Object.assign(panel.search, { value: () => text, set_value: (value) => void (text = value) });
+  Object.assign(panel, { active: it.saved[0], tables: [], wanted: "bo", filter: "bo" });
+  const jobs = [];
+  const asked = [];
+  const cx = { notify() {}, async sleep() {}, spawn: (fn) => void jobs.push(fn(cx)) };
+  panel.connect = (c) => void asked.push(c);
+  it.draw();
+  it.clear(cx);
+  assert.equal(text, "");
+  await Promise.all(jobs);
+  assert.deepEqual(asked, [it.saved[0]]);
+});
+
+test("the message that the feature is off has a button to the page that turns it on", () => {
+  const said = [];
+  const it = panelList({
+    empty: (title, _text, o) => void said.push([title, o.actions]),
+    button: (id, label, action, o) => ({ label, action, kind: o.kind, mx() { return this; } }),
+  });
+  it.shared["powertools.features"] = { database_explorer: false };
+  it.draw();
+  const [[title, [button]]] = said;
+  assert.deepEqual([title, button.label, button.kind], ["Database Explorer is off", "Open Features…", "secondary"]);
+  button.action();
+  assert.equal(it.opened.section, "features");
+});
+
+// The pane with recorded elements and controls, on the tabs it is given.
+function drawnPane(tabs, more = {}) {
+  const { made, node } = recorder();
+  const it = { made, controls: [], on: null, stopped: 0, hidden: false };
+  const control = (id, action, o = {}) => {
+    const el = node();
+    it.controls.push({ id, action, o, el });
+    return el;
+  };
+  const { Viewer, answer } = load("viewer", "Viewer, answer", {
+    ...Object.fromEntries(["h_flex", "v_flex", "div", "svg", "CHROME", "ICON", "segmented", "field", "mono", "tint"].map((name) => [name, node])),
+    bar: (id, fit = false) => node().id(id).note(fit),
+    working: () => node().id("working"),
+    empty: node,
+    control,
+    icon: (id, _path, _tip, action, o) => control(id, action, o),
+    hasRing: () => false,
+    button: (id, _label, action, o) => control(id, action, o),
+    theme: () => ({ selected: "selected", foreground: "foreground", muted: "muted", ansi1: "red", accent: "accent" }),
+    shared: (key) => key === "names.hidden" && it.hidden,
+    app: () => ({ platform: "macos" }),
+    Editor: { new: node },
+    Scrollbar: { horizontal: node, vertical: node },
+    C: { message: (_t, text) => node().id("message").child(text), listStop: (handle) => handle },
+    ...more,
+  });
+  const handle = (name) => ({ focus: () => void (it.on = name), is_focused: () => it.on === name });
+  const area = () => ({ asked: [], scroll_to_item(i) { this.asked.push(i); }, viewport_size: () => ({ width: 300, height: 270 }) });
+  it.answer = answer;
+  it.area = area;
+  it.cx = { notify() {}, spawn() {}, stop_propagation: () => void it.stopped++ };
+  it.viewer = Object.assign(Object.create(Viewer.prototype), {
+    props: {}, active: () => true, show() {}, later() {}, keys: handle("keys"), draws: 0, history: [], tabs, current: tabs[0],
+    past: new List(handle("past"), area()),
+    tabScroll: area(),
+  });
+  for (const tab of tabs) Object.assign(tab, { scroll: area(), across: area() });
+  it.draw = () => {
+    made.length = it.controls.length = 0;
+    it.root = node();
+    it.viewer.draw(it.root, it.cx);
+    return it.root;
+  };
+  it.named = (id) => made.filter((x) => x.has("id", id));
+  // What is in an element, as deep as it goes: the IDs, in the order they are on screen.
+  it.inside = (x) => x.calls.flatMap(([method, ...args]) => {
+    if (method === "id") return [args[0]];
+    if (method !== "child") return [];
+    const c = it.controls.find((c) => c.el === args[0]);
+    const el = made.find((m) => m.el === args[0]);
+    return c ? [c.id] : el ? it.inside(el) : [];
+  });
+  it.key = (key, event = {}) => {
+    it.stopped = 0;
+    it.viewer.key({ key, ...event }, it.cx);
+    return it.stopped === 1;
+  };
+  return it;
+}
+const query = (n = 1) => ({ Conn, title: "Query " + n, n, mode: "run", editor: { value: () => "SELECT 1", selected_range: () => ({ start: 0, end: 0 }) } });
+const table = (n = 2) => ({ Conn, Table: "books", title: "books", n, mode: "data", filter: {}, Page: 0, Sort: 0, Filter: "" });
+
+test("a table's status is in one place at the end of the last row, whatever the table is doing", () => {
+  const tab = table();
+  const it = drawnPane([tab]);
+  const page = () => it.answer({ Columns: ["id"], Rows: [["1"], ["2"]], More: true }, tab.mode, 0, 0, "");
+  const pages = ["results", "pages", "prev", "next", "range", "CSV", "JSON", "status"];
+  const rows = () => {
+    it.draw();
+    // Two rows of controls, both 32 px: the views with the filter, then the pages with the status.
+    assert.equal(it.named("filter").length, 0);
+    assert.equal(it.named("status").length, 1);
+    const [row] = it.named("results");
+    assert.ok(row.has("min_h", 32));
+    // At the right end over a grid. With none it has the row, and starts where the rows above it do.
+    const [status] = it.named("status");
+    assert.deepEqual([status.has("justify_end"), status.has("flex_1"), row.has("px", 12)], [Boolean(tab.grid), !tab.grid, true]);
+    return it.inside(row);
+  };
+  assert.deepEqual(rows(), ["results", "status"], "a tab that came back and was not shown yet");
+  tab.task = { action: "data" };
+  assert.deepEqual(rows(), ["results", "status", "working"], "the first load");
+  Object.assign(tab, { task: null, error: "no such table: books" });
+  assert.deepEqual(rows(), ["results", "status"]);
+  assert.ok(it.made.some((x) => x.has("text_color", "red") && x.has("child", "no such table: books") && !x.has("truncate")), "an error is never cut");
+  Object.assign(tab, { error: "", message: "2 rows · 3 ms", grid: page() });
+  assert.deepEqual(rows(), pages);
+  const [spot] = it.named("status");
+  assert.ok(spot.has("tooltip", "2 rows · 3 ms") && spot.has("w", 156));
+  // While it loads again, everything stays, and only the status is not dimmed.
+  tab.task = { action: "data" };
+  assert.deepEqual(rows(), [...pages, "working"]);
+  assert.ok(it.named("pages")[0].has("opacity", 0.5) && !it.named("results")[0].has("opacity"));
+  assert.ok(it.named("status")[0].has("w", 156));
+  // The other views have no pages.
+  Object.assign(tab, { task: null, mode: "structure", grid: null });
+  tab.grid = page();
+  assert.deepEqual(rows(), ["results", "pages", "CSV", "JSON", "status"]);
+  // In a pane that is too narrow the filter shrinks first, and the pages scroll beside the status.
+  assert.ok(it.named("modes")[0].has("note", true) && it.named("pages")[0].has("note", true));
+});
+
+test("a table opened with Enter in the panel gives the pane the keyboard, away from the SQL", async () => {
+  for (const keys of [true, false]) {
+    const shared = {};
+    const jobs = [];
+    const it = drawnPane([query(1), table(2)], {
+      shared: (key) => shared[key],
+      setShared: (key, value) => void (shared[key] = value),
+    });
+    Object.assign(it.cx, { async sleep() {}, spawn: (fn) => void jobs.push(fn(it.cx)) });
+    it.viewer.props = { space: "s", tab: "t" };
+    it.viewer.tabs[1].key = JSON.stringify([Conn, "main", "books"]);
+    it.on = "sql";
+    shared["database.open"] = { space: "s", tab: "t", Conn, Schema: "main", Table: "books", keys, time: Date.now() };
+    it.draw();
+    await Promise.all(jobs);
+    assert.deepEqual([it.viewer.current, it.on], [it.viewer.tabs[1], keys ? "keys" : "sql"]);
+  }
+});
+
+test("an SQL tab keeps its status under the editor, above the buttons", () => {
+  const tab = query();
+  const it = drawnPane([tab]);
+  tab.grid = it.answer({ Columns: ["1"], Rows: [["1"]] }, "run", 0);
+  tab.message = "1 rows · 3 ms";
+  it.draw();
+  const order = it.root && it.inside(it.made.find((x) => x.el === it.root)).filter((id) => ["sql-text", "status", "actions", "results"].includes(id));
+  assert.deepEqual(order, ["sql-text", "status", "actions", "results"]);
+  assert.ok(it.named("status")[0].has("min_h", 32));
+});
+
+test("Tab reaches the tabs of the pane, each before its close button, and a click gives the pane the keyboard", () => {
+  const tabs = [query(1), table(2)];
+  const it = drawnPane(tabs);
+  const strip = () => {
+    it.draw();
+    return it.controls.map((c) => c.id).filter((id) => /^(tab|close)\d|^new$/.test(id));
+  };
+  assert.deepEqual(strip(), ["tab0", "close0", "tab1", "new"]);
+  const [first, , second] = it.controls;
+  assert.deepEqual([first.o.role, first.o.name, second.o.name], ["tab", "Query 1, chosen", "books"]);
+  // Enter: the tab is shown, and the keyboard stays where it is.
+  tabs[0].pending = { sql: "DELETE" };
+  second.action();
+  assert.deepEqual([it.viewer.current, tabs[0].pending, it.on], [tabs[1], null, null]);
+  // A click presses first.
+  assert.deepEqual(strip(), ["tab0", "tab1", "close1", "new"]);
+  it.controls[0].o.press();
+  it.controls[0].action();
+  assert.deepEqual([it.viewer.current, it.on], [tabs[0], "keys"]);
+});
+
+test("the strip scrolls to a tab that Tab comes to, once, and not to one that is clicked", () => {
+  // With the real controls: they alone know which of them has the keyboard.
+  const { made, node } = recorder();
+  const host = {
+    ...Object.fromEntries(["div", "h_flex", "v_flex", "svg"].map((name) => [name, node])),
+    ...Object.fromEntries(["Button", "Checkbox", "Radio"].map((name) => [name, { new: node }])),
+    theme: () => ({ accent: "accent" }),
+    props: () => null,
+    keys: () => [],
+    checking: () => false,
+    window: () => ({ active: true }),
+  };
+  const C = load("controls", "control, icon, tabbed", host);
+  const ui = load("ui", "control, icon, hasRing", { ...host, C });
+  const it = drawnPane([1, 2, 3, 4].map(query), ui);
+  let on = null;
+  const handle = () => {
+    const h = { focus: () => void (on = h), is_focused: () => on === h };
+    return h;
+  };
+  const cx = { ...it.cx, focus_handle: handle, bind_keys() {} };
+  const view = {};
+  const home = handle();
+  const draw = () => {
+    made.length = 0;
+    C.tabbed(view, cx, home, () => it.draw());
+  };
+  const tab = (by) => {
+    const { calls } = made.find((x) => x.has("on_action", "controls." + by));
+    calls.find((c) => c[0] === "on_action" && c[1] === "controls." + by)[2]({}, cx);
+    draw();
+    return it.viewer.tabScroll.asked.splice(0);
+  };
+  home.focus();
+  draw();
+  assert.deepEqual(it.viewer.tabScroll.asked, []);
+  assert.deepEqual(tab("tab"), [0]);
+  draw();
+  assert.deepEqual(it.viewer.tabScroll.asked, [], "only when it comes there: the wheel can move it on");
+  assert.deepEqual(tab("tab"), [], "the close button of that tab");
+  assert.deepEqual([tab("tab"), tab("tab"), tab("tab")], [[1], [2], [3]]);
+  assert.deepEqual(tab("tab"), [], "the button for a new query");
+  assert.deepEqual(tab("shift-tab"), [3]);
+  // Elsewhere, and back.
+  home.focus();
+  draw();
+  assert.deepEqual(tab("tab"), [0]);
+  // A click on one that is in sight scrolls nothing.
+  home.focus();
+  it.viewer.aimed = 2;
+  it.viewer.choose(it.viewer.tabs[0], it.viewer.tabs[1]);
+  draw();
+  assert.deepEqual(it.viewer.tabScroll.asked, []);
+});
+
+test("Up from the first row goes to the headings of a table, and Enter sorts there and stays", async () => {
+  const tab = table();
+  const it = drawnPane([tab], {
+    request: async ({ Sort }) => ({ Columns: ["a", "b", "c"], Rows: [["1", "2", String(Sort)], ["3", "4", "5"]] }),
+  });
+  const { viewer, key } = it;
+  const jobs = [];
+  Object.assign(it.cx, { spawn: (fn) => void jobs.push(fn(it.cx)) });
+  Object.assign(tab, { typed: { set_value() {} }, grid: it.answer({ Columns: ["a", "b", "c"], Rows: [["1", "2", "3"], ["4", "5", "6"]] }, "data", 0, 0, "") });
+  const lit = () => {
+    it.draw();
+    return it.made.filter((x) => /^(sort|cell-)/.test(idOf(x)) && x.has("bg")).map(idOf);
+  };
+  key("down");
+  key("right");
+  assert.deepEqual([{ ...tab.at }, lit()], [{ row: 0, col: 1 }, ["cell-0-1"]]);
+  assert.equal(key("up"), true);
+  assert.deepEqual([tab.head, lit()], [1, ["sort1"]], "the heading of the same column");
+  // Along the headings, with both ends, and up from there stays.
+  for (const [name, at] of [["right", 2], ["right", 2], ["home", 0], ["left", 0], ["end", 2], ["up", 2], ["pageup", 2], ["left", 1]]) {
+    assert.equal(key(name), true);
+    assert.equal(tab.head, at, name);
+  }
+  assert.equal(tab.across.asked.at(-1), 2, "brought in sight");
+  // No cell is marked, so none is copied.
+  assert.equal(key("c", { modifiers: { platform: true } }), false);
+  assert.equal(key("enter", { is_held: true }), true);
+  assert.equal(tab.task, undefined);
+  for (const order of [2, -2]) {
+    key("enter");
+    assert.equal(key("left"), false, "nothing moves while it is asked for");
+    await Promise.all(jobs.splice(0));
+    assert.deepEqual([tab.Sort, tab.head, tab.at, lit()], [order, 1, null, ["sort1"]]);
+  }
+  // Down goes on in the column of the heading.
+  key("right");
+  key("down");
+  assert.deepEqual([tab.head, { ...tab.at }], [null, { row: 0, col: 2 }]);
+  // Any other request puts the keys back in the rows, and so does a click on a heading.
+  key("up");
+  viewer.sort(tab, 0, it.cx);
+  await Promise.all(jobs.splice(0));
+  assert.equal(tab.head, null);
+  // What cannot be sorted has no headings to go to.
+  tab.grid.mode = "structure";
+  key("down");
+  key("up");
+  assert.deepEqual([tab.head, { ...tab.at }], [null, { row: 0, col: 0 }]);
+});
+
+test("an open value keeps the mark of its cell while the keys are on the headings", () => {
+  const tab = table();
+  const it = drawnPane([tab]);
+  Object.assign(tab, {
+    grid: it.answer({ Columns: ["a", "b"], Rows: [["1", "2"]] }, "data", 0, 0, ""),
+    at: { row: 0, col: 0 },
+    cell: { set_value() {}, release() {} },
+  });
+  const copied = [];
+  it.cx.write_to_clipboard = (text) => void copied.push(text);
+  it.key("up");
+  it.key("right");
+  it.draw();
+  assert.ok(it.named("cell-0-0")[0].has("bg") && it.named("sort1")[0].has("bg"));
+  it.key("c", { modifiers: { platform: true } });
+  assert.deepEqual(copied, ["1"]);
+  assert.equal(it.key("escape"), true);
+  assert.equal(tab.cell, null);
+});
+
+test("the slash goes back into the SQL, but not from a review, with names hidden or in a table", () => {
+  const tab = query();
+  tab.editor.focus = () => void (it.on = "sql");
+  const it = drawnPane([tab, table()]);
+  const { viewer } = it;
+  const press = (key, event = {}) => {
+    it.on = "keys";
+    it.stopped = 0;
+    viewer.slash({ key, ...event }, it.cx);
+    // Held down: nothing yet, or the next ones would be typed into the SQL.
+    viewer.slash({ key, ...event, is_held: true }, it.cx);
+    assert.equal(it.on, "keys");
+    it.stopped = 0;
+    viewer.toText({ key }, it.cx);
+    return [it.on, it.stopped];
+  };
+  assert.deepEqual(press("/"), ["sql", 1]);
+  tab.grid = {};
+  assert.deepEqual(press("/"), ["sql", 1], "from its result too");
+  // A layout that has it on another key, with Shift.
+  assert.deepEqual(press("7", { key_char: "/", modifiers: { shift: true } }), ["sql", 1]);
+  // The number pad on Linux.
+  assert.deepEqual(press("divide", { key_char: "/" }), ["sql", 1]);
+  // Once a press.
+  it.on = "keys";
+  viewer.toText({ key: "/" }, it.cx);
+  assert.equal(it.on, "keys");
+  assert.deepEqual(press("a"), ["keys", 0]);
+  assert.deepEqual(press("/", { modifiers: { platform: true } }), ["keys", 0]);
+  tab.pending = { sql: "DELETE" };
+  assert.deepEqual(press("/"), ["keys", 0]);
+  tab.pending = null;
+  it.hidden = true;
+  assert.deepEqual(press("/"), ["keys", 0]);
+  it.hidden = false;
+  viewer.current = viewer.tabs[1];
+  assert.deepEqual(press("/"), ["keys", 0]);
+  viewer.current = tab;
+  viewer.active = () => false;
+  assert.deepEqual(press("/"), ["keys", 0]);
+});
+
+test("a slash that was let go elsewhere is not found in the next key of the grid", () => {
+  const tab = query();
+  tab.editor.focus = () => void (it.on = "sql");
+  const it = drawnPane([tab], { EditorState: { new: () => ({ release() {}, set_value() {} }) }, code: () => ({}) });
+  const { viewer } = it;
+  tab.grid = it.answer({ Columns: ["a", "b"], Rows: [["1", "2"], ["3", "4"]] }, "run", 0);
+  it.cx.write_to_clipboard = () => {};
+  // As Herdr sends a key: to the grid, and to the pane around it unless the grid keeps it.
+  const down = (key, event = {}) => it.key(key, event) || viewer.slash({ key, ...event }, it.cx);
+  const up = (key) => {
+    viewer.toText({ key }, it.cx);
+    return it.on;
+  };
+  const lost = () => {
+    down("/");
+    it.on = "terminal"; // A click there, and only then the slash is let go.
+    it.on = "keys"; // Then a click on a cell.
+  };
+  for (const [key, event] of [["down"], ["right"], ["enter"], ["escape"], ["c", { modifiers: { platform: true } }], ["a"]]) {
+    lost();
+    down(key, event);
+    assert.equal(up(key), "keys", key);
+  }
+  // Nor in one that went down before the keyboard came here, such as Escape in the panel.
+  lost();
+  for (const key of ["escape", "enter", "right"]) assert.equal(up(key), "keys", key);
+  // Another key that is let go while the slash is down does not count, and the slash still does.
+  down("/");
+  assert.deepEqual([up("down"), up("/")], ["keys", "sql"]);
+});
+
+test("the pane hears the slash only while no text in it has the keyboard", () => {
+  const { made, node } = recorder();
+  const heard = [];
+  let has = false;
+  const { Explorer } = load("main", "Explorer", {
+    View: class {},
+    v_flex: node,
+    theme: () => ({}),
+    checking: () => true,
+    shared: () => null,
+    focused: () => ({ space: "s" }),
+    spaces: () => [{ id: "s" }],
+    C: { viewHasKeyboard: () => has },
+  });
+  const pane = Object.assign(new Explorer(), {
+    cleared: new Set(),
+    settled: new Set(),
+    viewer: { draw: (el) => el, slash: (e) => void heard.push(e.key), toText: () => void heard.push("up") },
+  });
+  pane.draw({});
+  const press = () => {
+    for (const [method, listener] of made.flatMap((x) => x.calls)) if (/^on_key/.test(method)) listener({ key: "/" }, {});
+    return heard.splice(0);
+  };
+  assert.deepEqual(press(), []);
+  has = true;
+  assert.deepEqual(press(), ["/", "up"]);
+});
+
+test("the arrows and Enter work in the query history, and Enter goes on into the SQL", () => {
+  const tab = query();
+  const text = [];
+  const it = drawnPane([tab]);
+  const { viewer } = it;
+  Object.assign(tab.editor, { set_value: (sql) => void text.push(sql), focus: () => void (it.on = "sql") });
+  viewer.edited = () => void text.push("edited");
+  viewer.history = ["SELECT 3", "SELECT 2", "SELECT 1"].map((SQL) => ({ Conn, SQL }));
+  const history = () => it.controls.find((c) => c.id === "history").action();
+  const lit = () => {
+    it.draw();
+    return it.made.filter((x) => /^history\d/.test(idOf(x)) && x.has("bg", "selected")).map(idOf);
+  };
+  const press = (key, event = {}) => {
+    it.stopped = 0;
+    const { calls } = it.named("recent")[0];
+    calls.find((c) => c[0] === "on_key_down")[1]({ key, ...event }, it.cx);
+    const { stopped } = it;
+    if (!event.is_held) calls.find((c) => c[0] === "on_key_up")[1]({ key }, it.cx);
+    return stopped;
+  };
+  it.draw();
+  history();
+  assert.deepEqual(lit(), []);
+  // Tab stops at the list, on a child of no size: a click on a row does not take the keyboard there.
+  assert.ok(it.named("past-keys")[0].has("track_focus", viewer.past.handle) && !it.named("recent")[0].has("track_focus"));
+  it.on = "past";
+  assert.deepEqual(lit(), ["history0"]);
+  for (const [key, at] of [["down", "history1"], ["down", "history2"], ["down", "history2"], ["up", "history1"]]) {
+    assert.equal(press(key), 1);
+    assert.deepEqual(lit(), [at]);
+  }
+  assert.equal(press("left"), 0);
+  assert.equal(press("down", { modifiers: { alt: true } }), 0);
+  // Not while a request runs.
+  tab.task = {};
+  press("enter");
+  assert.deepEqual(text, []);
+  tab.task = null;
+  // Held down it does nothing, or it would go on as new lines in the SQL.
+  const [, down] = it.named("recent")[0].calls.find((c) => c[0] === "on_key_down");
+  for (const is_held of [false, true, true]) down({ key: "enter", is_held }, it.cx);
+  assert.deepEqual([text, it.on], [[], "past"]);
+  press("enter");
+  assert.deepEqual([text.splice(0), tab.history, it.on], [["SELECT 2", "edited"], false, "sql"]);
+  // Opened again, it starts on the newest one. A click leaves the keyboard alone.
+  it.draw();
+  history();
+  it.on = "past";
+  assert.deepEqual(lit(), ["history0"]);
+  it.on = "keys";
+  lit();
+  it.named("history2")[0].calls.find((c) => c[0] === "on_click")[1]({}, it.cx);
+  assert.deepEqual([text.splice(0), it.on], [["SELECT 1", "edited"], "keys"]);
+  // With nothing in it there is nothing to go to.
+  viewer.history = [];
+  it.draw();
+  history();
+  it.draw();
+  assert.equal(it.named("past-keys").length, 0);
+  assert.ok(it.named("message")[0].has("child", "No query has run on this connection yet"));
 });

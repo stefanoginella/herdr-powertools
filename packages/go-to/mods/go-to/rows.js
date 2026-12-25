@@ -3,7 +3,7 @@ import { agentAction, byAttention } from "./attention.js";
 
 const groups = {
   blocked: "Needs you",
-  done: "Finished & unread",
+  done: "Done",
   working: "Working",
   other: "Tabs & terminals",
   idle: "Idle",
@@ -13,7 +13,7 @@ const groups = {
 // folder's name.
 const features = { "database-explorer": "Database Explorer", "file-editor": "File Editor", "git-diff": "Git Diff" };
 // The names they give their own pane. They say nothing private, so they stay while names are hidden.
-const paneNames = { "database-explorer": "Databases", "file-editor": "File Editor", "git-diff": "Git Diff Viewer" };
+const paneNames = { "database-explorer": "Databases", "file-editor": "File Editor", "git-diff": "Git Diff" };
 
 const reasons = { permission: "Approval", auth: "Sign in", question: "Question" };
 

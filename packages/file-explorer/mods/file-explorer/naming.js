@@ -6,9 +6,17 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, closeOverlay, theme } from "herdr";
+import { props, closeOverlay, openOverlay, theme } from "herdr";
 import * as ops from "./ops.js";
 import * as C from "./controls.js";
+
+const MOD = "file-explorer";
+
+// Opens it for `naming`: from the menu, and from the keys of the tree. `refocus`: the keyboard opened
+// it, so the tree takes the keyboard back after it (main.js, close()).
+export function askName(naming, refocus) {
+  openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 214, props: { naming, refocus } });
+}
 
 export default class Naming {
   init(cx) {

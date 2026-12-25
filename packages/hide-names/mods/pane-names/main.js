@@ -10,15 +10,17 @@
 // named), never the terminal's own title. A mod pane's name stays: it is the file shown, which is
 // content. The icons are this mod's own copies of Herdr's `pane` ones. With the prop
 // `terminalHistory: true` (the Power Tools layout), plain mouse Back/Forward over a terminal runs
-// the Back and Forward commands.
+// the Back and Forward commands. The four buttons have a tooltip with their key.
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, layout, shared, spaces } from "herdr";
+import { panes, props, run, theme, home, layout, shared, spaces, keys, window } from "herdr";
 // names: a made-up folder, branch and name while shared `names.hidden` is on.
 import * as alias from "./alias.js";
 // names: seasonal pictures in place of the icons.
 import { goodie } from "./goodie.js";
+// names: the key in a button's tooltip.
+import { formatShortcut } from "./shortcut.js";
 
 // names: where the layout puts the header, for the side-button target below. Match the first
 // visible tab frame, including the active child of a stack.
@@ -85,16 +87,24 @@ function terminalHistoryTarget(bottom) {
     .on_mouse_down("forward", press);
 }
 
+// names: a button's tooltip, with the key bound to its command, as the pane menu shows it.
+function tipOf(text, action, bindings) {
+  const bound = bindings.find(b => b.section === "global" && b.action === action)?.keys;
+  return bound ? `${text} (${formatShortcut(bound, window()?.platform === "macos")})` : text;
+}
+
 export default class Pane extends View {
   init() { this.hovered = false; }
 
-  button(t, id, icon, command, args) {
+  // names: `tip`, the tooltip.
+  button(t, id, icon, tip, command, args) {
     return div()
       .id(id)
       .p(3)
       .rounded(4)
       .text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(tip) // names:
       .on_click((_e, cx) => {
         cx.stop_propagation();
         run(command, args);
@@ -125,6 +135,7 @@ export default class Pane extends View {
     const picture = goodie(p);
     const pic = picture ? image(picture.path).w(picture.width).h(picture.height) : icon(p.program, 14, p.focused ? t.foreground : t.dim);
     const st = p.status;
+    const bindings = this.hovered ? keys() : []; // names: for the tooltips; keys() reads a file
     return h_flex()
       .id(`pane-head-${pane}`)
       .size_full()
@@ -150,10 +161,11 @@ export default class Pane extends View {
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
+      // names: `tipOf(…)` in each of the four is its tooltip.
       .when(this.hovered, el => el
-        .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))
-        .child(this.button(t, `ph-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }))
-        .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }))
-        .child(this.button(t, `ph-x-${pane}`, "close", "pane.close", { pane })));
+        .child(this.button(t, `ph-r-${pane}`, "split-right", tipOf("Split right", "pane.split:right", bindings), "pane.split", { direction: "right", pane }))
+        .child(this.button(t, `ph-d-${pane}`, "split-down", tipOf("Split down", "pane.split:down", bindings), "pane.split", { direction: "down", pane }))
+        .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", tipOf(p.zoomed ? "Show all panes" : "Zoom", "pane.zoom", bindings), "pane.zoom", { pane }))
+        .child(this.button(t, `ph-x-${pane}`, "close", tipOf("Close pane", "pane.close", bindings), "pane.close", { pane })));
   }
 }

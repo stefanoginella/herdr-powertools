@@ -110,6 +110,7 @@ test("a nested helper error outranks unread marks through a folded subfolder, ev
   }
   const panel = view(source("./main.js"), {
     ...functionsFrom(source("./marks.js"), { svg: element }, ["EMOJI", "folderMark"]),
+    ...functionsFrom(source("./agent-row.js"), { h_flex: element, div: element, svg: element }, ["status"]),
     model: {}, RANK: rows.RANK, h_flex: element, v_flex: element, div: element, svg: element,
     names: { space: s => s }, shared: () => ({}), lettersOn: () => false, markFill: () => "blue",
   });
@@ -127,11 +128,11 @@ test("a nested helper error outranks unread marks through a folded subfolder, ev
     for (const rail of [false, true]) {
       warnings.length = 0;
       panel.section([parent], theme, rail);
-      assert.deepEqual(warnings, [folder ? "!" : rail ? "●" : "1"]);
+      assert.deepEqual(warnings, [folder || rail ? "!" : "1"]);
       panel.showAgents = false;
       warnings.length = 0;
       panel.section([parent], theme, rail);
-      assert.deepEqual(warnings, [folder || rail ? "●" : "1"]);
+      assert.deepEqual(warnings, [folder || rail ? "!" : "1"]);
       panel.showAgents = true;
     }
     if (folder) folder.f.folded = false;
@@ -149,7 +150,7 @@ test("a helper must still be live and reachable to warn its parent's space", () 
   assert.deepEqual({ ...agentSnapshot(agents, all, {}).activity.get("a") }, { count: 2, status: "idle" });
 });
 
-function sidebarForRows(letters = false) {
+function sidebarForRows(letters = false, host = {}) {
   function element() {
     const el = new Proxy({ children: [], props: {} }, { get: (target, key) => {
       if (key in target) return target[key];
@@ -166,9 +167,36 @@ function sidebarForRows(letters = false) {
   return view(source("./main.js"), {
     ...elements, ...functionsFrom(source("./marks.js"), elements, ["EMOJI", "folderMark", "spaceTile", "letterMark"]),
     model: {}, RANK: rows.RANK, names: { space: s => s }, shared: () => ({}),
-    lettersOn: () => letters, markFill: () => "#336699",
+    lettersOn: () => letters, markFill: () => "#336699", ...host,
   });
 }
+
+test("the tooltip of the agent count says what its color says", () => {
+  const panel = sidebarForRows();
+  const says = (n, status) => panel.sessionBadge(n, status, false, {}).props.tooltip;
+  assert.equal(says(3, "blocked"), "3 agents · Needs you");
+  assert.equal(says(1, "working"), "1 agent · Working");
+  assert.equal(says(2, "done"), "2 agents · Done");
+  assert.equal(says(2, "idle"), "2 agents");
+});
+
+test("two container buttons stand 4 px apart, and the last one stays in its place", () => {
+  const panel = sidebarForRows(false, { stacks: { overall: () => "stopped" }, names: { space: s => s, stack: s => s.id } });
+  Object.assign(panel, { activity: new Map(), acting: {} });
+  const w = { id: "s", name: "App", status: "idle" };
+  const buttons = (...own) => {
+    panel.stackMap = { s: own.map((dev, i) => ({ id: "c" + i, dev, kind: "compose", state: "stopped" })) };
+    const content = panel.row({ w }, {}, {}).children.at(-1);
+    return { gap: content.props.gap, own: content.children.slice(-own.length).map(b => b.props) };
+  };
+  const { gap, own: [first, second] } = buttons(false, true);
+  assert.equal(first.mr + gap + second.ml, 4);
+  for (const dev of [false, true]) {
+    const [alone] = buttons(dev).own;
+    assert.equal(alone.ml, first.ml);
+    assert.equal(alone.mr, second.mr);
+  }
+});
 
 test("folders, dots, letters and custom icons share a center and label column at each depth", () => {
   for (const letters of [false, true]) {

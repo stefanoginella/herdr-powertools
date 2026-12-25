@@ -7,7 +7,7 @@ import { closeOverlay, theme, setShared, nextCommand, keys } from "herdr";
 import * as C from "./controls.js";
 
 export const FILE_PICK = "git-diff.file-pick";
-const ROW = 30;
+const ROW = 32;
 let bound;
 
 function bind(cx) {

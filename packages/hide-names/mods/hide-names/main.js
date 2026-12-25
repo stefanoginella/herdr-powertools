@@ -69,7 +69,7 @@ export default class WorkspaceStatus extends View {
     this.manageFeatures = props()?.manageFeatures === true;
     if (this.manageFeatures && shared("powertools.features") == null) cx.spawn(async cx => {
       try { await importFeatures(); }
-      catch { notify({ title: "Could not import Power Tools preferences", body: "Check settings.json and reopen the layout.", level: "warning" }); }
+      catch { notify({ title: "Couldn't import Power Tools preferences", body: "Check settings.json and reopen the layout.", level: "warning" }); }
     });
     cx.spawn(async (cx) => {
       for (;;) {

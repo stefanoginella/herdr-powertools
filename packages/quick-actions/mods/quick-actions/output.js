@@ -45,7 +45,7 @@ export function outputView(v, t) {
   const text = v.outputText == null
     ? C.message(t, "Reading the output…")
     : none
-      ? C.message(t, isRunning(j) ? "No output yet." : "No output.")
+      ? C.message(t, isRunning(j) ? "No output yet" : "No output")
       : v_flex().w_full().font_family(U.mono()).text_size(11).text_color(t.foreground)
         .when(cut > 0, (e) => e.child(div().text_color(t.dim).child(`(${cut} older lines are not shown)`)))
         .children(lines.slice(cut).map((l) => div().w_full().whitespace_normal().child(l || " ")));

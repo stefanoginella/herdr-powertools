@@ -213,7 +213,7 @@ test("Discard all uses the same repository-wide confirmation from each changed f
   const panel = view(source("main"), { openOverlay, any, height, focused: () => ({ tab: "test" }) });
   Object.assign(panel, {
     root: "/repo", on: "machine", status: {
-      branch: "main", oid: "tip", staged: [{ mark: "M" }], unstaged: [{ mark: "M" }, { mark: "U" }],
+      branch: "main", oid: "tip", staged: [{ mark: "M" }], unstaged: [{ mark: "M" }, { mark: "A", untracked: true }],
     },
   });
   const file = (attrs = {}) => ({ kind: "file", path: "file.txt", mark: "M", work: true, ...attrs });
@@ -228,7 +228,7 @@ test("Discard all uses the same repository-wide confirmation from each changed f
   assert.ok(action(staged, "Unstage"));
   assert.ok(!action(staged, "Discard changes…"));
 
-  for (const choices of [unstaged, staged, options(file({ mark: "U" }))]) {
+  for (const choices of [unstaged, staged, options(file({ mark: "A", untracked: true }))]) {
     action(choices, "Discard all…").act();
     const { request, title, untrackedOnly } = overlay.props.confirm;
     assert.match(title, /all changes in this repository/);
@@ -242,17 +242,27 @@ test("Discard all uses the same repository-wide confirmation from each changed f
   assert.ok(!action(options(file({ work: false })), "Discard all…"));
 
   panel.status.staged = [];
-  panel.status.unstaged = [{ mark: "U" }];
-  action(options(file({ mark: "U" })), "Discard all…").act();
+  panel.status.unstaged = [{ mark: "A" }];
+  action(options(file({ mark: "A" })), "Discard all…").act();
+  assert.equal(overlay.props.confirm.untrackedOnly, false, "a file that git was told of has the same letter");
+  panel.status.unstaged = [{ mark: "A", untracked: true }];
+  action(options(file({ mark: "A", untracked: true })), "Discard all…").act();
   assert.equal(overlay.props.confirm.untrackedOnly, true);
+
+  // A file git doesn't have yet is removed, and any other one is as it was before.
+  for (const [untracked, title, button] of [[true, "Remove “file.txt”?", "Remove"], [false, "Discard the changes to “file.txt”?", "Discard"]]) {
+    action(options(file({ mark: "A", untracked })), "Discard changes…").act();
+    assert.deepEqual([overlay.props.confirm.title, overlay.props.confirm.button, overlay.props.confirm.request.op], [title, button, "discard"]);
+  }
 });
 
 test("the work menu opens a confirmation that opts into untracked files per request", () => {
-  let overlay, toggle, keydown, requested;
+  let overlay, toggle, keydown, keyup, requested;
   const make = () => {
     const el = new Proxy({}, { get: (_target, method) => (...args) => {
       if (method === "when" && args[0]) args[1](el);
       if (method === "on_key_down") keydown = args[0];
+      if (method === "on_key_up") keyup = args[0];
       if (method === "on_change") toggle = args[0];
       return el;
     } });
@@ -268,7 +278,14 @@ test("the work menu opens a confirmation that opts into untracked files per requ
   menu.init(cx);
   menu.render();
   keydown({ key: "up" }, cx);
+  // Chosen when the key is let go, so what opens does not get it too. A key pressed elsewhere is no choice.
+  keyup({ key: "enter" }, cx);
+  keydown({ key: "enter", is_held: true }, cx);
+  keyup({ key: "enter" }, cx);
   keydown({ key: "enter" }, cx);
+  keydown({ key: "enter", is_held: true }, cx);
+  assert.equal(overlay, undefined);
+  keyup({ key: "enter" }, cx);
   assert.equal(overlay.kind, "dialog");
   assert.equal(overlay.props.confirm.button, "Discard all");
   assert.equal(requested, undefined);

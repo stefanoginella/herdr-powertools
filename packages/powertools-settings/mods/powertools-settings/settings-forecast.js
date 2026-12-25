@@ -4,7 +4,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState } from "gpui-base";
 import { shared, setShared } from "herdr";
 import { DEFAULT_WEEK, SCHEDULE, readSchedule, validWeek } from "./forecast-schedule.js";
-import { button, caption, input, section } from "./settings-ui.js";
+import { button, caption, input, row, section } from "./settings-ui.js";
 
 const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const pad = n => String(n).padStart(2, "0");
@@ -23,6 +23,7 @@ export default class ForecastSettings {
 
   edit(day, cx) {
     this.day = day;
+    this.asking = false;
     this.targets = new Set([day]);
     this.periods = [];
     this.error = "";
@@ -72,12 +73,26 @@ export default class ForecastSettings {
     cx.notify();
   }
 
+  // Whether the question of "Restore defaults…" is open. Another dialog can restore the hours too.
+  asks() { return Boolean(this.asking) && current() !== DEFAULT_WEEK; }
+
+  // Its buttons leave with it, so the keyboard goes to the dialog's handle.
+  answer(cx) {
+    this.asking = false;
+    this.handle?.focus();
+    cx.notify();
+  }
+
   render(t) {
     if (this.day != null) return this.editor(t);
     const week = current();
     const list = v_flex().gap(6).w_full();
-    const reset = week === DEFAULT_WEEK ? null : button(t, "forecast-reset", "Restore defaults", () => setShared(SCHEDULE, null));
+    const reset = week === DEFAULT_WEEK ? null : button(t, "forecast-reset", "Restore defaults…", cx => { this.asking = true; cx.notify(); });
     list.child(section(t, "Active hours", "Weekly and monthly forecasts use these local hours for all agents. Usage during breaks still counts.", reset));
+    if (this.asks()) list.child(row(t, "Restore the default hours?", "This sets every day to 08:00–24:00 and removes your hours.",
+      h_flex().gap(8)
+        .child(button(t, "forecast-reset-cancel", "Cancel", cx => this.answer(cx)))
+        .child(button(t, "forecast-reset-confirm", "Restore", cx => { setShared(SCHEDULE, null); this.answer(cx); }, null, true))));
     for (const [i, day] of week.entries()) {
       const label = day.map(([a, b]) => clock(a) + "–" + clock(b)).join("   ·   ");
       list.child(h_flex().w_full().flex_none().items_center().gap(12).px(16).py(12).rounded(11).border_1().border_color(t.border).bg(t.surface)

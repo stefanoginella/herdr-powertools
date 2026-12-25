@@ -2,6 +2,7 @@
 // ask, what a yes and a no do, and what the keys do in the form and in the question.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { formatShortcut } from "./shortcut.js";
 import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 
 const source = name => new URL(`./${name}.js`, import.meta.url);
@@ -292,6 +293,84 @@ test("the dialog keeps the keyboard when the button that had it goes away", asyn
   assert.deepEqual([v.view, tabs.at.name], ["edit", "dialog"]);
 });
 
+test("the keys of New and Edit work in the list only, so no draft is lost", async () => {
+  const { v, cx, settle, drawn, actions, answer } = setup();
+  // A key goes to the dialog that has the keyboard, and `herdr-app do` to every open one.
+  const press = (command) => {
+    drawn();
+    actions[`quick-actions.${command}`]({}, cx);
+    const draft = v.draft;
+    v.fromList(cx, command);
+    assert.equal(v.draft, draft);
+  };
+  press("edit");
+  assert.deepEqual([v.view, v.draft.id, v.isNew], ["edit", "q2", false]);
+  v.f.name.set_value("Other");
+  for (const command of ["new", "edit"]) press(command);
+  assert.deepEqual([v.view, v.collect().name], ["edit", "Other"]);
+  v.openOutput(cx, "write", v.list[1]);
+  press("new");
+  assert.equal(v.view, "output");
+
+  v.leave(cx);
+  v.runNow(cx, v.list[0]);
+  await settle();
+  press("new");
+  assert.equal(v.view, "confirm");
+  v.leave(cx);
+  v.askDelete(v.list[0]);
+  press("new");
+  assert.equal(v.view, "list");
+  answer(false);
+  press("new");
+  assert.deepEqual([v.view, v.isNew], ["edit", true]);
+
+  v.leave(cx);
+  v.list = [];
+  press("edit");
+  assert.equal(v.view, "list");
+});
+
+// The empty list has no search field, and Herdr gives the keyboard of a field that is not drawn to its own
+// frame around the dialog. There the key of New is Herdr's "New space".
+test("the empty list has the keyboard in the dialog, after a delete and after a form that was not saved", async () => {
+  const { v, cx, settle, answer } = setup();
+  for (const [left, keys] of [[1, "search"], [0, "dialog"]]) {
+    v.askDelete(v.list[0]);
+    answer(true);
+    await settle();
+    assert.deepEqual([v.list.length, v.keys], [left, keys]);
+  }
+  v.fromList(cx, "new");
+  v.keys = "form";
+  v.leave(cx);
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.deepEqual([v.view, v.keys], ["list", "dialog"]);
+});
+
+test("a dialog that opens has the keyboard before its actions are read, and the search field gets it with them", async () => {
+  const { mod, cx } = setup();
+  let keys, read;
+  const opened = view(source("main"), { ...mod, DEMO_CTX: {}, S: { ...S, loadList: () => new Promise(resolve => { read = list => resolve({ list }); }) },
+    InputState: { new: () => ({ on() {}, focus() { keys = "search"; } }) }, ScrollHandle: { new: () => ({}) }, checking: () => false, keys: () => [],
+    currentTarget: () => null, knownAgents: async () => [], readTextFile: async () => null, appHome: () => "", nextCommand: () => new Promise(() => {}) });
+  const after = [], own = { ...cx, bind_keys() {}, focus_handle: () => ({ focus() { keys = "dialog"; }, is_focused: () => keys === "dialog" }), timer: { every() {}, after: (_ms, fn) => after.push(fn) } };
+  opened.init({ overlay: "o1" }, own);
+  after.forEach(fn => fn());
+  assert.equal(keys, "dialog");
+  const turn = () => new Promise(resolve => setTimeout(resolve));
+  read([S.normalize(ACTION)]);
+  await turn();
+  assert.equal(keys, "search");
+  // Another overlay has the keyboard while the actions are read again: it keeps it.
+  keys = "palette";
+  opened.loadedRev = undefined;
+  opened.refresh(own);
+  read([S.normalize(ACTION)]);
+  await turn();
+  assert.equal(keys, "palette");
+});
+
 test("a favorite moves, and the selection moves with it", async () => {
   const { v, cx, settle, mod } = setup();
   v.pin(cx, v.list[1]);
@@ -370,4 +449,119 @@ test("Enter answers when it is let go, and only when it was pressed in the quest
   on.on_key_up({ key: "enter" }, cx);
   assert.equal(closed, 1);
   assert.equal(v.yes, true);
+});
+
+/** The controls that a function of `name`.js draws with ui.js: [id, what C.control() got and what the caller added]. `buttons` gets the buttons: [id, label or icon, options]. */
+function controlsOf(name, host, fn, run, buttons = []) {
+  const drawn = [];
+  const element = (own = {}) => {
+    const el = new Proxy({}, { get: (_, method) => (...args) => {
+      if (method === "when") { if (args[0]) args[1](el); } else own[method] = args[0];
+      return el;
+    } });
+    return el;
+  };
+  const make = () => element();
+  const C = { control: (_t, id, action, o) => { const own = { action, ...o }; drawn.push([id, own]); return element(own); },
+    button: (_t, id, label, _action, o) => { buttons.push([id, label, o]); return element(); }, icon: (_t, id, _path, tip, _action, o) => { buttons.push([id, tip, o]); return element(); },
+    message: make, esc: make, field: make };
+  const draws = { div: make, svg: make, h_flex: make, v_flex: make };
+  const names = ["icon", "tint", "mono", "baseName", "control", "token", "button", "iconButton", "onPress"];
+  const U = functionsFrom(source("ui"), { ...draws, C, settings: () => ({}) }, names);
+  U.onPress(() => "pressed");
+  run(functionsFrom(source(name), { ...draws, C, U, ...host }, [fn])[fn], U);
+  return drawn;
+}
+
+test("the icons and the variables of the form are controls, and a press on one takes the keyboard to the dialog", () => {
+  const { v, cx } = setup();
+  v.edit(cx, v.list[0]);
+  const t = { accent: "accent", foreground: "foreground", selected: "selected" };
+  const icons = controlsOf("form", { ICONS: ["zap", "play"] }, "iconPicker", (iconPicker) => iconPicker(v, t, v.draft));
+  assert.deepEqual(icons.map(([, o]) => [o.name, o.tip, o.press()]), [["zap", "zap", "pressed"], ["play, chosen", "play", "pressed"]]);
+  // As the tiles of "Color & icon": no border and no background, but for the chosen one.
+  assert.deepEqual(icons.map(([, o]) => [o.size, o.rounded, o.border_color, o.bg]), [[28, 7, undefined, undefined], [28, 7, "accent", "selected"]]);
+  // On the chosen one, which has the accent border, the keyboard shows by another color.
+  let ring;
+  icons[1][1].focus({ border_color(color) { ring = color; } });
+  assert.deepEqual([icons[0][1].focus, ring], [undefined, "foreground"]);
+  icons[0][1].action(cx);
+  assert.equal(v.draft.icon, "zap");
+
+  let clicked = 0;
+  const [[id, token]] = controlsOf("form", {}, "iconPicker", (_f, U) => U.token(t, "qa-var-0", "{folder}", "The folder", () => { clicked++; }));
+  token.action(cx);
+  assert.deepEqual([id, token.name, token.tip, token.press(), clicked], ["qa-var-0", "{folder}", "The folder", "pressed", 1]);
+});
+
+test("the state of a job is a control, and a stop of Tab in the selected row only", () => {
+  const { v, cx } = setup();
+  const host = { MOD: S.MOD, keys: () => [], window: () => null,
+    asksOf: () => [], actionShortcuts: () => [], filterMatches: () => true, filterParts: () => [], SHELL_LABEL: {}, isRunning: () => false,
+    jobOf: (kind) => (kind === "run" ? { reason: "Exit 1." } : {}), jobState: () => ({ text: "Failed", color: "red", icon: "alert" }),
+  };
+  const opened = [];
+  v.openOutput = (_cx, kind, a) => opened.push(`${kind} ${a.id}`);
+  const chips = (selected) => controlsOf("list", host, "row", (row) => row(v, {}, v.list[0], 0, selected));
+  const [[first, run], [second, write]] = chips(true);
+  assert.deepEqual([first, second, run.name, write.name], ["qa-job-run-q1", "qa-job-write-q1", "Failed", "Script: Failed"]);
+  assert.deepEqual([run.tip, write.tip], ["Exit 1. Click to see the output.", "Click to see the output."]);
+  run.action(cx);
+  write.action(cx);
+  assert.deepEqual(opened, ["run q1", "write q1"]);
+  assert.deepEqual([run.tab_stop, write.tab_stop], [undefined, undefined]);
+  assert.deepEqual(chips(false).map(([, o]) => o.tab_stop), [false, false]);
+});
+
+test("only the selected row has the white Run button and the keys, and New has its own", () => {
+  const { v } = setup();
+  const drawn = (bindings, fn, draw) => {
+    const buttons = [], host = { MOD: S.MOD, keys: () => bindings, formatShortcut, window: () => ({ platform: "macos" }), asksOf: () => [], actionShortcuts: () => [],
+      filterMatches: () => true, filterParts: () => [], SHELL_LABEL: {}, isRunning: () => false, jobOf: () => null };
+    controlsOf("list", host, fn, draw, buttons);
+    return Object.fromEntries(buttons.map(([id, label, o]) => [id.replace("-q1", ""), [label, o]]));
+  };
+  const row = (selected, bindings) => {
+    const { "qa-run": [, run], "qa-edit": [edit] } = drawn(bindings, "row", (row) => row(v, {}, v.list[0], 0, selected));
+    return [run.kind, run.tip, edit];
+  };
+  const bound = [{ section: "mod:quick-actions", keys: "cmd-n", action: "quick-actions.new" }, { section: "mod:quick-actions", keys: "cmd-e", action: "quick-actions.edit" }];
+  assert.deepEqual(row(true, bound), ["primary", "Run (Enter)", "Edit… (⌘E)"]);
+  assert.deepEqual(row(false, bound), [null, "Run", "Edit…"]);
+  assert.deepEqual(row(true, []), ["primary", "Run (Enter)", "Edit…"]);
+  const create = (bindings) => drawn(bindings, "newButton", (newButton) => newButton(v, {}, "qa-new"))["qa-new"][1].tip;
+  assert.equal(create(bound), "New action… (⌘N)");
+  assert.equal(create([]), "");
+});
+
+test("the question before a run names the action in quotes, and its button has no icon", () => {
+  const { v } = setup();
+  Object.assign(v, { confirmAction: v.list[0], preview: { expanded: "npm test" } });
+  const buttons = [], texts = [];
+  const element = () => new Proxy({}, { get: (_, method) => (...args) => {
+    if (method === "child") texts.push(args[0]);
+    if (method === "when" && args[0]) args[1](element());
+    return element();
+  } });
+  const C = { esc: element, message: element, field: element };
+  const U = { button: (_t, id, label, _action, o) => { buttons.push([id, label, o.iconName]); return element(); }, mono: () => "mono" };
+  const { confirmView } = functionsFrom(source("form"), { C, U, div: element, svg: element, h_flex: element, v_flex: element, howText: () => "" }, ["confirmView"]);
+  confirmView(v, {});
+  assert.ok(texts.includes("Run “Run tests”?"));
+  assert.deepEqual(buttons, [["qa-no", "Cancel", undefined], ["qa-yes", "Run", undefined]]);
+});
+
+test("the launcher's tooltip has the key that is bound, and its label has none", () => {
+  const { mod } = setup();
+  let icon;
+  const status = (platform, bindings) => {
+    view(source("main"), { ...mod, formatShortcut, anyRunning: () => false, keys: () => bindings, window: () => ({ platform }),
+      h_flex: mod.v_flex, U: { icon: name => name }, C: { icon: (_t, _id, _icon, tip, _action, o) => { icon = [tip, o.name]; return { text_color() {} }; } } }).statusView({});
+    return icon;
+  };
+  const name = "Quick Actions: click to open the list…";
+  const bound = [{ section: "global", keys: "alt-q", action: "mod.open:quick-actions" }];
+  assert.deepEqual(status("macos", bound), [`${name} (⌥Q)`, name]);
+  assert.deepEqual(status("windows", bound), [`${name} (Alt Q)`, name]);
+  assert.deepEqual(status("macos", []), [name, name]);
 });

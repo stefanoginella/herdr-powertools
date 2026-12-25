@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { InputState, SliderState } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, layout, layoutOptions, nextCommand, notify, openOverlay, props, readTextFile, run, shared, theme, window, writeTextFile } from "herdr";
+import { appHome, checking, closeOverlay, exec, keys, layout, layoutOptions, nextCommand, notify, openOverlay, props, readTextFile, run, shared, theme, window, writeTextFile } from "herdr";
 import * as fs from "fs/promises";
 import { platform } from "os";
 import { pinPlaylist, readPins } from "./pins.js";
@@ -25,6 +25,16 @@ async function spotify(command, ...args) {
   return result;
 }
 
+// Tab does nothing in the heart's menu. Herdr's own Tab goes through the stops of the whole window, so the
+// keyboard would go to the player's buttons under the menu, and a binding runs before on_key_down.
+let boundKeys = null;
+function bindMenuKeys(cx) {
+  const version = JSON.stringify(keys());
+  if (version === boundKeys) return;
+  cx.bind_keys(["tab", "shift-tab"].map(keystroke => ({ keystroke, action: MOD + ".stay", context: "SpotifyHeartMenu" })));
+  boundKeys = version;
+}
+
 export default class SpotifyMini extends View {
   init(_p, cx) {
     const p = props() ?? {};
@@ -38,7 +48,13 @@ export default class SpotifyMini extends View {
     const localOS = platform();
     this.mac = localOS === "darwin" || localOS === "macos";
     this.likeMenu = p.likeMenu;
-    if (this.likeMenu) return;
+    if (this.likeMenu) {
+      this.at = 0; // the row the keyboard is on
+      this.focus = cx.focus_handle();
+      this.focus.focus();
+      if (!checking()) bindMenuKeys(cx);
+      return;
+    }
     this.player = {};
     this.revision = 0;
     this.generation = shared("spotify-mini.generation") ?? 0;
@@ -185,7 +201,7 @@ export default class SpotifyMini extends View {
     if (!enabled() || !this.mac || !track?.startsWith("spotify:track:")) return;
     openOverlay({
       mod: MOD, kind: "popup", at, width: 242, height: allowToggle ? 74 : 43,
-      props: { likeMenu: { track, allowToggle } },
+      props: { likeMenu: { track, allowToggle, inPlayer: !this.block } },
     });
   }
 
@@ -322,7 +338,7 @@ export default class SpotifyMini extends View {
     cx.spawn(async () => {
       try {
         const result = await exec("open", ["-b", "com.spotify.client", uri]);
-        if (result.code !== 0) throw new Error("Could not open the Spotify desktop app.");
+        if (result.code !== 0) throw new Error("Couldn't open the Spotify desktop app.");
       } catch (e) { if (enabled()) notify({ title: "Spotify", body: message(e), level: "warning" }); }
       finally { if (this.likeMenu) this.closePanel(); }
     });

@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { view, events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
+import { Rows } from "./rows.js";
 
 const main = new URL("./main.js", import.meta.url);
 const controls = new URL("./controls.js", import.meta.url);
@@ -29,7 +30,7 @@ async function start(platform = "macos") {
   const panel = view(main, {
     props: () => null, checking: () => false, keys: () => app.keymap, app: () => ({ platform }), C: functionsFrom(controls, { window: () => null }, ["hasKeyboard"]),
     localStorage: { getItem: () => null, setItem() {} }, nextCommand: () => new Promise(done => { arrive = done; }),
-    VirtualListScrollHandle: { new: () => ({}) }, TextareaState: { new: () => input }, InputState: { new: field },
+    Rows, ScrollHandle: { new: () => ({}) }, VirtualListScrollHandle: { new: () => ({}) }, TextareaState: { new: () => input }, InputState: { new: field },
     git: { parseStatus: () => ({ staged: [], unstaged: [] }) }, write: { kept: () => ({}), available: async () => { throw new Error("no writer"); } },
   });
   Object.assign(cx, { focus_handle: () => ({}), bind_keys(list) { bound.push(...list.map(b => ({ ...b }))); } });
@@ -62,8 +63,9 @@ test("the Commit button's tooltip names the key of the platform", () => {
       return element();
     } });
     const panel = view(main, { C, app: () => ({ platform }), div: element, h_flex: element, v_flex: element, svg: element,
-      Scrollbar: { vertical: element }, Textarea: { new: element } });
+      focused: () => null, Scrollbar: { vertical: element }, Textarea: { new: element } });
     Object.assign(panel, { status: { staged: [], unstaged: [], branch: "main" }, message: "", drafts: new Map(),
+      lists: { work: new Rows({ is_focused: () => false }, { scroll_to_item() {} }) }, draws: 1, pressed: 0,
       pushTarget: () => null, current: () => null, writerButton: element });
     panel.work({});
     assert.equal(tips.get("git-commit"), `Commit (${key}+Enter in the message)`);

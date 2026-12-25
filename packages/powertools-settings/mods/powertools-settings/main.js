@@ -7,7 +7,7 @@ import * as C from "./controls.js";
 import { segmented } from "./settings-ui.js";
 import UsageSettings from "./settings.js";
 import { supportsMistral } from "./usage-agents.js";
-import { button, caption, card, heading, icon, input, row, toggle } from "./ui.js";
+import { button, caption, card, heading, icon, input, row, stepper, toggle } from "./ui.js";
 
 const FILE = "external-apps.json";
 const EXTERNAL_EXTENSIONS = "file-explorer.externalExtensions";
@@ -24,10 +24,14 @@ const DEFAULT_DIR = "~/.config/herdr-app/data/quick-actions/scripts";
 const FEATURES = "powertools.features";
 const featurePrefs = () => shared(FEATURES) ?? layoutOptions();
 const intervals = [["10", "10s"], ["30", "30s"], ["60", "60s"]];
-const sections = { apps: ["External apps", "layers"], features: ["Features", "settings"], quick: ["Quick Actions", "terminal"], usage: ["Agent Usage", "usage"], tabs: ["Tab bar", "square"] };
+const sections = { apps: ["External apps", "layers"], features: ["Features", "settings"], quick: ["Quick Actions", "terminal"], usage: ["Agent Usage", "usage"] };
 const osNames = { macos: "macOS", linux: "Linux", windows: "Windows" };
 const message = err => String(err?.message ?? err);
 const effectiveTimeout = () => Number(shared(TIMEOUT)) > 0 ? Number(shared(TIMEOUT)) : 30;
+// The timeout one step down and one step up: 5 minutes, and 1 below 5. A value between two steps, such
+// as 4.5, goes to the next one. 1 minute is the shortest.
+const shorter = n => n <= 1 ? n : n <= 5 ? Math.max(1, Math.ceil(n) - 1) : (Math.ceil(n / 5) - 1) * 5;
+const longer = n => n < 5 ? Math.floor(n) + 1 : (Math.floor(n / 5) + 1) * 5;
 
 export default class PowerToolsSettings extends View {
   init(_p, cx) {
@@ -40,9 +44,6 @@ export default class PowerToolsSettings extends View {
     this.extensionsBase = savedExtensions();
     this.extensions = InputState.new({ value: this.extensionsBase, placeholder: ".pdf, .png, .jpg" });
     this.extensions.on("submit", (_e, cx) => this.saveExtensions(cx));
-    this.timeout = InputState.new({ value: String(effectiveTimeout()) });
-    this.timeoutBase = shared(TIMEOUT);
-    this.timeout.on("submit", (_e, cx) => this.saveTimeout(cx));
     this.birthdayBase = showBirthday(shared(BIRTHDAY));
     this.birthday = InputState.new({ value: this.birthdayBase, placeholder: "17 May" });
     this.birthday.on("submit", (_e, cx) => this.saveBirthday(cx));
@@ -94,7 +95,7 @@ export default class PowerToolsSettings extends View {
         this.reset = false;
         this.error = "";
       } catch (e) {
-        this.error = `Could not save ${FILE}. ${message(e)}. Reload to read the current file.`;
+        this.error = `Couldn't save ${FILE}. ${message(e)}. Reload to read the current file.`;
       }
       this.busy = false;
       cx.notify();
@@ -153,7 +154,7 @@ export default class PowerToolsSettings extends View {
     const flag = (id, label) => h_flex().items_center().gap(6)
       .child(toggle(t, id, label, f[id], cx => { f[id] = !f[id]; cx.notify(); })).child(label);
     return v_flex().gap(10).text_size(13)
-      .child(div().font_semibold().text_size(16).child(f.original ? "Edit launcher" : "Add a custom launcher"))
+      .child(div().font_semibold().text_size(16).child(f.original ? "Edit launcher" : "Add launcher"))
       .child(h_flex().gap(10).child(div().flex_1().min_w(0).child(field("Menu name", "label")))
         .child(div().flex_1().min_w(0).child(field("Unique ID", "id"))))
       .child(h_flex().gap(16).child(flag("file", "Files")).child(flag("folder", "Folders")))
@@ -177,7 +178,7 @@ export default class PowerToolsSettings extends View {
         .child(button(t, id + "-down", "Move down", action(i < this.doc.apps.length - 1 && (cx => this.save(cx, apps.move(this.doc, i, 1)))), "down"));
     }
     if (typeof entry !== "string") controls.child(button(t, id + "-edit", "Edit launcher…", action(cx => this.edit(entry, cx)), "square-pen"));
-    controls.child(toggle(t, id + "-toggle", (on ? "Disable " : "Enable ") + label, on, cx => this.save(cx, apps.toggle(this.doc, entry, !on))));
+    controls.child(toggle(t, id + "-toggle", label, on, cx => this.save(cx, apps.toggle(this.doc, entry, !on))));
     return row(t, label, typeof entry === "string" ? "Built-in preset" : entry.launch[this.platform]?.command ?? entry.launch[this.platform]?.bundle ?? "Configured for another platform", controls);
   }
 
@@ -231,23 +232,10 @@ export default class PowerToolsSettings extends View {
       .when(Boolean(this.extensionsError), el => el.child(caption(t, this.extensionsError, t.ansi1)));
   }
 
-  saveTimeout(cx) {
-    const value = Number(this.timeout.value());
-    if (!Number.isFinite(value) || value <= 0) this.quickError = "Enter a timeout greater than zero minutes.";
-    else if (shared(TIMEOUT) !== this.timeoutBase) {
-      this.timeoutBase = shared(TIMEOUT);
-      this.timeout.set_value(String(effectiveTimeout()));
-      this.quickError = "The timeout changed elsewhere. The current value is shown.";
-    } else {
-      setShared(TIMEOUT, value);
-      this.timeoutBase = value;
-      this.quickError = "";
-    }
-    cx.notify();
-  }
-
   quick(t) {
-    const dir = shared(DIR);
+    const dir = shared(DIR), timeout = effectiveTimeout(), least = shorter(timeout) === timeout;
+    // A press reads the value again: another dialog can have changed it since this one was drawn.
+    const step = next => () => setShared(TIMEOUT, next(effectiveTimeout()));
     return v_flex().w_full().child(card(t, [row(t, "Agent-written scripts", dir || DEFAULT_DIR,
       h_flex().gap(5).child(button(t, "pick-dir", "Choose folder…", cx => {
         cx.spawn(async cx => {
@@ -260,8 +248,9 @@ export default class PowerToolsSettings extends View {
         });
       })).when(Boolean(dir), el => el.child(button(t, "default-dir", "Reset", () => setShared(DIR, null))))),
       row(t, "Background job timeout", "Minutes before Quick Actions stops a new background job. Default is 30.",
-        h_flex().gap(6).items_center().child(div().w(66).child(input(t, this.timeout)))
-          .child(button(t, "save-timeout", "Apply", cx => this.saveTimeout(cx))))]))
+        stepper(t, "timeout", "Background job timeout", `${timeout} min`,
+          least ? ["1 min is the shortest", null] : [`Decrease to ${shorter(timeout)} min`, step(shorter)],
+          [`Increase to ${longer(timeout)} min`, step(longer)]))]))
       .when(Boolean(this.quickError), el => el.child(caption(t, this.quickError, t.ansi1)));
   }
 
@@ -334,10 +323,16 @@ export default class PowerToolsSettings extends View {
       stats.push(row(t, "Stats refresh", "How often to read stats while Herdr is active.",
         segmented(t, "stats-refresh", intervals, seconds, value => this.setFeature("stats_interval", value))));
     }
-    const goodies = [feature("holiday_goodies", "Holiday Goodies", "Small surprises on the agents' icons, on certain days and now and then.")];
+    // The names beside the tab row's buttons, or icons only. It is no feature of its own: tabs-names
+    // reads the key on its next draw.
+    const labels = shared(TOOLBAR_LABELS) === true;
+    const tabs = [row(t, "Toolbar labels",
+      "Names beside the Editor, Files, Search and Git buttons. Off, they are icons, each named in its tooltip. A window too narrow for the names shows the icons, and one too narrow for the icons hides the buttons.",
+      toggle(t, "toolbar-labels", "Toolbar labels", labels, () => setShared(TOOLBAR_LABELS, !labels))),
+      feature("holiday_goodies", "Holiday Goodies", "Small surprises on the agents' icons, on certain days and now and then.")];
     const festive = Boolean(this.available?.holiday_goodies) && prefs.holiday_goodies !== false;
     if (festive) {
-      goodies.push(row(t, "Your birthday", "A day and a month, for a cake on that day. Leave it empty for no cake.",
+      tabs.push(row(t, "Your birthday", "A day and a month, for a cake on that day. Leave it empty for no cake.",
         h_flex().gap(6).items_center().child(div().w(130).child(input(t, this.birthday)))
           .child(button(t, "save-birthday", "Apply", cx => this.saveBirthday(cx)))));
     }
@@ -345,27 +340,19 @@ export default class PowerToolsSettings extends View {
       .child(v_flex().w_full().child(heading(t, "Sidebar")).child(card(t, [
         feature("agent_usage", "Agent Usage", "Show the widget and check usage limits."),
         ...stats,
-        feature("database_explorer", "Database Explorer", "Browse local databases and run SQL in the current space."),
         feature("container_discovery", "Docker and DDEV in Spaces", "Find and control containers. Agent Usage has its own devcontainer setting."),
-        feature("space_git", "Git state in Spaces", "Show each space's branch and ahead/behind, and keep spaces of one repo together. Runs git as agents finish."),
+        feature("space_git", "Git state in Spaces", "Show each space's branch and ahead/behind, and keep spaces of one repo together. Runs Git as agents finish."),
         feature("agent_tasks", "Agent tasks", "Show each agent's task list under it, in the agents list or under its space, read from its session log."),
       ])))
       .child(v_flex().w_full().child(heading(t, "Right panel")).child(card(t, [
         feature("issues", "Issues", "Show the open GitHub issues of the focused repository. Needs gh."),
+        feature("database_explorer", "Database Explorer", "Browse local databases and run SQL in the current space."),
       ])))
-      .child(v_flex().w_full().child(heading(t, "Tabs and pane headers")).child(card(t, goodies))
+      .child(v_flex().w_full().child(heading(t, "Tabs and pane headers")).child(card(t, tabs))
         .when(festive && Boolean(this.birthdayError), el => el.child(caption(t, this.birthdayError, t.ansi1))))
       .child(v_flex().w_full().child(heading(t, "Status bar")).child(card(t, [
         feature("spotify_mini", "Spotify Mini", "Show playback controls and enable the player and its shortcuts."),
       ])).child(caption(t, "Turning a feature off stops its background work across layouts. Commands already running can finish.")));
-  }
-
-  // The tab bar's toolbar: names beside its buttons, or icons only (tabs-names reads the key on its next draw).
-  tabBar(t) {
-    const on = shared(TOOLBAR_LABELS) === true;
-    return v_flex().w_full().child(card(t, [row(t, "Toolbar labels",
-      "Names beside the Editor, Files, Search and Git buttons. Off, they are icons, each named in its tooltip. A window too narrow for the names shows the icons, and one too narrow for the icons hides the buttons.",
-      toggle(t, "toolbar-labels", on ? "Show the toolbar as icons" : "Show the toolbar's labels", on, () => setShared(TOOLBAR_LABELS, !on)))]));
   }
 
   render(cx) {
@@ -394,12 +381,11 @@ export default class PowerToolsSettings extends View {
       .child(div().flex_1().min_w(145).text_size(16).font_semibold().child(sections[this.section][0]))
       .when(usage && !compact, el => el.child(this.usage.tabs(t)))
       .child(C.icon(t, "close-settings", C.chrome("x"), "Close", () => closeOverlay(this.overlay), { place: "close" }));
-    const body = v_flex().px(compact ? 14 : 28).py(compact ? 16 : 22).gap(18);
-    if (!usage) body.child(header);
+    const edge = compact ? 16 : 22;
+    const body = v_flex().px(compact ? 14 : 28).pt(usage ? edge : 18).pb(edge).gap(18);
     if (this.section === "features") body.child(this.features(t));
     else if (this.section === "quick") body.child(this.quick(t));
     else if (usage) body.child(this.usage.content(t, cx));
-    else if (this.section === "tabs") body.child(this.tabBar(t));
     else {
       if (this.error) body.child(card(t, [row(t, div().text_color(t.ansi1).child("External apps could not be saved or loaded"), div().text_color(t.ansi1).child(this.error),
         button(t, "reload-apps", "Reload", cx => this.load(cx)))]));
@@ -423,9 +409,10 @@ export default class PowerToolsSettings extends View {
       .child(div().id("nav").flex_none().w(compact ? 174 : 212).h_full().min_h(0).border_r(1).border_color(t.border)
         .overflow_y_scrollbar().child(nav))
       .child(v_flex().flex_1().min_w(0).h_full().min_h(0)
-        .when(usage, el => el.child(v_flex().flex_none().px(compact ? 14 : 28).pt(compact ? 16 : 22).gap(12)
-          .child(header).when(compact, head => head.child(this.usage.tabs(t)))))
+        .child(v_flex().flex_none().px(compact ? 14 : 28).pt(edge).gap(12)
+          .child(header).when(usage && compact, head => head.child(this.usage.tabs(t))))
+        // The bar shows as long as there is more than fits, so people see that the page scrolls.
         .child(div().id("body-" + this.section + (usage ? "-" + this.usage.pageId() : this.form ? "-form" : ""))
-          .flex_1().min_w(0).min_h(0).overflow_y_scrollbar().child(body)));
+          .flex_1().min_w(0).min_h(0).overflow_y_scrollbar().mode("always").child(body)));
   }
 }

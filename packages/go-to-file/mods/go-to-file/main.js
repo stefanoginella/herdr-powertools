@@ -32,7 +32,7 @@ import * as C from "./controls.js";
 // The mod that shows a file, one pane a tab, and what it reads in shared state (its header).
 const EDITOR = "file-editor";
 // A row's height, and how many rows show before the list scrolls.
-const ROW = 30, TALL = 10;
+const ROW = 32, TALL = 10;
 // How long after the last key the machine is asked, when the project is not listed whole.
 const TYPE_AFTER = 180;
 // The field may not be drawn yet when the popup opens: it is given the keyboard again.
@@ -57,7 +57,7 @@ export default class GoToFile extends View {
     this.poolKey = null; this.typedKey = null; this.filling = false;
     this.error = null; this.loading = false; this.asking = false; this.again = false;
     this.lately = []; this.late = new Set();
-    this.input = InputState.new({ placeholder: "Go to a file…" });
+    this.input = InputState.new({ placeholder: "Go to a file, or name:12 for a line…" });
     this.input.on("change", (_e, cx) => { this.typed(cx); cx.notify(); });
     this.input.on("submit", () => this.pick(this.rows[this.at]));
     this.scroll = ScrollHandle.new();
@@ -253,7 +253,7 @@ export default class GoToFile extends View {
     else run("pane.split", { pane: beside.pane, direction: "right", mod: EDITOR, props: { tab } });
   }
 
-  // What the line under the list says, or with no rows the text in the place of the list.
+  // What the line under the list says at its left, or with no rows the text in the place of the list.
   status(q) {
     if (this.error) return this.error;
     if (this.loading) return "Loading files…";
@@ -287,7 +287,7 @@ export default class GoToFile extends View {
       .on_click(() => this.pick(r))
       .child(h_flex().flex_none().max_w(360).overflow_hidden().text_color(t.foreground)
         .children(r.pieces.map((p) => div().flex_none().whitespace_nowrap().when(p.hit, (d) => d.text_color(t.accent).font_semibold()).child(hard(p.text)))))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(r.dir))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(r.dir))
       .when(r.late, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("recent")));
   }
 
@@ -295,7 +295,7 @@ export default class GoToFile extends View {
     fieldKeys.watch("go-to-file", cx);
     const t = theme(), rows = this.rows, q = match.parse(this.input.value());
     this.at = Math.max(0, Math.min(this.at, rows.length - 1));
-    const name = this.root ? `${this.root.split("/").pop() || this.root}${this.on ? ` on ${this.on}` : ""}` : "";
+    const name = this.root ? `${this.on ? `${this.on}: ` : ""}${this.root.split("/").pop() || this.root}` : "";
     const says = this.status(q);
     return v_flex()
       .id("go-to-file")
@@ -327,8 +327,9 @@ export default class GoToFile extends View {
       .when(rows.length > 0, (el) => el.child(v_flex().id("gtf-list").flex_none().h(Math.min(rows.length, TALL) * ROW).overflow_y_scrollbar().track_scroll(this.scroll)
         .children(rows.map((r, i) => this.row(t, r, i)))))
       .when(!rows.length && Boolean(says), (el) => el.child(C.message(t, says, Boolean(this.error))))
+      // What was found is cut when there is no room, the keys never.
       .child(h_flex().flex_none().px(4).gap(10).text_size(11).text_color(this.error ? t.ansi1 : t.dim)
         .child(div().flex_1().min_w(0).truncate().child(rows.length ? says : ""))
-        .child(div().flex_none().text_color(t.dim).child("name:12 goes to a line")));
+        .child(div().flex_none().text_color(t.dim).child("↑ ↓ Navigate · Enter Open · Esc Close")));
   }
 }

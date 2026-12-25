@@ -24,7 +24,7 @@ export default class Failure {
         this.jobs = await this.forge.failedJobs(run, root, on, repo);
         const job = this.jobs.find((j) => j.id === run.job) ?? this.jobs[0];
         if (job) return this.select(job, cx);
-        this.message = `${service} reported no failed jobs for this run.`;
+        this.message = `${service} reported no failed jobs for this run`;
       } catch (e) { this.message = String(e.message || e); this.failed = true; }
       cx.notify();
     });
@@ -45,7 +45,7 @@ export default class Failure {
         if (request !== this.request) return;
         this.log = text;
         this.output.set_value(text);
-        this.message = text ? "" : `${this.forge.WORDS.name} returned no log of the failure for this job.`;
+        this.message = text ? "" : `${this.forge.WORDS.name} returned no log of the failure for this job`;
       } catch (e) {
         if (request !== this.request) return;
         this.message = String(e.message || e);
@@ -64,7 +64,7 @@ export default class Failure {
 
   render() {
     const t = theme(), { run } = this.target, job = this.job;
-    return v_flex().id("ci-window").size_full().min_h(0).p(18).gap(10).bg(t.popover)
+    return v_flex().id("ci-window").size_full().min_h(0).p(18).gap(12).bg(t.popover)
       .text_size(12).text_color(t.foreground)
       .track_focus(this.handle).on_key_down((e, cx) => {
         if (e.key === "escape") { cx.stop_propagation(); closeOverlay(this.overlay); }

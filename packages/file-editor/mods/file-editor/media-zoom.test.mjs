@@ -174,7 +174,7 @@ function editorView(host = {}) {
   const editor = view(new URL("./main.js", import.meta.url), {
     mediaZoom, edit, div: element, h_flex: element, v_flex: element, image: element,
     C: controls,
-    Editor: { new: element }, TextView: { markdown: element },
+    Editor: { new: element }, TextView: { markdown: element }, Scrollbar: { vertical: element }, v_virtual_list: element,
     InputState: state, ScrollHandle: state, fieldKeys: { watch() {} }, shared: () => null, panes: () => [],
     keys: () => [], app: () => null, theme: () => ({ selected: "selected" }), settings: () => ({ zoom: appZoom }),
     localStorage: { setItem: (_k, v) => { stored = JSON.parse(v); } },
@@ -514,6 +514,56 @@ test("folding the replace row hands its field's keyboard to the search field", (
   assert.deepEqual([f.replacing, searching], [false, 1]);
   fire("fe-find-more-1", "on_click");
   assert.deepEqual([f.replacing, searching], [true, 1]);
+});
+
+test("a search that finds nothing is no error, and a pattern that is wrong is one", () => {
+  const { open, draw, nodes } = editorView({ formatShortcut, theme: () => ({ dim: "dim", input: "input", ansi1: "red", blocked: "blocked" }) });
+  const d = open("text", null), f = d.side.find;
+  f.open = true;
+  d.side.query.set_value("[");
+  const shows = () => {
+    draw();
+    const [, field, count] = nodes.get("fe-find-bar-1").items[0].items;
+    return [...texts(count), count.props.text_color, field.props.border_color];
+  };
+  assert.deepEqual(shows(), ["No results", "dim", "input"]);
+  f.error = true;
+  assert.deepEqual(shows(), ["Not a pattern", "red", "blocked"]);
+});
+
+test("a bar with buttons or a field is 32 px tall, and so is each row of the find bar", () => {
+  const { editor, open, draw, nodes } = editorView({
+    formatShortcut, previews: { binary: () => false, discard() {}, CSV_COLS: 24, CSV_ROWS: 50 },
+  });
+  const height = id => nodes.get(id).props.h;
+  const d = open("text", null), f = d.side.find;
+  d.text = "one two";
+  f.open = true;
+  // The line under the bar takes 1 px of the last row.
+  const rows = () => { draw(); return nodes.get("fe-find-bar-1").items.map(row => row.props.h); };
+  assert.deepEqual(rows(), [31]);
+  Object.assign(f, { matches: [{ start: 4, end: 7 }], at: 0 });
+  assert.deepEqual(rows(), [32, 31]);
+  f.replacing = true;
+  assert.deepEqual(rows(), [32, 32, 31]);
+
+  // The question about a change on disk may wrap. The buttons of a narrow side have a row of their own.
+  d.notice = "changed";
+  open("text", null, editor.addSide("right"));
+  editor.size = { width: 800, height: 600 };
+  draw();
+  assert.equal(nodes.get("fe-notice-1").props.min_h, 32);
+  assert.deepEqual(editor.sides.map(side => [height(`fe-strip-${side.k}`), height(`fe-acts-${side.k}`)]), [[36, 32], [36, 32]]);
+
+  // A table: its pages of rows, those of columns, and the line under it, which has buttons during an edit.
+  const csv = open("csv", null);
+  Object.assign(csv, { preview: true, csv: { rows: [{ cells: [] }], rowCount: 1, columns: 30, page: 0, columnPage: 0 } });
+  draw();
+  assert.deepEqual(nodes.get("fe-csv-3").items.map(part => part.props.h).filter(Boolean), [32, 32, 32]);
+
+  open("svg", {}).sourceLinks = ["https://example.org"];
+  draw();
+  assert.equal(height("fe-source-links-4"), 32);
 });
 
 test("PDF page navigation keeps the old view until the next page arrives, then opens its top at the same zoom", async () => {

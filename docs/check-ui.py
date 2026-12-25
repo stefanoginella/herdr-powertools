@@ -28,9 +28,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 KINDS = ("deliberate", "baseline", "open")
 
-# "Text sizes" of the guide. A size it gives to one text only (8.5, 14, the headline's 17 to 22) is
-# not here: the place that has it is an exception.
+# "Text sizes" of the guide. A size it gives to a few texts only (8.5, 14, 20, 22, the headline's 17 to
+# 22) is not here: it is in FILE_SIZES, or the place that has it is an exception.
 SCALE = (10, 10.5, 11, 11.5, 11.8, 12, 12.5, 12.8, 13, 13.5, 15, 16)
+# The sizes that it gives to the texts of one file.
+FILE_SIZES = {"agent-usage/main.js": (20,)}
 
 # "Colors": the files that may hold hex colors, and which ones, where it is not any.
 COLOR_FILES = {
@@ -311,6 +313,8 @@ def check(root=ROOT, mods=()):
             for f in findings(src):
                 colors = COLOR_FILES.get(file, ())
                 if f.rule == "color" and (f.text == NO_COLOR or colors is None or f.text in colors):
+                    continue
+                if f.rule == "size" and float(f.text) in FILE_SIZES.get(file, ()):
                     continue
                 line = src.count("\n", 0, f.at) + 1
                 found[f.rule, file, f.text].append(f"{path.relative_to(root).as_posix()}:{line}: [{f.rule}] “{f.text}” {f.says}.")

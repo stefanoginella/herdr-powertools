@@ -6,11 +6,11 @@ Disguise the project names around a terminal during a screen share. One shortcut
 
 ## What you see
 
-The tab bar offers Files, Search, Git, Issues and Databases when the layout shows those panels. With File Editor installed, place Editor just left of Files. Clicking it or pressing Cmd+Shift+E toggles the tab’s editor pane. Highlight Editor when the pane is open and restore the previous files and drafts on reopening. Ctrl+Cmd+G toggles the Git panel. Ctrl+Cmd+D toggles the Databases panel while Database Explorer is installed and switched on. Keep Herdr's existing tab strip, pane headers, status bar and notification cards in their usual positions. Substitute plausible names for named tabs, project folders, machines and topic branches. Preserve the branch prefix, numbered tabs and common names such as main. The matching sidebar and usage tools follow the same switch when installed.
+The tab bar offers Files, Search, Git, Issues and Databases when the layout shows those panels. With File Editor installed, place Editor just left of Files. Clicking it or pressing Cmd+Shift+E toggles the tab’s editor pane. Highlight Editor when the pane is open and restore the previous files and drafts on reopening. Ctrl+Cmd+G toggles the Git panel. Ctrl+Cmd+D toggles the Databases panel while Database Explorer is installed and switched on. End the tooltips of these three buttons with the key that is bound. Give the split, zoom and close buttons of a pane header a tooltip with their key too. Keep Herdr's existing tab strip, pane headers, status bar and notification cards in their usual positions. Substitute plausible names for named tabs, project folders, machines and topic branches. Preserve the branch prefix, numbered tabs and common names such as main. The matching sidebar and usage tools follow the same switch when installed.
 
 ## How it behaves
 
-Cmd+Shift+H or the palette's Hide Names / Show Names toggles the window. Draw each alias consistently wherever the same kind of name appears. Switching back restores the original display immediately. A fresh app session starts with names visible again.
+Cmd+Shift+H or the palette's Hide names / Show names toggles the window. Draw each alias consistently wherever the same kind of name appears. Switching back restores the original display immediately. A fresh app session starts with names visible again.
 
 ## Built from
 
@@ -22,7 +22,7 @@ With **Back and Forward** in the status bar, the pane header accepts `"props": {
 
 ## Watch out
 
-Apply aliases at draw time. Real IDs and paths still drive selection, file operations, sorting and machine commands. A terminal, document, diff, right-side panel, native menu or rename field can contain real text. A notification is free text: replace every name the window knows in it as a whole word, and keep an agent's program name and the names that this repository's mods give their own panes (Databases, Git Diff Viewer, File Editor). Herdr fits a notification card to its text only for its own `toast` mod; any other gets a fixed 340×72 card, so show a cut text whole on hover. Include this scope in the user-facing instructions.
+Apply aliases at draw time. Real IDs and paths still drive selection, file operations, sorting and machine commands. A terminal, document, diff, right-side panel, native menu or rename field can contain real text. A notification is free text: replace every name the window knows in it as a whole word, and keep an agent's program name and the names that this repository's mods give their own panes (Databases, Git Diff, File Editor). Herdr fits a notification card to its text only for its own `toast` mod; any other gets a fixed 340×72 card, so show a cut text whole on hover. Include this scope in the user-facing instructions.
 
 ## Done when
 

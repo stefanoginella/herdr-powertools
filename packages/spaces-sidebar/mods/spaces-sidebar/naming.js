@@ -12,7 +12,7 @@ import * as model from "./model.js";
 export default class Naming {
   init(cx) {
     this.text = props()?.naming?.value ?? "";
-    this.input = InputState.new({ value: this.text, placeholder: "Folder name" });
+    this.input = InputState.new({ value: this.text, placeholder: "Name" });
     if (this.text) this.input.set_selected_range({ start: 0, end: this.text.length });
     this.input.on("change", (_e, cx) => { this.text = this.input.value(); cx.notify(); });
     this.input.on("submit", () => this.submit());
@@ -58,7 +58,7 @@ export default class Naming {
         .child(C.esc(t, () => closeOverlay(p.overlay))))
       .child(div().pt(16).pb(7).text_size(11.5).text_color(t.dim).child("Name"))
       .child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(this.inputFocused ? t.accent : t.input).bg(t.background).text_size(12.8).text_color(t.foreground))
-      .child(h_flex().pt(20).gap(8).justify_end()
+      .child(h_flex().pt(32).gap(8).justify_end()
         .child(C.button(t, "nm-cancel", "Cancel", () => closeOverlay(p.overlay)))
         .child(C.button(t, "nm-save", n.folder ? "Rename" : "Create", () => this.submit(), { kind: "primary", off: !ok })));
   }

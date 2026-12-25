@@ -22,7 +22,7 @@ const label = (ref) => ref.replace(/^refs\/(heads|remotes)\//, "");
 
 export function missingUpstreamBadge(t, branch) {
   const tip = branch.upstream ? `Git can no longer find ${branch.upstream}` : "Git can no longer find the configured upstream";
-  return div().flex_none().text_size(11).text_color(t.ansi1).tooltip(tip).child("Upstream missing");
+  return div().id("git-upstream-missing").flex_none().text_size(11).text_color(t.ansi1).tooltip(tip).child("Upstream missing");
 }
 
 export default class BranchPicker {
@@ -31,6 +31,7 @@ export default class BranchPicker {
     this.id = p.overlay;
     this.target = p.reviewBase ?? p.branchPicker;
     this.review = Boolean(p.reviewBase);
+    this.back = true; // whether the list that lent the keyboard gets it back (main.js, close())
     this.refs = this.target.refs.filter(({ ref }) => !this.review || ref !== this.target.branch);
     this.input = InputState.new({ placeholder: this.review ? "Find a base branch" : "Find a branch" });
     this.scroll = VirtualListScrollHandle.new();
@@ -62,6 +63,8 @@ export default class BranchPicker {
   pick(row) {
     if (!row) return;
     const { root, on, tab, branch } = this.target;
+    // A comparison opens in the diff pane, which takes the keyboard.
+    this.back = !this.review;
     closeOverlay(this.id);
     if (this.review) request({ root, on, tab, branch, base: row.ref, op: "review-branch" });
     else if (!row.current) request({ root, on, row, op: "pick-branch", expect: { branch, refs: [[row.ref, row.sha]] } });

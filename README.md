@@ -74,7 +74,7 @@ See each space’s branch, agents and containers. Drag a space into a folder and
 
 Under each machine in the sidebar, how busy it is: CPU, GPU, RAM and disk, with power and temperature. This computer and every connected machine, macOS, Linux or Windows, read every 10 seconds while Herdr is in front, with nothing installed on the other machines. [What each figure is, and the limits](docs/machine-stats.md)
 
-![The Spaces sidebar with CPU, GPU, RAM and SSD figures, power and temperature under This computer](docs/images/machine-stats.webp)
+![The Spaces sidebar with CPU, GPU, RAM and SSD figures, and power and temperature on the Spaces heading](docs/images/machine-stats.webp)
 
 <a id="mark-agents-unread"></a>
 
@@ -219,7 +219,7 @@ All in `keys.json`. A feature's page says what each key does; this is what to co
 | For | Copy |
 |---|---|
 | Undo in the Files panel | `"cmd-z": "file-explorer.undo"` in `global` |
-| Copy path, Copy relative path and Move to Trash in the Files panel | the section `mod:file-explorer` |
+| New file, New folder, Rename, Copy path, Copy relative path and Move to Trash in the Files panel | the section `mod:file-explorer` |
 | The editor | the sections `mod:file-editor` and `mod:file-editor > Input`, plus `cmd-shift-e` from `global` to toggle its pane with the Power Tools tab bar |
 | Git Panel | `ctrl-cmd-g` from `global` to toggle Git with the Power Tools tab bar |
 | Database Explorer | `ctrl-cmd-d` from `global` to toggle Databases with the Power Tools tab bar, and the section `mod:database-explorer > Input` |
@@ -227,7 +227,7 @@ All in `keys.json`. A feature's page says what each key does; this is what to co
 | Go To | the section `mod:go-to > Input` and `cmd-p` from `global`, replacing `mod.open:picker` |
 | Go to File | the section `mod:go-to-file > Input`, and `cmd-o` from `global` |
 | Back and Forward | `cmd-shift-left` and `cmd-shift-right` from `global` |
-| Quick Actions | `alt-q` from `global` |
+| Quick Actions | the section `mod:quick-actions`, and `alt-q` from `global` |
 | Spotify Mini | The `spotify-mini` actions in `global` (Ctrl+Cmd with M, P, arrows or L) |
 | Hide Names | `cmd-shift-h` from `global` |
 | Usage | `cmd-shift-u` from `global` |
@@ -309,7 +309,7 @@ If you use both Agent Usage and Power Tools Settings, update both packages for t
 - The layout can load without `issues`. Its **Issues** switch shows and hides the panel's block.
 - The Hide Names package provides the toggle. Agent Usage, Power Tools Settings and other participating mods [disguise names](docs/hide-names.md) when it’s on.
 
-To place an individual mod in your layout, set the `spaces` block to `{ "mod": "spaces-sidebar" }`, the `agents` block to `{ "mod": "mark-agents-unread" }`, the `files` block to `{ "mod": "file-explorer" }`, or the `changes` block to `{ "mod": "git-panel" }`. The usage widget takes a 62 px block with `{ "mod": "agent-usage", "props": { "role": "side" } }`. Machine Stats takes a 0 px block with `{ "mod": "machine-stats", "props": { "headless": true } }`, and `spaces-sidebar` draws the rows. As shown in `herdr-powertools.json`, `project-search` needs the panel and an always-visible block with props `{ "keys": true, "show": { ... } }`. That block can be 0 px tall and handles Cmd+Shift+F. Clone a shipped layout before editing it.
+To place an individual mod in your layout, set the `spaces` block to `{ "mod": "spaces-sidebar" }`, the `agents` block to `{ "mod": "mark-agents-unread" }`, the `files` block to `{ "mod": "file-explorer" }`, or the `changes` block to `{ "mod": "git-panel" }`. The usage widget takes a 62 px block with `{ "mod": "agent-usage", "props": { "role": "side" } }`. Machine Stats takes a 0 px block with `{ "mod": "machine-stats", "props": { "headless": true } }`, and `spaces-sidebar` draws the rows. As shown in `herdr-powertools.json`, `project-search` needs the panel and an always-visible block with props `{ "keys": true, "show": { ... } }`. That block handles Cmd+Shift+F. Make it 0 px wide, in a row 0 px tall, so that moving between panes never stops at it. Clone a shipped layout before editing it.
 
 ```sh
 herdr-app do layout.clone '{"name":"main","as":"my-layout"}'

@@ -6,7 +6,7 @@ Go to a file of the project by its name, in a popup like Herdr's own "Go to…" 
 
 ## What is where
 
-- `main.js`: the popup. `where()` is where it was opened from, and the folder to find the project by; `load()` lists the files; `show()` makes the rows for what is typed; `ask()` has the machine look when the project is not listed whole; `pick()` opens a file; `status()` is the line under the list, or the text in the place of the list when there are no rows.
+- `main.js`: the popup. `where()` is where it was opened from, and the folder to find the project by; `load()` lists the files; `show()` makes the rows for what is typed; `ask()` has the machine look when the project is not listed whole; `pick()` opens a file; `status()` is the left end of the line under the list, or the text in the place of the list when there are no rows. The keys are always at the right end of that line, and a long message is cut before them.
 - `match.js`: what a query means (`parse()`), the listing as paths (`read()`), the paths ready to be searched (`index()`), the best of them for a query (`rank()`, `score()`), which letters of a name matched (`pieces()`), and a word as a pattern for ripgrep (`pattern()`). Nothing in it touches the app, so it runs under `node`: test a change to it there, against real `rg --files` output.
 - `ops.js`: the one shell script (`LIST`) and what runs it (`list()`), and the files opened lately (`recent()`, `remember()`).
 - `controls.js`: the shared controls of `design.md`. The field, "Esc" and the text in the place of the list are drawn with it.
@@ -37,7 +37,7 @@ Go to a file of the project by its name, in a popup like Herdr's own "Go to…" 
 - `pick()` closes the popup first, then leaves the file in `file-editor.open` and focuses the tab's editor, or splits one in: as `project-search`'s `open()`.
 - `go-to-file.recent` is written only when a file is picked: setting shared state draws every mod.
 - With nothing typed the files opened lately come first, without the one the editor shows: Cmd+O, Enter goes back to the file before. A line alone (`:12`) is a line of the file the editor shows, which then comes first.
-- The popup is as tall as its content, so its root must not scroll: the list has a height of its own.
+- The popup is as tall as its content, so its root must not scroll: the list has a height of its own, ten rows of 32 px at most.
 - `props()` is read in `init` and kept. In a check it is null.
 - Tried in a test window, driven from a shell: the list, what a query finds, the big-project path, an error, and the `up` and `down` commands. Not tried by hand when this was written: typing in the field, the arrow keys and Enter as keys, and `pick()` opening a file in the editor.
 - The sample and the whole list after it were tried in a test window on a project of another machine over a fast link, with and without a query, and through `hc exec` on a tree of 19,000 files. Not tried: a slow link (the tests give the listing a slow clock instead), and typing while the whole list is on its way.

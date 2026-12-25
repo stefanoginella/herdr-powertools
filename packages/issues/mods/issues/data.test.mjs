@@ -308,7 +308,7 @@ test("a label from the list is added only while the repository still has it, so 
   let writes = github({ labels: ["bug", "a/b"] });
   await addListed("me/a", 7, "a/b", "/a", null);
   assert.deepEqual(writes.splice(0), ["POST repos/me/a/issues/7/labels labels[]=a/b"]);
-  await assert.rejects(addListed("me/a", 7, "renamed since", "/a", null), /"renamed since" is no longer in this repository/);
+  await assert.rejects(addListed("me/a", 7, "renamed since", "/a", null), /“renamed since” is no longer in this repository/);
   assert.deepEqual(writes, []);
   // Any other failure is said as it is.
   app.exec = async () => ({ code: 1, stdout: "", stderr: "error connecting to api.github.com" });

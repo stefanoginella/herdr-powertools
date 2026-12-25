@@ -98,7 +98,7 @@ export const failedLog = (id, cwd, on, repo) =>
 export async function boundedLog(command, { cwd, on }, service, plain = (log) => log) {
   const result = await sh(["-c", LOG, "ci-log", ...command], { cwd, on, timeout: 60000 });
   const body = result.stdout || "", end = /\n(\d+)\n?$/.exec(body);
-  if (result.code !== 0 || !end) throw new Error(result.stderr?.trim() || "Could not read the job log.");
+  if (result.code !== 0 || !end) throw new Error(result.stderr?.trim() || "Couldn't read the job log.");
   const whole = body.startsWith("BEGIN_LOG\n");
   const raw = plain(body.slice(whole ? 10 : 0, end.index).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")).trimEnd();
   if (end[1] !== "0") throw new Error(raw.slice(-700).trim() || `${service} could not provide the job log.`);

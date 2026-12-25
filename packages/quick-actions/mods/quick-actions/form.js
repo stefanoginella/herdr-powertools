@@ -28,10 +28,10 @@ export const draftText = ({ updatedAt, ...d }) => JSON.stringify(d);
 function iconPicker(v, t, d) {
   return h_flex().flex_wrap().gap(4).children(ICONS.map((name, i) => {
     const on = d.icon === name;
-    return div().id(`qa-icon-${i}`).size(30).flex().items_center().justify_center().rounded(7).cursor_pointer()
-      .border_1().border_color(on ? t.accent : t.border).bg(on ? U.tint(t.accent, "22") : t.background)
-      .hover((s) => s.bg(t.hover)).tooltip(name)
-      .on_click((_e, cx) => v.set(cx, (x) => { x.icon = name; }))
+    return U.control(t, `qa-icon-${i}`, (cx) => v.set(cx, (x) => { x.icon = name; }), { name: on ? `${name}, chosen` : name, tip: name, hover: (s) => s.bg(t.hover) })
+      .size(28).rounded(7)
+      // The chosen one has the accent border already: with the keyboard on it, its border is another one.
+      .when(on, (el) => el.border_color(t.accent).bg(t.selected).focus((s) => s.border_color(t.foreground)))
       .child(svg(U.icon(name)).size(15).text_color(on ? t.accent : t.muted));
   }));
 }
@@ -42,7 +42,7 @@ function preview(v, t) {
   if (!p) body = C.message(t, "Reading the terminal…");
   else if (p.error) body = U.errorLine(t, p.error, p.filtered || p.info ? t.muted : t.ansi1);
   else body = v_flex().gap(6).w_full()
-    .child(div().text_size(11.2).text_color(t.dim).child(howText(p)))
+    .child(div().text_size(11.5).text_color(t.dim).child(howText(p)))
     .child(div().id("qa-preview").w_full().max_h(150).overflow_y_scrollbar().p(8).rounded(7).bg(t.background)
       .border_1().border_color(t.border).font_family(U.mono()).text_size(11).text_color(t.foreground).whitespace_normal()
       .child(p.expanded));
@@ -60,7 +60,7 @@ function writerPanel(v, t) {
     .child(C.field(t, w.desc).h(99)) // four lines
     .child(installed.length
       ? U.segmented(t, "qa-agent", installed.map((a) => ({ value: a.key, label: a.name })), w.agent, (val, cx) => { w.agent = val; cx.notify(); })
-      : C.message(t, "No agent is installed.", true))
+      : C.message(t, "No agent is installed", true))
     .child(U.segmented(t, "qa-agent-where", [
       { value: "tab", label: "In a tab", tip: "You see the agent and can help it" },
       { value: "background", label: "In the background", tip: "No tab: a toast shows the end" },
@@ -191,7 +191,7 @@ export function confirmView(v, t) {
   const shut = (cx) => (v.props.confirm ? v.close_() : v.back(cx));
   return v_flex().size_full().min_h(0).p(18).gap(12)
     .child(h_flex().flex_none().items_center().gap(8)
-      .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(a ? `Run ${a.name}?` : v.loaded ? "The action is gone." : "Reading…"))
+      .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(a ? `Run “${a.name || "(no name)"}”?` : v.loaded ? "The action is gone." : "Reading…"))
       .child(C.esc(t, shut)))
     .child(v_flex().id("qa-confirm-body").flex_1().min_h(0).overflow_y_scrollbar()
       .when(Boolean(how), (el) => el.child(div().flex_none().text_size(13).text_color(t.muted).child(how)))
@@ -204,5 +204,5 @@ export function confirmView(v, t) {
           .font_family(U.mono()).text_size(11.5).text_color(t.foreground).whitespace_normal().child(p.expanded)))
     .child(h_flex().flex_none().justify_end().gap(8)
       .child(U.button(t, "qa-no", "Cancel", shut, { place: "dialog" }))
-      .child(U.button(t, "qa-yes", "Run", (cx) => v.confirmRun(cx), { place: "dialog", kind: "primary", iconName: "play", disabled: !p || Boolean(p.error) || Boolean(v.running) })));
+      .child(U.button(t, "qa-yes", "Run", (cx) => v.confirmRun(cx), { place: "dialog", kind: "primary", disabled: !p || Boolean(p.error) || Boolean(v.running) })));
 }

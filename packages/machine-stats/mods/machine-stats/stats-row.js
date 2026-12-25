@@ -28,13 +28,15 @@ export function currentStats(value, machine, now = Date.now()) {
   return s && typeof s.at === "number" && now - s.at < STALE_MS ? s : null;
 }
 
-// The machine header's type size.
+// The machine header's type size, and the size of the figures over the bars, which the usage bars have
+// too. The compact form has one size for both.
 const SIZE = 11;
+const FIGURE = 12;
 const SIZE_COMPACT = 10;
 // With four columns the row is two pairs, CPU with GPU and RAM with the disk, and the second
 // goes under the first once both no longer fit side by side: a pair is never narrower than
-// this, room for two columns of two digits. In the Spaces sidebar that is under about 218 px (seen: one line at 222, two at 214).
-const PAIR_W = 88;
+// this, room for two columns of two digits. In the Spaces sidebar that is under about 226 px.
+const PAIR_W = 92;
 const PAIR_W_COMPACT = 80;
 const GAP = 8;
 
@@ -230,7 +232,7 @@ function deviceList(m, t, failed, mod) {
       .child(div().flex_1().min_w(0).child(g ? bar(usage, mem.fill, t, 5) : span("VRAM", t.muted)))
       .child(cell(g ? memText(g) : "Used / GiB", 102, g ? mem.text : t.muted))
       .child(cell(g ? reading(g.gpuTemp, "°") : "°C", 34, sensor))
-      .child(cell(g ? reading(g.gpuW, "W") : "Power", 48, sensor));
+      .child(cell(g ? reading(g.gpuW, " W") : "Power", 48, sensor));
     return g && mixed ? v_flex().flex_none().child(words(g.gpuName ?? "GPU", t.muted)).child(row) : row;
   };
   // A different model on each line takes twice the height.
@@ -373,7 +375,7 @@ export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHid
   const disk = col("disk", diskLabel(s), s.disk, "disk", t, o);
   const pair = (a, b) => h_flex().flex_1().min_w(compact ? PAIR_W_COMPACT : PAIR_W).gap(GAP).items_start().child(a).child(b);
   const multi = s.more?.gpus?.length > 1;
-  const row = h_flex().id(`stats-${id}`).flex_none().px(px).pt(3).pb(5).mb(2).gap_x(GAP).gap_y(6).items_start().text_size(size)
+  const row = h_flex().id(`stats-${id}`).flex_none().px(px).pt(3).pb(5).mb(2).gap_x(GAP).gap_y(6).items_start().text_size(compact ? SIZE_COMPACT : FIGURE)
     .rounded(7).cursor_pointer().hover((st) => st.bg(t.hover))
     // Four columns: two pairs, which wrap into two lines on a very narrow sidebar.
     .when(multi || s.gpu != null, (el) => el.flex_wrap().child(pair(cpu, col("gpu", multi ? "Average GPU utilization" : "GPU", s.gpu, "load", t, o))).child(pair(ram, disk)))

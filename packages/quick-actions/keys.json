@@ -1,5 +1,9 @@
 {
   "global": {
     "alt-q": "mod.open:quick-actions"
+  },
+  "mod:quick-actions": {
+    "cmd-n": "quick-actions.new",
+    "cmd-e": "quick-actions.edit"
   }
 }

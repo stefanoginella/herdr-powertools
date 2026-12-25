@@ -145,11 +145,15 @@ export function tabbed(view, cx, home, draw, stays = false) {
   }
   // The list of a dropdown button closed: its Popover gives the keyboard back after this drawing.
   if (listed && !own.list) cx.spawn(async (cx) => { await cx.sleep(0); cx.notify(); });
-  // The control that has the keyboard is not drawn any more: the view holds it, then gives it to
-  // `home`. With nobody to hold it, Herdr would give it to a terminal. A dialog that took it keeps it.
-  const lost = () => own.handle?.is_focused() && !own.stops.has(own.at);
-  if (lost()) {
-    root.track_focus(own.handle);
+  // The control or the list of listStop() that has the keyboard is not drawn any more: the view holds
+  // it, then gives it to `home`. With nobody to hold it, Herdr would give it to a terminal. A dialog
+  // that took it keeps it.
+  const lists = own.lists ??= new Set();
+  for (const s of own.stops) if (s.is_focused) lists.add(s);
+  const lost = () => (own.handle?.is_focused() && !own.stops.has(own.at) ? own.handle : [...lists].find((s) => !own.stops.has(s) && s.is_focused()));
+  const held = lost();
+  if (held) {
+    root.track_focus(held);
     cx.spawn(async (cx) => {
       await cx.sleep(0);
       if (!lost()) return;
@@ -172,7 +176,7 @@ export function tabbed(view, cx, home, draw, stays = false) {
   return root.key_context("Controls").on_action("controls.tab", step(1)).on_action("controls.shift-tab", step(-1));
 }
 
-// The stops of a view: the id of a control, the state of a field, a focus handle. The place of the
+// The stops of a view: the id of a control, the state of a field, the focus handle of a list. The place of the
 // one that has the keyboard, or -1. Then the step to another place, around both ends.
 const stopsOf = (own) => [...own.stops, own.home];
 const standing = (own) => stopsOf(own).findIndex((s) => (typeof s === "string" ? s === own.at && own.handle?.is_focused() : s.is_focused ? s.is_focused() : fields.get(s)?.on));
@@ -187,11 +191,19 @@ function go(own, place, cx) {
 const strayed = (own) => [...own.stops].some((s) => fields.get(s)?.on === false) || [...own.passed].some((s) => !own.stops.has(s) && fields.get(s)?.on !== undefined);
 
 // Whether something in a view that tabbed() drew last has the keyboard: a control that Tab reached, a
-// field, also one that untabbed() drew, or `home`. What the mod draws and focuses by itself, such as
-// the text of an editor, it has to add.
+// field, also one that untabbed() drew, a list of listStop(), or `home`. What the mod draws and focuses by
+// itself, such as the text of an editor, it has to add.
 export function viewHasKeyboard(view) {
   const own = walks.get(view);
-  return Boolean(own) && (Boolean(own.handle?.is_focused()) || Boolean(own.home.is_focused?.()) || [...own.stops, ...own.passed].some((s) => holds(fields.get(s))));
+  return Boolean(own) && (Boolean(own.handle?.is_focused()) || Boolean(own.home.is_focused?.()) || [...own.stops, ...own.passed].some((s) => holds(fields.get(s)) || Boolean(s.is_focused?.())));
+}
+
+// One more list with keys of its own, beside the one that is `home`: Tab stops at it, in the order it is
+// drawn in. `handle` is a focus handle of the mod. Inside the draw() of tabbed(), on the element around
+// the list: `.track_focus(C.listStop(this.files)).on_key_down(…)`.
+export function listStop(handle) {
+  walk?.stops.add(handle);
+  return handle;
 }
 
 // The keys of tabbed(). Herdr drops them when keys.json is saved. They are bound again when keys()

@@ -5,6 +5,7 @@ import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs
 const source = name => new URL(name, import.meta.url);
 const marks = functionsFrom(source("marks.js"), {}, ["EMOJI", "ICON_GROUPS", "SYMBOLS", "ASSETS", "isAsset", "svgAsset"]);
 const { pastedSvg } = functionsFrom(source("pasted-svg.js"), {}, ["pastedSvg"]);
+const start = { focus_handle: () => ({ focus() {} }) };
 const colors = functionsFrom(source("colors.js"), { layoutOptions: () => ({}) }, ["PALETTE", "DEFAULT_COLOR", "lettersOn", "markFill"]);
 
 function dialog(folder = false) {
@@ -30,7 +31,7 @@ function dialog(folder = false) {
     };
   } };
   const picker = view(source("appearance.js"), { ...host, InputState: field, TextareaState: field, SliderState: field });
-  picker.init();
+  picker.init(start);
   return { picker, state, host: { ...host, InputState: field, TextareaState: field, SliderState: field } };
 }
 
@@ -71,6 +72,107 @@ test("hex, sliders and single emoji agree, invalid edits never save", () => {
   assert.equal(state["space.icons"].b, "pin");
 });
 
+test("each color and icon is a control that says its name and whether it is chosen", () => {
+  const { host } = dialog();
+  const drawn = new Map();
+  const element = () => {
+    const props = {};
+    const el = new Proxy({}, { get: (_, key) => key === "props" ? props : (a, b) => {
+      if (key === "when" && a) b(el);
+      props[key] = a;
+      return el;
+    } });
+    return el;
+  };
+  const picker = view(source("appearance.js"), {
+    ...host, div: element, h_flex: element, v_flex: element, svg: element, image: element, customMark: element, spaceTile: element,
+    Slider: { new: element }, SliderTrack: { new: element }, SliderIndicator: { new: element }, SliderThumb: { new: element },
+    C: { esc: element, field: element, button: element, link: element, control(_t, id, action, o) {
+      const el = element();
+      drawn.set(id, { ...o, action, props: el.props });
+      return el;
+    } },
+    theme: () => ({ accent: "accent", selected: "selected", ansi4: "#0000ff", ansi6: "#00ffff" }),
+    names: { space: s => s },
+  });
+  picker.init(start);
+  picker.setIcon("terminal");
+  picker.render();
+  assert.equal(drawn.get("ansi4").name, "Blue, chosen");
+  assert.equal(drawn.get("ansi6").name, drawn.get("ansi6").tip);
+  assert.equal(drawn.get("terminal").name, "terminal, chosen");
+  assert.equal(drawn.get("folder").name, "folder");
+  // The border alone could be the keyboard's.
+  assert.equal(drawn.get("terminal").props.bg, "selected");
+  assert.equal(drawn.get("folder").props.bg, undefined);
+  drawn.get("folder").action();
+  picker.render();
+  assert.equal(drawn.get("folder").name, "folder, chosen");
+});
+
+test("Tab stops once at each grid, and the arrow keys move in it", () => {
+  const { host, state } = dialog();
+  let drawn = {}, focused = null, redrawn = 0, handles = 0;
+  const element = () => {
+    const props = {};
+    const el = new Proxy({}, { get: (_, key) => key === "props" ? props : (a, b) => {
+      if (key === "when" && a) b(el);
+      props[key] = a;
+      if (key === "id") drawn[a] = props;
+      return el;
+    } });
+    return el;
+  };
+  const picker = view(source("appearance.js"), {
+    ...host, div: element, h_flex: element, v_flex: element, svg: element, image: element, customMark: element, spaceTile: element, letterMark: element,
+    Slider: { new: element }, SliderTrack: { new: element }, SliderIndicator: { new: element }, SliderThumb: { new: element },
+    C: { esc: element, field: element, button: (_t, id, _label, action) => element().id(id).act(action), link: element,
+      control: (_t, id, action) => element().id(id).act(action) },
+    theme: () => ({ ansi4: "#0000ff", ansi6: "#00ffff" }), names: { space: s => s },
+  });
+  const cx = { focus_handle: () => { const handle = "h" + ++handles; return { handle, focus: () => { focused = handle; } }; }, stop_propagation() {}, notify: () => redrawn++ };
+  picker.init(cx);
+  const draw = () => { drawn = {}; picker.render(); };
+  // The tiles of a grid where Tab stops: their ids and the focus handle they have.
+  const stops = ids => { draw(); return ids.filter(id => drawn[id].tab_stop !== false).map(id => id + " " + drawn[id].track_focus?.handle).join(); };
+  const press = (name, key, more) => { draw(); drawn["grid-" + name].on_key_down({ key, ...more }, cx); };
+  const colorIds = () => { draw(); return Object.keys(drawn).filter(id => /^(ansi\d|#)/.test(id)); };
+  const all = colorIds(), general = Array.from(marks.ICON_GROUPS.Symbols);
+  assert.equal(all.length, 36);
+
+  // At the chosen color, and at the first icon while none is chosen.
+  assert.equal(stops(all), "ansi4 h1");
+  assert.equal(stops(general), general[0] + " h2");
+  // Ten steps from the third tile, and one row down. Nothing is chosen on the way.
+  for (let i = 0; i < 10; i++) press("colors", "right");
+  assert.equal(stops(all), all[12] + " h1");
+  press("colors", "down");
+  assert.equal(stops(all), all[24] + " h1");
+  assert.equal(focused, "h1");
+  press("colors", "down"); // the last row
+  press("colors", "right", { modifiers: { platform: true } });
+  assert.equal(stops(all), all[24] + " h1");
+  press("colors", "up");
+  press("colors", "left");
+  assert.equal(stops(all), all[11] + " h1");
+  press("colors", "up"); // the first row
+  assert.equal(stops(all), all[11] + " h1");
+  assert.equal(redrawn, 13);
+  assert.equal(state["space.colors"].a, "ansi4");
+  // Enter chooses, and the keyboard stays there. A color chosen in another way takes the stop to it.
+  drawn[all[11]].act();
+  assert.equal(state["space.colors"].a, all[11]);
+  assert.equal(stops(all), all[11] + " h1");
+  picker.setColor("ansi1");
+  assert.equal(stops(all), "ansi1 h1");
+  // The other grid has its own place, which starts over with each group.
+  press("icons", "right");
+  assert.equal(focused, "h2");
+  assert.equal(stops(general), general[1] + " h2");
+  drawn["icons-Tools"].act();
+  assert.equal(stops(Array.from(marks.ICON_GROUPS.Tools)), "gh h2");
+});
+
 test("space reset chooses a least used preset and clears just its icon", () => {
   const { host, picker, state } = dialog();
   const { automatic } = functionsFrom(source("appearance.js"), host, ["automatic"]);
@@ -107,7 +209,7 @@ test("closing keeps the active SVG even when tinted, and removes only replaced f
     const picker = view(source("appearance.js"), {
       ...host, appHome: () => "app", unlink: async path => { removed.push(path); },
     });
-    picker.init();
+    picker.init(start);
     return picker;
   };
   const path = marks.ASSETS + "/sample-1.svg";
@@ -212,7 +314,7 @@ test("the emoji field imports SVG immediately and a later click wins over a slow
     ...host, appHome: () => "app", mkdir() {}, writeFile: async (path, data) => files.set(path, data),
     unlink: async path => files.delete(path),
   });
-  picker.init();
+  picker.init(start);
   picker.emoji.edit("⭐");
   picker.emoji.edit("<svg>", cx);
   assert.equal(state["space.icons"].a, "⭐");
@@ -321,7 +423,7 @@ test("choosing an incomplete SVG keeps the active icon and removes only the fail
     readFile: async () => "<svg>",
     unlink: async file => removed.push(file),
   });
-  picker.init();
+  picker.init(start);
   picker.pick(cx);
   await settle();
   assert.match(picker.problem(), /SVG/);

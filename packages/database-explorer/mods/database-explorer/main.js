@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState } from "gpui-base";
+import { v_flex, h_flex, InputState, ScrollHandle } from "gpui-base";
 import {
   checking,
   props,
@@ -20,6 +20,7 @@ import {
 import { cancel, discover, request } from "./client.js";
 import * as C from "./controls.js";
 import * as fieldKeys from "./fieldkeys.js";
+import { List } from "./list.js";
 import { ENGINE, connection, describe, panelPath, secretOf, shownTable, spaceFolders, unclaimed } from "./model.js";
 import { Confirm, Launch, Menu, menuHeight } from "./overlays.js";
 import { CHROME, ICON, button, empty, field, finder, heading, icon, segmented, working } from "./ui.js";
@@ -27,10 +28,16 @@ import { alias, privateConnection } from "./privacy.js";
 import { Viewer } from "./viewer.js";
 
 const MOD = "database-explorer";
+// A press of each of these moves the keyboard.
+const BUTTONS = ["left", "right", "middle"];
 // The pane's name: a mod pane's own title is its folder's name.
 const TITLE = "Databases";
 // A row of the list, as the Git panel's.
 const ROW = 26;
+// A press moves the keyboard at once, and the panel is drawn a moment later (List.end()).
+const PRESSED_MS = 500;
+// A table's row in the list, by the names the database gave it.
+const tableId = ([schema, name]) => JSON.stringify([schema ?? "", name]);
 // The server form: its fields, each under its name, and the engines as they are called.
 const FIELDS = ["Database", "User", "Port", "Password"];
 // These are keyring entry IDs only. Older versions used "Secret" for the ID
@@ -51,6 +58,10 @@ function label(c) {
   return [d.name, d.engine, d.where].filter(Boolean).join(" · ");
 }
 
+// As the Issues panel's button, when it is turned off.
+const openFeatures = () =>
+  openOverlay({ mod: "powertools-settings", kind: "dialog", width: 880, props: { section: "features" } });
+
 export default class Explorer extends View {
   init(_props, cx) {
     // Opened by itself: a connection's menu (a popup), the question before forgetting (a
@@ -59,8 +70,10 @@ export default class Explorer extends View {
     const Other = p?.menu ? Menu : p?.confirm ? Confirm : p?.overlay && !p.tab ? Launch : null;
     if (Other) return void (this.other = new Other(p, cx));
     if (p?.tab) this.viewer = new Viewer(p, cx);
-    // Where Tab starts and ends in the panel, whose list takes no keys (draw()).
+    // The keyboard of the panel's list, where Tab starts and ends (draw()).
     this.handle = cx.focus_handle();
+    this.list = new List(this.handle, ScrollHandle.new());
+    this.draws = 0;
     // A layout may say outright that the panel has no frame of its own (draw()).
     this.bare = p?.bare === true;
     // Keyring entries of `keyring:new` being deleted (sweep()), and those deleted, whose
@@ -78,14 +91,94 @@ export default class Explorer extends View {
         if (this.form) this.submit(this.form, this.editing, cx);
         cx.notify();
       });
-    if (!this.viewer || checking()) return;
+    if (checking()) return;
     // The Run key in the SQL's own text (keys.json, `mod:database-explorer > Input`): the
     // text takes Cmd+Enter for a new line and passes nothing on, so the key is bound as deep
     // as the text (fieldkeys.js) and comes back as a command.
-    fieldKeys.bind(MOD, cx);
+    if (this.viewer) fieldKeys.bind(MOD, cx);
     cx.spawn(async (cx) => {
-      for (;;) if ((await nextCommand()) === "run") this.viewer.run(cx);
+      for (;;) this.command(await nextCommand(), cx);
     });
+  }
+
+  // `run` is the Run key, for the pane. `focus` is Herdr's: `pane.go` came to this copy, or a
+  // popup over it closed since. `focus-pane` is the panel's, for the pane (leave()).
+  command(name, cx) {
+    if (name === "run") return this.viewer?.run(cx);
+    if (this.viewer && (name === "focus" || name === "focus-pane")) this.viewer.focus();
+    else if (name === "focus") {
+      this.handle.focus();
+      this.came = true;
+    } else return;
+    cx.notify();
+  }
+
+  // Whether the keyboard is in one of the panel's fields.
+  inField() {
+    return [this.search, ...this.fields].some((state) => C.hasKeyboard(state));
+  }
+
+  // A key that nothing in the panel took. The arrows and Enter are the list's while it has the
+  // keyboard (list.js). Escape closes the server form, as its Cancel does, else it gives the keyboard
+  // back. A field keeps its own. One still held down since it closed a menu, a question or the form
+  // does nothing more.
+  key(e, cx) {
+    const m = e.modifiers ?? {};
+    if (m.platform || m.control || m.alt || m.shift) return;
+    if (this.listed && this.handle.is_focused() && this.list.key(e, cx)) {
+      cx.stop_propagation();
+      return cx.notify();
+    }
+    if (e.key !== "escape" || this.inField()) return;
+    cx.stop_propagation();
+    if (e.is_held) return;
+    if (!this.formUp) return this.leave();
+    if (this.submitting) return;
+    this.closeForm();
+    this.handle.focus();
+    cx.notify();
+  }
+
+  // A key is let go: Enter in the list does its work now (list.js).
+  keyUp(e, cx) {
+    if (!this.listed || !this.handle.is_focused() || !this.list.keyUp(e, cx)) return;
+    cx.stop_propagation();
+    cx.notify();
+  }
+
+  // Any press in the window, before it moves the keyboard: `came` ends once the keyboard is
+  // elsewhere, such as in a terminal that was clicked.
+  pressed() {
+    this.pressedAt = Date.now();
+    if (!C.viewHasKeyboard(this)) this.came = false;
+  }
+
+  // A press on what takes no keys, such as a row. After `pane.go` (`came`) Herdr gives the
+  // keyboard to no pane then, and nobody would have it. So the press ends here, and the keyboard
+  // stays in the panel. A press in a field does not come here (own()).
+  press(cx) {
+    if (!this.came) return;
+    cx.stop_propagation();
+    if (this.inField()) this.handle.focus();
+  }
+
+  // A field of the panel: a press in it ends there, since it takes the keyboard by itself.
+  own(field) {
+    for (const button of BUTTONS) field.on_mouse_down(button, (_e, cx) => cx.stop_propagation());
+    return field;
+  }
+
+  // Gives the keyboard back to the pane it came from. With `pane.focus` alone a mod pane gets no
+  // keys: the editor, Git Diff and this mod's own pane take the keyboard on a command.
+  leave() {
+    this.came = false;
+    const f = focused();
+    if (f?.pane) {
+      run("pane.focus", { pane: f.pane });
+      const mod = panes().find((p) => p.pane === f.pane)?.mod;
+      if (mod === "file-editor" || mod === "git-diff") run(mod + ".focus");
+      if (mod === MOD) run(MOD + ".focus-pane");
+    } else if (f?.terminal) run("pane.focus", { terminal: f.terminal });
   }
 
   // The pane is going, or the app: what is open is written for the next time. A write goes
@@ -97,6 +190,12 @@ export default class Explorer extends View {
     this.viewer.save();
     this.viewer.unshow();
     return localStorage.flush();
+  }
+
+  // The X of the filter field. set_value() sends no change event.
+  clear(cx) {
+    this.search.set_value("");
+    this.refilter(cx);
   }
 
   // The helper filters, over every table: ask for the first page again once typing pauses.
@@ -113,8 +212,9 @@ export default class Explorer extends View {
 
   load(space, cx) {
     this.space = space.id;
-    this.key = "connections:" + space.id;
-    this.saved = JSON.parse(localStorage.getItem(this.key) || "[]");
+    // Not `key`: a field hides the method of that name, and then no key works in the panel.
+    this.storedAs = "connections:" + space.id;
+    this.saved = JSON.parse(localStorage.getItem(this.storedAs) || "[]");
     this.found = [];
     this.fields[3].set_value("");
     this.shut();
@@ -182,13 +282,19 @@ export default class Explorer extends View {
     this.fields.forEach((f, i) => f.set_value(String([c.Database, c.User, c.Port, ""][i] ?? "")));
   }
 
+  // Drops what the server form holds: its Cancel, and Escape.
+  closeForm() {
+    this.form = this.editing = null;
+    this.fields[3].set_value("");
+  }
+
   // Record retired entries before replacing the stored list, in render's own scope.
   // A shared entry is kept as long as another saved connection owns it.
   queueSave(old) {
     const retired = this.store?.retired ?? [];
     const entry = secretOf(old);
     if (entry && !this.saved.some((c) => c.Secret === entry)) retired.push({ space: this.space, entry });
-    this.store = { key: this.key, text: JSON.stringify(this.saved), retired };
+    this.store = { key: this.storedAs, text: JSON.stringify(this.saved), retired };
   }
 
   persist(cx) {
@@ -300,6 +406,18 @@ export default class Explorer extends View {
     this.active = this.tables = null;
   }
 
+  // Opens a connection, or folds the open one: a click on its row, Enter, Left and Right.
+  toggle(c, cx) {
+    if (this.active === c) this.shut();
+    else this.connect(c, cx);
+  }
+
+  // The page of tables after or before the one listed. A filter typed since the list came is a new
+  // list: it starts on its first page.
+  turn(c, page, cx) {
+    this.connect(c, cx, this.search.value().trim() === this.filter ? page : 0);
+  }
+
   // One page of the tables whose name contains the filter. What is listed stays, dimmed,
   // until the answer comes. A newer request drops this one's answer and its error.
   connect(c, cx, page = 0) {
@@ -329,7 +447,9 @@ export default class Explorer extends View {
     );
   }
 
-  open(table) {
+  // `keys`: the pane takes the keyboard too, when it opens the table. The panel has lost it by then:
+  // Herdr takes it on `pane.focus` and on `pane.split`, and gives a mod pane none.
+  open(table, keys = false) {
     const { tab, space } = focused();
     if (space !== this.space) return;
     const existing = panes().find((p) => p.tab === tab && p.mod === "database-explorer");
@@ -342,10 +462,38 @@ export default class Explorer extends View {
       Conn: this.active,
       Schema: table?.[0],
       Table: table?.[1],
+      keys,
       time: Date.now(),
     });
     if (existing) run("pane.focus", { pane: existing.pane });
     else run("pane.split", { direction: "right", mod: "database-explorer", props });
+  }
+
+  // The table that is the shown tab of the Database pane in this Herdr tab, when it is one of the open
+  // connection's: [schema, table], or null.
+  shown() {
+    if (!this.active) return null;
+    const at = focused();
+    const pane = panes().some((p) => p.tab === at?.tab && p.mod === MOD);
+    return shownTable(shared("database.shown"), { space: this.space, tab: at?.tab, conn: this.active, pane });
+  }
+
+  // What the arrow keys go through, in the order draw() draws it: every connection and, under the
+  // open one, its tables and the two rows that turn the page. "New SQL query" is a button: Tab goes
+  // to it.
+  lines(all) {
+    const rows = [];
+    for (const c of all) {
+      const head = rows.length;
+      const open = this.active === c;
+      rows.push({ id: JSON.stringify(c), open, fold: (cx) => this.toggle(c, cx) });
+      if (!open || !this.tables) continue;
+      for (const table of this.tables) rows.push({ id: tableId(table), head, enter: () => this.open(table, true) });
+      const { page } = this;
+      if (page) rows.push({ id: "prev", or: "more", head, enter: (cx) => this.turn(c, page - 1, cx) });
+      if (this.more) rows.push({ id: "more", or: "prev", head, enter: (cx) => this.turn(c, page + 1, cx) });
+    }
+    return rows;
   }
 
   menu(c) {
@@ -420,7 +568,7 @@ export default class Explorer extends View {
         .min_w(0)
         .gap(3)
         .child(div().text_size(11).text_color(t.muted).child(FIELDS[i]))
-        .child(field(this.fields[i], this.error?.fields?.includes(i)));
+        .child(this.own(field(this.fields[i], this.error?.fields?.includes(i))));
     const from = c.Source && c.Source !== "Host" ? " · " + c.Source : "";
     return v_flex()
       .id("server")
@@ -457,15 +605,7 @@ export default class Explorer extends View {
           .gap(6)
           .justify_end()
           .child(
-            button(
-              "cancel",
-              "Cancel",
-              () => {
-                this.form = this.editing = null;
-                this.fields[3].set_value("");
-              },
-              { off: this.submitting },
-            ),
+            button("cancel", "Cancel", () => this.closeForm(), { off: this.submitting }),
           )
           .child(
             button("save-server", old ? "Save" : "Connect", (cx) => this.submit(c, old, cx), {
@@ -478,8 +618,8 @@ export default class Explorer extends View {
 
   // One connection: whether it is open, the database glyph, its name, then its engine and
   // port in a dimmer hand, all of it in the tooltip. A saved one has its menu on a button
-  // too, for who never right-clicks.
-  row(t, c, i) {
+  // too, for who never right-clicks. `lit`: the keyboard is on it. `chose`: the keys go on from here.
+  row(t, c, i, lit, chose) {
     const d = this.hidden ? privateConnection(c) : describe(c);
     const active = this.active === c;
     const el = h_flex()
@@ -494,12 +634,13 @@ export default class Explorer extends View {
       .items_center()
       .rounded(7)
       .cursor_pointer()
+      .when(lit, (e) => e.bg(t.selected))
       .hover((s) => s.bg(t.hover))
       .active((s) => s.bg(t.selected))
       .tooltip(d.full)
       .on_click((_, cx) => {
-        if (active) this.shut();
-        else this.connect(c, cx);
+        chose();
+        this.toggle(c, cx);
         cx.notify();
       })
       .child(svg(CHROME(active ? "chevron-down" : "chevron-right")).size(11).flex_none().text_color(t.dim))
@@ -516,23 +657,27 @@ export default class Explorer extends View {
       );
     if (this.hidden || !this.saved.includes(c)) return el;
     const tip = c.Engine === "sqlite" ? "Forget this connection" : "Edit or forget this connection";
+    // Herdr gives the keyboard back to the list when the menu closes: to this row then.
+    const menu = () => {
+      chose();
+      this.menu(c);
+    };
     return el
-      .pr(2)
-      .on_mouse_down("right", () => this.menu(c))
-      .child(icon("more" + i, ICON("more"), tip, () => this.menu(c), { place: "row" }));
+      .on_mouse_down("right", menu)
+      .child(icon("more" + i, ICON("more"), tip, menu, { place: "row" }));
   }
 
   // What an open connection holds: a new query, then its tables, the one the pane shows
   // marked. While tables are asked for, what is listed stays, dimmed, and the spinner turns
-  // beside New SQL query.
-  inside(t, c) {
-    const out = [];
+  // beside New SQL query. `out`: the children of the list, where each of these goes by itself, since
+  // the list is scrolled only to a child of its own. `line` adds one that takes the keys (draw()).
+  inside(t, c, shown, out, line) {
     const tools = h_flex()
       .id("query")
       .h(ROW)
       .flex_none()
       .pl(20)
-      .pr(2)
+      .pr(8)
       .gap(4)
       .items_center()
       .child(
@@ -545,18 +690,14 @@ export default class Explorer extends View {
       .child(div().flex_1());
     if (this.task) tools.child(working("", () => this.stop()).id("loading").tooltip("Loading tables…"));
     out.push(tools);
-    // The table that is the shown tab of the Database pane in this Herdr tab.
-    const at = focused();
-    const pane = panes().some((p) => p.tab === at?.tab && p.mod === MOD);
-    const shown = shownTable(shared("database.shown"), { space: this.space, tab: at?.tab, conn: c, pane });
-    const tables = v_flex().opacity(this.task ? 0.5 : 1);
+    const dim = this.task ? 0.5 : 1;
     (this.tables || []).forEach((table, j) => {
       const view = table[2].toLowerCase() === "view";
       const schema = this.hidden ? alias("schema", table[0] ?? "") : table[0];
       const name = this.hidden ? alias("table", table[1]) : table[1];
       const title = (c.Engine === "postgres" ? schema + "." : "") + name;
       const on = Boolean(shown) && shown[0] === (table[0] ?? "") && shown[1] === table[1];
-      tables.child(
+      line((lit, chose) =>
         h_flex()
           .id("table" + j)
           .h(ROW)
@@ -568,12 +709,14 @@ export default class Explorer extends View {
           .gap(7)
           .items_center()
           .rounded(7)
+          .opacity(dim)
           .cursor_pointer()
-          .when(on, (e) => e.bg(t.selected))
+          .when(lit, (e) => e.bg(t.selected))
           .hover((s) => s.bg(t.hover))
           .active((s) => s.bg(t.selected))
           .tooltip(title + (view ? " · view" : "") + (on ? " · shown in the pane" : ""))
           .on_click((_, cx) => {
+            chose();
             this.open(table);
             cx.notify();
           })
@@ -581,7 +724,7 @@ export default class Explorer extends View {
           .child(div().flex_1().min_w(0).truncate().when(on, (e) => e.font_medium()).child(title)),
       );
     });
-    const turn = (id, text, page) =>
+    const turn = (id, text, page) => (lit, chose) =>
       div()
         .id(id)
         .flex()
@@ -593,21 +736,21 @@ export default class Explorer extends View {
         .rounded(6)
         .text_size(11)
         .text_color(t.dim)
+        .opacity(dim)
         .cursor_pointer()
+        .when(lit, (e) => e.bg(t.selected))
         .hover((s) => s.text_color(t.foreground))
         .active((s) => s.bg(t.selected))
         .on_click((_, cx) => {
-          // A filter typed since the list came is a new list: it starts on its first page.
-          this.connect(c, cx, this.search.value().trim() === this.filter ? page : 0);
+          chose();
+          this.turn(c, page, cx);
           cx.notify();
         })
         .child(text);
     if (this.tables && !this.tables.length)
-      tables.child(C.message(t, this.filter ? "No tables match" : "No tables").flex_none().pl(27));
-    if (this.tables && this.page) tables.child(turn("prev", "Previous tables", this.page - 1));
-    if (this.tables && this.more) tables.child(turn("more", "More tables", this.page + 1));
-    out.push(tables);
-    return out;
+      out.push(C.message(t, this.filter ? "No tables match" : "No tables").flex_none().pl(27).opacity(dim));
+    if (this.tables && this.page) line(turn("prev", "Previous tables", this.page - 1));
+    if (this.tables && this.more) line(turn("more", "More tables", this.page + 1));
   }
 
   // Tab goes around the controls and the fields of the panel, or of the pane.
@@ -631,7 +774,11 @@ export default class Explorer extends View {
     // Nothing to browse here: said the same way in the panel (at the start) and in the pane.
     const start = !this.viewer;
     const none = off
-      ? empty("Database Explorer is off", "Turn it on in Power Tools Settings → Features.", { start })
+      ? empty("Database Explorer is off", "Turn it on in Power Tools Settings → Features.", {
+          start,
+          // empty() sets its quiet buttons 7 px out, so that their words stand under the text.
+          actions: [button("open-features", "Open Features…", openFeatures, { kind: "secondary" }).mx(7)],
+        })
       : !space || space.machine
         ? empty("Local spaces only", "Databases are browsed on this computer. Select a space that lives here.", {
             start,
@@ -643,18 +790,30 @@ export default class Explorer extends View {
       if (this.viewer.dirty) this.viewer.save();
       // The Run key again, when keys.json changed: Herdr then dropped it with every binding.
       if (!checking()) fieldKeys.watch(MOD, cx);
-      const pane = v_flex().size_full().min_h(0).overflow_hidden().bg(t.background);
+      const pane = v_flex().id("database-pane").size_full().min_h(0).overflow_hidden().bg(t.background);
       pane.text_size(12.5).text_color(t.foreground);
-      return none ? pane.child(none) : this.viewer.draw(pane, cx);
+      // "/" goes back into the SQL. Not while that or another text has the keyboard: there it is a letter.
+      pane
+        .on_key_down((e, cx) => {
+          if (C.viewHasKeyboard(this)) this.viewer.slash(e, cx);
+        })
+        .on_key_up((e, cx) => {
+          if (C.viewHasKeyboard(this)) this.viewer.toText(e, cx);
+        });
+      return none ? this.viewer.hold(pane).child(none) : this.viewer.draw(pane, cx);
     }
     // Bare in the sheet, as the panels beside: no frame of its own, a 32 px header with no
     // line. Found in the layout, not by a prop: a mod's localStorage is keyed by its props.
     const bare = this.bare || Boolean(panelPath(layout())?.some((node) => node.id === "sheet"));
     const root = v_flex().id("databases").size_full().min_h(0).overflow_hidden();
     root.text_size(12.5).text_color(t.foreground);
+    root.on_key_down((e, cx) => this.key(e, cx)).on_key_up((e, cx) => this.keyUp(e, cx));
+    for (const button of BUTTONS) root.on_mouse_down(button, (_e, cx) => this.press(cx));
+    this.formUp = this.listed = false;
+    this.draws++;
     if (!bare) root.rounded(10).bg(t.background).border_1().border_color(t.border);
     // Not on the list: a click there would take the keyboard from the terminal.
-    root.child(div().id("keys").size(0).flex_none().track_focus(this.handle));
+    root.child(div().id("keys").size(0).flex_none().track_focus(this.handle).on_mouse_down_out(() => this.pressed()));
     if (none) return root.child(this.head(t, bare)).child(none);
     // Under the title.
     const say = (text, error) => div().flex_none().px(6).child(C.message(t, text, error));
@@ -712,7 +871,8 @@ export default class Explorer extends View {
     if (this.error && (this.form || !all.includes(this.error.conn)))
       root.child(say(this.hidden ? "Database request failed" : this.error.text, true));
     if (this.hidden) root.child(say("Names hidden · Browse only"));
-    if (this.form && !this.hidden) return root.child(this.server(t, this.form, this.editing));
+    this.formUp = Boolean(this.form) && !this.hidden;
+    if (this.formUp) return root.child(this.server(t, this.form, this.editing));
     if (!all.length && this.hidden) return root.child(say("No databases yet"));
     if (!all.length)
       return root.child(
@@ -731,23 +891,42 @@ export default class Explorer extends View {
           },
         ),
       );
-    if (!this.hidden) root.child(h_flex().flex_none().px(12).pb(6).child(finder(this.search)));
-    const list = v_flex().id("connections").flex_1().min_h(0).px(5).pb(5).overflow_y_scrollbar();
+    if (!this.hidden) root.child(h_flex().flex_none().px(12).pb(6).child(this.own(finder(this.search, (cx) => this.clear(cx)))));
+    const { list } = this;
+    const shown = this.shown();
+    const out = [];
+    list.begin(this.space, this.lines(all), shown && tableId(shown));
+    // A row that takes the keys too: `draw` gets whether it is marked, and what a click on it says.
+    const line = (draw) => {
+      const i = list.put(out.length);
+      out.push(draw(list.lit(i), () => list.stand(i)));
+    };
     // Saved by the person, then found running: each part under its own small heading.
     const part = (name, tip, items, from) => {
       if (!items.length) return;
-      list.child(heading(name, items.length, tip));
+      out.push(heading(name, items.length, tip));
       items.forEach((c, n) => {
-        list.child(this.row(t, c, from + n));
+        line((lit, chose) => this.row(t, c, from + n, lit, chose));
         if (this.error?.conn === c)
-          list.child(
-            C.message(t, this.hidden ? "Database request failed" : this.error.text, true).flex_none().pl(27),
-          );
-        if (this.active === c) list.children(this.inside(t, c));
+          out.push(C.message(t, this.hidden ? "Database request failed" : this.error.text, true).flex_none().pl(27));
+        if (this.active === c) this.inside(t, c, shown, out, line);
       });
     };
     part("Saved", "Connections you added in this space", saved, 0);
     part("Found", "Running DDEV and Docker Compose databases of this space's folder", found, saved.length);
-    return root.child(list);
+    list.end(this.draws, Date.now() - (this.pressedAt ?? 0) < PRESSED_MS);
+    list.watch(cx);
+    this.listed = true;
+    return root.child(
+      v_flex()
+        .id("connections")
+        .flex_1()
+        .min_h(0)
+        .px(5)
+        .pb(5)
+        .overflow_y_scrollbar()
+        .track_scroll(list.scroll)
+        .children(out),
+    );
   }
 }

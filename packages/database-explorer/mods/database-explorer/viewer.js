@@ -4,6 +4,7 @@ import { focused, shared, setShared, theme, window as app } from "herdr";
 import { alias, MASK, privateCell, privateConnection, privateType } from "./privacy.js";
 import { cancel, request } from "./client.js";
 import * as C from "./controls.js";
+import { List } from "./list.js";
 import {
   cellText,
   columnWidths,
@@ -16,10 +17,12 @@ import {
   sessionFrom,
   sessionOf,
 } from "./model.js";
-import { CHROME, ICON, bar, button, code, empty, field, icon, mono, segmented, tint, working } from "./ui.js";
+import { CHROME, ICON, bar, button, code, control, empty, field, hasRing, icon, mono, segmented, tint, working } from "./ui.js";
 
 const ROW = 27;
 const BAR = 12;
+// The status beside a grid: the room of "100 rows · limited · 1234 ms" and of "Names hidden · Browse only".
+const STATUS = 156;
 // Where the pane's session is, in its own localStorage: a pane's props are its Herdr tab
 // and space, so each pane has a store of its own and finds it again after a restart.
 const STORE = "session";
@@ -61,8 +64,15 @@ export class Viewer {
     this.count = 0;
     this.serial = 0;
     this.history = [];
-    // The grid's keyboard, which a click on a cell gives it. With no grid, the pane's.
+    // The grid's keyboard, which a click on a cell or focus() gives it. With no grid, the pane's.
     this.keys = cx.focus_handle();
+    // The SQL, while it is on screen and no grid or review is: what focus() gives the keyboard to.
+    this.text = null;
+    // The history takes the arrow keys and Enter (recent()).
+    this.past = new List(cx.focus_handle(), ScrollHandle.new());
+    this.draws = 0;
+    // The strip of tabs scrolls to the one that Tab comes to (tabStrip()).
+    this.tabScroll = ScrollHandle.new();
     const kept = sessionFrom(localStorage.getItem(STORE));
     this.count = kept.count;
     this.history = kept.history;
@@ -89,7 +99,7 @@ export class Viewer {
       // The rows scroll down by themselves, and across together with their header.
       scroll: ScrollHandle.new(),
       across: ScrollHandle.new(),
-      filter: InputState.new({ placeholder: "Filter rows…", value: Filter }),
+      filter: InputState.new({ placeholder: "Filter rows", value: Filter }),
       typed: InputState.new({ placeholder: "Type table name" }),
     };
     // Enter in the filter field is the Filter button. The field of a write's review has no
@@ -209,6 +219,9 @@ export class Viewer {
     // The first request of a table tab that came back with the pane.
     const first = tab.resumed;
     tab.resumed = false;
+    // Enter on a heading asked for it: the keys stay on that heading.
+    const sorted = tab.sorted;
+    tab.sorted = false;
     this.dirty = true;
     if (!automatic) tab.version = {};
     const { Conn, Schema, Table, Page, Sort, Filter, pending, version } = tab;
@@ -267,6 +280,7 @@ export class Viewer {
         if (grid !== tab.grid) {
           tab.cell?.release();
           tab.cell = tab.at = null;
+          if (!sorted || !grid) tab.head = null;
           // Another page starts at its first row, and other columns at the first of them.
           if (grid && this.tabs.includes(tab)) {
             tab.scroll.scroll_to_item(0);
@@ -357,14 +371,35 @@ export class Viewer {
     this.dirty = true;
   }
 
+  // Shows a tab of the pane: a click on it, or Enter when Tab came to it. With Enter the keyboard stays
+  // on the tab. A click gives it to the pane: what had it in the other tab, such as its SQL, may be gone.
+  choose(tab, item) {
+    tab.pending = null;
+    this.current = item;
+    this.dirty = true;
+    if (this.aimed === item.n) this.keys.focus();
+    this.aimed = null;
+  }
+
   // The pane's tabs, as the editor's: each one unit with what it is (a table or a query),
-  // its title and, on the shown one and under the pointer, its close button. Then New query.
+  // its title and, on the shown one and under the pointer, its close button. Then New query. Tab goes
+  // to each: the tab is built before its close button. Herdr does not scroll to what gets the
+  // keyboard, so a tab that gets it is brought in sight here, once.
   tabStrip(t, tab, hidden) {
-    const list = h_flex().id("tab-list").flex_shrink(1).min_w(0).h_full().gap(2).items_center().overflow_x_scroll();
+    const list = h_flex().id("tab-list").flex_shrink(1).min_w(0).h_full().gap(2).items_center();
+    list.overflow_x_scroll().track_scroll(this.tabScroll);
+    let reached = null;
     this.tabs.forEach((item, i) => {
       const on = item === tab;
       const title = hidden ? (item.Table ? alias("table", item.Table) : "Query " + item.n) : item.title;
       const connection = hidden ? privateConnection(item.Conn) : describe(item.Conn);
+      const el = control("tab" + i, () => this.choose(tab, item), {
+        role: "tab",
+        name: title + (on ? ", chosen" : ""),
+        tip: (item.Table ? title : title + " · SQL") + " · " + connection.full,
+        hover: on ? undefined : (s) => s.bg(t.hover),
+        press: () => (this.aimed = item.n),
+      });
       const close =
         on || this.hot === item.n
           ? icon("close" + i, "mods/pane/close.svg", "Close", () => this.shut(item), {
@@ -372,31 +407,23 @@ export class Viewer {
               off: Boolean(item.task),
             })
           : div().size(20).flex_none();
+      if (hasRing(el) || hasRing(close)) reached = item.n;
+      if (reached === item.n && this.reached !== reached) this.tabScroll.scroll_to_item(i);
+      // Its border takes 1 px on each side: with it the padding is 9 and 4.
       list.child(
-        h_flex()
-          .id("tab" + i)
+        el
           .h(26)
-          .flex_none()
           .max_w(220)
-          .pl(9)
-          .pr(4)
+          .pl(8)
+          .pr(3)
           .gap(6)
-          .items_center()
+          .justify_start()
           .rounded(7)
-          .cursor_pointer()
           .text_color(on ? t.foreground : t.muted)
           .when(on, (el) => el.bg(t.selected))
-          .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-          .tooltip((item.Table ? title : title + " · SQL") + " · " + connection.full)
           .on_hover((over, cx) => {
             if (over) this.hot = item.n;
             else if (this.hot === item.n) this.hot = null;
-            cx.notify();
-          })
-          .on_click((_, cx) => {
-            tab.pending = null;
-            this.current = item;
-            this.dirty = true;
             cx.notify();
           })
           .child(
@@ -409,6 +436,7 @@ export class Viewer {
           .child(close),
       );
     });
+    this.reached = reached;
     return h_flex()
       .id("tabs")
       .h(36)
@@ -531,10 +559,65 @@ export class Viewer {
     );
   }
 
+  // The keyboard comes to the pane (main.js, command()): to the grid when one is on screen,
+  // else to the SQL, else to the pane itself. While a write waits for its review it is the pane
+  // too: a Tab in the SQL would indent it, and the edit would drop the review.
+  focus() {
+    if (this.text && this.text === this.current?.editor) this.text.focus();
+    else this.keys.focus();
+  }
+
+  // Escape in the SQL, when the editor had nothing of its own to close: the keyboard goes to the
+  // grid, or to the pane itself. On macOS the editor keeps Cmd+Alt+Up and Down, so `pane.go` does
+  // not lead up or down out of it.
+  leaveText(e, cx) {
+    const m = e.modifiers ?? {};
+    if (e.key !== "escape" || e.is_held || m.platform || m.control || m.alt || m.shift) return;
+    this.keys.focus();
+    cx.stop_propagation();
+    cx.notify();
+  }
+
+  // "/" while the pane has the keyboard, but no text in it (main.js, draw()): back into the SQL. Not
+  // while a write waits for its review, which an edit would drop, nor while the SQL is hidden.
+  slash(e, cx) {
+    const m = e.modifiers ?? {};
+    const mine = (e.key === "/" || e.key_char === "/") && !m.platform && !m.control && !m.alt;
+    // The name it went down with: the slash of a number pad is "divide" on Linux.
+    this.slashed = mine && this.hasText() ? e.key : null;
+    if (this.slashed) cx.stop_propagation();
+  }
+
+  // The next key with a character that is let go is that one: with Shift let go first it has another
+  // name. Not when it goes down: held, it would be typed into the SQL. The pane never hears of the
+  // release when the keyboard went elsewhere meanwhile. So an arrow, Enter or Escape is never taken for
+  // it, and the next key that goes down ends the wait (in slash(), and in key(), which keeps some keys).
+  toText(e, cx) {
+    if (!this.slashed || (e.key.length > 1 && e.key !== this.slashed)) return;
+    this.slashed = null;
+    if (!this.hasText()) return;
+    this.current.editor.focus();
+    cx.stop_propagation();
+    cx.notify();
+  }
+
+  hasText() {
+    const tab = this.current;
+    return Boolean(tab?.editor) && !tab.pending && !shared("names.hidden") && this.active();
+  }
+
+  // The pane itself holds the keyboard, with nothing on screen that takes keys. A handle that is
+  // not drawn would lose it, and Herdr would send `focus` again, without end.
+  hold(root) {
+    this.text = null;
+    return root.track_focus(this.keys);
+  }
+
   draw(root, cx) {
+    this.draws++;
     if (!this.active()) {
       if (this.current) this.current.pending = null;
-      return root;
+      return this.hold(root);
     }
     const req = shared("database.open");
     if (req && req.tab === this.props.tab && req.space === this.props.space && req.time !== this.last) {
@@ -543,15 +626,19 @@ export class Viewer {
         await cx.sleep(0);
         if (!this.active() || shared("database.open")?.time !== req.time) return;
         setShared("database.open", null);
-        if (Date.now() - req.time < 10000) this.open(req, cx);
+        if (Date.now() - req.time < 10000) {
+          this.open(req, cx);
+          // Enter in the panel. Not by a command: that could come first, while a tab with SQL is on
+          // screen, and the keyboard would go with that text.
+          if (req.keys) this.keys.focus();
+        }
         cx.notify();
       });
     }
     this.show(cx);
     const tab = this.current;
     if (!tab)
-      return root
-        .track_focus(this.keys)
+      return this.hold(root)
         .child(empty("No table or query open", "Choose a table or New SQL query in the Databases panel."));
     // A table tab that came back with the pane asks for its rows the first time it is
     // shown. A refused request (the pane left meanwhile) leaves it for the next time.
@@ -573,24 +660,37 @@ export class Viewer {
     const hidden = Boolean(shared("names.hidden"));
     if (hidden) tab.pending = null;
     const { pending, grid: g } = tab;
+    this.text = tab.editor && !hidden && !pending && !g ? tab.editor : null;
     root.child(this.tabStrip(t, tab, hidden)).child(this.where(t, tab, hidden));
     // One spot, always there: the running request and its Cancel, else what went wrong, else
-    // what the last request said. Under the editor, or under a table's toolbars.
-    // Built where it is drawn: Tab goes in the order the controls are built.
+    // what the last request said. Under the editor, or at the right end of a table's last row of
+    // controls. Built where it is drawn: Tab goes in the order the controls are built.
+    const wait = () => working("Working…", () => cancel(tab.task));
+    const said = tab.error
+      ? [hidden ? "Database request failed" : tab.error, t.ansi1]
+      : hidden
+        ? [tab.editor ? "SQL and history hidden · Run disabled" : "Names hidden · Browse only", t.muted]
+        : [tab.message || "", t.muted];
+    const words = () => div().min_w(0).text_color(said[1]).child(said[0]);
     const status = () => {
-      const el = h_flex().id("status").min_h(28).flex_none().items_center().px(12).text_size(11.5);
-      const say = (text, color) => el.child(div().flex_1().min_w(0).py(4).text_color(color).child(text));
-      if (busy) return el.child(working("Working…", () => cancel(tab.task)));
-      if (tab.error) return say(hidden ? "Database request failed" : tab.error, t.ansi1);
-      if (hidden) return say(tab.editor ? "SQL and history hidden · Run disabled" : "Names hidden · Browse only", t.muted);
-      return tab.message ? say(tab.message, t.muted) : el;
+      const el = h_flex().id("status").min_h(32).flex_none().items_center().px(12).text_size(11.5);
+      return el.child(busy ? wait() : words().flex_1().py(4));
     };
     // Tab stops at `keys` too: with no grid to have it (grid()), the keyboard would be lost.
     if (pending || !g) root.track_focus(this.keys);
     if (tab.editor && hidden) root.child(status());
     else if (tab.editor) {
       root
-        .child(div().flex_none().border_t(1).border_b(1).border_color(t.border).child(Editor.new(tab.editor).h(145)))
+        .child(
+          div()
+            .id("sql-text")
+            .flex_none()
+            .border_t(1)
+            .border_b(1)
+            .border_color(t.border)
+            .on_key_down((e, cx) => this.leaveText(e, cx))
+            .child(Editor.new(tab.editor).h(145)),
+        )
         .child(status());
       if (!pending) {
         const run = (action) => (cx) => this.load(tab, cx, action, selection(tab.editor));
@@ -608,7 +708,7 @@ export class Viewer {
           )
           .child(div().flex_1())
           .child(
-            button("history", "History", () => (tab.history = !tab.history), {
+            button("history", "History", () => this.lookBack(tab), {
               ...still,
               icon: CHROME("clock"),
               on: Boolean(tab.history),
@@ -616,42 +716,44 @@ export class Viewer {
             }),
           );
         root.child(tools);
-        if (tab.history) root.child(rest(this.recent(t, tab, busy)));
+        if (tab.history) root.child(rest(this.recent(t, tab, busy, cx)));
       }
     } else {
-      root.child(
-        rest(bar("modes")).child(
-          segmented(
-            "mode",
-            MODES,
-            tab.mode,
-            (mode, cx) => {
-              tab.mode = mode;
-              this.uncount(tab);
-              this.load(tab, cx);
-            },
-            // A click on the view that is shown reads its rows again.
-            { ...still, again: true },
-          ),
+      // The views and, over the rows, their filter: its field gets shorter in a narrow pane.
+      const views = rest(bar("modes", true)).child(
+        segmented(
+          "mode",
+          MODES,
+          tab.mode,
+          (mode, cx) => {
+            tab.mode = mode;
+            this.uncount(tab);
+            this.load(tab, cx);
+          },
+          // A click on the view that is shown reads its rows again.
+          { ...still, again: true },
         ),
       );
       if (!hidden && (busy && g ? g.mode : tab.mode) === "data")
-        root.child(
-          rest(bar("filter"))
-            .child(field(tab.filter).w(220))
-            .child(
-              button("apply-filter", "Filter", (cx) => this.refilter(tab, cx), {
-                ...still,
-                tip: "Show the rows that match, as SQL LIKE",
-              }),
-            ),
-        );
-      root.child(status());
+        views
+          .child(field(tab.filter).w(220).ml(4))
+          .child(
+            button("apply-filter", "Filter", (cx) => this.refilter(tab, cx), {
+              ...still,
+              tip: "Show the rows that match, as SQL LIKE",
+            }),
+          );
+      root.child(views);
     }
     if (pending) return root.child(this.review(t, tab));
-    if (!g) return root;
+    // The last row over a table's grid is always there. With no grid the status has it for itself:
+    // it starts at the left, and an error can take several lines.
+    const last = () => h_flex().id("results").min_h(32).flex_none().px(12).gap(4).items_center().text_size(11.5);
+    const end = () => h_flex().id("status").min_w(0);
+    if (!g) return tab.editor ? root : root.child(last().child(end().flex_1().child(busy ? wait() : words().py(4))));
     const data = g.mode === "data";
-    const controls = rest(bar("results"));
+    // Beside the status the controls scroll by themselves: it stays in sight in a narrow pane too.
+    const controls = tab.editor ? rest(bar("results")) : rest(bar("pages", true)).flex_1().min_w(0).px(0);
     if (data) {
       // Both arrows are always there, so the range between them and the page never moves.
       const turn = (id, glyph, tip, by, on) =>
@@ -670,16 +772,12 @@ export class Viewer {
       turn("prev", "chevron-left", "Previous 100 rows", -1, g.page > 0);
       turn("next", "chevron-right", "Next 100 rows", 1, g.More);
       const total = tab.total?.Filter === g.filter ? tab.total.n : null;
+      const range = rangeText(g.page, g.Rows.length, g.More, total, tab.total?.version !== g.version);
+      // It takes the free room, whatever it says: the total comes later, and moves nothing.
       controls.child(
-        div()
-          .flex_none()
-          .px(4)
-          .text_size(11.5)
-          .text_color(t.muted)
-          .child(rangeText(g.page, g.Rows.length, g.More, total, tab.total?.version !== g.version)),
+        div().id("range").flex_1().min_w(64).pl(4).truncate().text_size(11.5).text_color(t.muted).tooltip(range).child(range),
       );
-    }
-    controls.child(div().flex_1());
+    } else controls.child(div().flex_1());
     for (const format of ["CSV", "JSON"])
       controls.child(
         button(format, "Copy " + format, (cx) => cx.write_to_clipboard(exportPage(g, format === "JSON")), {
@@ -688,7 +786,15 @@ export class Viewer {
         }),
       );
     const columns = hidden ? g.Columns.map((name) => alias("column", name)) : g.Columns;
-    root.child(controls).child(rest(this.grid(tab, g, t, columns, hidden)));
+    if (tab.editor) root.child(controls);
+    else {
+      // The status has one width here, for the same reason: a longer text is cut, and whole in the tooltip.
+      const spot = end().justify_end().flex_none().w(STATUS);
+      if (busy) spot.child(wait());
+      else if (said[0]) spot.tooltip(said[0]).child(words().truncate());
+      root.child(last().child(controls).child(spot));
+    }
+    root.child(rest(this.grid(tab, g, t, columns, hidden)));
     // The open value, in a strip under the grid: the grid's top stays where it is.
     const at = tab.cell && tab.at;
     if (!at) return root;
@@ -710,20 +816,56 @@ export class Viewer {
       .child(hidden ? div().px(12).py(8).child(MASK) : rest(div().flex_none().child(Editor.new(tab.cell).h(135))));
   }
 
+  // The History button. The keys start on the newest query each time.
+  lookBack(tab) {
+    tab.history = !tab.history;
+    this.past.at = null;
+  }
+
   // The last queries that ran on the shown tab's connection, newest first: one line each in
-  // the terminals' font, the whole text in the tooltip. A click puts one back in the editor.
-  recent(t, tab, busy) {
+  // the terminals' font, the whole text in the tooltip. A click puts one back in the editor, and so
+  // does Enter, which goes on into the editor. Tab reaches the list, and the arrows move in it.
+  recent(t, tab, busy, cx) {
     const list = v_flex().id("recent").h(100).flex_none().mx(12).mb(6).p(3).rounded(6).border_1();
     list.border_color(t.border).overflow_y_scrollbar();
     const mine = this.history.filter((h) => JSON.stringify(h.Conn) === JSON.stringify(tab.Conn));
     if (!mine.length)
-      return list.child(C.message(t, "No query has run on this connection yet."));
+      return list.child(C.message(t, "No query has run on this connection yet"));
+    const again = (SQL, cx) => {
+      tab.editor.set_value(SQL);
+      tab.history = false;
+      this.edited(tab, cx);
+    };
+    const { past } = this;
+    const enter = (SQL) => (cx) => {
+      if (tab.task) return;
+      again(SQL, cx);
+      tab.editor.focus();
+    };
+    past.begin(tab.n, mine.map(({ SQL }) => ({ id: SQL, enter: enter(SQL) })));
+    list
+      .track_scroll(past.scroll)
+      .on_key_down((e, cx) => {
+        const m = e.modifiers ?? {};
+        if (m.platform || m.control || m.alt || m.shift || !past.key(e, cx)) return;
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .on_key_up((e, cx) => {
+        if (!past.keyUp(e, cx)) return;
+        cx.stop_propagation();
+        cx.notify();
+      })
+      // The first child, of no size, has the keyboard: a click on a row does not bring it here.
+      .child(div().id("past-keys").size(0).flex_none().track_focus(C.listStop(past.handle)));
     mine.forEach(({ SQL }, i) => {
+      const lit = past.lit(past.put(i + 1));
       const row = h_flex().id("history" + i).h(22).flex_none().w_full().min_w(0).px(7).items_center().rounded(5);
       row
         .font_family(mono())
         .text_size(12)
-        .text_color(t.muted)
+        .text_color(lit ? t.foreground : t.muted)
+        .when(lit, (el) => el.bg(t.selected))
         .tooltip(SQL.length > TIP ? SQL.slice(0, TIP) + "…" : SQL)
         .child(div().flex_1().min_w(0).truncate().child(SQL.replace(/\s+/g, " ").slice(0, 300)));
       if (!busy)
@@ -731,13 +873,11 @@ export class Viewer {
           .cursor_pointer()
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
           .active((s) => s.bg(t.selected))
-          .on_click((_, cx) => {
-            tab.editor.set_value(SQL);
-            tab.history = false;
-            this.edited(tab, cx);
-          });
+          .on_click((_, cx) => again(SQL, cx));
       list.child(row);
     });
+    past.end(this.draws, false);
+    past.watch(cx);
     return list;
   }
 
@@ -772,10 +912,25 @@ export class Viewer {
     row = Math.max(0, Math.min(g.Rows.length - 1, row));
     col = Math.max(0, Math.min(g.Columns.length - 1, col));
     tab.at = { row, col };
+    tab.head = null;
     tab.cell?.set_value(inspect(g.Rows[row][col]));
     tab.scroll.scroll_to_item(row);
     if (sight) tab.across.scroll_to_item(2);
     return true;
+  }
+
+  // Puts the keys on a column's heading, the nearest there is, and brings it in sight. The
+  // highlighted cell keeps its mark only while its value is open (grid()).
+  goHead(tab, col) {
+    tab.head = Math.max(0, Math.min(tab.grid.Columns.length - 1, col));
+    tab.across.scroll_to_item(2);
+  }
+
+  // Sorts by a column (from 0), or the other way when it is sorted by it.
+  sort(tab, j, cx) {
+    tab.Sort = tab.grid.sort === j + 1 ? -j - 1 : j + 1;
+    tab.Page = 0;
+    this.load(tab, cx);
   }
 
   // Opens the highlighted cell's value in the strip under the grid, or closes the strip.
@@ -804,25 +959,48 @@ export class Viewer {
   }
 
   // The grid's keys, while it has the keyboard: the arrows move the highlight and keep it
-  // in sight, Enter or Space opens or closes its value, Escape closes it, and Cmd+C
-  // (Ctrl+C on Windows and Linux) copies the value as the database gave it.
+  // in sight, and so do Page Up and Page Down, by the rows that fit on the screen, and Home and
+  // End, to the first and the last column. Enter or Space opens or closes its value, Escape
+  // closes it, and Cmd+C (Ctrl+C on Windows and Linux) copies the value as the database gave it.
+  // Over a table's rows, Up from the first one goes to the column headings, as to a row above it.
+  // There Enter or Space sorts, once a press: held, it would turn the order again and again.
   key(e, cx) {
+    this.slashed = null;
     const tab = this.current;
     if (!tab?.grid || tab.task || tab.pending) return;
     const m = e.modifiers ?? {};
     const at = tab.at;
-    const step = { up: [-1, 0], down: [1, 0], left: [0, -1], right: [0, 1] }[e.key];
+    const heading = tab.head != null;
+    const fit = Math.max(1, Math.floor(tab.scroll.viewport_size().height / ROW));
+    const step = {
+      up: [-1, 0],
+      down: [1, 0],
+      left: [0, -1],
+      right: [0, 1],
+      pageup: [-fit, 0],
+      pagedown: [fit, 0],
+      home: [0, -Infinity],
+      end: [0, Infinity],
+    }[e.key];
     if (e.key === "c" && (app()?.platform === "macos" ? m.platform : m.control) && !m.shift && !m.alt) {
-      if (!at) return;
+      if (!at || (heading && !tab.cell)) return;
       cx.write_to_clipboard(this.raw(tab));
     } else if (m.platform || m.control || m.alt || m.shift) return;
+    else if (heading && step && step[0] <= 0) this.goHead(tab, tab.head + step[1]);
+    else if (heading && step) this.go(tab, step[0] - 1, tab.head, true);
+    else if (e.key === "up" && at?.row === 0 && tab.grid.mode === "data") this.goHead(tab, at.col);
     else if (step) {
       // With no highlight yet, the first key lands on the first cell.
       if (!this.go(tab, at ? at.row + step[0] : 0, at ? at.col + step[1] : 0, true)) return;
+    } else if (heading && (e.key === "enter" || e.key === "space")) {
+      if (!e.is_held) {
+        tab.sorted = true;
+        this.sort(tab, tab.head, cx);
+      }
     } else if (e.key === "enter" || e.key === "space") {
       if (!at) return;
       this.strip(tab, !tab.cell);
-    } else if (e.key === "escape" && tab.cell) this.strip(tab, false);
+    } else if (e.key === "escape" && tab.cell && !e.is_held) this.strip(tab, false);
     else return;
     cx.stop_propagation();
     cx.notify();
@@ -845,8 +1023,10 @@ export class Viewer {
     const rows = "rows" + tab.n;
     const across = "across" + tab.n;
     const head = types.some(Boolean) || g.keys.length ? 40 : 30;
-    // The highlighted cell, where the keys are. Its row is lit too while its value is open.
+    // The highlighted cell, where the keys are. Its row is lit too while its value is open. When the
+    // keys are on a heading, that is lit, and the cell only while its value is open.
     const at = tab.at;
+    const heading = tab.head != null;
     const header = h_flex().h(head).flex_none().bg(t.raised).border_b(1).border_color(t.border);
     columns.forEach((name, j) => {
       const n = j + 1;
@@ -859,7 +1039,7 @@ export class Viewer {
             .flex_none()
             .text_color(t.accent),
         );
-      const type = h_flex().gap(4).text_size(10.5).text_color(t.dim);
+      const type = h_flex().gap(4).text_size(10.5).text_color(t.muted);
       if (key) type.child(div().flex_none().font_semibold().text_color(t.accent).child("PK"));
       type.child(div().min_w(0).truncate().child(types[j]));
       const cell = v_flex()
@@ -873,6 +1053,7 @@ export class Viewer {
         .tooltip([name, types[j], key && "primary key"].filter(Boolean).join(" · "))
         .child(g.right[j] ? title.justify_end() : title);
       if (head > 30) cell.child(g.right[j] ? type.justify_end() : type);
+      if (tab.head === j) cell.bg(tint(t.accent, "47"));
       // A heading sorts by its column, and takes the pointer only while it can.
       if (data && !tab.task)
         cell
@@ -880,10 +1061,7 @@ export class Viewer {
           .hover((s) => s.bg(t.hover))
           .active((s) => s.bg(t.selected))
           .on_click((_, cx) => {
-            if (tab.task) return;
-            tab.Sort = g.sort === n ? -n : n;
-            tab.Page = 0;
-            this.load(tab, cx);
+            if (!tab.task) this.sort(tab, j, cx);
           });
       header.child(cell);
     });
@@ -895,7 +1073,8 @@ export class Viewer {
         .flex_none()
         .bg(here && tab.cell ? tint(t.accent, "1f") : i % 2 ? t.surface : t.background);
       row.forEach((v, j) => {
-        const lit = here && at.col === j;
+        const lit = here && at.col === j && (!heading || Boolean(tab.cell));
+        const none = !hidden && v == null;
         const cell = div()
           .id("cell-" + i + "-" + j)
           .w(widths[j])
@@ -904,7 +1083,10 @@ export class Viewer {
           .px(7)
           .line_height(ROW + "px")
           .truncate()
-          .text_color(!hidden && v == null ? t.dim : t.foreground)
+          .text_color(none ? t.dim : t.foreground)
+          // Not by color alone: the text "NULL" is upright. Herdr's interface font has no italic
+          // face, and Geist Mono, which it brings too, has one.
+          .when(none, (el) => el.font_family("Geist Mono").italic())
           .hover((s) => s.bg(lit ? tint(t.accent, "59") : t.hover))
           .child(hidden ? privateCell(g.mode, g.Columns[j], v) : g.texts[i][j])
           .on_click((_, cx) => {
@@ -921,7 +1103,8 @@ export class Viewer {
     body.child(div().h(BAR).flex_none());
     // Where the highlighted column is, for the keys: an area is scrolled from code only to
     // one of its own children, and the columns are not the outer area's.
-    const left = at ? widths.slice(0, at.col).reduce((sum, w) => sum + w, 0) : 0;
+    const col = tab.head ?? at?.col;
+    const left = col == null ? 0 : widths.slice(0, col).reduce((sum, w) => sum + w, 0);
     return div()
       .id("grid" + tab.n)
       .relative()
@@ -947,7 +1130,7 @@ export class Viewer {
               .absolute()
               .top(0)
               .left(left)
-              .w(at ? widths[at.col] : 0)
+              .w(widths[col] ?? 0)
               .h(1),
           ),
       )

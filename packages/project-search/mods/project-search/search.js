@@ -12,8 +12,9 @@ export const MOST = 2000, PER_FILE = 500;
 // A line longer than this is not kept whole, and one that is not plain ASCII is not measured:
 // its matches are listed, and can't be replaced.
 const KEEP = 4000, LONG = 20000;
-// What is shown of a line: this much before the match, and after it.
-const BEFORE = 28, AFTER = 200;
+// What is shown of a line: this much before the match, and after it. NEAR: before it while a
+// replacement is typed, which needs the room.
+const BEFORE = 28, NEAR = 8, AFTER = 200;
 
 // A filter field as ripgrep's globs. As in VS Code: "src" and "*.ts" count at any depth, a
 // folder stands for all in it, and "./src" is the folder at the project's top.
@@ -134,10 +135,12 @@ export function parse(out, fallback = null, most = MOST, windows = false) {
   return { files: list, count, capped: capped && count > 0 };
 }
 
-// What a row shows of a match's line: { before, shown, after }, worked out once.
-export function pieces(m) {
-  if (m.pieces) return m.pieces;
-  const { body, lead, start, end, hit } = m, from = start < 0 ? 0 : Math.max(lead, start - BEFORE);
+// What a row shows of a match's line: { before, shown, after }, worked out once, and again when
+// `near` changes: a replacement is typed, and less is shown before the match.
+export function pieces(m, near = false) {
+  if (m.pieces && m.near === near) return m.pieces;
+  m.near = near;
+  const { body, lead, start, end, hit } = m, from = start < 0 ? 0 : Math.max(lead, start - (near ? NEAR : BEFORE));
   return (m.pieces = {
     before: start < 0 ? "" : flat((from > lead ? "…" : "") + body.slice(from, start)),
     shown: flat(hit.slice(0, AFTER)),

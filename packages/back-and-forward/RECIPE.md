@@ -6,18 +6,18 @@ Return to the tab, pane and side panel you left when you switched spaces or jump
 
 ## What you see
 
-Place two 22 px buttons side by side in the status bar, Back on the left and Forward on the right. Center a 14 px chevron in each. Highlight the button background and the chevron on hover when a visit is available, and dim the arrow when it reaches the end of history. The 260 px wide **Recent spaces** popup lists one 31 px row per open space you’ve visited, most recent first. Check the current space and show the machine name beside spaces on another machine. After ten rows the list scrolls.
+Place two 22 px buttons side by side in the status bar, Back on the left and Forward on the right. Center a 14 px chevron in each. Highlight the button background and the chevron on hover when a visit is available, and dim the arrow when it reaches the end of history. End each arrow’s tooltip with the key that is bound to it. The 260 px wide **Recent spaces** popup lists one 31 px row per open space you’ve visited, most recent first. Show the machine name beside spaces on another machine. Check the current space at the right end of its row, with 12 px in the accent color. After ten rows the list scrolls. Light the row the keyboard is on.
 
 ## How it behaves
 
-Switching tabs or spaces adds a visit. Switching panes, or opening, switching or closing the side panel, updates what that visit restores. Back and Forward retrace those visits, skipping closed tabs, and put back the pane and the side panel (Files, Search, Git, Issues, Databases or none). Choosing a different tab after going back discards the forward visits. The list of recent spaces still remembers those spaces. Right-click works even on a dim arrow. Choosing a space opens its currently selected tab. Cmd+Shift+Left and Cmd+Shift+Right step back and forward. The history survives restarts, layout switches and reloads.
+Switching tabs or spaces adds a visit. Switching panes, or opening, switching or closing the side panel, updates what that visit restores. Back and Forward retrace those visits, skipping closed tabs, and put back the pane and the side panel (Files, Search, Git, Issues, Databases or none). Choosing a different tab after going back discards the forward visits. The list of recent spaces still remembers those spaces. Right-click works even on a dim arrow. In the popup, Up and Down move from row to row, Enter opens the space and Escape closes the popup. The keyboard starts on the first space that is not the current one. Choosing a space opens its currently selected tab. Cmd+Shift+Left and Cmd+Shift+Right step back and forward. The history survives restarts, layout switches and reloads.
 
 ## Built from
 
 Mount one visible block in a 28 px status row in your layout.
 
 ```json
-{ "id": "back-forward", "type": "block", "size": { "px": 76 }, "content": { "mod": "back-and-forward" } }
+{ "id": "back-forward", "type": "block", "size": { "px": 58 }, "content": { "mod": "back-and-forward" } }
 ```
 
 Keep the history in `history.js`, without Herdr imports, and test it with `node --test`. Track full space, tab and pane IDs from `focused()`, and the side panel from the layout: the active child of the `panel-body` stack, or none when `panel` is hidden. Store the history in `localStorage` whenever it changes. On navigation, select the space and tab, then focus the saved pane if it still belongs to that tab. Put back the saved panel 300 ms later with `layout.select` and `layout.show`, or `layout.hide`. Use Herdr’s shipped `workspace-chrome` chevrons and check mark. Open a popup copy with the recent IDs in its props. Resolve its rows against `spaces()` and use the bundled aliases when Hide Names is on. The status copy handles `back-and-forward.back` and `back-and-forward.forward` from the palette and from the package keymap.
@@ -32,4 +32,4 @@ Plain mouse side buttons over terminals require the Power Tools `pane-names` hea
 
 ## Done when
 
-Focus the second pane of a split tab, then switch spaces. Click Back and confirm that the same pane regains focus. Click Forward and confirm that the other space returns. Open Search in one space and Files in another, switch between them, then press Cmd+Shift+Left: Search comes back with its space. Restart Herdr and press Back again. Right-click the dim Forward arrow, choose the first space, then use **Go Back** from the palette to return to the space you just left.
+Focus the second pane of a split tab, then switch spaces. Click Back and confirm that the same pane regains focus. Click Forward and confirm that the other space returns. Open Search in one space and Files in another, switch between them, then press Cmd+Shift+Left: Search comes back with its space. Restart Herdr and press Back again. Right-click the dim Forward arrow, choose the first space, then use **Go back** from the palette to return to the space you just left.

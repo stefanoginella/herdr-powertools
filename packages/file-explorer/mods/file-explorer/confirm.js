@@ -33,7 +33,8 @@ export function deleteQuestion(root, on, items) {
 
 export function askToDelete(root, on, items) {
   if (!items.length) return;
-  openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 196, props: { confirm: deleteQuestion(root, on, items) } });
+  // Asked from a menu that Space or M opened, the tree takes the keyboard back after it (main.js, close()).
+  openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 196, props: { confirm: deleteQuestion(root, on, items), refocus: props()?.refocus === true } });
 }
 
 export default class Confirm {

@@ -198,5 +198,5 @@ test("the text in the graph's place looks like an error only when something fail
     return out;
   };
   assert.deepEqual([said(null), said(null, true)], [["No commits yet", false], ["Loading the repository…", false]]);
-  assert.deepEqual([said("Not a git repository"), said("Machine unreachable")], [["Not a git repository", false], ["Machine unreachable", true]]);
+  assert.deepEqual([said("Not a Git repository"), said("Machine unreachable")], [["Not a Git repository", false], ["Machine unreachable", true]]);
 });

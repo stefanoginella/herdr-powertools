@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { view } from "../../../../docs/tests/mod-view.mjs";
 import { writeModule } from "../../../../docs/tests/writers.mjs";
+import { Rows } from "./rows.js";
 
 const source = name => new URL(`./${name}.js`, import.meta.url);
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -57,7 +58,7 @@ function setup(installed, saved = null, failure = null, { lists = null, ask = as
     write, nextCommand: () => new Promise(resolve => { command = resolve; }),
     localStorage: { getItem: key => key === "writer" ? saved : key === "writerModels" ? lists : null },
     props: () => ({}), checking: () => false, keys: () => [], app: () => null, git: { parseStatus: () => ({}) },
-    TextareaState: state, InputState: state, VirtualListScrollHandle: { new() {} },
+    TextareaState: state, InputState: state, Rows, ScrollHandle: { new() {} }, VirtualListScrollHandle: { new() {} },
     div: make, h_flex: make, svg: make, C: { tool, icon: make },
   });
   const cx = { spawn: fn => fn(cx), timer: { every() {} }, focus_handle() {}, stop_propagation() {}, notify() {}, bind_keys() {} };

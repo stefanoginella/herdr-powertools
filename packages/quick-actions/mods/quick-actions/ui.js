@@ -36,6 +36,9 @@ export function closeX(t) {
 /** A square icon button. o.place: "row" in a row of the list. o.on: what it switches is on. */
 export const iconButton = (t, id, iconName, tip, action, o = {}) => C.icon(t, id, icon(iconName), tip, action, { ...o, press });
 
+/** What is no button of the set: an icon to choose, a variable, a chip. The caller gives it its look. */
+export const control = (t, id, action, o) => C.control(t, id, action, { ...o, press });
+
 /** A switch and its state in a word, which can be clicked too. `name`: what it switches. */
 export function toggle(t, id, name, on, flip) {
   return h_flex().items_center().flex_none()
@@ -54,7 +57,7 @@ export function formRow(t, label, hint, control, { error = null, last = false } 
     .when(!last, (el) => el.border_b(1).border_color(t.border))
     .child(v_flex().w(200).flex_none().gap(3).pt(5)
       .child(div().text_size(12.5).font_medium().text_color(t.foreground).child(label))
-      .when(Boolean(hint), (el) => el.child(div().text_size(11.2).text_color(t.dim).child(hint))))
+      .when(Boolean(hint), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(hint))))
     .child(v_flex().flex_1().min_w(0).gap(6).items_start()
       .child(control)
       .when(Boolean(error), (el) => el.child(errorLine(t, error))));
@@ -62,17 +65,14 @@ export function formRow(t, label, hint, control, { error = null, last = false } 
 
 /** An alert icon and a text that wraps (a long error is not cut). */
 export function errorLine(t, text, color = t.ansi1) {
-  return h_flex().w_full().gap(5).items_start().text_size(11.2).text_color(color)
+  return h_flex().w_full().gap(5).items_start().text_size(11.5).text_color(color)
     .child(svg(icon("alert")).size(12).flex_none().text_color(color))
     .child(div().flex_1().min_w(0).whitespace_normal().child(String(text)));
 }
 
 /** A small token that can be clicked (the variables). */
 export function token(t, id, text, tip, click) {
-  return div().id(id).h(22).px(8).flex().items_center().rounded(6).cursor_pointer()
+  return control(t, id, click, { name: text, tip, hover: (st) => st.bg(tint(t.accent, "2a")) }).h(22).px(7).rounded(6)
     .bg(tint(t.accent, "16")).text_color(t.accent).font_family(mono()).text_size(11)
-    .hover((st) => st.bg(tint(t.accent, "2a")))
-    .tooltip(tip)
-    .on_click((_e, cx) => click(cx))
     .child(text);
 }

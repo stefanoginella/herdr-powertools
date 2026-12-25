@@ -5,6 +5,9 @@
   "mod:file-explorer": {
     "cmd-alt-c": "file-explorer.copy-path",
     "cmd-alt-shift-c": "file-explorer.copy-relative-path",
-    "cmd-backspace": "file-explorer.delete"
+    "cmd-backspace": "file-explorer.delete",
+    "cmd-alt-n": "file-explorer.new-file",
+    "cmd-alt-shift-n": "file-explorer.new-folder",
+    "f2": "file-explorer.rename"
   }
 }

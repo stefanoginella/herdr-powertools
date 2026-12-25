@@ -39,6 +39,7 @@ export default class UsageSettings {
 
   back(cx) {
     if (this.tab === "forecast" && this.forecast?.day != null) this.forecast.cancel(cx);
+    else if (this.asks()) this.forecast.asking = false;
     else if (this.guide) this.guide = false;
     else if (this.linking) this.linking = null;
     else if (this.setup) this.setup = null;
@@ -50,7 +51,10 @@ export default class UsageSettings {
 
   // Whether Escape goes back a step before it closes the dialog. "devcontainers" only puts that
   // section first in Collection: there is no page to leave.
-  hasStep() { return this.setup !== "devcontainers" && this.pageId() !== this.tab; }
+  hasStep() { return this.asks() || (this.setup !== "devcontainers" && this.pageId() !== this.tab); }
+
+  // The question on the Forecast page. It is no page of its own: the list stays under it.
+  asks() { return this.tab === "forecast" && Boolean(this.forecast?.asks()); }
 
   pageId() {
     if (this.tab === "forecast" && this.forecast?.day != null) return "forecast-edit";

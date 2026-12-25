@@ -39,7 +39,7 @@ import { statsRow, statsSide, currentStats, STATS_KEY } from "./stats-row.js";
 import { UnderSpaces, under, agentSnapshot, agentOrder } from "./agents.js";
 import AgentMenu from "./agent-menu.js";
 import { marks } from "./unread.js";
-import { RANK } from "./agent-row.js";
+import { RANK, status } from "./agent-row.js";
 
 const MOD = "spaces-sidebar";
 const machineOf = model.machineOf;
@@ -184,10 +184,15 @@ function cutout(el, selected, t, radius) {
   return div().rounded(radius).bg(t.chrome).child(selected ? ring.bg(t.selected) : ring);
 }
 
-// A space speaks up only when something in it needs you.
-export function glyph(status) {
-  return status === "blocked" || status === "done" ? "●" : "·";
+// The agents' own mark for "Needs you" and "Done", at the right end of a cell of the rail. The dot
+// stands in the middle of a slot of 14 px: 3 px of its empty side hang out of the cell, so it is beside
+// a mark of 18 px.
+function railStatus(t, state) {
+  return div().absolute().right(state === "done" ? -3 : 0).child(status(t, { status: state }, true));
 }
+
+// What the color of a space's agent count says, in words. It says nothing when all are idle.
+const URGENT = { blocked: "Needs you", done: "Done", working: "Working" };
 
 export function tone(t, status) {
   return t[status] ?? t.unknown;
@@ -1015,14 +1020,11 @@ export default class Spaces extends View {
     };
     // A machine's power and temperature, at the right of its header line. Nothing when it tells neither.
     const sideFor = m => statsSide(sample(m), t, { mod: MOD });
+    // With only this computer there is no machine header: they stand on the "Spaces" heading, which render() draws.
+    this.headSide = remote.length ? null : sideFor(null);
     if (!remote.length) {
       const all = this.section(top, t, collapsed);
-      // With only this computer there is no machine header: the row brings a label of its own, drawn as one.
-      const row = statsFor(null);
-      const stats = row.length ? [h_flex().id("machine-local-stats-label").h(26).flex_none().px(8).gap(7).items_center().text_size(11).text_color(t.dim)
-        .child(svg("mods/workspace-chrome/monitor.svg").size(13).flex_none())
-        .child(div().flex_1().truncate().child("This computer"))
-        .children([sideFor(null)].filter(Boolean)), ...row] : [];
+      const stats = statsFor(null);
       if (loading(null) && !all.length) return [...stats, loadingRow(null)];
       const at = all.findIndex(p => p.reveal);
       this.activeAt = at >= 0 ? at + stats.length : -1;
@@ -1069,7 +1071,7 @@ export default class Spaces extends View {
               .child(repair?.busy ? "Connecting…" : "Connect"))))
           .when(Boolean(side), el => el.child(side))
           .when(connected, el => el.child(h_flex().id(`machine-add-${m ?? "local"}`).w(14).h(18).flex_none().items_center().justify_center().rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child(svg("mods/workspace-chrome/plus.svg").size(12).flex_none())))
+            .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).tooltip(`New space on ${shownM ?? "this computer"}`).child(svg("mods/workspace-chrome/plus.svg").size(12).flex_none())))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().rounded(7)
@@ -1134,8 +1136,8 @@ export default class Spaces extends View {
         .items_center()
         .tooltip(full)
         .when(Boolean(where), (el) => el.child(div().min_w(0).truncate().child(where)))
-        .when(g.ahead > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`\u2191${g.ahead}`)))
-        .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`\u2193${g.behind}`)))));
+        .when(g.ahead > 0, (el) => el.child(div().flex_none().text_color(t.muted).child(`\u2191${g.ahead}`)))
+        .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.muted).child(`\u2193${g.behind}`)))));
   }
 
   // Where a drop would land: a line on a row's top or bottom edge.
@@ -1210,7 +1212,6 @@ export default class Spaces extends View {
     const aimed = o?.on === "folder" && o.id === f.id;
     const into = aimed && o.pos === "into";
     const urgent = f.folded ? ["blocked", "done"].find((s) => inside.some((w) => this.statusOf(w) === s)) : null;
-    const warning = this.showAgents && urgent === "blocked" ? "!" : glyph(urgent);
     const active = f.folded && inside.some((w) => w.active);
     const toggle = () => this.change((m) => model.setFolded(m, f.id, !f.folded));
     const open = () => this.menu("folder", { id: f.id });
@@ -1230,7 +1231,7 @@ export default class Spaces extends View {
         .on_click(toggle)
         .on_mouse_down("right", open)
         .child(folderMark(t, style, 13, f.folded ? t.muted : t.dim))
-        .when(Boolean(urgent), (el) => el.child(div().absolute().right(5).text_color(tone(t, urgent)).when(warning === "!", el => el.font_semibold()).child(warning))));
+        .when(Boolean(urgent), (el) => el.child(railStatus(t, urgent))));
     return h_flex()
       .relative()
       .id(`folder-${f.id}`)
@@ -1273,12 +1274,12 @@ export default class Spaces extends View {
       .child(markSlot()
         .child(folderMark(t, style, 14, active ? t.muted : t.dim)))
       .child(div().flex_1().min_w(0).truncate().font_medium().child(label))
-      .when(Boolean(urgent), (el) => el.child(div().flex_none().text_color(tone(t, urgent)).when(warning === "!", el => el.font_semibold()).child(warning)))
+      .when(Boolean(urgent), (el) => el.child(status(t, { status: urgent }, true)))
       .when(f.folded && inside.length > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(String(inside.length))))
       .when(this.hotFolder === f.id && !d, (el) => el.child(h_flex()
         .id(`folder-new-${f.id}`)
-        .size(18)
-        .mx(-3)
+        .size(20)
+        .mx(-4)
         .flex_none()
         .rounded(4)
         .items_center()
@@ -1402,7 +1403,7 @@ export default class Spaces extends View {
           .child(g ? this.gitTail(g, tree, w.name, t, w.id, compact) : div().flex_1())
           // A dev container's stacks have a button of their own, after the project's.
           .when(own.some((s) => !s.dev), el => el.child(this.stackButton(w, own.filter((s) => !s.dev), t, "stack")))
-          .when(own.some((s) => s.dev), el => el.child(this.stackButton(w, own.filter((s) => s.dev), t, "dev")))
+          .when(own.some((s) => s.dev), el => el.child(this.stackButton(w, own.filter((s) => s.dev), t, "dev", own.some((s) => !s.dev))))
           .when(foldSlot, el => el.child(this.agentsFold(w, t, canFold))),
       );
   }
@@ -1480,7 +1481,8 @@ export default class Spaces extends View {
   // How many agent sessions a space has. `at`: undefined on the letter's corner, "dot" beside the
   // dot's top right. Worktrees also use the corner. The color is the space's most
   // urgent agent's; idle is quiet. Top right, where a count goes. Its ring is cut out of the row's
-  // own color, so where it overlaps the mark it reads as set on it.
+  // own color, so where it overlaps the mark it reads as set on it. Its tooltip says the count and
+  // what the color says.
   sessionBadge(n, status, selected, t, at) {
     const loud = status === "blocked" || status === "done" || status === "working";
     // On the avatar's corner only, clear of its letter and of the name 9 px to the right.
@@ -1492,7 +1494,8 @@ export default class Spaces extends View {
       .child(String(n));
     // On the dot: its ring 2 px over the dot's right edge and raised above its top, so the dot
     // stays whole enough to read and a single digit keeps clear of the name.
-    return div().when(!at, (el) => el.absolute().top(-5).right(-6))
+    return div().id("agent-count").tooltip([n === 1 ? "1 agent" : `${n} agents`, URGENT[status]].filter(Boolean).join(" · "))
+      .when(!at, (el) => el.absolute().top(-5).right(-6))
       .when(at === "dot", (el) => el.absolute().top(-4).left(11))
       .flex_none().child(cutout(badge, selected, t, 7));
   }
@@ -1501,7 +1504,9 @@ export default class Spaces extends View {
   // for Docker, a square of code for a dev container), the dot how they are: green running, amber in
   // part, none stopped (the machine header's dot means live the same way). A spinner while one starts
   // or stops; on hover, what a click does (start, or stop what runs). `key`: "stack" or "dev".
-  stackButton(w, own, t, key) {
+  // `after`: another one stands before it. The boxes are then 4 px apart: the row's gap of 9 px, less the
+  // 4 px that the other one's margin takes at its right and the 1 px that this one's takes at its left.
+  stackButton(w, own, t, key, after = false) {
     const state = stacks.overall(own, this.acting);
     const up = own.filter((s) => s.state !== "stopped");
     const op = up.length ? "stop" : "start";
@@ -1519,7 +1524,7 @@ export default class Spaces extends View {
     return h_flex()
       .id(`${key}-${w.id}`)
       .size(20)
-      .ml(-4)
+      .ml(after ? 8 - MARK_GAP : -4)
       .mr(-4)
       .flex_none()
       .rounded(5)
@@ -1549,6 +1554,7 @@ export default class Spaces extends View {
     const icon = this.spaceIcons?.[w.id];
     const fill = markFill(t, (shared("space.colors") ?? {})[w.id], letters);
     const emoji = letters ? null : EMOJI.exec(label)?.[0];
+    const state = this.statusOf(w);
     return railCell(h_flex()
       .id(`space-${w.id}`)
       .relative()
@@ -1557,6 +1563,8 @@ export default class Spaces extends View {
       .rounded(6)
       .justify_center()
       .items_center()
+      // The "!" is wider than the room beside the mark, which moves 4 px to the left for it.
+      .when(state === "blocked", (el) => el.pr(8))
       .when(w.active, (el) => el.bg(t.selected))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
@@ -1565,7 +1573,9 @@ export default class Spaces extends View {
         : letters ? div().size(18).flex_none().child(letterMark(label, fill))
         : emoji ? div().text_size(14).child(emoji)
         : div().size(14).rounded(5).bg(fill).opacity(w.active ? 1 : 0.75))
-      .child(div().absolute().right(2).text_size(10).text_color(tone(t, this.statusOf(w))).child(glyph(this.statusOf(w)))));
+      // A space speaks up only when something in it needs you or is done.
+      .child(state === "blocked" || state === "done" ? railStatus(t, state)
+        : div().absolute().right(2).text_size(10).text_color(tone(t, state)).child("·")));
   }
 
   // A color for each space that has none, the least used first. A space no longer listed loses its
@@ -1686,7 +1696,9 @@ export default class Spaces extends View {
         .text_size(11.5).font_medium().text_color(t.dim)
         .on_mouse_down("right", () => this.menu("root"))
         .when(collapsed, el => el.justify_center())
-        .when(!collapsed, el => el.child(div().flex_1().child("Spaces"))
+        // Too narrow for all: the title gives way first, then the figures. The buttons stay.
+        .when(!collapsed, el => el.child(div().flex_1().min_w(0).truncate().child("Spaces"))
+          .children(this.headSide ? [h_flex().min_w(0).overflow_hidden().mr(2).font_normal().child(this.headSide)] : [])
           .child(C.icon(t, "folder-new", C.chrome("folder-plus"), "New folder…", () => naming({ title: "New folder", on: here() }), { place: "sidebar" })))
         .child(C.icon(t, "space-new", C.chrome("plus"), "New space", () => run("space.new"), { place: "sidebar" })))
       .child(v_flex().id("spaces-list").flex_1().min_h(0).px(collapsed ? 0 : 8).pb(4).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)

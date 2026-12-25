@@ -47,9 +47,10 @@ function scheduleCheckDeadline(view, cx, now) {
   });
 }
 
-// `failed` gets the lines about a check that failed.
+// "" while online checks are off: the switch beside it says so. `failed` gets the lines about a
+// check that failed.
 function checkStatus(online, enabled, masked, now, failed = []) {
-  if (shared(online.key) !== true) return "Online checks off.";
+  if (shared(online.key) !== true) return "";
   if (!enabled) return "Online checks are paused.";
   const checks = (shared(ONLINE_CHECKS) ?? []).filter(c => c.id === online.id);
   if (!checks.length) return "Online checks on. Open Agent Usage and press R for the first check.";
@@ -207,7 +208,8 @@ export function subscriptionSettings(view, t, cx) {
       if (enabled && a.id === "copilot" && cache?.at) {
         detail = `${cacheTarget ? "Cache" : "Session reading"} · ${hostName(cache.cacheMachine, prefs.masked)}`;
       }
-      detail += "\n" + checkStatus(online, enabled, prefs.masked, now, failed);
+      const status = checkStatus(online, enabled, prefs.masked, now, failed);
+      if (status) detail += "\n" + status;
       if (a.id === "mistral" && prefs.mistralSignedOut) {
         actions.push(button(t, "mistral-login", "Log in", () => {
           run("overlay.close"); // This dialog would cover the sign-in.

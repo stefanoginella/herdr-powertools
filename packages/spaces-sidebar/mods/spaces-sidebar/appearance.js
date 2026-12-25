@@ -19,6 +19,9 @@ const COLORS = [...PALETTE, ...[
   "#ffffff", "#cbd5e1", "#94a3b8", "#475569", "#334155", "#111827",
 ].map(hex => [hex, hex])];
 const CHANNELS = ["#ef6464", "#4cc684", "#579dff"];
+// Tiles in a row of both grids, and how far each arrow key goes in them.
+const COLUMNS = 12;
+const STEPS = { left: -1, right: 1, up: -COLUMNS, down: COLUMNS };
 
 function hexCode(text) {
   const match = /^#?([a-f0-9]{6})$/i.exec(text.trim());
@@ -102,7 +105,7 @@ async function newAsset(ext) {
 async function linuxPath(path) {
   const result = await exec("wslpath", ["-u", path]);
   const converted = result.stdout.trimEnd();
-  if (result.code !== 0 || !converted.startsWith("/")) throw new IconError("Could not convert the image path for WSL.");
+  if (result.code !== 0 || !converted.startsWith("/")) throw new IconError("Couldn't convert the image path for WSL.");
   return converted;
 }
 
@@ -127,7 +130,7 @@ async function importIcon(path) {
     cp "$1" "$2"
   `, "icon", path, dest, ext]);
   if (result.code === 2) throw new IconError("Choose an image up to 2 MB.");
-  if (result.code !== 0) throw Error("Could not import this image.");
+  if (result.code !== 0) throw Error("Couldn't import this image.");
   if (ext === "svg") {
     // Read the copy inside the app home, even when the source is outside it.
     try {
@@ -144,8 +147,11 @@ async function importIcon(path) {
 }
 
 export default class Appearance {
-  init() {
+  init(cx) {
     const { appearance, overlay } = props();
+    // For each grid, the focus handle of the one tile where Tab stops, and the place of that tile once the
+    // arrow keys moved it (grid() in render()).
+    this.stops = { colors: { handle: cx.focus_handle() }, icons: { handle: cx.focus_handle() } };
     this.target = appearance;
     this.overlay = overlay;
     this.imports = new Set();
@@ -204,6 +210,7 @@ export default class Appearance {
 
   showColor(token, typing = false) {
     this.color = token;
+    this.stops.colors.at = null;
     const hex = this.fill();
     if (!typing) this.hex.set_value(hex);
     this.sliders.forEach((s, i) => s.set_value(parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16)));
@@ -215,6 +222,7 @@ export default class Appearance {
     if (!applyStyle(this.target, { icon })) return;
     if (isAsset(old)) this.imports.add(old);
     this.icon = icon;
+    this.stops.icons.at = null;
     this.error = null;
     if (!typing) this.emoji.set_value("");
   }
@@ -264,7 +272,7 @@ export default class Appearance {
           if (request === this.request) this.setIcon(asset);
         }
       } catch (e) {
-        if (request === this.request) this.error = e instanceof IconError ? e.message : "Could not import this image.";
+        if (request === this.request) this.error = e instanceof IconError ? e.message : "Couldn't import this image.";
       }
       if (request === this.busy) this.busy = null;
       cx.notify();
@@ -301,19 +309,35 @@ export default class Appearance {
   render() {
     const t = theme(), problem = this.problem();
     const path = svgAsset(this.icon);
-    const grid = (items, columns, draw) => v_flex().gap(4).children(
-      Array.from({ length: Math.ceil(items.length / columns) }, (_, i) =>
-        h_flex().justify_between().children(items.slice(i * columns, (i + 1) * columns).map(draw))));
-    const tile = (key, selected, action) => h_flex().id(key).size(28).rounded(7).items_center().justify_center()
-      .border_1().border_color(selected ? t.accent : "#00000000").cursor_pointer().hover(s => s.bg(t.hover))
-      .on_click((_, cx) => { action(); cx.notify(); });
-    return v_flex().size_full().p(18).gap(8).bg(t.popover).text_color(t.foreground).text_size(12)
+    // Tab stops once at a grid: at the tile the arrow keys went to, else at the chosen one, else at the first.
+    // That tile has the grid's focus handle, so the keyboard goes with it. Enter and Space choose.
+    const grid = (name, items, chosen, draw) => {
+      const stop = this.stops[name], at = stop.at ?? Math.max(0, items.findIndex(chosen));
+      const tiles = items.map((item, i) => i === at ? draw(item).track_focus(stop.handle) : draw(item).tab_stop(false));
+      return v_flex().id("grid-" + name).gap(4)
+        .on_key_down((e, cx) => {
+          const to = (stop.at ?? at) + STEPS[e.key];
+          if (Number.isNaN(to) || Object.values(e.modifiers ?? {}).some(Boolean)) return;
+          cx.stop_propagation();
+          if (!items[to]) return;
+          stop.at = to;
+          stop.handle.focus();
+          cx.notify();
+        })
+        .children(Array.from({ length: Math.ceil(items.length / COLUMNS) }, (_, i) =>
+          h_flex().justify_between().children(tiles.slice(i * COLUMNS, (i + 1) * COLUMNS))));
+    };
+    // The chosen one has the accent border already: a background tells it from the one with the keyboard,
+    // and with the keyboard on it, its border is another one.
+    const tile = (key, name, selected, action) => C.control(t, key, action, { tip: name, name: selected ? name + ", chosen" : name, hover: s => s.bg(t.hover) })
+      .size(28).rounded(7).when(selected, el => el.border_color(t.accent).bg(t.selected).focus(s => s.border_color(t.foreground)));
+    return v_flex().size_full().p(18).gap(12).bg(t.popover).text_color(t.foreground).text_size(12)
       .child(h_flex().items_center().justify_between()
         .child(div().font_semibold().text_size(15).child("Color & icon"))
         .child(C.esc(t, () => closeOverlay(this.overlay))))
       .child(this.preview(t))
-      .child(grid(COLORS, 12, ([token, name]) =>
-        tile(token, token === this.color, () => this.setColor(token)).tooltip(name)
+      .child(grid("colors", COLORS, ([token]) => token === this.color, ([token, name]) =>
+        tile(token, name, token === this.color, () => this.setColor(token))
           .child(div().size(20).rounded(6).bg(markFill(t, token, !this.target.folder && lettersOn())))))
       .child(h_flex().gap(14).items_center()
         .child(v_flex().flex_1().children(this.sliders.map((state, i) =>
@@ -324,12 +348,12 @@ export default class Appearance {
         .child(div().size(30).rounded(7).bg(this.fill()))
         .child(C.field(t, this.hex).w(94).flex_none()))
       .child(h_flex().gap(4).children(Object.keys(ICON_GROUPS).map(key =>
-        C.control(t, "icons-" + key, () => { this.group = key; }, { name: key === this.group ? key + ", chosen" : key, role: "tab", hover: s => s.bg(t.hover) })
+        C.control(t, "icons-" + key, () => { this.group = key; this.stops.icons.at = null; }, { name: key === this.group ? key + ", chosen" : key, role: "tab", hover: s => s.bg(t.hover) })
           .h(24).flex_1().rounded(6)
           .text_color(key === this.group ? t.foreground : t.muted)
           .when(key === this.group, el => el.bg(t.selected)).child(key))))
-      .child(grid(ICON_GROUPS[this.group], 12, key => tile(key, key === this.icon, () => this.setIcon(key))
-        .tooltip(key).child(customMark(key, key === this.icon ? this.fill() : t.muted, 16))))
+      .child(grid("icons", ICON_GROUPS[this.group], key => key === this.icon, key => tile(key, key, key === this.icon, () => this.setIcon(key))
+        .child(customMark(key, key === this.icon ? this.fill() : t.muted, 16))))
       .child(h_flex().items_center().justify_between().child(C.button(t, "icon-default", "Default icon", () => this.setIcon(null)))
         // 4 px over and under the text keep the one line of this Textarea in the middle.
         .child(C.field(t, this.emoji).w(138).h(30).py(4).flex_none())
@@ -339,9 +363,8 @@ export default class Appearance {
           () => this.setIcon(this.icon.tint ? path : { tint: path })).self_start()
         : div().text_color(problem ? t.ansi1 : t.dim).text_size(11)
           .child(problem || "Emoji and SVG, PNG or JPEG files keep their colors."))
-      .child(div().flex_1())
       .child(h_flex().gap(8).items_center()
-        .child(C.button(t, "reset", "Reset to default", () => {
+        .child(C.button(t, "reset", "Reset", () => {
           this.setIcon(null);
           this.setColor(this.target.folder ? null : automatic(this.target.id));
         }))

@@ -2,7 +2,7 @@
 
 How busy each machine is, right under its name in the Spaces sidebar: CPU, GPU, RAM and disk, with power and temperature. This computer and every connected machine, on macOS, Linux and Windows, with nothing installed on the other machines.
 
-![The Spaces sidebar with a row of CPU, GPU, RAM and SSD figures, power and temperature under This computer](images/machine-stats.webp)
+![The Spaces sidebar with a row of CPU, GPU, RAM and SSD figures, and power and temperature on the Spaces heading](images/machine-stats.webp)
 
 ## What the row shows
 
@@ -19,7 +19,7 @@ CPU, GPU, RAM and the disk each have an icon, a figure and a thin load bar under
 
 On Linux and Windows with several NVIDIA GPUs, the row shows the average of the available loads. On Linux the temperature stays the CPU's when the machine can read it. Without it, and on Windows, it is the hottest GPU's. GPU power is the sum across devices. If a device lacks a power reading, only CPU power can contribute to the header.
 
-With only this computer there is no machine header in the sidebar, so the row comes under a "This computer" label of its own.
+With only this computer there is no machine header in the sidebar. The row is then at the top of the list, and power and temperature are on the **Spaces** heading above it.
 
 ## The detail card
 

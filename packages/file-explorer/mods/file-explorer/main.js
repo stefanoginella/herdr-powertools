@@ -4,7 +4,8 @@
 // Each entry has its file type's icon; what its repository ignores is faded, and a folder with
 // changes inside has a dot. Right-click an entry for its diff or external apps, to rename it,
 // duplicate it, move it to the Trash or make a new file or folder by it (menu.js). Right-click
-// the header or the room under the list for the project and the folder shown.
+// the header or the room under the list for the project and the folder shown. Space and M open the
+// menu of the row the keyboard is on.
 // Drag an entry onto a folder, or under the list for the top folder, to move it, or onto a
 // terminal to paste its path there: its name follows the pointer (Herdr's own file drag).
 // Cmd-click (Ctrl-click off macOS) and Shift-click select several rows (selection.js), and so do
@@ -16,12 +17,13 @@
 // of one, when there were several); `file-explorer.copy-path` and
 // `file-explorer.copy-relative-path` copy the selected rows' paths; `file-explorer.delete` moves
 // them to the Trash, or where there is none, asks and deletes them for good.
+// `file-explorer.new-file`, `file-explorer.new-folder` and `file-explorer.rename` ask for a name.
 // Modified from Herdr's `files` mod (version 0.1.16, Apache-2.0): see NOTICE at the repository root.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, watchFolder, pickFiles, theme, settings, window, props, layout, openOverlay, notify, nextCommand, keys, checking, run, shared, setShared } from "herdr";
 import Menu, { any } from "./menu.js";
-import Naming from "./naming.js";
+import Naming, { askName } from "./naming.js";
 import Confirm, { askToDelete } from "./confirm.js";
 import { toggle, range, ordered, prune, outermost, landing, plan, steps, undoOf, names } from "./selection.js";
 import { fileIcon, folderIcon } from "./icons.js";
@@ -48,6 +50,11 @@ const UNDO_FOR = 5 * 60000;
 // After a single click on a file, when the tree takes the keyboard back (holdKeys()): Herdr gives
 // it to the window as the editor's pane becomes the focused one, on its next draw.
 const KEEP_AFTER = [50, 250];
+// When a menu that Space or M opened last went without giving the keyboard back, and how long after it one
+// `focus` from Herdr is not answered (takeKeys()). For every copy of this mod: the menu is another
+// copy than the panel, and copies share what a module holds.
+let passedAt = 0;
+const PASS_FOR = 500;
 const NONE = new Set();
 
 // Herdr 0.1.21 uses AppKit and the Windows system setting for click counts.
@@ -79,10 +86,26 @@ function inSheet() {
   return walk(layout(), false) === true;
 }
 
+// Whether this mod is on the screen: a block of the layout that is not hidden and not behind another
+// child of its stack, or a pane of the tab shown. A stack shows the child that `active` names, or its
+// first visible one when that is hidden.
+function onScreen() {
+  const shows = node => {
+    if (node.hidden) return false;
+    if (node.content?.mod === MOD || (node.floating ?? []).some(child => shows(child))) return true;
+    const visible = (node.children ?? []).filter(child => !child.hidden), active = visible.find(child => child.id === node.active);
+    return (node.type !== "stack" ? visible : active ? [active] : visible.slice(0, 1)).some(child => shows(child));
+  };
+  const root = layout();
+  return Boolean(root && shows(root)) || panes().some(p => p.mod === MOD && p.tab === focused()?.tab);
+}
+
 // What a folder shows for the changes inside it: the one kind they all are, a conflict if there
 // is one, else "M".
 const mix = (a, b) => (!a || a === b ? b : a === "U" || b === "U" ? "U" : "M");
 const markColor = (t, mark) => (mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked);
+// The same in words, for the tooltip of a folder's dot. "M" stands for several kinds too.
+const MARK_SAYS = { A: "Has new files", D: "Has deleted files", U: "Has conflicts", M: "Has changed files" };
 
 // What went wrong, as a toast's title.
 function failed(r) {
@@ -295,6 +318,7 @@ export default class Files extends View {
     if (Other) {
       this.other = new Other();
       this.other.init(cx);
+      this.refocus = p.refocus === true;
       return;
     }
     this.handle = cx.focus_handle();
@@ -331,12 +355,36 @@ export default class Files extends View {
       for (;;) {
         const command = await nextCommand();
         if (command === "undo") this.undo(cx);
-        if (command === "focus") { this.handle.focus(); cx.notify(); }
+        if (command === "focus") this.takeKeys(cx);
         if (command === "reveal") this.reveal(cx);
         if (command === "copy-path" || command === "copy-relative-path") this.copySelected(cx, command === "copy-relative-path");
         if (command === "delete") this.removeSelected(cx);
+        if (command === "new-file" || command === "new-folder") this.nameNew(command === "new-file" ? "file" : "folder");
+        if (command === "rename") this.nameAgain();
       }
     });
+  }
+
+  // A menu or a dialog goes. What the keyboard opened (`refocus`) gives it back to the tree, a
+  // dialog that such a menu opened too. Not the menu after a click beside it, when the keyboard is for
+  // what was clicked, or after a choice that opened something, when it is for that (`back`, menu.js).
+  async close() {
+    if (!this.refocus) return;
+    if (this.other.back === false) { passedAt = Date.now(); return; }
+    passedAt = 0;
+    // With the panel off the screen no copy hears the command, and Herdr shows an error.
+    if (onScreen()) run(`${MOD}.focus`);
+  }
+
+  // The command `focus`. Herdr sends it too: when `pane.go` comes to the panel, and from then on each
+  // time a popup or a dialog closes. The one it sends as a menu goes that did not give the keyboard
+  // back is not answered: it comes after a dialog the menu opened took the keyboard.
+  takeKeys(cx) {
+    const passed = Date.now() - passedAt < PASS_FOR;
+    passedAt = 0;
+    if (passed) return;
+    this.handle.focus();
+    cx.notify();
   }
 
   // Refreshes when it is time to: the window came back to the front after something changed,
@@ -513,7 +561,9 @@ export default class Files extends View {
   }
 
   // The menu is this mod again, as a popup (menu.js). No entry means the project alone.
-  menu(entry) {
+  // `refocus`: opened with Space or M, so the tree takes the keyboard back after it (close()). It opens
+  // at the pointer then too: Herdr tells a mod where a row is only with an event of the mouse.
+  menu(entry, refocus = false) {
     this.pendingPreview = null;
     if (!this.root) return;
     const project = this.top ?? this.root;
@@ -523,8 +573,33 @@ export default class Files extends View {
       // Several selected: all of them (Copy path), and the outermost (the Trash, Copy).
       ...(entry?.paths ? { paths: entry.paths, selection: entry.selection } : {}),
     };
-    // A popup is as tall as its items; height is only the most.
-    if (any(m)) openOverlay({ mod: MOD, kind: "popup", width: 236, height: 620, props: { menu: m } });
+    // A popup is as tall as its items; height is only the most. Wider where there is no Trash:
+    // "Delete permanently…" and its key are the longest row.
+    if (any(m)) openOverlay({ mod: MOD, kind: "popup", width: ops.canTrash(this.on) ? 236 : 276, height: 620, props: { menu: m, refocus } });
+  }
+
+  // The menu of the row `path`: on a right-click, and on Space and M while the keyboard is on it.
+  rowMenu(path, cx, refocus = false) {
+    const sel = this.selection ?? NONE;
+    // One of several selected: the menu is for all of them.
+    if (sel.size > 1 && sel.has(path)) {
+      const paths = ordered(this.tree, sel);
+      const selection = outermost(paths).map(p => ({ path: p, dir: Boolean(this.entry(p)?.dir) }));
+      return this.menu({ paths, selection }, refocus);
+    }
+    // Any other row is selected alone, and has its own menu.
+    if (this.selection?.size) this.selection = new Set();
+    this.cursor = this.anchor = path;
+    cx?.notify();
+    // The marks and the ignore rules its folder was drawn with.
+    const { git, ignored: inside } = this.levels.get(ops.parent(path)), dir = this.entry(path)?.dir;
+    const absolute = ops.under(this.root, path), change = git.marks[absolute];
+    const ignored = inside || git.ignored.has(absolute);
+    const diff = !dir && change ? { root: git.checkout, path: change.path, group: change.group } : null;
+    // A file git has: not one it ignores, and not a new one (mark A), which no commit changed.
+    const tracked = !dir && git.root && !ignored && change?.mark !== "A" && absolute.startsWith(`${git.root}/`);
+    const history = tracked ? { root: git.checkout, path: absolute.slice(git.root.length + 1) } : null;
+    this.menu({ path, dir, diff, history }, refocus);
   }
 
   // Runs what the menu, a dialog, a drop or a key asked for (ops.js), then shows what became of
@@ -707,6 +782,29 @@ export default class Files extends View {
       ? { op: "trash", root: this.root, on: this.on, from: paths[0] }
       : { op: "trash", root: this.root, on: this.on, paths }, cx);
     else askToDelete(this.root, this.on, paths.map(path => ({ path, dir: Boolean(this.entry(path)?.dir) })));
+  }
+
+  // The keys `file-explorer.new-file` and `file-explorer.new-folder`: in the keyboard's row when that
+  // is a folder, next to it when it is a file, as in the row's menu. With no row, in the folder shown.
+  nameNew(make) {
+    if (!this.root || !this.handle.is_focused()) return;
+    const path = this.tree.includes(this.cursor) ? this.cursor : null;
+    this.asking({ into: !path ? "" : this.entry(path)?.dir ? path : ops.parent(path), make });
+  }
+
+  // The key `file-explorer.rename`: the row selected, else the keyboard's row. Not of several, which
+  // have no Rename in their menu either.
+  nameAgain() {
+    if (!this.root || !this.handle.is_focused()) return;
+    const paths = this.chosen(false);
+    if (paths.length === 1) this.asking({ path: paths[0] });
+  }
+
+  // The dialog has the keyboard: neither a preview that waits nor holdKeys() must take it.
+  asking(naming) {
+    this.pendingPreview = null;
+    this.opens = (this.opens ?? 0) + 1;
+    askName({ root: this.root, on: this.on, ...naming }, true);
   }
 
   // Takes back the last move, rename or Trash, once.
@@ -998,6 +1096,15 @@ export default class Files extends View {
       return;
     }
     if (Object.values(m).some(Boolean)) return;
+    // Still held from the menu or the dialog that gave the tree the keyboard.
+    if (e.is_held && (e.key === "enter" || e.key === "escape")) return cx.stop_propagation();
+    // Space and M: the menu a right-click on the row opens. With no row, the one of the room under the list.
+    if (e.key === "space" || e.key === "m") {
+      this.opens = (this.opens ?? 0) + 1; // The menu has the keyboard: holdKeys() must not take it.
+      if (path) { this.scroll.scroll_to_item(at); this.rowMenu(path, cx, true); } else this.menu(null, true);
+      cx.stop_propagation();
+      return;
+    }
     let next = path;
     if (e.key === "escape") {
       // The keyboard goes to the pane: a single click's taking it back (holdKeys()) is over.
@@ -1030,6 +1137,8 @@ export default class Files extends View {
   // ignored folder, git: marks from the enclosing repo, shown: the row to highlight (shown()) }
   rows(prefix, depth, out, t, s) {
     if (out.length >= TOTAL || depth > 40) return out;
+    // Kept for the menus of the rows in it (rowMenu()).
+    (this.levels ??= new Map()).set(prefix, s);
     const d = this.drag, aim = this.over?.dir ?? null, sel = this.selection ?? NONE;
     // Faded while dragged: the entry pressed, or all those a drag of several takes.
     const dragged = d?.moving && !d.out ? new Set((d.items ?? [d]).map(i => i.path)) : NONE;
@@ -1066,23 +1175,7 @@ export default class Files extends View {
         // The drop is on this row, wherever the last move was seen. A drop from Finder never
         // gets here: on_drop runs first, and stops the release.
         .on_mouse_up("left", (e, cx) => { this.aim(into, cx); this.release(cx, path, e.click_count, Boolean(e.modifiers?.alt)); })
-        .on_mouse_down("right", (_e, cx) => {
-          // One of several selected: the menu is for all of them.
-          if (sel.size > 1 && sel.has(path)) {
-            const paths = ordered(this.tree, sel);
-            const selection = outermost(paths).map(p => ({ path: p, dir: Boolean(this.entry(p)?.dir) }));
-            return this.menu({ paths, selection });
-          }
-          // Any other row is selected alone, and has its own menu.
-          if (this.selection?.size) this.selection = new Set();
-          this.cursor = this.anchor = path;
-          cx?.notify();
-          const diff = !entry.dir && change ? { root: git.checkout, path: change.path, group: change.group } : null;
-          // A file git has: not one it ignores, and not a new one (mark A), which no commit changed.
-          const tracked = !entry.dir && git.root && !ignored && change?.mark !== "A" && absolute.startsWith(`${git.root}/`);
-          const history = tracked ? { root: git.checkout, path: absolute.slice(git.root.length + 1) } : null;
-          this.menu({ path, dir: entry.dir, diff, history });
-        })
+        .on_mouse_down("right", (_e, cx) => this.rowMenu(path, cx))
         .on_drop((e, cx) => this.dropped(e.paths, into, cx))
         .child(entry.dir ? svg(`mods/file-explorer/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(image(icon).size(14).flex_none().when(ignored, el => el.opacity(0.45)))
@@ -1090,8 +1183,10 @@ export default class Files extends View {
         .when(Boolean(entry.repo) && ignored, el => el.child(div().id(`repo-${path}`).size(14).flex_none()
           .tooltip("Nested Git repository · ignored by the enclosing repository")
           .child(image("mods/file-explorer/icons/git.svg").size(14))))
-        // A file says what happened to it; a folder only that something inside changed.
-        .when(Boolean(mark), el => el.child(entry.dir ? div().size(7).mx(1).flex_none().rounded(4).bg(markColor(t, mark)) : div().text_size(11).text_color(markColor(t, mark)).child(mark))));
+        // A file says what happened to it; a folder that something inside changed, and what in its
+        // tooltip. The pointer finds that over the row's height, not only over the dot.
+        .when(Boolean(mark), el => el.child(entry.dir ? h_flex().id(`dot-${path}`).w(9).h_full().flex_none().items_center().justify_center()
+          .tooltip(MARK_SAYS[mark]).child(div().size(7).flex_none().rounded(4).bg(markColor(t, mark))) : div().text_size(11).text_color(markColor(t, mark)).child(mark))));
       if (entry.dir && open) this.rows(path, depth + 1, out, t, { ...s, parent: entry.name, ignored: !entry.repo && ignored, git: entry.repo ? nested ?? EMPTY_GIT : git });
     }
     return out;
@@ -1183,6 +1278,7 @@ export default class Files extends View {
           (this.on ?? null) === reveal.on) this.reveal(cx);
     });
     this.tree = [];
+    this.levels = new Map();
     const highlight = this.handle.is_focused() ? this.cursor ?? shown ?? this.entries.get("")?.[0]?.name : shown;
     // What a drag from a row of several selected hands a terminal: all of their paths.
     const dragAll = this.root && this.selection.size > 1 ? outermost([...this.selection]).map(p => ops.under(this.root, p)) : null;

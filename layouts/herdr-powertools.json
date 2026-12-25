@@ -551,7 +551,7 @@
                 "mod": "back-and-forward"
               },
               "size": {
-                "px": 76
+                "px": 58
               }
             },
             {
@@ -570,22 +570,31 @@
           ]
         },
         {
-          "id": "search-keys",
-          "type": "block",
-          "content": {
-            "mod": "project-search",
-            "props": {
-              "keys": true,
-              "show": {
-                "stack": "panel-body",
-                "child": "search",
-                "panel": "panel"
-              }
-            }
-          },
+          "id": "search-keys-row",
+          "type": "row",
           "size": {
             "px": 0
-          }
+          },
+          "children": [
+            {
+              "id": "search-keys",
+              "type": "block",
+              "content": {
+                "mod": "project-search",
+                "props": {
+                  "keys": true,
+                  "show": {
+                    "stack": "panel-body",
+                    "child": "search",
+                    "panel": "panel"
+                  }
+                }
+              },
+              "size": {
+                "px": 0
+              }
+            }
+          ]
         },
         {
           "id": "holiday-goodies",

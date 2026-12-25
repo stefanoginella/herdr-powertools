@@ -99,7 +99,7 @@ export default class ReviewNotes {
 
   render(cx) {
     const t = theme(), i = this.info;
-    const panel = v_flex().id("review-notes").track_focus(this.handle).w_full().h_full().min_h(0).p(18).gap(9)
+    const panel = v_flex().id("review-notes").track_focus(this.handle).w_full().h_full().min_h(0).p(18).gap(12)
       .bg(t.popover).text_color(t.foreground).text_size(12.5);
     const title = (s) => h_flex().flex_none().gap(8).items_center()
       .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(s)).child(C.esc(t, () => closeOverlay(this.id)));
@@ -122,10 +122,10 @@ export default class ReviewNotes {
     return panel.child(title("Review notes · " + review.branchName(i.source.branch)))
       .child(div().text_color(t.dim).child("Reviewed revision " + i.tip.slice(0, 12)))
       .child(div().flex_1().min_h(0).relative().child(v_flex().id("review-note-list").absolute().inset_0().overflow_y_scroll().gap(8)
-        .when(!notes.length, (e) => e.child(C.message(t, "Click a changed line to add a note.")))
+        .when(!notes.length, (e) => e.child(C.message(t, "Click a changed line to add a note")))
         .children(notes.map((n) => {
           const c = this.checked.get(n.id), loc = c?.line || n.anchor.line;
-          const status = c?.stale ? "Outdated" : c?.error ? "Could not verify" : c?.line ? "" : "Checking…";
+          const status = c?.stale ? "Outdated" : c?.error ? "Couldn't verify" : c?.line ? "" : "Checking…";
           const at = n.path + ":" + loc + " (" + n.anchor.side + ")", ready = Boolean(c?.line), path = div().truncate().child(at);
           // The path is the checkbox's label, cut at the room it has in this dialog. A disabled
           // checkbox is dimmed: there the path is beside it, and stays readable.

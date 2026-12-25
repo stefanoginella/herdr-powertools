@@ -6,7 +6,7 @@
   },
   "palette": [
     {
-      "title": "Hide Names / Show Names",
+      "title": "Hide names / Show names",
       "command": "hide-names.toggle",
       "group": "View",
       "words": "hide names screenshot privacy alias show fake"

@@ -158,7 +158,7 @@ test("Escape closes an open launcher form or the Restore question before the dia
   };
   const field = { new: ({ value }) => ({ value: () => value, focus: () => { keyboard = "field"; } }) };
   const mod = view(new URL("./main.js", import.meta.url), {
-    apps, C: controls(node), theme: () => ({}), settings: () => ({}), shared: () => undefined, appHome: () => "/demo",
+    apps, C: controls(node), theme: () => ({}), settings: () => ({}), shared: () => undefined, layoutOptions: () => ({}), appHome: () => "/demo",
     writeTextFile: () => new Promise((resolve, reject) => { write = { resolve, reject }; }),
     div: node, h_flex: node, v_flex: node, icon: node, caption: node, card: node, heading: node, input: node, row: node, toggle: node,
     button: (_t, id, _label, action) => { buttons.set(id, action); return node(); }, InputState: field, TextareaState: field,
@@ -230,27 +230,59 @@ test("Escape closes an open launcher form or the Restore question before the dia
   escape();
   assert.deepEqual([step, closed], [false, 2]);
   step = true;
-  mod.section = "tabs";
+  mod.section = "features";
   escape();
   assert.deepEqual([step, closed], [true, 3]);
 });
 
-test("timeout changes use the runner's key and reject stale or invalid input", () => {
-  const state = new Map();
-  const mod = view(new URL("./main.js", import.meta.url), {
-    shared: k => state.get(k), setShared: (k, v) => state.set(k, v),
-  });
+test("the timeout goes by 5 minutes, and by 1 below 5, from the value that is saved now", () => {
+  const state = new Map(), key = "quick-actions.timeoutMin", made = new Map();
+  const node = () => {
+    const el = { calls: {} };
+    const proxy = new Proxy(el, { get: (_, method) => method === "calls" ? el.calls : a => {
+      if (method === "id") made.set(a, el);
+      el.calls[method] = a;
+      return proxy;
+    } });
+    return proxy;
+  };
+  // The real control, as a dialog draws it: a stop of Tab with a role and a label.
+  const button = { new: id => node().id(id) };
+  const C = functionsFrom(new URL("./controls.js", import.meta.url), { div: node, h_flex: node, v_flex: node, svg: node, Button: button,
+    checking: () => false, keys: () => [], props: () => ({ overlay: "o1" }) }, ["control", "chrome"]);
+  const { stepper } = functionsFrom(new URL("./ui.js", import.meta.url), { C, div: node, h_flex: node, v_flex: node, svg: node }, ["stepper"]);
+  const shown = [];
+  const mod = view(new URL("./main.js", import.meta.url), { shared: k => state.get(k), setShared: (k, v) => state.set(k, v),
+    div: node, h_flex: node, v_flex: node, card: node, row: node, button: node, caption: node,
+    stepper: (...args) => { shown.push(args[3]); return stepper(...args); } });
   const { cx } = events();
-  let input = "0";
-  mod.timeout = { value: () => input, set_value: v => { input = v; } };
-  mod.saveTimeout(cx);
+  const draw = () => { made.clear(); mod.quick({}); return shown.at(-1); };
+  const press = id => { draw(); made.get(id).calls.on_click?.({}, cx); return draw(); };
+
+  assert.equal(draw(), "30 min"); // Nothing is saved before a press.
   assert.equal(state.size, 0);
-  input = "4.5"; mod.saveTimeout(cx);
-  assert.equal(state.get("quick-actions.timeoutMin"), 4.5);
-  state.set("quick-actions.timeoutMin", 12);
-  input = "8"; mod.saveTimeout(cx);
-  assert.equal(input, "12");
-  assert.equal(state.get("quick-actions.timeoutMin"), 12);
+  const { calls } = made.get("timeout-less");
+  assert.deepEqual([calls.tab_stop, calls.accessibility_label, calls.tooltip],
+    [true, "Background job timeout, 30 min. Decrease to 25 min", "Decrease to 25 min"]);
+  assert.equal(press("timeout-more"), "35 min");
+  assert.equal(state.get(key), 35);
+  const down = from => { state.set(key, from); press("timeout-less"); return state.get(key); };
+  const up = from => { state.set(key, from); press("timeout-more"); return state.get(key); };
+  // A value between two steps, saved by an older version, goes to the next one on that side.
+  assert.deepEqual([10, 7, 5, 4.5, 2, 1, 0.5].map(down), [5, 5, 4, 4, 1, 1, 0.5]);
+  assert.deepEqual([0.5, 1, 4, 4.5, 5, 7, 10].map(up), [1, 2, 5, 5, 10, 10, 15]);
+  // At the shortest the button does nothing, and is not disabled: it would lose the keyboard.
+  state.set(key, 1);
+  draw();
+  const least = made.get("timeout-less").calls;
+  assert.deepEqual([least.on_click, least.disabled, least.opacity, least.tooltip], [undefined, undefined, 0.4, "1 min is the shortest"]);
+  // Another dialog changed it since this one was drawn: a press goes on from there.
+  state.set(key, 30);
+  draw();
+  const more = made.get("timeout-more").calls.on_click;
+  state.set(key, 60);
+  more({}, cx);
+  assert.equal(state.get(key), 65);
 });
 
 test("double-click extensions can be applied, corrected and cleared", () => {
@@ -310,11 +342,12 @@ test("a birthday is typed with the month's name, saved as MM-DD and cleared", ()
 });
 
 test("Features switches share choices across layouts and keep the interval through off/on", () => {
-  const state = {}, controls = new Map();
+  const state = {}, controls = new Map(), groups = [];
   const el = new Proxy({}, { get: () => () => el });
   const mod = view(new URL("./main.js", import.meta.url), {
     shared: key => state[key], setShared: (key, value) => { state[key] = value; },
-    layoutOptions: () => ({}), div: () => el, v_flex: () => el, h_flex: () => el, card() {}, caption() {}, heading() {}, row() {}, input() {},
+    layoutOptions: () => ({}), div: () => el, v_flex: () => el, h_flex: () => el, caption() {}, input() {},
+    heading: (_t, text) => { groups.push([text]); }, card: (_t, rows) => { groups.at(-1).push(...rows); }, row: (_t, title) => title,
     button: (_t, id) => controls.set(id, {}),
     toggle: (_t, id, label, on, click) => controls.set(id, { on, click }),
     segmented: (_t, id, choices, value, click) => controls.set(id, { choices, value, click }),
@@ -327,6 +360,13 @@ test("Features switches share choices across layouts and keep the interval throu
   assert.deepEqual(Array.from(refresh.choices, c => c[0]), ["10", "30", "60"]);
   assert.equal(refresh.value, "10");
   assert.ok(controls.has("save-birthday"));
+  // Each feature is under the part of the window it shows in.
+  assert.deepEqual(groups.map(group => group.slice(0, 3)), [["Sidebar", "Agent Usage", "Machine Stats"], ["Right panel", "Issues", "Database Explorer"],
+    ["Tabs and pane headers", "Toolbar labels", "Holiday Goodies"], ["Status bar", "Spotify Mini"]]);
+  // The labels are no feature: their switch has a key of its own, and is off at first.
+  assert.equal(controls.get("toolbar-labels").on, false);
+  controls.get("toolbar-labels").click();
+  assert.deepEqual(state, { "tabs-names.toolbarLabels": true });
   refresh.click("30");
   for (const k of keys) {
     const control = controls.get("feature-" + k);
@@ -363,4 +403,49 @@ test("the embedded Collection switch uses the same mode preference as Agent Usag
   collectionSettings({});
   flip();
   assert.equal(state["agent-usage.simpleMode"], true);
+});
+
+test("the title and the X stay above the page that scrolls, on every page", () => {
+  const byId = new Map(), bars = new Map();
+  const node = () => {
+    const inside = [];
+    let id;
+    const el = new Proxy({}, { get: (_, method) => method === "inside" ? inside : (a, b) => {
+      if (method === "id") byId.set(id = a, el);
+      if (method === "child" && a?.inside) inside.push(a);
+      if (method === "mode") bars.set(id, a);
+      if (method === "when" && a) b(el);
+      return el;
+    } });
+    return el;
+  };
+  const within = (el, id) => el === byId.get(id) || el.inside.some(child => within(child, id));
+  const { cx } = events();
+  for (const width of [880, 600]) for (const section of ["apps", "features", "quick", "usage"]) {
+    byId.clear();
+    const mod = view(new URL("./main.js", import.meta.url), { apps, C: controls(node), theme: () => ({}), settings: () => ({}), shared: () => undefined, layoutOptions: () => ({}),
+      div: node, h_flex: node, v_flex: node, icon: node, button: node, caption: node, card: node, heading: node, input: node, row: node, toggle: node, segmented: node, stepper: node,
+      window: { viewport_size: () => ({ width, height: 700 }) } });
+    Object.assign(mod, { section, platform: "macos", overlay: "o1", doc: apps.readApps(null), handle: {},
+      usage: { tabs: () => node().id("tabs"), content: node, pageId: () => "models", hasStep: () => false } });
+    const root = mod.render(cx), id = `body-${section}${section === "usage" ? "-models" : ""}`;
+    assert.ok(within(root, "close-settings"), section);
+    assert.equal(within(byId.get(id), "close-settings"), false, section);
+    assert.equal(byId.has("tabs"), section === "usage");
+    assert.equal(bars.get(id), "always", section);
+  }
+});
+
+test("a switch has the name of its row in both states", () => {
+  const el = new Proxy({}, { get: () => () => el }), labels = [], state = {};
+  const mod = view(new URL("./main.js", import.meta.url), { apps, shared: key => state[key], setShared: (key, value) => { state[key] = value; },
+    div: () => el, v_flex: () => el, h_flex: () => el, card: () => el, row: () => el, button: () => el, heading: () => el, caption: () => el, layoutOptions: () => ({}),
+    toggle: (_t, _id, label, on, click) => { labels.push([label, on]); return click; } });
+  mod.doc = apps.readApps(JSON.stringify({ apps: [custom] }));
+  mod.appRow({}, custom, 0, true);
+  mod.appRow({}, custom, 0, false);
+  mod.features({});
+  state["tabs-names.toolbarLabels"] = true;
+  mod.features({});
+  assert.deepEqual(labels, [["Studio", true], ["Studio", false], ["Toolbar labels", false], ["Toolbar labels", true]]);
 });

@@ -8,7 +8,8 @@
 // A result opens in the tab's editor (the `file-editor` mod) with the match selected. Drag one
 // onto a terminal to paste its path; right-click it for more (menu.js). With the replace row
 // open every match shows what it becomes: replace one, a file's, or all of them. The files are
-// written at once, and the last replace can be taken back from here.
+// written at once, and the last replace can be taken back from here. Space and M open the menu of
+// the row the keyboard is on.
 //
 // Others ask for a search through shared state, then run the command `project-search.open`:
 //   project-search.ask  { query?, to?, folder?, on?, focus?, at }
@@ -20,10 +21,10 @@
 // { root, on }: a folder to search whatever pane has the focus.
 //
 // Key commands (keys.json): toggle, open, next, prev (to the next result, from anywhere), undo (the
-// last replace), and for the panel's own keys: list, tab, back-tab, older, newer.
+// last replace), and for the panel's own keys: list, tab, back-tab, older, newer, replace-all.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, exec, theme, settings, props, openOverlay, notify, nextCommand, run, shared, setShared, home, checking, layout } from "herdr";
+import { spaces, panes, focused, exec, theme, settings, props, openOverlay, notify, nextCommand, run, shared, setShared, home, checking, layout, keys, window } from "herdr";
 import Menu from "./menu.js";
 import Confirm from "./confirm.js";
 import * as search from "./search.js";
@@ -31,6 +32,7 @@ import * as ops from "./ops.js";
 import * as external from "./external-apps.js";
 import * as fieldKeys from "./fieldkeys.js";
 import * as C from "./controls.js";
+import { formatShortcut } from "./shortcut.js";
 
 const MOD = "project-search";
 // The mod that shows a file, one pane a tab, and what it reads in shared state (its header).
@@ -54,6 +56,11 @@ const HISTORY = 30;
 const UNDO_MOST = 24000000;
 // The panel may not be drawn yet when it is asked to take the keyboard: it is tried again.
 const REFOCUS = [150, 450];
+// When a menu closed whose choice, or a click beside it, gave the keyboard to something else, and how
+// long after it one `focus` from Herdr is not answered (takeKeys()). For every copy of this mod: the
+// menu is another copy than the panel, and copies share what a module holds.
+let passedAt = 0;
+const PASS_FOR = 500;
 // How long a folder's repository is remembered.
 const TOP_FOR = 60000;
 const ICON = {
@@ -78,6 +85,14 @@ function findBlock(node, id) {
     if (match) return match;
   }
   return null;
+}
+
+// The key bound to "Replace all…", for its button. Only a key of a section that counts in the list or
+// in a field.
+function replaceKey() {
+  const bound = keys().filter((k) => k.action === `${MOD}.replace-all` && !k.keys.includes(" "));
+  const key = [`mod:${MOD}`, `mod:${MOD} > Input`, `layout:${shared("layout")}`, "global"].map((section) => bound.find((k) => k.section === section)).find(Boolean);
+  return key ? formatShortcut(key.keys, window()?.platform === "macos") : "";
 }
 
 // Whether the panel's block in the layout (this mod's, not the keys-only one) is inside the
@@ -108,6 +123,7 @@ export default class ProjectSearch extends View {
     if (Other) {
       this.other = new Other();
       this.other.init(cx);
+      this.refocus = p.refocus === true;
       return;
     }
     // The copy that only listens for the key (see the header).
@@ -124,6 +140,10 @@ export default class ProjectSearch extends View {
           const name = await nextCommand();
           if (name === "open") this.summon(p.show);
           if (name === "toggle") this.toggle(p.show, cx);
+          // `pane.go` came here on its way down, which it can only when the block has a width: Herdr
+          // takes it for a panel, though it is 0 px tall. In the Power Tools layout it has none. Up from
+          // it is the nearest pane or panel, not always the one that had the keyboard.
+          if (name === "focus") run("pane.go", { direction: "up" });
         }
       });
       return;
@@ -182,9 +202,24 @@ export default class ProjectSearch extends View {
   }
 
   // The panel is going (or the app): the fields are kept for the next time.
+  // A menu or a question that the keyboard opened goes: the list takes the keyboard back, since Herdr
+  // gives it to the focused pane. Not after a click beside the menu, when it is for what was clicked,
+  // or after a choice that opened something, when it is for that (`back`, menu.js).
   async close() {
+    if (this.other?.back === false) passedAt = Date.now();
+    else if (this.refocus) run(`${MOD}.list`);
     if (!this.other && !this.keysOnly) this.keep();
     if (this.search && !this.search.stopped) await ops.stop(this.search.id, this.search.on);
+  }
+
+  // The command `focus`. Herdr sends it when `pane.go` comes to the panel, and from then on each time a
+  // popup or a dialog closes. The one it sends as a menu goes that gave the keyboard to something else
+  // is not answered. With no rows the query takes the keyboard: there is nothing in the list to be on.
+  takeKeys(cx) {
+    const passed = Date.now() - passedAt < PASS_FOR;
+    passedAt = 0;
+    if (passed) return;
+    if (this.rows().length) this.command("list", cx); else this.query.focus();
   }
 
   // The hidden copy's whole job: the panel is shown, and asked to take the keyboard unless
@@ -608,8 +643,9 @@ export default class ProjectSearch extends View {
     });
   }
 
-  // Every match listed: asked about first (confirm.js).
-  askAll() {
+  // Every match listed: asked about first (confirm.js). `refocus`: asked with the key, so the list takes
+  // the keyboard after the question (close()).
+  askAll(refocus = false) {
     if (!this.canReplace()) return;
     const r = this.result, plan = this.plan(), n = plan.reduce((sum, f) => sum + f.edits.length, 0);
     if (!n) return notify({ title: "Nothing to replace", body: "What these matches become is not known here" });
@@ -619,7 +655,7 @@ export default class ProjectSearch extends View {
       detail: `${becomes} The files are written at once.${r.capped ? " Only the matches listed are replaced: there are more." : ""} Undo is available while the original and replaced text fit in memory.`,
       button: "Replace",
       request: { op: "replace-all", ...this.target(r) },
-    } } });
+    }, refocus } });
   }
 
   // Takes the last replace back, once.
@@ -644,8 +680,10 @@ export default class ProjectSearch extends View {
     return { panel: this.panelId, revision: r.revision, root: r.root, on: r.on ?? null };
   }
 
-  // The menu is this mod again, as a popup (menu.js).
-  menu(f, m) {
+  // The menu is this mod again, as a popup (menu.js): on a right-click on a row, and on Space and M
+  // while the keyboard is on it (`refocus`: the list takes the keyboard back after it, close()).
+  // It opens at the pointer then too: Herdr tells a mod where a row is only with an event of the mouse.
+  menu(f, m, refocus = false) {
     const r = this.result;
     if (!r) return;
     this.cursor = m ? m.id : fileKey(f.path);
@@ -653,7 +691,7 @@ export default class ProjectSearch extends View {
     // A popup is as tall as its items; height is only the most.
     openOverlay({ mod: MOD, kind: "popup", width: 236, height: 530, props: { menu: {
       ...this.target(r), path: f.path, id: m?.id ?? null, line: m?.line ?? null, text: m?.full ?? null, replace,
-    } } });
+    }, refocus } });
   }
 
   // Runs what the menu or the dialog asked for (ops.js).
@@ -683,14 +721,21 @@ export default class ProjectSearch extends View {
   leave() {
     const f = focused(), pane = f?.pane ? panes().find((p) => p.pane === f.pane) : null;
     const field = this.field ? this.inputs()[this.field] : null;
-    if (pane?.mod === EDITOR) run(`${EDITOR}.focus`);
-    else if (field) field.blur();
+    if (pane?.mod === EDITOR) {
+      // Its pane first: after `pane.go`, Herdr has the panel for what holds the keyboard until then.
+      run("pane.focus", { pane: pane.pane });
+      run(`${EDITOR}.focus`);
+    } else if (field) field.blur();
     else if (pane) run("pane.focus", { pane: pane.pane });
   }
 
   // A key command (keys.json).
   command(name, cx) {
     if (name === "open") return this.focusQuery(cx);
+    if (name === "focus") return this.takeKeys(cx);
+    // Only while the list or a field has the keyboard: the menu and the question are copies of this mod,
+    // and the key counts in them too.
+    if (name === "replace-all") return this.field || this.handle.is_focused() ? this.askAll(true) : undefined;
     if (name === "next") return this.step(1);
     if (name === "prev") return this.step(-1);
     if (name === "undo") return this.unreplace(cx);
@@ -713,8 +758,9 @@ export default class ProjectSearch extends View {
   // the pane; the rest is for the list, while it has the keyboard.
   key(e, cx) {
     const m = e.modifiers ?? {};
+    // Enter and Escape still held from the menu that gave the list the keyboard do nothing.
     if (e.key === "escape") {
-      this.leave();
+      if (!e.is_held) this.leave();
       cx.stop_propagation();
       return;
     }
@@ -723,9 +769,11 @@ export default class ProjectSearch extends View {
     if (e.key === "down") { if (rows.length) this.show(rows[Math.min(rows.length - 1, at + 1)].key); }
     else if (e.key === "up") { if (at <= 0) this.query.focus(); else this.show(rows[at - 1].key); }
     else if (!row) return;
+    else if (e.key === "enter" && e.is_held) return cx.stop_propagation();
     else if (e.key === "enter") { if (row.m) this.open(row.f, row.m); else this.fold(row.f, !this.folded.has(row.f.path)); }
     else if (e.key === "left") { if (row.m) this.show(fileKey(row.f.path)); else this.fold(row.f, true); }
     else if (e.key === "right") { if (!row.m) this.fold(row.f, false); }
+    else if ((e.key === "space" || e.key === "m") && !m.shift && !m.platform) this.menu(row.f, row.m, true);
     else if (e.key === "backspace" && m.platform) this.dismiss(row.f, row.m);
     else return;
     cx.stop_propagation();
@@ -744,12 +792,13 @@ export default class ProjectSearch extends View {
     const field = (state, name) => Input.new(state).h(26).flex_1().min_w(60).px(8).rounded(6).border_1()
       .border_color(name === "query" && bad ? t.blocked : this.field === name ? t.accent : t.input).bg(t.background).text_size(12.5).text_color(t.foreground);
     const can = this.canReplace() && this.result.count > 0;
+    const key = o.replacing && can ? replaceKey() : "";
     // On a switch the pointer's press puts the keyboard in the query field. Used from the keyboard,
     // the switch keeps it: a click's event doesn't tell the two apart.
     const press = () => this.query.focus();
     // One of the search's switches: its sign, and what the sign means.
     const flag = (id, name, sign, says) => C.tool(t, id, sign, (cx) => this.flip(name, cx), { on: o[name], tip: says, name: says, press });
-    return v_flex().id("ps-form").flex_none().px(8).pt(8).pb(6).gap(6)
+    return v_flex().id("ps-form").flex_none().px(12).pt(8).pb(6).gap(6)
       .child(h_flex().gap(3).items_center()
         // Its icon is a chevron, 12 px as on the file rows.
         .child(C.icon(t, "ps-replacing", o.replacing ? ICON.down : ICON.right, o.replacing ? "Hide the replace row" : "Replace", (cx) => {
@@ -764,25 +813,25 @@ export default class ProjectSearch extends View {
         .child(flag("ps-regex", "regex", ".*", "Regular expression")))
       .when(o.replacing, (el) => el.child(h_flex().gap(3).items_center().pl(27)
         .child(field(this.to, "to"))
-        .child(C.icon(t, "ps-all", ICON.all, can ? "Replace all…" : "Replace all…: when the search is done", () => this.askAll(), { off: !can }))))
+        .child(C.icon(t, "ps-all", ICON.all, can ? `Replace all…${key && ` (${key})`}` : "Replace all…: when the search is done", () => this.askAll(), { off: !can }))))
       .when(o.details, (el) => el.child(v_flex().gap(6).pl(27)
         .child(field(this.include, "include"))
         .child(field(this.exclude, "exclude"))
         // Its square starts 5 px in, for the hover color: under the edge of the fields.
         .child(h_flex().child(C.checkbox(t, "ps-ignored", "Search ignored files too", o.ignored, (cx) => this.flip("ignored", cx),
-          { tip: "Also search what git ignores: node_modules, build output", press }).ml(-5).text_size(12).text_color(o.ignored ? t.foreground : t.muted)))));
+          { tip: "Also search what Git ignores: node_modules, build output", press }).ml(-5).text_size(12).text_color(o.ignored ? t.foreground : t.muted)))));
   }
 
-  // One line under the fields: what the list is, or why there is none.
+  // One line under the fields: what the list is, or why there is none. Blank with nothing typed.
   status(t) {
     const r = this.result, c = this.ctx, o = this.opt, query = this.query.value();
     const undo = this.undos.get(c?.key);
     const waiting = Boolean(this.running) || (Boolean(c?.auto) && Boolean(query) && !this.fresh() && !this.error);
     let text = "", color = t.dim;
-    if (!c) text = this.placed ? "No folder to search" : "";
+    if (!c) text = this.placed ? "No folder" : "";
     else if (this.busy) text = this.busy;
     else if (this.error && !waiting) { text = this.error.pattern ? `Not a pattern: ${this.error.text}` : this.error.text; color = t.ansi1; }
-    else if (!query) text = `In ${c.on ? `${c.on}: ` : ""}${c.name}`;
+    else if (!query) text = "";
     else if (!r) text = waiting ? "Searching…" : "Press ↩ to search";
     else {
       text = !r.count ? "No results" : `${count(r.count, "result", "results")} in ${count(r.files.length, "file", "files")}`;
@@ -790,7 +839,7 @@ export default class ProjectSearch extends View {
       if (waiting) text += " · searching…"; else if (!this.fresh()) text += " · ↩ to search again";
     }
     return h_flex().id("ps-status").h(26).flex_none().pl(12).pr(8).gap(4).items_center().border_b(1).border_color(t.border)
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(color).tooltip(text).child(text))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(color).when(Boolean(text), (el) => el.tooltip(text)).child(text))
       .when(Boolean(undo) && !this.busy, (el) => el.child(C.tool(t, "ps-undo", "Undo replace", (cx) => this.unreplace(cx), { tip: `Put back the ${count(undo.count, "match", "matches")} last replaced` })))
       .child(C.icon(t, "ps-details", ICON.more, o.details ? "Hide the filters" : "Filter the files searched", (cx) => {
         o.details = !o.details;
@@ -808,7 +857,8 @@ export default class ProjectSearch extends View {
       .child(C.icon(t, `ps-x-${id}`, ICON.x, "Dismiss", () => this.dismiss(f, m), { place: "row" }));
   }
 
-  // `s`: what every row needs. { root, on, replace: the list can be replaced now, mono }
+  // `s`: what every row needs. { root, on, replace: the list can be replaced now, near: a replacement
+  // is typed, mono }
   row(t, row, s) {
     const { f, m, key } = row, hot = this.hot === key, on = this.cursor === key;
     const base = (el) => el.flex_none().items_center().cursor_pointer()
@@ -824,16 +874,16 @@ export default class ProjectSearch extends View {
       .on_mouse_down("right", (_e, cx) => { this.menu(f, m); cx.notify(); });
     if (!m) {
       const folded = this.folded.has(f.path), dir = ops.parent(f.path);
-      return base(h_flex().id(`ps-f-${f.path}`).h(28).pl(8).pr(5).gap(6).rounded(7))
+      return base(h_flex().id(`ps-f-${f.path}`).h(28).px(8).gap(6).rounded(7))
         .on_click((_e, cx) => { this.fold(f, !folded); this.cursor = key; cx.notify(); })
         .child(svg(folded ? ICON.right : ICON.down).size(12).flex_none().text_color(t.dim))
         .child(div().min_w(0).truncate().text_color(t.foreground).child(ops.base(f.path)))
-        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(dir))
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(dir))
         .child(hot ? this.tools(t, f, null, s.replace && f.matches.some((o) => o.start >= 0 && typeof o.to === "string"))
           : C.badge(t, num(f.matches.length)));
     }
-    const becomes = s.replace && m.start >= 0 && typeof m.to === "string", p = search.pieces(m);
-    return base(h_flex().id(`ps-m-${m.id}`).h(24).pl(26).pr(5).gap(6).rounded(6))
+    const becomes = s.replace && m.start >= 0 && typeof m.to === "string", p = search.pieces(m, s.near);
+    return base(h_flex().id(`ps-m-${m.id}`).h(24).pl(26).pr(8).gap(6).rounded(6))
       .on_click((_e, cx) => { this.open(f, m); cx.notify(); })
       .child(h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().font_family(s.mono).text_size(12).text_color(t.muted)
         .child(div().flex_none().child(p.before))
@@ -843,7 +893,7 @@ export default class ProjectSearch extends View {
           .child(p.shown))
         .when(becomes && m.to !== "", (el) => el.child(div().flex_none().px(1).rounded(3).bg(tint(t.ansi2, "40")).text_color(t.foreground).child(clip(m.to.replace(/[\t\r\n]/g, " "), 120))))
         .child(div().flex_1().min_w(0).truncate().child(p.after)))
-      .child(hot ? this.tools(t, f, m, becomes) : div().flex_none().text_size(10.5).text_color(t.dim).child(String(m.line)));
+      .child(hot ? this.tools(t, f, m, becomes) : div().flex_none().text_size(10.5).text_color(t.muted).child(String(m.line)));
   }
 
   // Scrolled to within a screen of the end, the next PAGE rows are drawn, as "Show more" does.
@@ -859,7 +909,7 @@ export default class ProjectSearch extends View {
 
   list(t) {
     const r = this.result, rows = this.rows();
-    const s = { root: r?.root, on: r?.on ?? null, replace: this.canReplace(), mono: settings().font_family };
+    const s = { root: r?.root, on: r?.on ?? null, replace: this.canReplace(), near: this.opt.replacing && Boolean(this.to.value()), mono: settings().font_family };
     return v_flex().id("ps-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).p(6)
       // The wheel, and the release of the scrollbar dragged, near the end: more rows.
       .on_scroll_wheel((_e, cx) => this.reach(cx))
@@ -870,8 +920,8 @@ export default class ProjectSearch extends View {
         .child(C.link(t, "ps-more", `Show more (${num(rows.length - this.limit)} rows not shown)`, (cx) => { cx.stop_propagation(); this.limit += PAGE; this.grown = this.scroll.content_size().height; }))))
       .when(Boolean(r?.none) && r.want === this.want(), (el) => el.child(C.message(t, "No files match")))
       .when(!r && !this.query.value() && Boolean(this.ctx), (el) => el.child(C.message(t, this.ctx?.auto
-        ? "Type to search every file of the project. What git ignores is left out."
-        : "Type, then press ↩ to search this folder: it is not in a repository.")));
+        ? "Type to search every file of the project. What Git ignores is left out."
+        : "Type, then press ↩ to search this folder: it is not in a repository")));
   }
 
   render(cx) {

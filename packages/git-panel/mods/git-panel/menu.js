@@ -8,7 +8,8 @@
 //   "remote": { name ("origin/x"), sha, remote, short, local }   local: a local branch has that name
 //   "tag":    { name, sha, release? }
 //   "stash":  { ref, sha, subject }
-//   "file":   { path, mark, staged, work, both, untrackedOnly }  work: an uncommitted one (else a commit's);
+//   "file":   { path, mark, untracked, staged, work, both, untrackedOnly }  untracked: git doesn't have it yet;
+//                                               work: an uncommitted one (else a commit's);
 //                                               both: it has staged changes and others
 //   "work":   { staged, unstaged, untrackedOnly }  the counts; untrackedOnly describes the whole list
 //   "repo":   {}                                the header
@@ -17,6 +18,8 @@
 //                                               states: { root: how it stands } (main.js `stands`)
 //   "writer": { groups, writer }   who writes commit messages: choices() in write.js, and the chosen id
 //   "checkouts": { name, places }   choose a space using this local branch
+// `refocus` in it: M opened it, and the list takes the keyboard back when it closes, or when the dialog
+// it opened does, but not after a click beside it (main.js, close()).
 // ↑/↓ move, Enter runs, Esc closes. Drawn like Herdr's own menu.
 //
 // Nothing is run here (ops.js): a choice leaves a request for the panel, or opens a dialog
@@ -34,7 +37,7 @@ const ICON = {
   copy: `mods/${MOD}/copy.svg`, open: `mods/${MOD}/open.svg`, trash: `mods/${MOD}/trash.svg`, fetch: `mods/${MOD}/fetch.svg`,
   up: `mods/${MOD}/up.svg`, down: `mods/${MOD}/down.svg`, tag: `mods/${MOD}/tag.svg`, stash: `mods/${MOD}/stash.svg`,
   discard: `mods/${MOD}/discard.svg`, edit: "mods/workspace-chrome/square-pen.svg", branch: "mods/workspace-chrome/git-branch.svg",
-  history: "mods/workspace-chrome/clock.svg", graph: `mods/${MOD}/graph.svg`, write: `mods/${MOD}/write.svg`, folder: "mods/workspace-chrome/folder.svg", none: null, plus: "mods/workspace-chrome/plus.svg", minus: "mods/workspace-chrome/minus.svg", check: "mods/workspace-chrome/check.svg",
+  history: "mods/workspace-chrome/clock.svg", graph: `mods/${MOD}/graph.svg`, write: `mods/${MOD}/write.svg`, folder: "mods/workspace-chrome/folder.svg", plus: "mods/workspace-chrome/plus.svg", minus: "mods/workspace-chrome/minus.svg", check: "mods/workspace-chrome/check.svg",
 };
 const short = (sha) => sha.slice(0, 7);
 
@@ -46,7 +49,9 @@ const stands = (t, s) => h_flex().flex_none().gap(5).items_center().text_size(11
   .when(Boolean(s.ahead), (e) => e.child(div().child(`↑${s.ahead}`)))
   .when(Boolean(s.behind), (e) => e.child(div().child(`↓${s.behind}`)));
 
-// Rows: { label, icon, act, state?, chosen? (of a list that has one), rule? (a line above) } and { section, rule? } (a heading, not a choice).
+// Rows: { label, icon?, act, state?, chosen? (of a list that has one), rule? (a line above) } and { section, rule? } (a heading, not a choice).
+// `key`: the key that does the same on the row the menu is of. `away`: the choice takes the keyboard
+// elsewhere, to a pane, a window or a dialog.
 function rows(m) {
   const out = [];
   const at = { root: m.root, on: m.on };
@@ -54,14 +59,14 @@ function rows(m) {
   const ask = (r) => () => ops.request({ ...at, ...r });
   const copy = (label, text, rule) => ({ label, icon: "copy", rule, act: ask({ op: "copy", text }) });
   const web = (label, url, rule) => ({ label, icon: "open", rule, act: ask({ op: "url", url }) });
-  const naming = (n) => () => openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 214, props: { naming: { ...at, ...n } } });
-  const confirm = (c) => () => openOverlay({ mod: MOD, kind: "dialog", width: 440, height: c.request.op === "discard-all" ? 220 : 188, props: { confirm: c } });
-  const review = (branch) => ({ label: "Review branch…", icon: "graph", act: ask({ op: "choose-review-base", branch, tab: m.tab }) });
+  const naming = (n) => () => openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 214, props: { naming: { ...at, ...n }, refocus: m.refocus === true } });
+  const confirm = (c) => () => openOverlay({ mod: MOD, kind: "dialog", width: 440, height: c.request.op === "discard-all" ? 220 : 188, props: { confirm: c, refocus: m.refocus === true } });
+  const review = (branch) => ({ label: "Review branch…", icon: "graph", away: true, act: ask({ op: "choose-review-base", branch, tab: m.tab, refocus: m.refocus === true }) });
   const origin = m.remotes?.includes("origin") ? "origin" : m.remotes?.[0] ?? null;
   const here = { branch: m.branch ?? null };
   const inGraph = (rule) => ({ label: "Show in graph", icon: "graph", rule, act: ask({ op: "show", sha: m.sha }) });
   const discardAll = (rule) => ({
-    label: "Discard all…", icon: "discard", rule,
+    label: "Discard all…", icon: "discard", rule, away: true,
     act: confirm({
       title: "Discard all changes in this repository?",
       detail: m.untrackedOnly
@@ -80,20 +85,20 @@ function rows(m) {
     if (branches.length === 1) out.push(copy("Copy branch name", branches[0]));
     else for (const name of branches) out.push({ ...copy(`Copy ${name}`, name), tip: name });
     // What changed between the commit selected in the graph and this one, opened in Git Diff.
-    if (m.selected && m.selected !== m.sha) out.push({ label: "Compare with selected commit", icon: "graph", rule: true, act: ask({ op: "compare", sha: m.sha, with: m.selected, tab: m.tab }) });
+    if (m.selected && m.selected !== m.sha) out.push({ label: "Compare with selected commit", icon: "graph", rule: true, away: true, act: ask({ op: "compare", sha: m.sha, with: m.selected, tab: m.tab, refocus: m.refocus === true }) });
     // At the commit HEAD is on, a new branch can be switched to without touching a file.
-    out.push({ label: "New branch here…", icon: "branch", rule: true, act: naming({ what: "branch", at: m.sha, go: m.sha === m.head }) });
-    out.push({ label: "New tag here…", icon: "tag", act: naming({ what: "tag", at: m.sha }) });
+    out.push({ label: "New branch here…", icon: "branch", rule: true, away: true, act: naming({ what: "branch", at: m.sha, go: m.sha === m.head }) });
+    out.push({ label: "New tag here…", icon: "tag", away: true, act: naming({ what: "tag", at: m.sha }) });
     if (m.hub) out.push(web(`Open commit on ${WORDS.name}`, links.commit(m.hub, m.sha), true));
-    if (m.run?.state === "fail" && m.run.id) out.push({ label: `Show ${WORDS.step}…`, icon: "graph", act: ask({ op: "failure", run: m.run }) });
+    if (m.run?.state === "fail" && m.run.id) out.push({ label: `Show ${WORDS.step}…`, icon: "graph", away: true, act: ask({ op: "failure", run: m.run }) });
     // A pipeline has no name but its number: "Pipeline #7".
     const own = m.run?.name?.toLowerCase().startsWith(`${WORDS.run} #`);
     if (m.run) out.push(web(`Open ${WORDS.run}${own ? m.run.name.slice(WORDS.run.length) : ` (${m.run.name})`}`, m.run.url, !m.hub));
   } else if (m.kind === "branch") {
     const current = m.name === m.branch, tip = [[`refs/heads/${m.name}`, m.sha]];
     out.push({ section: m.name });
-    if (m.checkedOut) out.push({ label: "Go to open checkout", icon: "open", act: ask({ op: "open-checkout", branch: m.name }) });
-    if (!current) out.push({ label: "Switch to branch", icon: "check", act: ask({ op: "switch", branch: m.name, expect: { refs: tip } }) });
+    if (m.checkedOut) out.push({ label: "Go to open checkout", icon: "open", key: current ? null : "S", act: ask({ op: "open-checkout", branch: m.name }) });
+    if (!current) out.push({ label: "Switch to branch", icon: "check", key: m.checkedOut ? null : "S", act: ask({ op: "switch", branch: m.name, expect: { refs: tip } }) });
     if (m.upstream && !m.gone) {
       if (current) out.push({ label: `Pull from ${m.upstream}`, icon: "down", act: ask({ op: "pull", expect: here }) });
       else if (m.behind > 0 && m.ahead === 0 && m.remote && m.remoteBranch) {
@@ -106,12 +111,12 @@ function rows(m) {
       out.push({ label: `Push to ${origin} and track`, icon: "up", act: ask({ op: "push", branch: m.name, remote: origin, track: true, expect: { refs: tip } }) });
     }
     out.push(inGraph(true), review("refs/heads/" + m.name));
-    out.push({ label: "New branch from here…", icon: "branch", act: naming({ what: "branch", at: m.sha, go: current }) });
+    out.push({ label: "New branch from here…", icon: "branch", away: true, act: naming({ what: "branch", at: m.sha, go: current }) });
     out.push(copy("Copy name", m.name));
     if (m.pr) out.push(web(`Open ${WORDS.pull} ${WORDS.sign}${m.pr.number}`, m.pr.url, true));
-    if (m.pr?.failure?.id) out.push({ label: `Show ${WORDS.step}…`, icon: "graph", act: ask({ op: "failure", run: m.pr.failure }) });
+    if (m.pr?.failure?.id) out.push({ label: `Show ${WORDS.step}…`, icon: "graph", away: true, act: ask({ op: "failure", run: m.pr.failure }) });
     if (!current) out.push({
-      label: "Delete branch…", icon: "trash", rule: true,
+      label: "Delete branch…", icon: "trash", rule: true, away: true,
       act: confirm({
         title: `Delete the branch “${m.name}”?`,
         detail: "This deletes only the local branch. If Git finds unmerged commits, you’ll be asked again.",
@@ -132,11 +137,11 @@ function rows(m) {
     out.push({ section: m.name });
     out.push(inGraph());
     out.push(copy("Copy name", m.name));
-    out.push({ label: "New branch here…", icon: "branch", act: naming({ what: "branch", at: m.sha, go: m.sha === m.head }) });
+    out.push({ label: "New branch here…", icon: "branch", away: true, act: naming({ what: "branch", at: m.sha, go: m.sha === m.head }) });
     if (origin) out.push({ label: `Push tag to ${origin}`, icon: "up", act: ask({ op: "tag-push", name: m.name, remote: origin }) });
     if (m.hub && m.release) out.push(web(`Open release on ${WORDS.name}`, links.release(m.hub, encodeURIComponent(m.name)), true));
     out.push({
-      label: "Delete tag…", icon: "trash", rule: true,
+      label: "Delete tag…", icon: "trash", rule: true, away: true,
       act: confirm({
         title: `Delete the tag “${m.name}”?`,
         detail: "It is deleted here only: a tag already pushed stays on the remote.",
@@ -147,10 +152,10 @@ function rows(m) {
   } else if (m.kind === "stash") {
     const same = { refs: [[m.ref, m.sha]] };
     out.push({ section: m.subject || m.ref });
-    out.push({ label: "Apply", icon: "down", act: ask({ op: "stash-apply", ref: m.ref, expect: same }) });
+    out.push({ label: "Apply", icon: "down", key: "A", act: ask({ op: "stash-apply", ref: m.ref, expect: same }) });
     out.push({ label: "Apply and drop", icon: "down", act: ask({ op: "stash-pop", ref: m.ref, expect: same }) });
     out.push({
-      label: "Drop stash…", icon: "trash", rule: true,
+      label: "Drop stash…", icon: "trash", rule: true, away: true,
       act: confirm({
         title: "Drop this stash?",
         detail: `“${m.subject || m.ref}” is deleted without being applied. This can't be undone from here.`,
@@ -162,23 +167,25 @@ function rows(m) {
     const name = m.path.slice(m.path.lastIndexOf("/") + 1);
     out.push({ section: name });
     if (m.work) {
+      // A file in conflict has no button on its row, and no key.
+      const key = m.mark === "!" ? null : "Space";
       out.push(m.staged
-        ? { label: "Unstage", icon: "minus", act: ask({ op: "unstage", paths: [m.path], expect: here }) }
-        : { label: "Stage", icon: "plus", act: ask({ op: "stage", paths: [m.path], expect: here }) });
+        ? { label: "Unstage", icon: "minus", key, act: ask({ op: "unstage", paths: [m.path], expect: here }) }
+        : { label: "Stage", icon: "plus", key, act: ask({ op: "stage", paths: [m.path], expect: here }) });
     }
-    if (m.mark !== "D") out.push({ label: "Open in File Editor", icon: "edit", act: ask({ op: "edit", path: m.path }) });
+    if (m.mark !== "D") out.push({ label: "Open in File Editor", icon: "edit", away: true, act: ask({ op: "edit", path: m.path }) });
     // The commits that changed the file. One git doesn't have yet has none.
-    if (m.mark !== "U" && !(m.work && m.mark === "A")) out.push({ label: "Open history", icon: "history", act: ask({ op: "history", path: m.path, tab: m.tab }) });
+    if (!m.untracked && !(m.work && m.mark === "A")) out.push({ label: "Open history", icon: "history", away: true, act: ask({ op: "history", path: m.path, tab: m.tab }) });
     out.push(copy("Copy path", m.path));
     const discardFile = m.work && !m.staged && m.mark !== "!";
     if (discardFile) out.push({
-      label: "Discard changes…", icon: "discard", rule: true,
+      label: "Discard changes…", icon: "discard", rule: true, away: true,
       act: confirm({
-        title: m.mark === "U" ? `Remove “${name}”?` : `Discard the changes to “${name}”?`,
+        title: m.untracked ? `Remove “${name}”?` : `Discard the changes to “${name}”?`,
         detail: m.both
           ? "It also has staged changes: those go too, and the file is as the last commit has it. All of it is kept as a stash, to bring back from the Stashes list."
           : "They are kept as a stash, so they can be brought back from the Stashes list.",
-        button: m.mark === "U" ? "Remove" : "Discard",
+        button: m.untracked ? "Remove" : "Discard",
         request: { ...at, op: "discard", path: m.path, expect: here },
       }),
     });
@@ -207,13 +214,13 @@ function rows(m) {
     out.push({ section: "Commit messages are written by" });
     (m.groups ?? []).forEach((g, i) => {
       out.push({ section: g.missing ? `${g.name} (missing)` : g.name, rule: i > 0 });
-      for (const w of g.writers) out.push({ label: w.title, icon: w.id === m.writer ? "check" : "none", act: ask({ op: "writer", id: w.id }) });
+      for (const w of g.writers) out.push({ label: w.title, chosen: w.id === m.writer, act: ask({ op: "writer", id: w.id }) });
     });
   } else if (m.kind === "repo") {
     out.push({ section: m.name ?? "Repository" });
     out.push({ label: "Fetch", icon: "fetch", act: ask({ op: "fetch" }) });
     if (m.branch) out.push(review("refs/heads/" + m.branch));
-    if (m.head) out.push({ label: "New branch…", icon: "branch", act: naming({ what: "branch", at: m.head, go: true }) });
+    if (m.head) out.push({ label: "New branch…", icon: "branch", away: true, act: naming({ what: "branch", at: m.head, go: true }) });
     if (m.hub) out.push(web(`Open on ${WORDS.name}`, m.hub, true));
   }
   return out;
@@ -230,11 +237,12 @@ export const height = (m) => Math.min(TALLEST, tall(rows(m)));
 export default class Menu {
   init(cx) {
     this.at = 0;
+    this.back = true; // whether the list takes the keyboard back when this closes
     this.scroll = ScrollHandle.new();
     this.handle = cx.focus_handle();
     this.handle.focus();
     // The writers can be many: the list opens at the chosen one.
-    const m = props()?.menu, list = m?.kind === "writer" ? rows(m) : [], chosen = list.findIndex((r) => r.icon === "check");
+    const m = props()?.menu, list = m?.kind === "writer" ? rows(m) : [], chosen = list.findIndex((r) => r.chosen);
     if (chosen > 0) { this.at = list.filter((r) => r.act).indexOf(list[chosen]); this.scroll.scroll_to_item(chosen); }
   }
 
@@ -244,6 +252,7 @@ export default class Menu {
     const list = rows(p.menu ?? {});
     const choices = list.filter((r) => r.act);
     const choose = (r) => {
+      this.back = !r.away;
       closeOverlay(p.overlay);
       r.act();
     };
@@ -259,14 +268,28 @@ export default class Menu {
       .p(5)
       .bg(t.popover)
       .text_size(12.8)
+      // A click beside the menu, which then closes: the keyboard is for what was clicked. Escape and
+      // Cmd+W close it too, and Herdr tells the menu of neither. When the menu is still there a step
+      // later, the press was for something above it, such as a notification.
+      .on_mouse_down_out((_e, cx) => {
+        this.back = false;
+        cx.timer.after(0, () => { this.back = true; });
+      })
       .on_key_down((e, cx) => {
         if (e.key === "down") this.at = (this.at + 1) % choices.length;
         else if (e.key === "up") this.at = (this.at + choices.length - 1) % choices.length;
-        else if (e.key === "enter") { if (choices[this.at]) choose(choices[this.at]); }
+        // Chosen when the key is let go. Held down, what the choice opens would get it too: the branch
+        // picker would take its first row.
+        else if (e.key === "enter") this.enter ||= !e.is_held;
         else if (e.key === "escape") closeOverlay(p.overlay);
         else return;
         if (long && choices[this.at]) this.scroll.scroll_to_item(list.indexOf(choices[this.at]));
         cx.notify();
+      })
+      .on_key_up((e) => {
+        if (e.key !== "enter" || !this.enter) return;
+        this.enter = false;
+        if (choices[this.at]) choose(choices[this.at]);
       })
       .children(list.map((r, i) =>
         v_flex()
@@ -285,8 +308,9 @@ export default class Menu {
               .when(choices[this.at] === r, (el) => el.bg(t.selected))
               .hover((s) => s.bg(t.hover))
               .on_click(() => choose(r))
-              .child(ICON[r.icon] ? svg(ICON[r.icon]).size(14).flex_none().text_color(t.muted) : div().w(14).flex_none())
+              .when(Boolean(r.icon), (el) => el.child(svg(ICON[r.icon]).size(14).flex_none().text_color(t.muted)))
               .child(div().flex_1().min_w(0).truncate().when(Boolean(r.tip), (el) => el.tooltip(r.tip)).child(r.label))
+              .when(Boolean(r.key), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(r.key)))
               .when(Boolean(r.state), (el) => el.child(stands(t, r.state)))
               // The rows without the check keep its room: what is said of each lines up.
               .when(r.chosen !== undefined, (el) => el.child(r.chosen ? svg(ICON.check).size(12).flex_none().text_color(t.accent) : div().w(12).flex_none())))));

@@ -13,6 +13,20 @@ export function button(t, id, label, action, glyph, primary = false) {
 
 export const toggle = (t, id, label, on, action) => C.toggle(t, id, label, on, action, { tip: label });
 
+// Herdr's own − and + around a value (stepper() in frame/settings/main.js), as controls that Tab
+// reaches. `less` and `more`: [what a press does, its action]. Without an action the button looks
+// disabled and keeps the keyboard, so the last step down does not send it to the start of the dialog.
+export function stepper(t, id, label, value, less, more) {
+  const [minus, plus] = ["−", "+"].map((sign, i) => {
+    const [tip, action] = i ? more : less;
+    const el = C.control(t, id + (i ? "-more" : "-less"), action, { tip, name: `${label}, ${value}. ${tip}`, still: !action,
+      hover: s => s.bg(t.hover).text_color(t.foreground) }).size(28).rounded(6).text_size(15).text_color(t.muted).child(sign);
+    return action ? el : el.opacity(0.4);
+  });
+  return h_flex().items_center().rounded(7).border_1().border_color(t.border).bg(t.raised).overflow_hidden()
+    .child(minus).child(div().min_w(54).px(4).text_center().text_size(13).text_color(t.foreground).child(value)).child(plus);
+}
+
 // The pieces of Herdr 0.1.19's Settings (frame/settings/main.js): a row says what a
 // setting is on the left with its control on the right, and wraps when narrow.
 export function row(t, title, detail, control) {

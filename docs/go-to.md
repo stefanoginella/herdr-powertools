@@ -7,7 +7,7 @@ Press **Cmd+P** on Mac or **Alt+P** on Windows. The first agent waiting for you 
 ## Choose where to go
 
 - **Needs you** puts the longest wait first. When the agent says why, the row shows Approval, Question or Sign in.
-- **Finished & unread** includes replies you haven't seen and agents you [marked unread](unread-agents.md). Newer replies come first. The time beside an agent is the age of its status. Marking it unread keeps that time.
+- **Done** includes replies you haven't seen and agents you [marked unread](unread-agents.md). Newer replies come first. The time beside an agent is the age of its status. Marking it unread keeps that time.
 - **Working** lists agents still running.
 - **Tabs & terminals** includes shells and editor panes, even alongside agents.
 - **Idle** starts collapsed each time. Click the heading or select it and press Enter to expand or collapse it.
@@ -18,13 +18,13 @@ Type words in any order to search across spaces, machines, named tabs, pane name
 
 ## Preview
 
-The selected agent's preview shows its reported message when available. Otherwise Go To looks for a recent reply or approval prompt on that agent's current terminal screen. This works best with Claude Code and Codex. It can miss a message that scrolled away or mistake other output for a reply. The preview is a short excerpt. Opening the pane shows the full context.
+The selected agent's preview shows its reported message when available. Otherwise Go To looks for a recent reply or approval prompt on that agent's current terminal screen. This works best with Claude Code and Codex. It can miss a message that scrolled away or mistake other output for a reply. The preview is a short excerpt. Opening the pane shows the full context. For a row with no preview, such as a shell, the box stays in its place and says **No preview**.
 
 Go To keeps no message history and reads no transcript files. [Hide Names](hide-names.md) disables the preview and replaces names in results. Search accepts both the displayed names and the originals. Text you type in the search field stays visible.
 
 ## Jump without opening Go To
 
-With [Agents Sidebar](unread-agents.md) installed, **Cmd+Alt+P** on Mac or **Alt+Shift+P** on Windows steps through Needs you and Finished & unread. From another pane it starts at the top. When opening a reply clears its unread mark, the next jump continues down the list. It wraps at the end and skips working and idle agents.
+With [Agents Sidebar](unread-agents.md) installed, **Cmd+Alt+P** on Mac or **Alt+Shift+P** on Windows steps through Needs you and Done. From another pane it starts at the top. When opening a reply clears its unread mark, the next jump continues down the list. It wraps at the end and skips working and idle agents.
 
 ## Install the shortcuts
 

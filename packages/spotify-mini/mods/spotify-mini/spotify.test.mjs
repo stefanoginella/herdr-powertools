@@ -507,3 +507,183 @@ test("Escape ends the edit of a pin before it closes the player, and a press on 
   esc(cx);
   assert.deepEqual(closed, ["o1"]);
 });
+
+const LIGHT = { foreground: "#1b1b1e", chrome: "#f1f1ee" }, DARK = { foreground: "#eeeeef", chrome: "#101114" };
+/** What views.js draws: `draw(name, …)` calls that function and gives each text its color, `fields` the colors a field gets, `controls` those of a control, and `colors` every color there is. */
+function painted() {
+  const seen = { texts: {}, fields: [], controls: new Map(), colors: new Set() };
+  const element = () => {
+    const own = {};
+    const el = new Proxy({}, { get: (_, method) => (...args) => {
+      if (method === "when" && args[0]) args[1](el);
+      else if (["hover", "range_style"].includes(method)) args[0](el);
+      if (["text_color", "bg", "border_color"].includes(method)) seen.colors.add(args[0]);
+      if (method === "text_color") own.ink = args[0];
+      if (method === "child" && typeof args[0] === "string") seen.texts[args[0]] = own;
+      return el;
+    } });
+    return el;
+  };
+  const slider = { new: element };
+  const C = { hasKeyboard: () => false, esc: t => { seen.controls.set("esc", t); return element(); }, message: (t, text) => { seen.texts[text] = { ink: t.dim }; return element(); },
+    field: (t, _state, o) => { seen.fields.push({ ...t, error: o.error }); return element(); }, icon: element,
+    control: (t, id, _action, o) => { seen.controls.set(id, t); o.hover(element()); return element(); } };
+  const views = functionsFrom(new URL("./views.js", import.meta.url), { C, div: element, h_flex: element, v_flex: element, svg: element, image: element,
+    Slider: slider, SliderTrack: slider, SliderIndicator: slider, SliderThumb: slider, keys: () => [], settings: () => ({}), window: () => ({}), scrollDistance, formatShortcut: () => "" },
+  ["panel", "statusBar", "likedSongMenu"]);
+  const { v, cx } = controlHarness();
+  Object.assign(v, { marquees: new Map(), focus: {}, pins: [{ id, name: "Quiet mornings" }] });
+  return { ...seen, v, cx, draw: (name, ...args) => views[name](v, ...args), ink: text => seen.texts[text]?.ink };
+}
+
+test("the whole player has its own colors under every theme, in the pin form too", () => {
+  const PLAYER_COLOR = /^#[0-9a-f]{6}$/;
+  for (const editing of [false, true]) {
+    const p = painted();
+    Object.assign(p.v, { editing, pinError: "Paste a link." });
+    // Every color of this theme would show, as "theme".
+    p.draw("panel", new Proxy({}, { get: () => "theme" }));
+    for (const color of p.colors) assert.match(color, PLAYER_COLOR);
+    for (const [control, t] of p.controls) assert.match(t.accent, PLAYER_COLOR, control);
+    // The border of the keyboard can be seen on the green buttons.
+    for (const [control, t] of p.controls) assert.equal(t.accent === "#1ed760", !["toggle", "save"].includes(control), control);
+  }
+});
+
+test("a field of the pin form has light text on dark, and dark text on light where the theme's cursor is dark", () => {
+  const colors = theme => {
+    const p = painted();
+    Object.assign(p.v, { editing: true, pinWrong: "link" });
+    p.draw("panel", theme);
+    assert.deepEqual(p.fields.map(f => [f.error, f.blocked]), [[false, "#ff9b9b"], [true, "#ff9b9b"]]);
+    return p.fields.map(f => [f.foreground, f.background]);
+  };
+  assert.deepEqual(colors(DARK), Array(2).fill(["#f5fff6", "#101b17"]));
+  assert.deepEqual(colors(LIGHT), Array(2).fill(["#101b17", "#f5fff6"]));
+});
+
+test("every error in the player is light red, and what is no error is not", () => {
+  const p = painted();
+  Object.assign(p.v, { player: { error: "Spotify did not answer." }, pinError: "Paste a link." });
+  p.draw("panel", LIGHT);
+  for (const text of ["Unavailable", "Spotify did not answer.", "Paste a link."]) assert.equal(p.ink(text), "#ff9b9b", text);
+  p.v.player = { running: false };
+  p.draw("panel", LIGHT);
+  for (const text of ["Spotify closed", "Press Play to resume in Spotify"]) assert.equal(p.ink(text), "#b6c8bf", text);
+});
+
+test("the playing mark is a darker green on a light status row, and the bright one in the player", () => {
+  const greens = (name, theme, ...more) => {
+    const p = painted();
+    p.draw(name, theme, ...more, p.cx);
+    return [...p.colors].filter(color => ["#1ed760", "#169c46"].includes(color));
+  };
+  assert.deepEqual(greens("statusBar", DARK, false), ["#1ed760"]);
+  assert.deepEqual(greens("statusBar", LIGHT, false), ["#169c46"]);
+  assert.deepEqual(greens("panel", LIGHT), ["#1ed760"]);
+});
+
+test("the heart's menu has the player's colors over the player, and the theme's over the status row", () => {
+  const { v, state, overlays } = controlHarness();
+  v.openLikeMenu(state.track.id);
+  v.block = undefined;
+  v.openLikeMenu(state.track.id);
+  const inks = overlays.map(({ props }) => {
+    const p = painted();
+    p.v.likeMenu = props.likeMenu;
+    p.draw("likedSongMenu", { foreground: "ink" });
+    return p.ink("Open song in Spotify to save");
+  });
+  assert.deepEqual(inks, ["ink", "#f5fff6"]);
+});
+
+/** The heart's menu as it is drawn: `press()` and `lift()` are a key going down and up, `at()` the row with the keyboard. */
+function heartMenu(allowToggle) {
+  const h = controlHarness();
+  const seen = new Map();
+  const element = () => {
+    const own = {};
+    const el = new Proxy({}, { get: (_, method) => (...args) => {
+      if (method === "id") seen.set(args[0], own);
+      if (method === "when") { if (args[0]) args[1](el); } else own[method] = args[0];
+      return el;
+    } });
+    return el;
+  };
+  const { likedSongMenu } = functionsFrom(new URL("./views.js", import.meta.url), { div: element, h_flex: element, v_flex: element, svg: element }, ["likedSongMenu"]);
+  Object.assign(h.v, { at: 0, focus: {}, overlay: "o1", likeMenu: { track: h.state.track.id, allowToggle } });
+  let stopped = 0;
+  const cx = { ...h.cx, stop_propagation() { stopped++; } };
+  const draw = () => { seen.clear(); likedSongMenu(h.v, { selected: "selected", popover: "popover" }); };
+  const send = (handler, keystroke, more) => { draw(); seen.get("like-menu")[handler]({ key: keystroke.split("-").at(-1), keystroke, ...more }, cx); };
+  return { ...h, stopped: () => stopped, press: (key, more) => send("on_key_down", key, more), lift: key => send("on_key_up", key),
+    at: () => { draw(); return [...seen].filter(([, el]) => el.bg === "selected").map(([id]) => id).join(); } };
+}
+
+test("the heart's menu takes Up, Down, Enter and Escape, and no key goes on from it", () => {
+  const m = heartMenu(true);
+  assert.equal(m.at(), "open-track");
+  m.press("up");
+  assert.equal(m.at(), "toggle-liked-song");
+  m.press("down");
+  assert.equal(m.at(), "open-track");
+  // The player's own keys, and an Enter that was held when the menu came.
+  for (const key of ["space", "left", "right", "l", "cmd-down"]) m.press(key);
+  m.press("enter", { is_held: true });
+  m.lift("enter");
+  assert.equal(m.calls.length, 0);
+  assert.equal(m.at(), "open-track");
+  assert.equal(m.stopped(), 9);
+  m.press("enter");
+  m.press("enter", { is_held: true });
+  assert.equal(m.calls.length, 0);
+  m.lift("enter");
+  m.lift("enter");
+  assert.deepEqual(m.calls.map(c => c.name), ["open"]);
+  m.press("escape");
+  assert.deepEqual(m.closed, ["o1"]);
+  const primary = heartMenu(false);
+  primary.press("down");
+  assert.equal(primary.at(), "open-track");
+});
+
+test("while the heart's menu waits for Spotify, its rows take no key but Escape", async () => {
+  const m = heartMenu(true);
+  m.press("down");
+  m.press("enter");
+  m.lift("enter");
+  assert.deepEqual(m.calls.map(c => c.name), ["toggle-liked-song"]);
+  m.press("up");
+  m.press("enter");
+  m.lift("enter");
+  assert.equal(m.at(), "toggle-liked-song");
+  assert.equal(m.calls.length, 1);
+  m.press("escape");
+  assert.deepEqual(m.closed, ["o1"]);
+  m.calls[0].reply();
+  await Promise.all(m.tasks);
+});
+
+test("Tab and Shift+Tab are bound to nothing in the heart's menu, again only when the keys changed", () => {
+  const bound = [], root = {};
+  const element = () => new Proxy({}, { get: (_, method) => (...args) => {
+    if (["key_context", "on_action"].includes(method)) root[method] = args[0];
+    return element();
+  } });
+  const { likedSongMenu } = functionsFrom(new URL("./views.js", import.meta.url), { div: element, h_flex: element, v_flex: element, svg: element }, ["likedSongMenu"]);
+  let bindings = [];
+  const v = view(new URL("./main.js", import.meta.url), {
+    likedSongMenu, props: () => ({ overlay: "o1", likeMenu: { track: "spotify:track:" + id, allowToggle: true } }),
+    shared: () => null, layoutOptions: () => ({}), platform: () => "darwin", checking: () => false, theme: () => ({}), keys: () => bindings,
+  });
+  const cx = { focus_handle: () => ({ focus() {} }), bind_keys: list => bound.push(...list) };
+  v.init(null, cx);
+  v.render(cx);
+  assert.equal(root.key_context, "SpotifyHeartMenu");
+  assert.deepEqual(bound.map(b => [b.keystroke, b.context, b.action]), ["tab", "shift-tab"].map(key => [key, root.key_context, root.on_action]));
+  v.init(null, cx);
+  assert.equal(bound.length, 2);
+  bindings = [{ section: "global", keys: "cmd-t", action: "tab.new" }];
+  v.init(null, cx);
+  assert.equal(bound.length, 4);
+});

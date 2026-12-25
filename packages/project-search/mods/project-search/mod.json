@@ -1,9 +1,10 @@
 {
   "place": "none",
   "title": "Search",
+  "focusable": true,
   "palette": [
     {
-      "title": "Search in Project",
+      "title": "Search in project",
       "command": "project-search.open",
       "group": "Search",
       "words": "find grep replace"

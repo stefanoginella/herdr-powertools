@@ -6,19 +6,18 @@ Turn features on and off and configure project menu apps, Quick Actions and tab 
 
 ## What you see
 
-Open an 880 px dialog, up to 620 px tall or 85% of a shorter window. Keep the title on one line. Use a 212 px section list on the left, narrowing to 174 px below 700 px. Scroll the right page independently. Group settings in rounded cards with short headings, muted descriptions and controls that wrap when narrow.
+Open an 880 px dialog, up to 620 px tall or 85% of a shorter window. Keep the title on one line. Use a 212 px section list on the left, narrowing to 174 px below 700 px. Scroll the right page independently, with its title and the close button in place above it, and show its scrollbar whenever there is more than fits. Group settings in rounded cards with short headings, muted descriptions and controls that wrap when narrow.
 
 - **External apps** lists enabled launchers in menu order, switches and reorder arrows. Its File Explorer field lists extensions to open with the system default app on double-click.
-- **Features** controls Agent Usage, Machine Stats, Docker and DDEV in Spaces, Agent tasks and Spotify Mini in shared `powertools.features`. Offer 10, 30 and 60 seconds for Stats refresh while Machine Stats is enabled. Show unavailable packages and platform requirements in place of their switches.
-- **Quick Actions** shows the script directory and background timeout in minutes.
+- **Features** controls Agent Usage, Machine Stats, Docker and DDEV in Spaces, Agent tasks and Spotify Mini in shared `powertools.features`. Offer 10, 30 and 60 seconds for Stats refresh while Machine Stats is enabled. Show unavailable packages and platform requirements in place of their switches. Group the switches by the part of the window they change: the sidebar, the right panel, tabs and pane headers, and the status bar. **Toolbar labels** is under tabs and pane headers.
+- **Quick Actions** shows the script directory and the background timeout in minutes, between a − and a + button.
 - **Agent Usage** keeps Subscriptions, Collection, Models and Forecast visible above the scrolling page. Show the section only when the mod is installed.
-- **Tab bar** controls toolbar labels.
 
 ## How it behaves
 
-Open **Power Tools Settings…** from the palette. Tab and Shift-Tab move focus. Outline focused controls. Enter or Space activates a button or switch. Escape closes an open launcher form or the restore question first, as Cancel does. It goes back from an Agent Usage guide or link confirmation before closing Settings. The close button dismisses the dialog directly.
+Open **Power Tools Settings…** from the palette. Tab and Shift-Tab move focus. Outline focused controls. Enter or Space activates a button or switch. Escape closes an open launcher form or the restore question first, as Cancel does. It goes back from an Agent Usage guide or link confirmation, or cancels the question before the forecast hours are restored, before closing Settings. The close button dismisses the dialog directly.
 
-Enable, disable and reorder apps, edit a custom launcher or restore presets after confirmation. Pick the script folder with the system picker. Apply a new timeout to future jobs.
+Enable, disable and reorder apps, edit a custom launcher or restore presets after confirmation. Pick the script folder with the system picker. Change the timeout by 5 minutes a press, and by 1 below 5. Save each press and use it for future jobs.
 
 The **Settings…** button in either Agent Usage view opens its section directly. Show the same setup instructions, quota sources, account confirmations and online status as standalone Agent Usage. Keep **Show**, **Check online** and agent collection independent. Offer one weekly schedule across agents, with multiple active periods and days off. Preserve price drafts when switching models, tabs or sections until the dialog closes.
 

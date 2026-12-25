@@ -124,6 +124,13 @@ class CheckUi(unittest.TestCase):
         self.plant('div().bg("#5b8def")', "issues")
         self.assertEqual([p.split(":")[0].split("/", 3)[3] for p in self.problems()], ["agent-usage/glance.js", "issues/main.js"])
 
+    def test_some_sizes_are_for_one_file_only(self):
+        self.plant("const FIGURE = 20; div().text_size(FIGURE);", "agent-usage")
+        self.assertEqual(self.problems(), [])
+        self.plant("div().text_size(20);", "agent-usage", "glance.js")
+        self.plant("div().text_size(20);")
+        self.assertEqual([p.split(":")[0].split("/", 3)[3] for p in self.problems()], ["agent-usage/glance.js", "demo/main.js"])
+
     def test_an_exception_allows_as_many_as_it_says(self):
         self.plant("div().text_size(9);\ndiv().text_size(9);")
         self.allow({"count": 2})
@@ -173,7 +180,8 @@ class CheckUi(unittest.TestCase):
         guide = (DOCS / "agents/design.md").read_text(encoding="utf-8")
         part = lambda title: re.search(rf"^## {title}\n(.*?)(?=^## )", guide, re.S | re.M)[1]
         sizes = {float(n) for n in re.findall(r"^\| ([\d.]+) \|", part("Text sizes"), re.M)}
-        self.assertEqual(sizes - set(ui.SCALE), {8.5, 14})
+        self.assertEqual(sizes - set(ui.SCALE), {8.5, 14, 20, 22})
+        self.assertLessEqual({size for some in ui.FILE_SIZES.values() for size in some}, sizes)
         self.assertEqual(set(ui.SCALE) - sizes, set())
         files = {f"{mod}/{file}" for mod, names in re.findall(r"`([\w-]+)`: ((?:`\w[\w-]*\.js`(?:, )?)+)", part("Colors"))
                  for file in re.findall(r"`([^`]+)`", names)}

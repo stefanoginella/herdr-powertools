@@ -208,7 +208,8 @@ export function byDanger(list, get = (x) => x.block ?? x) {
 // One weekly ruler's forecast, using the same recent pace as its chart. "Pace" is the ruler's even
 // line only ("3 points over pace"): the projection is said as "heading for", because in the week's
 // first usable day the forecast counts what was used as a whole day, and the projection can be far under
-// 100% while the ruler is over its even line. The second line then says so.
+// 100% while the ruler is over its even line. The second line then says so. From 85% on the first
+// line also says "tight", as short() does.
 // Copilot's month is said the same way ("Copilot's month is dry.").
 export function verdict(name, b, burst, now) {
   if (b.pace.state === "out") {
@@ -235,7 +236,7 @@ export function verdict(name, b, burst, now) {
     const r = dryAt(p.runsOutAt);
     return { one: `${name} runs ${short(b, now)}.`, two: `${dur(b.resets - r)} before reset. ${detail}` };
   }
-  return { one: `${name} is heading for ${Math.round(p.projected)}%.`, two: detail };
+  return { one: `${name} is ${b.level === "tight" ? "tight, " : ""}heading for ${Math.round(p.projected)}%.`, two: detail };
 }
 
 // The sidebar widget's words: "dry Fri ~11:30", "tight: heading for 97%", "heading for 86%",

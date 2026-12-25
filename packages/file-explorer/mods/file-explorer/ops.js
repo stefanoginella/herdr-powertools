@@ -277,7 +277,7 @@ export async function perform(r) {
       if (r.app === "default" && !r.on && window()?.platform === "windows" && settings()?.wsl) {
         const host = await exec("wslpath", ["-w", r.path]);
         const path = host.stdout.replace(/\r?\n$/, "");
-        if (host.code !== 0 || !path) return { title: "Couldn't open it", error: host.stderr.trim() || "Could not resolve the Windows path" };
+        if (host.code !== 0 || !path) return { title: "Couldn't open it", error: host.stderr.trim() || "Couldn't resolve the Windows path" };
         return await external.open(r.app, { ...r, path });
       }
       return await external.open(r.app, r);

@@ -82,7 +82,7 @@ exit 0`;
 export async function available() {
   const tools = new Set(WRITERS.map(w => w.tool));
   const r = await sh(["-c", FIND, "sh", needsGit() ? ".exe" : "", ...tools], { cwd: home(), timeout: 5000 });
-  if (r.code !== 0) throw new Error(r.stderr.trim() || "Could not check the local PATH");
+  if (r.code !== 0) throw new Error(r.stderr.trim() || "Couldn't check the local PATH");
   return new Set(r.stdout.split(/\r?\n/).filter(tool => tools.has(tool)));
 }
 

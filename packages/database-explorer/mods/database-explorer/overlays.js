@@ -59,9 +59,12 @@ export class Menu {
     if (shared("names.hidden")) return hiddenOverlay(this.handle, this.p.overlay, t);
     const { menu, overlay } = this.p;
     const list = rows(menu);
+    // First what was chosen, then the menu goes. The other way round no dialog is open when it
+    // goes, and Herdr tells a panel or a pane that `pane.go` came to to take the keyboard: it
+    // would do so after the question has it.
     const choose = (r) => {
-      closeOverlay(overlay);
       r.act();
+      closeOverlay(overlay);
     };
     return v_flex()
       .id("menu")
@@ -74,8 +77,10 @@ export class Menu {
       .on_key_down((e, cx) => {
         if (e.key === "down") this.at = (this.at + 1) % list.length;
         else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
-        else if (e.key === "enter") choose(list[this.at]);
-        else if (e.key === "escape") closeOverlay(overlay);
+        else if (e.key === "enter") {
+          // Not the Enter that opened the menu, on its button in the row, still held down.
+          if (!e.is_held) choose(list[this.at]);
+        } else if (e.key === "escape") closeOverlay(overlay);
         else return;
         cx.notify();
       })
@@ -134,6 +139,12 @@ export class Confirm {
     this.p = p;
     this.handle = cx.focus_handle();
     this.handle.focus();
+    // The menu closes right after (choose()), before this is drawn. Herdr then gives the keyboard to
+    // the dialog's frame, where Enter would do nothing.
+    cx.spawn(async (cx) => {
+      await cx.sleep(0);
+      this.handle.focus();
+    });
   }
 
   render() {
