@@ -264,7 +264,7 @@ States:
 Two states are the same for every control:
 
 - **Focused by the keyboard:** a 1 px `t.accent` border. On a switch, a checkbox and a chosen swatch or icon it is `t.foreground`, which can be seen on `t.accent` or beside it too. A field with an error keeps its `t.blocked` border.
-- **Disabled:** `opacity(0.4)`, no pointer cursor, no hover color, no click. The tooltip stays. This holds on the status row too. A button of a stepper that is at the end of its range looks disabled and keeps the keyboard.
+- **Disabled:** `opacity(0.4)`, no pointer cursor, no hover color, no click. The tooltip stays. A disabled primary button has the colors of a secondary one, since `t.solid` is so light on a dark theme that it stands out also when it is dimmed. This holds on the status row too. A button of a stepper that is at the end of its range looks disabled and keeps the keyboard.
 
 An icon keeps its color under the pointer, in a button too: Herdr 0.1.21 gives an SVG the color its parent has at rest. The background and the words change.
 

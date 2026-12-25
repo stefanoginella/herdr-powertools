@@ -103,6 +103,14 @@ test("a disabled control keeps its tooltip and takes no click, no hover and no T
   assert.deepEqual([all(off, "on_change"), last(off, "opacity")], [[], 0.4]);
 });
 
+test("a disabled primary button is drawn as a disabled secondary one", () => {
+  const look = (o) => { const el = C.button(t, "go", "Go", () => {}, o); return ["bg", "text_color", "opacity"].map((name) => last(el, name)); };
+  assert.deepEqual(look({ kind: "primary" }), ["solid", "solid_foreground", undefined]);
+  assert.deepEqual(look({ kind: "primary", still: true }), ["solid", "solid_foreground", undefined]);
+  assert.deepEqual(look({ kind: "primary", off: true }), ["raised", "foreground", 0.4]);
+  assert.deepEqual(look({ kind: "primary", off: true }), look({ off: true }));
+});
+
 test("a control that waits keeps the keyboard and its look, without a click", () => {
   const el = C.tool(t, "run", "Run", () => assert.fail(), { still: true });
   assert.deepEqual([last(el, "tab_stop"), all(el, "opacity"), all(el, "on_click"), all(el, "hover")], [true, [], [], []]);

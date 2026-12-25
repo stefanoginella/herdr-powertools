@@ -262,8 +262,10 @@ const BUTTON = {
 };
 export function button(t, id, label, action, o = {}) {
   const z = BUTTON[o.place ?? "dialog"];
+  // A disabled primary button has the colors of a secondary one: t.solid is so light on a dark theme
+  // that it stands out also when it is dimmed.
   const [paint, ink, line] =
-    o.kind === "primary" ? [t.solid, t.solid_foreground, NONE] : o.kind === "red" ? [t.ansi1, t.background, NONE] : [t.raised, t.foreground, t.input];
+    o.kind === "primary" && !o.off ? [t.solid, t.solid_foreground, NONE] : o.kind === "red" ? [t.ansi1, t.background, NONE] : [t.raised, t.foreground, t.input];
   const el = control(t, id, action, { ...o, name: words(label, o), hover: (s) => s.opacity(0.88) });
   el.h(z.h).px(z.px).gap(6).rounded(z.r).bg(paint).border_color(line).text_color(ink).text_size(z.text).font_medium();
   return fill(el, label, o);
