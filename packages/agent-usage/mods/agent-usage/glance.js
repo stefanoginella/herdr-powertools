@@ -500,8 +500,13 @@ export default class Glance {
     const a = byDuration(file), b = byDuration(snap);
     const shorts = [...new Set([...a.keys(), ...b.keys()])].map(ms => pick(ms, a.get(ms), b.get(ms))).filter(Boolean);
     const week = pick("week", file?.week, snap?.week);
-    // The reading's account is that of the source its week came from, else its first short window's.
-    const named = week ? from.week : shorts.length ? from[shorts[0].windowMs] : null;
+    // The reading's account is that of the sources its running windows came from, and none when they
+    // differ: without a login, the file's window beside the snapshot's could be another account's,
+    // under its name. With no window running: the week's, else the first short window's.
+    const now = Date.now(), running = x => x?.pct != null && x.resets > now;
+    const live = [...(running(week) ? [from.week] : []), ...shorts.filter(running).map(x => from[x.windowMs])];
+    const named = live.length ? (live.every(a => a === live[0]) ? live[0] : null)
+      : week ? from.week : shorts.length ? from[shorts[0].windowMs] : null;
     return { week, shorts, short: shorts[0] ?? null, ...(named && { acct: named }) };
   }
 

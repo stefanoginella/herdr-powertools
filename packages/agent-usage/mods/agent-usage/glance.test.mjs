@@ -662,6 +662,28 @@ test("Settings takes the Codex reading the sidebar shows: after a login switch, 
   assert.deepEqual([off[POLL_SOURCES].quotasAt, off[POLL_SOURCES].codexAt], [now, undefined]);
 });
 
+test("a Codex reading with windows of a known and an unknown account names none; an ended window doesn't count", async () => {
+  const now = Date.now(), account = "1".repeat(64), resets = now + WEEK_MS, five = 5 * HOUR_MS;
+  const line = JSON.stringify({ timestamp: new Date(now - 60_000).toISOString(), type: "event_msg", payload: { type: "token_count",
+    rate_limits: { primary: { used_percent: 7, window_minutes: 300, resets_at: (now + HOUR_MS) / 1000 }, secondary: null, limit_id: "codex" } } });
+  const at = now - 3_600_000, week = { pct: 80, resets, at, windowMs: WEEK_MS, samples: [] };
+  const look = async (codex, login, code = 0) => {
+    const state = { "agent-usage.claude": false, "agent-usage.copilot": false, [OMP_QUOTAS]: false, [dashboard]: { at, codex } };
+    const { mod, cx } = widget(state, {
+      exec: async () => ({ code, stdout: JSON.stringify({ at: now, quotasAt: now, quotas: [], limits: {}, codexLogin: login }) }),
+      home: () => "/fixture", sh: async () => ({ code: 0, stdout: line + "\n" }), codexLast, codexPick, sampledCodexWeek });
+    await mod.look(cx, true, true);
+    return [mod.codex.week?.pct, Array.from(mod.codex.shorts, x => x.pct), mod.codex.acct, settingsSources(k => state[k]).codex.acct];
+  };
+  const login = { acct: account, since: null };
+  // The session's five hours beside the collection's week: one account when the login is known.
+  assert.deepEqual(await look({ at, week, shorts: [], acct: account }, login), [80, [7], account, account]);
+  // The limits step failed: the five hours could be another account's, so the row names none.
+  assert.deepEqual(await look({ at, week, shorts: [], acct: account }, login, 1), [80, [7], undefined, undefined]);
+  // An old collection that names no account, its week ended: the running window is the login's.
+  assert.deepEqual((await look({ at, week: { ...week, resets: now - 1000 }, shorts: [{ pct: 90, resets: now - 4 * HOUR_MS, windowMs: five }] }, login)).slice(2), [account, account]);
+});
+
 test("the cache file alone keeps the collected peak of the same week only for the same account", async () => {
   const now = Date.now(), acct = n => String(n).repeat(64), resets = now + WEEK_MS;
   const state = { [OMP_QUOTAS]: false, [dashboard]: { at: now - 1000, claude: { pct: 60, resets, at: now - 1000, acct: acct(1) } } };

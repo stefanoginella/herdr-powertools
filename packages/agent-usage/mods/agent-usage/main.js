@@ -1182,7 +1182,10 @@ export default class Usage extends View {
     const native = { claude: { ...own("claude"), plan: s?.acct?.claudePlan },
       codex: { ...own("codex"), fiveHour: codexFiveHour([s?.codex?.primary, s?.codex?.secondary], now) } };
     for (const [id, label] of rowNames(native, [...(s?.quotas ?? []), ...prefs.codexSources], prefs)) {
-      if (weeks[id]) weeks[id] = { ...weeks[id], label };
+      // The online check names no account, so its view in Claude's row takes no name. A file can be
+      // that row's account while its view is missing: a restored snapshot keeps the imports as they
+      // were grouped, so a source shown again since joins the row only after a scan.
+      if (weeks[id] && !(id === "claude" && cli?.claude)) weeks[id] = { ...weeks[id], label };
     }
     const ids = Object.keys(weeks);
     const lx = weeks.codex ? s?.codex : null;

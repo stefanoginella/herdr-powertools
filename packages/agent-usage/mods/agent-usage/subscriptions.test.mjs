@@ -1732,6 +1732,28 @@ test("a Claude row with only a five-hour reading and no account doesn't take a s
   assert.deepEqual([weeks.claude.label, weeks[quotaId(other)].label], [undefined, "Claude · Work"]);
 });
 
+test("Claude's online check takes no account's name, also from a restored snapshot with a named source shown again", async () => {
+  const omp = { ...pi, source: "omp", account: "aaa", acct: acct(1), week: { pct: 60, resets } };
+  const state = { [ACCOUNT_NAMES]: { ["claude:" + acct(1)]: "Work" }, [HIDDEN_QUOTAS]: { [quotaId(omp)]: true },
+    [registry.CLAUDE_QUOTA_NETWORK]: true, "agent-usage.claudeSources": [{ machine: null, at: now, week: { pct: 12, resets } }] };
+  const exec = async () => ({ code: 0, stdout: JSON.stringify({ rows: [], quotas: [omp], limits: {} }) });
+  const mod = panel(state, { exec });
+  await mod.collect(events().cx);
+  assert.equal(mod.failed, null);
+  const restored = panel(state, { exec, home: () => "/fixture", readTextFile: async () => JSON.stringify(mod.snap) });
+  await restored.restore(events().cx);
+  const row = () => { const w = restored.reading().weeks.claude; return [w.pct, w.label]; };
+  assert.deepEqual(row(), [12, undefined]);
+  state[HIDDEN_QUOTAS] = {};
+  const { cx, settle } = events();
+  restored.followOnline(cx);
+  await settle();
+  assert.deepEqual(row(), [12, undefined]);
+  // After a scan the source is the row, under its name.
+  await restored.collect(events().cx);
+  assert.deepEqual(row(), [60, "Claude · Work"]);
+});
+
 test("a name saved after the other plan went also replaces the account's earlier name", () => {
   const second = { ...pi, account: "second", acct: acct(1), plan: acct(4) };
   const limitsOf = quotas => ({ at: now, claude: { at: now, pct: 38, resets, acct: acct(1), plan: acct(3) }, quotas });
