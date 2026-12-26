@@ -1180,7 +1180,7 @@ export default class Usage extends View {
       return { acct: s?.acct?.[id], week: { pct }, fiveHour: w?.fiveHour };
     };
     const native = { claude: { ...own("claude"), plan: s?.acct?.claudePlan },
-      codex: { ...own("codex"), fiveHour: codexFiveHour([s?.codex?.primary, s?.codex?.secondary], now) } };
+      codex: { ...own("codex"), primary: s?.codex?.primary, secondary: s?.codex?.secondary } };
     for (const [id, label] of rowNames(native, [...(s?.quotas ?? []), ...prefs.codexSources], prefs)) {
       // The online check names no account, so its view in Claude's row takes no name. A file can be
       // that row's account while its view is missing: a restored snapshot keeps the imports as they

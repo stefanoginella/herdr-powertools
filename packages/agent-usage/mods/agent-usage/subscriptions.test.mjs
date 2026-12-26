@@ -1839,6 +1839,20 @@ test("linking into a source kept separate keeps it separate", () => {
   assert.equal(subscriptions.sourceGroups({ claude: { acct: acct(1) } }, [plain, dest], { links: state[QUOTA_LINKS] }).get(s).id, d);
 });
 
+test("a Codex row with only another short window and no account doesn't take a source's name", async () => {
+  const omp = { provider: "codex", source: "omp", account: "aaa", acct: acct(9), at: now - 100, week: { pct: 28, resets } };
+  const state = { [ACCOUNT_NAMES]: { ["codex:" + acct(9)]: "Work" } };
+  const codex = { at: now, shorts: [{ at: now, pct: 30, resets: now + HOUR_MS, windowMs: 2 * HOUR_MS }] };
+  const rows = limits.limitRows(null, codex, now, null, null, [omp], quotaPrefs(key => state[key]));
+  assert.deepEqual(rows.map(r => [r.agent, r.label, r.pct]).sort(), [["codex", "Codex 2h", 30], [quotaId(omp), "Codex · Work", 28]].sort());
+  const doc = { rows: [], quotas: [omp], limits: { codex: { at: now, week: null, primary: { pct: 30, resets: now + HOUR_MS, windowMinutes: 120, at: now }, secondary: null } } };
+  const mod = panel(state, { exec: async () => ({ code: 0, stdout: JSON.stringify(doc) }) });
+  await mod.collect(events().cx);
+  assert.equal(mod.failed, null);
+  const { weeks } = mod.reading();
+  assert.deepEqual([weeks.codex?.label, weeks[quotaId(omp)]?.label], [undefined, "Codex · Work"]);
+});
+
 test("Settings and the poll see Codex's own five-hour reading alike", () => {
   // Codex with only a five-hour window of its own, naming no account: a file of one account stays apart.
   const omp = { provider: "codex", source: "omp", account: acct(9).slice(0, 12), acct: acct(9), at: now - 100, week: { pct: 28, resets } };

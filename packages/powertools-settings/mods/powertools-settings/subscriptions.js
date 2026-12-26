@@ -114,7 +114,9 @@ export function linkTargets(q, quotas, links) {
 
 const OWN_ROWS = ["claude", "codex"];
 const hasAcct = q => typeof q?.acct === "string" && q.acct !== "";
-const hasReading = r => r?.week?.pct != null || r?.fiveHour?.pct != null || r?.pct != null;
+// Codex's other short windows count too (`shorts` of the poll, `primary` and `secondary` of a
+// collection): they are drawn in its row.
+const hasReading = r => [r, r?.week, r?.fiveHour, r?.primary, r?.secondary, ...(r?.shorts ?? [])].some(w => w?.pct != null);
 const ownAccounts = native => OWN_ROWS.filter(p => hasAcct(native?.[p])).map(p => ({ provider: p, acct: native[p].acct, plan: native[p].plan }));
 
 // What a reading is of: { key }, or null when it names neither a plan nor an account, or an
@@ -491,7 +493,7 @@ export function pollNative(claude, codex, now, copilot, agy) {
   const five = codexFiveHour(codexShorts(codex), now);
   return {
     claude: weekly(claude), copilot, agy,
-    codex: codex && { at: codex.week?.at ?? codex.at, week: codex.week, fiveHour: five, shortAt: five?.at ?? codex.at, acct: codex.acct },
+    codex: codex && { at: codex.week?.at ?? codex.at, week: codex.week, fiveHour: five, shorts: codexShorts(codex), shortAt: five?.at ?? codex.at, acct: codex.acct },
   };
 }
 

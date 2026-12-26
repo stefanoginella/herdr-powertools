@@ -194,7 +194,7 @@ export default class Glance {
 
   // The sidebar and Settings use the same winner when a full scan overlaps
   // a local poll. An empty successful scan counts, a failed one does not.
-  // `codex`: the Codex reading this poll shows, undefined when it settled none.
+  // `codex`: the Codex reading this poll shows ({ at, reading }), undefined when it settled none.
   publishSources(doc, now, onlineCopilot, codex) {
     const next = { ...shared(POLL_SOURCES) };
     const at = doc?.quotasAt ?? doc?.at ?? now;
@@ -216,9 +216,11 @@ export default class Glance {
     }
     // Codex's reading is the sidebar's own (readCodex()), also without a collector reply. Settings
     // names the account of the row that is shown, not the last collection's.
-    if (codex !== undefined && now >= (next.codexAt ?? 0)) {
-      next.codexAt = now;
-      next.codex = codex;
+    // `at` is when it was settled, as for this.codexAt: a poll that didn't read Codex again must
+    // not pass an older reading for newer than a collection's.
+    if (codex && codex.at >= (next.codexAt ?? 0)) {
+      next.codexAt = codex.at;
+      next.codex = codex.reading;
     }
     if (onlineCopilot && now >= (next.onlineAt ?? 0)) {
       this.copilotOnlineAt = next.onlineAt = now;
@@ -229,7 +231,7 @@ export default class Glance {
     if (mistral?.at > (next.mistral?.at ?? 0) && quotaPrefs(shared).mistralOnline) {
       next.mistral = { at: mistral.at, ...mistral.month };
     }
-    if (doc || onlineCopilot || codex !== undefined) setShared(POLL_SOURCES, next);
+    if (doc || onlineCopilot || codex) setShared(POLL_SOURCES, next);
     this.syncSources(settingsSources(shared));
   }
 
@@ -261,7 +263,9 @@ export default class Glance {
     if (!update || update.at <= this.dashboardAt) return false;
     this.dashboardAt = update.at;
     if (!this.reading || !update.agents || update.agents.includes("claude")) this.reading = update.claude;
-    if (!this.codex || !update.agents || update.agents.includes("codex")) {
+    // A poll that read Codex after this collection did, and settled first, stands: settingsSources()
+    // has the same rule, so Settings names the account of the row shown here.
+    if (!this.codex || ((!update.agents || update.agents.includes("codex")) && update.at >= this.codexAt)) {
       this.codex = update.codex;
       this.codexAt = update.at;
     }
@@ -322,7 +326,8 @@ export default class Glance {
       this.prefs.codexSources = sources.codexSources;
       this.prefs.mistralSignedOut = sources.mistralSignedOut;
       // A dashboard collection published meanwhile has the newer Codex reading.
-      this.publishSources(doc, now, onlineCopilot, on("codex") && dashboardAt === this.dashboardAt ? codex : undefined);
+      this.publishSources(doc, now, onlineCopilot, on("codex") && dashboardAt === this.dashboardAt
+        ? { at: checkCodex ? now : this.codexAt, reading: codex } : undefined);
       if (dashboardAt !== this.dashboardAt) {
         if (this.updateShown(Date.now())) cx.notify();
         return;

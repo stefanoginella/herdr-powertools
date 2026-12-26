@@ -662,6 +662,38 @@ test("Settings takes the Codex reading the sidebar shows: after a login switch, 
   assert.deepEqual([off[POLL_SOURCES].quotasAt, off[POLL_SOURCES].codexAt], [now, undefined]);
 });
 
+test("the sidebar and Settings keep the same Codex account when a poll and a collection overlap", async () => {
+  const acct = n => String(n).repeat(64), start = Date.now(), resets = start + WEEK_MS;
+  const line = JSON.stringify({ timestamp: new Date(start - 60_000).toISOString(), type: "event_msg",
+    payload: { type: "token_count", rate_limits: { primary: { used_percent: 5, window_minutes: 10080, resets_at: resets / 1000 }, secondary: null, limit_id: "codex" } } });
+  const collected = at => ({ at, codex: { at, week: { pct: 80, resets, at, windowMs: WEEK_MS, samples: [] }, shorts: [], acct: acct(1) } });
+  const polled = async () => {
+    const state = { "agent-usage.claude": false, "agent-usage.copilot": false, [OMP_QUOTAS]: false };
+    const { mod, cx } = widget(state, {
+      exec: async () => ({ code: 0, stdout: JSON.stringify({ at: start, quotasAt: start, quotas: [], limits: {}, codexLogin: { acct: acct(2), since: start - 120_000 } }) }),
+      home: () => "/fixture", sh: async () => ({ code: 0, stdout: line + "\n" }), codexLast, codexPick, sampledCodexWeek });
+    await mod.look(cx, true, true);
+    const publish = at => {
+      state[dashboard] = collected(at);
+      mod.syncDashboard(Date.now());
+      return [mod.codex.acct, settingsSources(k => state[k]).codex.acct];
+    };
+    return { mod, cx, publish };
+  };
+  const tick = () => new Promise(r => setTimeout(r, 5));
+  // A collection from before the poll that is published after it: the poll's stands in both.
+  const a = await polled();
+  assert.deepEqual(a.publish(start - 1000), [acct(2), acct(2)]);
+  assert.deepEqual(a.publish(Date.now() + 1000), [acct(1), acct(1)]);
+  // The next poll doesn't read Codex again: a collection made since the last one is newer in both.
+  const b = await polled();
+  await tick();
+  const at = Date.now();
+  await tick();
+  await b.mod.look(b.cx, false);
+  assert.deepEqual(b.publish(at), [acct(1), acct(1)]);
+});
+
 test("a Codex reading with windows of a known and an unknown account names none; an ended window doesn't count", async () => {
   const now = Date.now(), account = "1".repeat(64), resets = now + WEEK_MS, five = 5 * HOUR_MS;
   const line = JSON.stringify({ timestamp: new Date(now - 60_000).toISOString(), type: "event_msg", payload: { type: "token_count",
