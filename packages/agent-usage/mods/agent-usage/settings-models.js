@@ -134,7 +134,7 @@ export default class ModelSettings {
         .child(button(t, `${id}-price-save`, "Save", cx => this.savePrice(cx), null, true))
         .when(Boolean(ownPrice(key)), el => el.child(button(t, `${id}-price-remove`, "Remove price", cx => { this.setPrice(key, null); stop(cx); })))
         .child(button(t, `${id}-price-cancel`, "Cancel", stop)))
-      .when(Boolean(this.usageError), el => el.child(caption(t, this.usageError, t.blocked)));
+      .when(Boolean(this.usageError), el => el.child(caption(t, this.usageError, t.ansi1)));
     // A model the last collection saw: what Agent Usage judged it, the person's say, and its
     // price when it counts as other.
     const judged = models.map(m => {
@@ -167,7 +167,7 @@ export default class ModelSettings {
     else if (rest || this.allModels) modelRows.push(row(t,
       this.allModels ? "All models are shown" : shown.length ? `${rest} more ${rest === 1 ? "model" : "models"}` : "No other models found",
       this.allModels ? "" : `${shown.length ? "Counted" : `${rest} ${rest === 1 ? "model" : "models"}, counted`} as Claude's or Codex's.`,
-      button(t, "models-all", this.allModels ? "Show fewer" : "Show all", cx => { this.allModels = !this.allModels; cx.notify(); })));
+      button(t, "models-all", this.allModels ? "Show less" : "Show all", cx => { this.allModels = !this.allModels; cx.notify(); })));
     // Patterns: every rule and price no seen model has by its own name (a pattern, or a name not
     // seen yet), one row a key in any case, and what the field's Price… opened before it has a price.
     const listed = new Set(models.map(m => m.model.toLowerCase()));
@@ -201,6 +201,6 @@ export default class ModelSettings {
               .child(button(t, "pattern-agent", "Claude or Codex", cx => this.addPattern("agent", cx)))
               .child(button(t, "pattern-price", "Price…", cx => this.pricePattern(prices, cx)))),
         ]))
-      .when(!this.pricing && Boolean(this.usageError), el => el.child(caption(t, this.usageError, t.blocked)));
+      .when(!this.pricing && Boolean(this.usageError), el => el.child(caption(t, this.usageError, t.ansi1)));
   }
 }

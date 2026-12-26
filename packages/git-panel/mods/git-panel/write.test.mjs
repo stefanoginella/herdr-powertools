@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
+import { events, view } from "../../../../docs/tests/mod-view.mjs";
+import { writeModule } from "../../../../docs/tests/writers.mjs";
 import { execFile, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { createServer as createSocketServer } from "node:net";
@@ -13,7 +14,7 @@ const source = name => new URL(`./${name}.js`, import.meta.url);
 
 function panelWith(exec, id = "copilot:auto", servers = { code: 0, stdout: '{"mcpServers":{"fixture":{}}}', stderr: "" }) {
   const run = (command, args, options) => command === "copilot" && args[0] === "mcp" ? Promise.resolve(servers) : exec(command, args, options);
-  const write = functionsFrom(source("write"), { exec: run, home: () => "/home/fixture" }, ["writer", "prompt", "write"]);
+  const write = writeModule({ exec: run, home: () => "/home/fixture" }, ["writer", "prompt", "write"]);
   write.gather = async () => ({ stat: "story.txt | 1 +", diff: "+new line", added: "", earlier: [] });
   const panel = view(source("main"), { write });
   let field = "";
@@ -116,7 +117,7 @@ function codexPanel(replies = {}, { id = "codex:gpt-6-luna", wsl = false } = {})
     runs.push({ args: [...args], list: text && JSON.parse(text), file: [...files.keys()][0] });
     return replies.exec ? replies.exec() : ok("fix: a fixture");
   };
-  const write = functionsFrom(source("write"), {
+  const write = writeModule({
     exec, home: () => "/home/fixture", appHome: () => wsl ? "C:/herdr" : "/app",
     settings: () => ({ wsl }), window: () => ({ platform: wsl ? "windows" : "linux" }), app: () => ({ platform: wsl ? "windows" : "linux" }),
     mkdir: async () => {}, writeFile: async (path, text) => { files.set(path, text); writes++; }, readTextFile: async path => files.get(path) ?? null,
@@ -226,7 +227,7 @@ for (const [name, replies, expected] of [
 for (const [name, replies, wsl, expected] of [
   ["a failed run", { exec: () => ({ code: 1, stdout: "", stderr: "Not logged in" }) }, false, "Codex · GPT-6 Luna did not answer: Not logged in"],
   ["a timeout", { exec: () => { throw new Error("Program timed out"); } }, false, "Program timed out"],
-  ["a path WSL can't convert", { wslpath: { code: 1, stdout: "", stderr: "" } }, true, "Could not convert the model list's path for WSL"],
+  ["a path WSL can't convert", { wslpath: { code: 1, stdout: "", stderr: "" } }, true, "Couldn't convert the model list's path for WSL"],
 ]) {
   test(`Codex keeps the draft: ${name}`, async () => {
     const codex = codexPanel(replies, { wsl });
@@ -250,7 +251,7 @@ for (const id of ["claude:haiku", "codex:gpt-6-luna", "copilot:auto"]) {
       sent = tool === "codex" ? args.at(-1) : args[1];
       return ok("fix: send \uff04name to \uff20owner");
     };
-    const api = functionsFrom(source("write"), { exec, home: () => "/home/fixture", appHome: () => "/app", app: () => null, settings: () => null,
+    const api = writeModule({ exec, home: () => "/home/fixture", appHome: () => "/app", app: () => null, settings: () => null,
       readTextFile: async () => null, mkdir: async () => {}, writeFile: async () => {} }, ["writer", "prompt", "write"]);
     const text = api.prompt({ stat: "", diff: '+see @/etc/hosts and @"a b" and $skill', added: "", earlier: ["fix: x @~/y"], branch: "a@b" });
     assert.deepEqual({ ...await api.write(api.writer(id), text) }, { message: "fix: send $name to @owner" });
@@ -409,7 +410,7 @@ child.on("exit", code => { process.exitCode = code ?? 1; });
       COPILOT_AUTO_UPDATE: "false", DO_NOT_TRACK: "1", NO_COLOR: "1",
     });
     const exec = (_command, args, options) => invocation = runCli(command, args, { cwd: options.cwd, env, signal: t.signal });
-    const api = functionsFrom(source("write"), { exec, home: () => root }, ["writer", "prompt", "write"]);
+    const api = writeModule({ exec, home: () => root }, ["writer", "prompt", "write"]);
     const marker = "literal & | < > % ! $ ' \" \\ $(not-a-command)";
     // Copilot adds an image that the prompt names, and only a real one.
     await writeFile(join(root, "picture.png"), PICTURE);
@@ -497,7 +498,7 @@ args = ["-e", ${JSON.stringify(`require("node:fs").writeFileSync(${JSON.stringif
       .filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
     Object.assign(env, { HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root, CODEX_HOME: config, WRITER_FIXTURE_KEY: "fixture", NO_COLOR: "1" });
     const exec = (_command, args, options) => invocation = runCli({ file: codexCli, args: [] }, args, { cwd: options.cwd, env, signal: t.signal, timeout: 20000 });
-    const api = functionsFrom(source("write"), {
+    const api = writeModule({
       exec, home: () => root, appHome: () => root, settings: () => ({}), window: () => null, app: () => null, mkdir, writeFile, readTextFile: path => readFile(path, "utf8"),
     }, ["writer", "prompt", "write"]);
     await mkdir(join(config, "skills", "fixture"), { recursive: true });
@@ -560,7 +561,7 @@ test("claude:haiku gets no tools and no file through the real CLI", { skip: !pro
   Object.assign(env, { HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root, CLAUDE_CONFIG_DIR: config, ANTHROPIC_API_KEY: "fixture",
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" });
   const exec = (_command, args, options) => invocation = runCli({ file: process.env.CLAUDE_WRITER_TEST_CLI, args: [] }, args, { cwd: options.cwd, env, signal: t.signal, timeout: 20000 });
-  const api = functionsFrom(source("write"), { exec, home: () => root }, ["writer", "prompt", "write"]);
+  const api = writeModule({ exec, home: () => root }, ["writer", "prompt", "write"]);
   // By name, by path, quoted, a folder, and out of a folder that isn't there.
   const diff = ["plain.txt", "./plain.txt", "~/.hidden", join(root, "plain.txt"), '"with space.txt"', "folder", "folder/inside.txt", "picture.png", "/../plain.txt", "x/../.hidden", '"x/../with space.txt"', "\u200b/../plain.txt"]
     .flatMap(name => [`+see @${name} here`, `@${name}`, `\t@${name}`]).join("\n");
@@ -574,4 +575,43 @@ test("claude:haiku gets no tools and no file through the real CLI", { skip: !pro
   assert.doesNotMatch(sent, /"type":"image"|iVBORw0KGgo/, "An image named in the diff must not be added");
   // The prompt names the file in the folder three times: a listing of the folder would add one.
   assert.equal(sent.split("inside.txt").length - 1, 3 * requests.length, "A folder named in the diff must not be listed");
+});
+
+// The model lists, from the installed programs: with a fresh home, a hook and an MCP server that
+// must not start.
+test("the real Claude Code lists its models without a request, a hook or an MCP server", { skip: !process.env.CLAUDE_WRITER_TEST_CLI || process.platform === "win32", timeout: 30000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), "writer-models-")), config = join(root, ".claude"), marks = join(root, "marks"), requests = [];
+  const server = createServer((req, res) => { requests.push(req.url); res.writeHead(404).end(); });
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  await mkdir(config);
+  await mkdir(marks);
+  await mkdir(join(root, "bin"));
+  await symlink(process.env.CLAUDE_WRITER_TEST_CLI, join(root, "bin", "claude"));
+  const mark = name => `touch '${join(marks, name)}'`;
+  const hook = name => [{ hooks: [{ type: "command", command: mark(name) }] }];
+  await writeFile(join(config, "settings.json"), JSON.stringify({ hooks: { Setup: hook("setup"), SessionStart: hook("start"), SessionEnd: hook("end") } }));
+  await writeFile(join(config, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, mcpServers: { fixture: { command: "sh", args: ["-c", mark("mcp")] } } }));
+  const env = { PATH: `${join(root, "bin")}:${process.env.PATH}`, HOME: root, CLAUDE_CONFIG_DIR: config, ANTHROPIC_API_KEY: "fixture",
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
+  const run = async args => runCli({ file: "/bin/sh", args: [] }, args, { cwd: root, env, signal: t.signal, timeout: 20000 });
+  const api = writeModule({ sh: run, home: () => root }, ["ask"]);
+  const { claude } = await api.ask(new Set(["claude"]));
+  assert.ok(claude?.some(([id]) => id === "haiku"), "The built-in default must be among them");
+  assert.deepEqual(await readdir(marks), []);
+  assert.deepEqual(requests.filter(url => /\/v1\/messages/.test(url)), []);
+});
+
+test("the real Codex lists models that can go without tools", { skip: !codexCli, timeout: 20000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), "writer-models-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+  await mkdir(join(root, ".codex"));
+  const env = { ...Object.fromEntries(["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP"].filter(key => process.env[key]).map(key => [key, process.env[key]])), HOME: root, USERPROFILE: root, CODEX_HOME: join(root, ".codex") };
+  const exec = (_command, args) => runCli({ file: codexCli, args: [] }, args, { cwd: root, env, signal: t.signal, timeout: 15000 });
+  const { codex } = await writeModule({ exec, home: () => root }, ["ask"]).ask(new Set(["codex"]));
+  for (const id of ["gpt-6-luna", "gpt-6.1-terra"]) assert.ok(codex?.some(([model]) => model === id), id);
 });

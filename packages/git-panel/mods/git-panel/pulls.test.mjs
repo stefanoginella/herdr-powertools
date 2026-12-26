@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { view, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 import { layout as lanes } from "./lanes.js";
+import * as git from "./git.js";
 
 const main = new URL("./main.js", import.meta.url);
 const sha = (n) => String(n).padStart(40, "0");
@@ -118,4 +119,84 @@ test("in a fork, a pull request of the project's own branch is not the fork's br
   // The same commit is the same work, and without a fork the project's own branches count, as before.
   assert.equal(await pull({ ...fork, originName: "other/app" }, { ...h, sha: sha(1) }), 1);
   assert.equal(await pull({ name: "Owner/App", url: "https://github.com/Owner/App" }), 1);
+});
+
+// Elements that keep what they were given: { id, bg, tooltip, text } of each, in `drawn`. A color
+// is its name in the theme.
+function canvas() {
+  const drawn = [], colors = new Proxy({}, { get: (_, name) => name });
+  const element = () => {
+    const node = { text: "" };
+    drawn.push(node);
+    const el = new Proxy({}, { get: (_, method) => (...args) => {
+      if (method === "when") { if (args[0]) args[1](el); }
+      else if (method === "child" && typeof args[0] === "string") node.text = args[0];
+      else if (["id", "bg", "tooltip"].includes(method)) node[method] = args[0];
+      return el;
+    } });
+    return el;
+  };
+  const host = { div: element, h_flex: element, v_flex: element, svg: element, settings: () => ({}), theme: () => colors,
+    Scrollbar: { vertical: element }, Editor: { new: element }, C: new Proxy({}, { get: () => element }), git, forgeOf: () => github };
+  return { drawn, colors, host, dots: () => drawn.filter((n) => ["working", "blocked", "ansi1", "ansi2", "ansi4"].includes(n.bg)) };
+}
+const github = functionsFrom(new URL("./hub.js", import.meta.url), {}, ["WORDS"]);
+const STATES = [["fail", "ansi1", "failed"], ["running", "working", "running"], ["waiting", "ansi4", "waiting"], ["pass", "ansi2", "passed"]];
+
+// GitHub gives no name for the run of an organization's ruleset workflow.
+const NAMES = [["CI", "CI · "], ["", ""]];
+
+test("a commit's dot has the color of its run's state, and says the state", () => {
+  for (const [state, color, word] of STATES) for (const [name, start] of NAMES) {
+    const { host, colors, dots } = canvas();
+    const panel = view(main, host), c = { sha: sha(1), parents: [], subject: "Change", time: 1, author: "Ada" };
+    Object.assign(panel, { status: {}, width: 1, cell: host.div, author: host.div, hub: { runs: { [c.sha]: { state, name } } } });
+    panel.graphRow(c, {}, [], colors, null);
+    assert.deepEqual(dots().map((d) => [d.bg, d.tooltip]), [[color, start + word]]);
+  }
+});
+
+test("the run in a commit's details has the same color, and its state beside the dot and in the tooltip", () => {
+  for (const [state, color, word] of STATES) for (const [name, start] of NAMES) {
+    const { host, colors, drawn, dots } = canvas();
+    const panel = view(main, host), c = { sha: sha(1), parents: [], subject: "Change", time: 1, author: "Ada" };
+    Object.assign(panel, { sel: { kind: "commit", sha: c.sha }, commits: [c], index: new Map([[c.sha, 0]]),
+      hub: { runs: { [c.sha]: { state, name } } }, changed: (_t, _sha, top) => top({ body: "Change" }) });
+    panel.detail(colors);
+    assert.deepEqual(dots().map((d) => d.bg), [color]);
+    assert.ok(drawn.some((n) => n.text === word), word);
+    assert.equal(drawn.find((n) => n.id === "git-run").tooltip, start + (state === "fail" ? "Show failed step…" : `${word} · Open workflow run`));
+  }
+});
+
+test("a pull request's number says the state of its checks, and a failed one what a click shows", () => {
+  for (const [state, color, word] of STATES) {
+    const { host, colors, drawn, dots } = canvas(), panel = view(main, host);
+    panel.pr(colors, { number: 7, checks: state, failure: state === "fail" ? { id: "3" } : null });
+    assert.deepEqual(dots().map((d) => d.bg), [color]);
+    assert.equal(drawn.find((n) => n.id === "ci-pr-7").tooltip, state === "fail" ? "Show failed step…" : `Checks ${word}`);
+  }
+  const { host, colors, drawn } = canvas(), panel = view(main, host);
+  panel.pr(colors, { number: 7, checks: null, failure: null });
+  assert.ok(drawn.every((n) => !n.tooltip), "a pull request with no checks says nothing of them");
+});
+
+test("a failed job has the color of a failed check in the failure window", () => {
+  const { host, dots } = canvas();
+  const failure = view(new URL("./failure.js", import.meta.url), host);
+  Object.assign(failure, { target: { run: { name: "CI", url: "" } }, forge: github, message: "Loading", jobs: [{ id: "3", name: "Tests", conclusion: "failure", steps: [] }] });
+  failure.render();
+  assert.deepEqual(dots().map((d) => d.bg), ["ansi1"]);
+});
+
+test("the text in the graph's place looks like an error only when something failed", () => {
+  const said = (error, loading = false) => {
+    let out;
+    const el = new Proxy({}, { get: () => () => el });
+    const panel = view(main, { div: () => el, C: { message: (_t, text, failed) => { out = [text, failed]; return el; } } });
+    Object.assign(panel, { error, loading }).blank({}, "No commits yet");
+    return out;
+  };
+  assert.deepEqual([said(null), said(null, true)], [["No commits yet", false], ["Loading the repository…", false]]);
+  assert.deepEqual([said("Not a Git repository"), said("Machine unreachable")], [["Not a Git repository", false], ["Machine unreachable", true]]);
 });

@@ -16,6 +16,10 @@ const element = globalThis.issuesElement = () => {
   const el = new Proxy(function () {}, {
     get: (_t, k) => k === Symbol.toPrimitive ? () => "" : (...a) => {
       calls.add(k);
+      if (k === "id") calls.id = a[0];
+      if (k === "on_click") calls.click = a[0];
+      if (k === "on_mouse_down" && a[0] === "left") app.presses?.set(calls.id, a[1]);
+      if (k === "on_action") app.actions?.set(a[0], a[1]);
       if (k === "child" && typeof a[0] === "string") app.texts?.push(a[0]);
       if (k === "when" && a[0]) a[1](el);
       return el;
@@ -32,30 +36,37 @@ const dir = mkdtempSync(join(tmpdir(), "issues-"));
 writeFileSync(join(dir, "herdr.mjs"), `
 const a = globalThis.issuesApp;
 export const run = (...args) => { a.commands.push(args); }, openOverlay = spec => { a.commands.push(["overlay", spec]); };
-export const spaces = () => [{ active: true, folder: a.folder, machine: a.machine, tabs: [{ id: "t1" }] }], panes = () => a.panes, focused = () => a.pane;
+export const spaces = () => [{ id: "s1", active: true, folder: a.folder, machine: a.machine, tabs: [{ id: "t1" }] }], panes = () => a.panes, focused = () => a.pane;
+export const knownAgents = async o => { a.asked.push(o?.on ?? null); if (a.agentsError) throw new Error(a.agentsError); return a.agents; };
 export const exec = (...args) => a.exec(...args);
 export const shared = name => a.shared[name], layoutOptions = () => ({});
-export const theme = () => new Proxy({}, { get: () => "#000000" }), props = () => null;
-export const window = () => ({ visible: a.visible, active: a.active, platform: "macos" }), layout = () => a.layout;
+export const theme = () => new Proxy({}, { get: () => "#000000" }), props = () => a.props ?? null;
+export const setShared = (name, value) => { a.shared[name] = value; }, closeOverlay = id => { a.commands.push(["close", id]); };
+export const window = () => ({ visible: a.visible, active: a.active, platform: a.platform }), layout = () => a.layout;
+export const notify = spec => { a.commands.push(["notify", spec]); };
 export const nextCommand = () => new Promise(done => { a.command = done; }), checking = () => false, keys = () => a.keymap;
 `);
 writeFileSync(join(dir, "kit.mjs"), `
 export class View {}
 const e = globalThis.issuesElement, a = globalThis.issuesApp;
 export const div = e, svg = e, v_flex = e, h_flex = e, Popover = e(), Scrollbar = { vertical: () => { a.bars++; return e(); } }, TextView = e(), Input = e(), Textarea = e();
+// A control: \`app.built\` maps its id to the calls made on it, in the order they are built. It needs \`app.drawn\`.
+const control = { new: id => { const el = e(); a.built?.set(id, a.drawn.at(-1)); return el; } };
+export const Button = control, Checkbox = control, Radio = control;
 export const ScrollHandle = { new: e };
 // A text field. What it is for is its placeholder, and focus() notes it in app.focus ("search" for the search field).
 // say() is an event of it, for the handlers it was given.
-const field = ({ value = "", placeholder = "", on = {} } = {}) => ({ value: () => value, set_value(v) { value = v; }, on(name, f) { (on[name] ??= []).push(f); }, set_auto_grow() {}, release() { this.released = true; },
+const field = ({ value = "", placeholder = "", on = {} } = {}) => ({ value: () => value, set_value(v) { value = v; }, on(name, f) { (on[name] ??= []).push(f); }, release() { this.released = true; },
   say(name, e) { for (const f of on[name] ?? []) f(e, a.cx); },
   focus() { a.focus = placeholder.startsWith("Search") ? "search" : placeholder; }, blur() { this.left = true; } });
-export const InputState = { new: field }, TextareaState = { new: field };
+export const InputState = { new: field }, TextareaState = { new: o => ({ ...field(o), set_auto_grow() {} }) };
 `);
-for (const name of ["data.js", "main.js"]) {
+for (const name of ["data.js", "controls.js", "menu.js", "main.js"]) {
   writeFileSync(join(dir, name.replace(".js", ".mjs")), readFileSync(new URL(name, mod), "utf8")
-    .replace('from "herdr"', 'from "./herdr.mjs"').replace(/from "gpui-(kit|base)"/g, 'from "./kit.mjs"').replace("./data.js", "./data.mjs"));
+    .replace('from "herdr"', 'from "./herdr.mjs"').replace(/from "gpui-(kit|base)"/g, 'from "./kit.mjs"').replace("./data.js", "./data.mjs").replace("./controls.js", "./controls.mjs").replace("./menu.js", "./menu.mjs"));
 }
 export const data = await import(pathToFileURL(join(dir, "data.mjs")));
+export const menu = await import(pathToFileURL(join(dir, "menu.mjs")));
 const { default: Issues } = await import(pathToFileURL(join(dir, "main.mjs")));
 rmSync(dir, { recursive: true, force: true });
 
@@ -73,16 +84,24 @@ export const node = (number, { title = `t${number}`, names = [], ...more } = {})
   labels: { nodes: names.map(name => ({ name, color: "000000" })) }, blockedBy: { nodes: [] }, blocking: { nodes: [] }, ...more });
 
 // A panel in a fresh window, whose folder `/a` is the repository `me/a` (on `app.host`), on this computer
-// unless `app.machine` names another. A folder's git root is itself, or what `app.roots` says. `ran()` lists the programs
+// unless `app.machine` names another. `app.agents` is what the machine's agents are said to be, and
+// `app.asked` the machines asked for them. `app.platform` is this computer's system, and `app.uname`
+// what `uname -s` says on any machine. A folder's git root is itself, or what `app.roots` says. `ran()` lists the programs
 // run since it was last asked, `draw()` renders and `tick()` is the panel's timer.
 export async function open({ kept = {}, ...state } = {}) {
   stored.data.clear();
   for (const [k, v] of Object.entries(kept)) stored.setItem(k, JSON.stringify(v));
   Object.assign(app, { folder: "/a", machine: null, host: "github.com", roots: {}, repos: {}, visible: true, active: true, layout: tree(), refs: "1", issues: [], labels: ["P1"], shared: {},
-    commands: [], calls: [], texts: null, total: null, more: false, bars: 0, panes: [], pane: null, copied: undefined, focus: null, programs: [], urls: [], sleeping: null, drawn: null, command: null, keymap: [], bound: [] }, state);
+    commands: [], calls: [], texts: null, total: null, more: false, bars: 0, panes: [], pane: null, copied: undefined, focus: null, programs: [], urls: [], sleeping: null, drawn: null, built: null, presses: null, actions: null, command: null, keymap: [], bound: [],
+    agents: [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true }, { key: "agy", name: "Antigravity", run: ["agy"], installed: true }, { key: "codex", name: "Codex", run: ["codex"], installed: false }],
+    asked: [], agentsError: null, props: null, platform: "macos", uname: "Linux" }, state);
   app.exec = async (cmd, args, { cwd, on } = {}) => {
     app.programs.push(`${cmd} ${args[0]}`); app.calls.push(Object.assign([...args], { cwd, on }));
+    // What a machine's system says it is: `app.uname`, or no such program when that is null.
+    if (cmd === "uname") { if (app.uname === null) throw new Error("uname: no such program"); return { code: 0, stdout: `${app.uname}\n`, stderr: "" }; }
+    // The repository's labels, which an unfolded card reads, are one JSON object a line.
     const out = args[0] === "rev-parse" ? app.roots[cwd] ?? cwd : args[0] === "for-each-ref" ? app.refs : args[0] === "repo" ? `https://${app.host}/${app.repos[cwd] ?? `me${cwd}`}`
+      : args.some(a => /^repos\/[^/]+\/[^/]+\/labels\?/.test(a)) ? app.labels.map(name => JSON.stringify({ name, color: "000000" })).join("\n")
       : JSON.stringify({ data: { repository: { nameWithOwner: ["owner=", "name="].map(k => args.find(a => a.startsWith(k))?.slice(k.length)).join("/"), labels: { nodes: app.labels.map(name => ({ name })) }, issues: { totalCount: app.total ?? app.issues.length, pageInfo: { hasNextPage: app.more, endCursor: "next" }, nodes: app.issues } } } });
     return { code: 0, stdout: out, stderr: "" };
   };

@@ -140,9 +140,10 @@ test("a file of a comparison asks Git Diff for both commits", (t) => {
 
 test("a file's menu opens its history in Git Diff, at the commit the file is of", async (t) => {
   const { panel, rows, first, third, cx, sent, forget, requested } = fixture(t);
-  const item = (m) => rows({ root: panel.root, on: null, tab: "tab", kind: "file", ...m }).find((r) => r.label === "Open History");
+  const item = (m) => rows({ root: panel.root, on: null, tab: "tab", kind: "file", ...m }).find((r) => r.label === "Open history");
   // No commit changed a file git doesn't have yet: one not tracked, or only just added.
-  assert.equal(item({ path: "new.txt", mark: "U", work: true, staged: false }), undefined);
+  assert.equal(item({ path: "new.txt", mark: "A", untracked: true, work: true, staged: false }), undefined);
+  assert.equal(item({ path: "new.txt", mark: "A", untracked: true, work: false, staged: false }), undefined, "in a stash");
   assert.equal(item({ path: "new.txt", mark: "A", work: true, staged: true }), undefined);
   assert.equal(item({ path: "new.txt", mark: "A", work: true, staged: false }), undefined);
   // A file a commit added has that commit, and a deleted one its past.
@@ -174,7 +175,7 @@ test("a file's menu opens its history in Git Diff, at the commit the file is of"
 
 test("the commit menu compares with the selected commit, through a request", async (t) => {
   const { panel, rows, first, second, third, cx, settle, overlay, requested, sent, forget } = fixture(t);
-  const find = (menu) => rows(menu).find((row) => row.label === "Compare with Selected Commit");
+  const find = (menu) => rows(menu).find((row) => row.label === "Compare with selected commit");
   const about = { root: panel.root, on: null, kind: "commit", sha: first, subject: "First", branches: [] };
   assert.equal(find({ ...about, selected: null }), undefined);
   assert.equal(find({ ...about, selected: first }), undefined);
@@ -214,6 +215,22 @@ test("the commit menu compares with the selected commit, through a request", asy
   await panel.act({ ...requested(), with: "gone" }, cx);
   assert.deepEqual({ ...panel.sel }, { kind: "commit", sha: second });
   assert.equal(sent(), undefined);
+});
+
+test("a comparison from a menu that M opened keeps the keyboard in the graph when no file differs", async (t) => {
+  const { panel, first, third, cx, sent, forget } = fixture(t), key = `${first}..${third}`;
+  let taken = 0;
+  panel.handle = { focus: () => { taken++; } };
+  const compare = async (files, refocus) => {
+    taken = 0; forget();
+    panel.details.set(key, { files, loading: false });
+    await panel.act({ op: "compare", sha: first, with: third, tab: "tab", refocus }, cx);
+    return [taken, sent()?.value.path ?? null];
+  };
+  assert.deepEqual(await compare([], true), [1, null]);
+  // Git Diff takes it after that, as for any file opened here.
+  assert.deepEqual(await compare([{ path: "story.txt", mark: "M" }], true), [1, "story.txt"]);
+  assert.deepEqual(await compare([], false), [0, null], "a right-click: as before");
 });
 
 test("two commits on separate lines of history are compared with a warning, here and in Git Diff", async (t) => {

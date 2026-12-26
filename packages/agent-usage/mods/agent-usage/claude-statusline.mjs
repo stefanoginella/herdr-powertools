@@ -20,22 +20,36 @@ import { join } from 'node:path';
 // top-level fields are the peak, so `fiveHour` is judged as well; the weekly window's `week` is
 // what claudeLimits() in collect.mjs reads as `judged`.
 //
-// The windows are the readings of one account, the one the cache names (`acct`, see account()).
+// The windows at the top are the readings of one account, the one the cache names (`acct`, see
+// account()). The other accounts' are kept as they were left, in `accounts` by digest, each with
+// the time of its last reading (`at`), while one of their windows runs. Two plans on one email (a
+// Team seat and a personal one) have one account ID and limits of their own: each is an account
+// here, told apart by `plan` (nameOf()).
 // A session signed in to another account changes the cache only with a fresh reading (its API
-// time grew, or without one its reading moved, since the cache last saw it): then the windows
-// start over from that reading, and every session they knew is `stale` (by window: its last
-// reading of the account before) until it replies again. A session the cache hasn't seen yet
-// only leaves its reading there, to be fresh against at its next reply. So no reading of one
-// account is ever counted for another, a login's last reply before switching included.
+// time grew, or without one its reading moved, since the cache last saw it under any account):
+// then that account's windows go to the top, with that reading, and the ones there are kept
+// under theirs. A session the cache hasn't seen yet only leaves its reading in `stale` (by
+// window: readings that are maybe another account's), to be fresh against at its next reply. So
+// no reading of one account is ever counted for another, a login's last reply before switching
+// included.
 const RESET_POINTS = 5;
 const SEEN_MOST = 64; // sessions kept per window, the most recently moved
 const SAMPLE_MS = 3 * 3600_000; // the peak's recent rises, for the burst line
+const ACCOUNTS_MOST = 8; // accounts kept, the current one included
 const WINDOWS = [['sevenDay', 'week'], ['fiveHour', 'fiveHourWindow']];
+const digest = (a) => typeof a === 'string' && /^[0-9a-f]{64}$/.test(a);
+// What an account's windows are kept under: its plan's digest when it names one, else its own.
+const nameOf = (x) => (!digest(x?.acct) ? null : digest(x.plan) ? x.plan : x.acct);
 
 // A session's reading against the entry it had: fresh when its API time grew (both have one),
 // else when it moved.
 function fresh(e, pct, api) {
   return api !== null && Number.isFinite(e[2]) ? api > e[2] : e[0] !== pct;
+}
+
+// Of two readings of a session, whether `a` is the later: by API time, else by when it moved there.
+function later(a, b) {
+  return Number.isFinite(a[2]) && Number.isFinite(b[2]) && a[2] !== b[2] ? a[2] > b[2] : a[1] > b[1];
 }
 
 function step(win, pct, resets, id, api, now) {
@@ -109,28 +123,52 @@ function older(c, key, meta, now) {
   return { resets, peak, samples, seen: {} };
 }
 
+// An account's windows from its fields in the cache, and back.
+const windows = (c, now) => Object.fromEntries(WINDOWS.map(([key, meta]) => [key, cached(c, key, meta, now)]));
+const running = (wins) => WINDOWS.some(([key]) => wins[key]?.peak !== undefined);
+function fields(wins) {
+  const out = {};
+  for (const [key, meta] of WINDOWS) {
+    const win = wins[key];
+    if (!win) continue;
+    if (win.peak !== undefined) {
+      out[key] = win.peak;
+      out[key + 'Resets'] = win.resets;
+    }
+    out[meta] = win;
+  }
+  return out;
+}
+
 // The account Claude Code is signed in to, as Agent Usage names it: a digest of its
-// `oauthAccount.accountUuid`, never the id. `.claude.json` is large and every redraw runs this, so
-// it is read again only when its [mtimeMs, size, ino] differ from what the cache recorded
-// (`acctFrom`; the inode tells two profiles' files apart). No file: no `acct`, `acctFrom` null.
+// `oauthAccount.accountUuid`, never the id, and `plan`, one of that id with its organization
+// (`organizationUuid`; the formula of collect.mjs's planDigest()), null when the file names none.
+// `.claude.json` is large and every redraw runs this, so it is read again only when its
+// [mtimeMs, size, ino] differ from what the cache recorded (`acctFrom`; the inode tells two
+// profiles' files apart). No file: no `acct`, `acctFrom` null.
 // Unreadable (half written by Claude Code): the cache's, read again next time.
 function account(old) {
-  const valid = (a) => typeof a === 'string' && /^[0-9a-f]{64}$/.test(a);
   const file = join(process.env.CLAUDE_CONFIG_DIR || homedir(), '.claude.json');
   let st;
   try { st = statSync(file); } catch { return { acctFrom: null }; }
   const from = [st.mtimeMs, st.size, st.ino];
-  if (Array.isArray(old?.acctFrom) && from.every((x, i) => old.acctFrom[i] === x)) {
-    return valid(old.acct) ? { acct: old.acct, acctFrom: from } : { acctFrom: from };
+  // A cache from before plans were recorded (an `acct` without `plan`) doesn't say: read the file.
+  if (Array.isArray(old?.acctFrom) && from.every((x, i) => old.acctFrom[i] === x) && (!digest(old.acct) || 'plan' in old)) {
+    return digest(old.acct) ? { ...named(old), acctFrom: from } : { acctFrom: from };
   }
   try {
-    const id = JSON.parse(readFileSync(file, 'utf8'))?.oauthAccount?.accountUuid;
+    const { accountUuid: id, organizationUuid: org } = JSON.parse(readFileSync(file, 'utf8'))?.oauthAccount ?? {};
     if (typeof id !== 'string' || !id) return { acctFrom: from };
-    return { acct: createHash('sha256').update('agent-usage-account:claude:' + id).digest('hex'), acctFrom: from };
+    const hash = (s) => createHash('sha256').update('agent-usage-account:claude:' + s).digest('hex');
+    const o = typeof org === 'string' ? org.trim().toLowerCase() : '';
+    return { acct: hash(id), plan: o ? hash(`${id}|org:${o}`) : null, acctFrom: from };
   } catch {
-    return old ? { ...(valid(old.acct) && { acct: old.acct }), ...('acctFrom' in old && { acctFrom: old.acctFrom }) } : {};
+    return old ? { ...named(old), ...('acctFrom' in old && { acctFrom: old.acctFrom }) } : {};
   }
 }
+
+// The account a cache names, as it names it: `plan` only when it was recorded.
+const named = (c) => (digest(c?.acct) ? { acct: c.acct, ...('plan' in c && { plan: digest(c.plan) ? c.plan : null }) } : {});
 
 function save(reading, session, apiMs) {
   const dir = join(homedir(), '.claude', 'statusline');
@@ -138,49 +176,98 @@ function save(reading, session, apiMs) {
   const temp = `${file}.${randomUUID()}`;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
-    let old = null, text = null;
-    try { text = readFileSync(file, 'utf8'); old = JSON.parse(text); } catch {}
+    let old = null, text = null, at = 0;
+    try { at = Math.round(statSync(file).mtimeMs); text = readFileSync(file, 'utf8'); old = JSON.parse(text); } catch {}
     const now = Date.now();
     const id = typeof session === 'string' && session ? createHash('sha256').update(session).digest('hex').slice(0, 16) : null;
     const api = Number.isFinite(apiMs) && apiMs >= 0 ? apiMs : null;
     let who = {};
     try { who = account(old); } catch {}
-    const wins = Object.fromEntries(WINDOWS.map(([key, meta]) => [key, cached(old, key, meta, now)]));
-    // A cache written before accounts were recorded (no `acctFrom`) is this account's.
-    let counts = !old || !('acctFrom' in old) || (old.acct ?? null) === (who.acct ?? null);
+    let wins = windows(old, now);
+    const top = nameOf(old), me = nameOf(who);
+    // The other accounts' windows: nameOf() -> { at, wins, acct, plan }. An entry kept under its
+    // plan says its `acct`; one without a plan says so (null), or is from before plans were recorded.
+    const kept = new Map();
+    for (const [a, c] of Object.entries(old?.accounts ?? {})) {
+      const w = digest(a) && a !== top && Number.isFinite(c?.at) ? windows(c, now) : null;
+      if (w && running(w)) kept.set(a, { at: c.at, wins: w, ...(digest(c.acct) ? { acct: c.acct, plan: a } : named({ ...c, acct: a })) });
+    }
+    // This account's kept windows: under its name, or its account's from before plans were recorded.
+    const early = who.plan ? kept.get(who.acct) : undefined;
+    const mine = kept.has(me) ? me : early && !('plan' in early) ? who.acct : null;
+    // The session's last reading of a window, whichever account it was counted for.
+    const last = (key) => {
+      let e;
+      for (const w of [wins, ...[...kept.values()].map((k) => k.wins)]) {
+        for (const x of id ? [w[key]?.seen?.[id], w[key]?.stale?.[id]] : []) if (x && (!e || later(x, e))) e = x;
+      }
+      return e;
+    };
+    // A session's API time starts again when Claude Code does: no account's entry of it stays ahead
+    // of the one just taken, or its next replies would look older than that entry.
+    const recount = (key) => {
+      for (const w of [wins, ...[...kept.values()].map((k) => k.wins)]) {
+        for (const x of [w[key]?.seen?.[id], w[key]?.stale?.[id]]) if (x && x[2] > api) x[2] = api;
+      }
+    };
+    let restarted = false;
+    // A cache written before accounts were recorded (no `acctFrom`) is this account's, and one
+    // written before plans were is this plan's when it names the same account.
+    const untold = Boolean(who.plan) && old?.acct === who.acct && !('plan' in old);
+    const same = !old || !('acctFrom' in old) || top === me || untold;
+    // The windows this reading counts in: of the account at the top, not one whose last reading
+    // of the session was counted for another account and is still that one.
+    let counted = same ? WINDOWS.filter(([key]) => {
+      const e = last(key);
+      return !e || e === wins[key]?.seen?.[id] || fresh(e, reading[key], api);
+    }) : [];
     let names = who;
-    if (!counts) {
-      const known = (key) => (id ? wins[key]?.seen?.[id] ?? wins[key]?.stale?.[id] : undefined);
-      const any = WINDOWS.some(([key]) => wins[key]);
-      counts = !any || WINDOWS.some(([key]) => key in reading && known(key) && fresh(known(key), reading[key], api));
-      for (const [key] of WINDOWS) {
-        if (counts) {
-          if (!wins[key]) continue;
-          // This account's first fresh reading: the windows start over, with the sessions they knew.
-          const { [id]: _, ...stale } = { ...wins[key].stale, ...wins[key].seen };
-          wins[key] = Object.keys(stale).length ? { stale: entries(stale) } : null;
-        } else if (id && key in reading && !known(key)) {
-          // Not seen yet: its reading stays the other account's until its next reply, in a window
-          // the cache has no reading of too (`{ stale }` alone).
-          const e = api === null ? [reading[key], now] : [reading[key], now, api];
-          wins[key] = { ...wins[key], stale: entries({ ...wins[key]?.stale, [id]: e }) };
+    // Only a fresh reading names the plan: a redraw may still bring the other plan's last reply.
+    if (untold && !counted.some(([key]) => key in reading && last(key) && fresh(last(key), reading[key], api))) {
+      names = { ...named(old), acctFrom: old.acctFrom };
+    }
+    if (!same) {
+      const any = kept.size || WINDOWS.some(([key]) => wins[key]);
+      if (!any || WINDOWS.some(([key]) => key in reading && last(key) && fresh(last(key), reading[key], api))) {
+        // This account's fresh reading: its windows go to the top, as it left them.
+        counted = WINDOWS;
+        const before = wins;
+        const park = top !== null && running(before);
+        wins = { ...kept.get(mine)?.wins };
+        kept.delete(mine);
+        if (park) kept.set(top, { at, wins: before, ...named(old) });
+        // Windows of no known account, or none running, aren't kept: the sessions they knew are.
+        if (!park) for (const [key] of WINDOWS) {
+          const { [id]: _, ...stale } = { ...before[key]?.stale, ...before[key]?.seen, ...wins[key]?.stale };
+          if (Object.keys(stale).length) wins[key] = { ...wins[key], stale: entries(stale) };
         }
+      } else {
+        for (const [key] of WINDOWS) if (id && key in reading) {
+          const known = last(key);
+          if (!known) {
+            // Not seen yet: its reading is maybe the other account's until its next reply, in a
+            // window the cache has no reading of too (`{ stale }` alone).
+            const e = api === null ? [reading[key], now] : [reading[key], now, api];
+            wins[key] = { ...wins[key], stale: entries({ ...wins[key]?.stale, [id]: e }) };
+          } else if (api !== null && known[2] > api && known === kept.get(mine)?.wins[key]?.seen?.[id]) {
+            recount(key); // last counted for this very account, and started again: its next reply is fresh
+            restarted = true;
+          }
+        }
+        names = { ...named(old), acctFrom: old.acctFrom };
       }
-      if (!counts) names = { ...(old.acct !== undefined && { acct: old.acct }), acctFrom: old.acctFrom };
     }
-    const out = {};
-    for (const [key, meta] of WINDOWS) {
-      const win = counts && key in reading ? step(wins[key], reading[key], reading[key + 'Resets'], id, api, now) : wins[key];
-      if (!win) continue;
-      if (win.peak !== undefined) {
-        out[key] = win.peak;
-        out[key + 'Resets'] = win.resets;
-      }
-      out[meta] = win;
+    for (const [key] of counted) if (key in reading) {
+      wins[key] = step(wins[key], reading[key], reading[key + 'Resets'], id, api, now);
+      if (id && api !== null && wins[key].seen?.[id]?.[2] === api) recount(key);
     }
-    // Nothing new but `acctFrom`: no write, so the file's time stays the reading's (its `at`).
-    if (JSON.stringify(out) === JSON.stringify({ ...old, acct: undefined, acctFrom: undefined }) && names.acct === old?.acct) return;
-    const next = JSON.stringify({ ...out, ...names });
+    const out = fields(wins);
+    // Nothing new but `acctFrom` or another account's window that ended: no write, so the file's
+    // time stays the reading's (its `at`).
+    if (!restarted && JSON.stringify(out) === JSON.stringify({ ...old, accounts: undefined, acct: undefined, plan: undefined, acctFrom: undefined }) && nameOf(names) === top) return;
+    const others = [...kept].sort((a, b) => b[1].at - a[1].at).slice(0, ACCOUNTS_MOST - 1);
+    const accounts = Object.fromEntries(others.map(([a, k]) => [a, { at: k.at, ...(k.plan ? { acct: k.acct } : 'plan' in k && { plan: null }), ...fields(k.wins) }]));
+    const next = JSON.stringify({ ...out, ...(others.length && { accounts }), ...names });
     if (next === text) return; // nothing new: an idle session's redraw
     writeFileSync(temp, next, { flag: 'wx', mode: 0o600 });
     renameSync(temp, file);

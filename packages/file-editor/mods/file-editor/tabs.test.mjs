@@ -176,6 +176,20 @@ test("a restored pinned tab has to be unpinned before it can close", () => {
   assert.equal(left.length, 1);
 });
 
+test("a tab's menu is as tall as its rows, the lines between their groups, and the frame", () => {
+  const overlays = [];
+  const { editor, cx, open } = editorTabs({ openOverlay: overlay => overlays.push(overlay) });
+  const note = open("note.md");
+  open("other");
+  const menu = () => { editor.openTabMenu(note); const { height, props } = overlays.at(-1); return [height, props.tabMenu.items.map(item => item[1]).join(" | ")]; };
+  assert.deepEqual(menu(), [9 * 31 + 2 * 9 + 12, "Close | Pin | Close others | Close to the right | Close all | Split right | Split down | Copy path | Copy relative path"]);
+  note.state = { release() {} };
+  editor.previewAside(note, cx);
+  editor.diffThere = true;
+  assert.deepEqual(menu(), [10 * 31 + 3 * 9 + 12,
+    "Close | Pin | Close others | Close to the right | Close all | Move to other side | Close preview to the side | Copy path | Copy relative path | Open history"]);
+});
+
 test("pinning a tab cancels its pending close and keeps its unsaved text", () => {
   const { editor, cx, open } = editorTabs();
   const d = open("draft");
@@ -566,7 +580,7 @@ function pathMenu(path, on = null, windows = false) {
 test("the clicked tab copies immediately and requires a fresh Files answer for relative paths", async () => {
   const { popup, cx, copied, publish, board } = pathMenu("/project/sub/docs/my note.md", "remote");
   assert.deepEqual(popup.menu.items.filter(([name]) => name.startsWith("copy-")).map(item => item[1]),
-    ["Copy Path", "Copy Relative Path"]);
+    ["Copy path", "Copy relative path"]);
   popup.copyPath(false, cx);
   popup.copyPath(true, cx);
   assert.deepEqual(copied, ["/project/sub/docs/my note.md"]);
@@ -613,6 +627,33 @@ test("Windows compares drive letters without changing the suffix and keeps netwo
   assert.equal(share("//server/other/a"), null);
 });
 
+test("the Preview button keeps its name, and is on while the preview shows", () => {
+  const { editor, open } = editorTabs({ keys: () => [] });
+  const d = open("page.md");
+  d.state = {};
+  editor.button = (_t, id, label, _tip, _action, o) => ({ id, label, on: o?.on });
+  for (const preview of [false, true]) {
+    d.preview = preview;
+    const button = editor.acts({}, editor.cur, d).find(b => b.id.startsWith("fe-preview-"));
+    assert.equal(button.label, "Preview");
+    assert.equal(button.on, preview);
+  }
+});
+
+test("the Wrap button says what a click does, with its key at the end", () => {
+  const { editor, open } = editorTabs({
+    keys: () => [{ section: "mod:file-editor", action: "file-editor.wrap", keys: "alt-z" }], formatShortcut: keys => keys, app: () => null,
+  });
+  const d = open("a.js");
+  d.state = {};
+  editor.button = (_t, id, _label, tip, _action, o) => ({ id, tip, on: o?.on });
+  const wrap = () => { const { tip, on } = editor.acts({}, editor.cur, d).find(b => b.id.startsWith("fe-wrap-")); return [tip, on]; };
+  d.wrap = true;
+  assert.deepEqual(wrap(), ["Don't wrap long lines (alt-z)", true]);
+  d.wrap = false;
+  assert.deepEqual(wrap(), ["Wrap long lines (alt-z)", false]);
+});
+
 test("a tab's menu opens the file's history in the diff pane, named as git has the file", async () => {
   const overlays = [], sent = [], commands = [], calls = [];
   let panesNow = [{ pane: "editor", tab: "tab", mod: "file-editor" }];
@@ -656,4 +697,41 @@ test("a tab's menu opens the file's history in the diff pane, named as git has t
   await choose();
   assert.equal(sent.length, before);
   assert.equal(notes.at(-1), "This file is not in a Git repository");
+});
+
+test("a row of a tab's menu shows the key of the command that does the same", () => {
+  // The texts of each item, by its id.
+  const rows = new Map();
+  const element = () => {
+    const texts = [];
+    const el = new Proxy({}, { get: (_, method) => {
+      if (method === "texts") return texts;
+      return (...args) => {
+        if (method === "id") rows.set(args[0], texts);
+        if (method === "child") texts.push(...(typeof args[0] === "string" ? [args[0]] : args[0].texts));
+        if (method === "when" && args[0]) args[1](el);
+        return el;
+      };
+    } });
+    return el;
+  };
+  const bind = (name, keys) => ({ section: "mod:file-editor", action: `file-editor.${name}`, keys });
+  let reads = 0;
+  const { editor } = editorTabs({
+    v_flex: element, h_flex: element, div: element, svg: element, theme: () => ({}), props: () => ({}), focused: () => null,
+    keys: () => { reads++; return [bind("close", "ctrl-w"), bind("split-right", "ctrl-\\"), bind("preview-aside", "f8"), bind("copy-path", "f9")]; },
+    formatShortcut: keys => keys, app: () => null,
+  });
+  editor.menu = { editor: "e", tab: 1, items: [["close", "Close", true], ["split-right", "Move to other side", true], ["split-down", "Split down", true],
+    ["preview-aside", "Preview to the side", true], ["copy-path", "Copy path", true]] };
+  editor.menuAt = 0;
+  editor.renderTabMenu();
+  assert.equal(reads, 1);
+  const texts = name => rows.get(`fe-menu-${name}`).join(" | ");
+  assert.equal(texts("close"), "Close | ctrl-w");
+  assert.equal(texts("split-right"), "Move to other side | ctrl-\\");
+  assert.equal(texts("split-down"), "Split down");
+  assert.equal(texts("preview-aside"), "Preview to the side | f8");
+  // The menu copies by itself: no command of the editor does it.
+  assert.equal(texts("copy-path"), "Copy path");
 });

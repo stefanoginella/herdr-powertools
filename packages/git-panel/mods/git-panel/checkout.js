@@ -38,7 +38,7 @@ export async function find({ root, on, branch, space }) {
   const dirs = [...new Set(candidates(on, space).map(({ p }) => p.cwd))];
   if (!dirs.length) return [];
   const r = await sh(["-c", FIND, "checkouts", `refs/heads/${branch}`, ...dirs], { cwd: root, on });
-  if (r.code !== 0) throw new Error(r.stderr.trim() || "Could not read the branch’s checkouts.");
+  if (r.code !== 0) throw new Error(r.stderr.trim() || "Couldn't read the branch’s checkouts.");
   const matches = new Set(r.stdout.trim().split(/\s+/).filter(Boolean).map((i) => dirs[Number(i)]));
   const best = new Map();
   // Reread the layout after the Git call: a pane may have moved, closed or changed folder.

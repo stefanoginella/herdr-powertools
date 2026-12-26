@@ -1,25 +1,30 @@
 import { div, svg } from "gpui-kit";
-import { h_flex, v_flex, Input, Textarea } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
+import * as C from "./controls.js";
 
-export const icon = (name, size) => svg(`mods/${["up", "down", "usage"].includes(name) ? "powertools-settings" : "workspace-chrome"}/${name}.svg`).size(size).flex_none();
+const path = name => ["up", "down", "usage"].includes(name) ? `mods/powertools-settings/${name}.svg` : C.chrome(name);
+export const icon = (name, size) => svg(path(name)).size(size).flex_none();
 
+// Without an action it is disabled. With a `glyph` it is an icon button, and the label is its tooltip.
 export function button(t, id, label, action, glyph, primary = false) {
-  const b = h_flex().id(id).h(28).flex_none().items_center().justify_center().rounded(7)
-    .text_size(12.5).text_color(primary ? t.solid_foreground : t.foreground)
-    .when(Boolean(action), el => el.tab_index(0).role("button").accessibility_label(label).focus(s => s.border_1().border_color(t.accent))
-      .cursor_pointer().hover(s => s.bg(primary ? t.accent : t.hover)).on_click((_e, cx) => action(cx)))
-    .when(!action, el => el.opacity(0.35));
-  return glyph ? b.w(28).tooltip(label).child(icon(glyph, 14))
-    : b.px(10).border_1().border_color(t.border).bg(primary ? t.solid : t.raised).child(label);
+  return glyph ? C.icon(t, id, path(glyph), label, action, { off: !action })
+    : C.button(t, id, label, action, { place: "window", kind: primary ? "primary" : null, off: !action });
 }
 
-export function toggle(t, id, label, on, action) {
-  return h_flex().id(id).w(32).h(18).p(2).items_center().flex_none().rounded(10)
-    .bg(on ? t.accent : t.input).when(on, el => el.justify_end())
-    .cursor_pointer().tooltip(label)
-    .tab_index(0).role("switch").accessibility_label(label + (on ? ", on" : ", off"))
-    .focus(s => s.border_1().border_color(t.foreground)).on_click((_e, cx) => action(cx))
-    .child(div().size(14).rounded(7).bg(on ? t.accent_foreground : t.foreground));
+export const toggle = (t, id, label, on, action) => C.toggle(t, id, label, on, action, { tip: label });
+
+// Herdr's own − and + around a value (stepper() in frame/settings/main.js), as controls that Tab
+// reaches. `less` and `more`: [what a press does, its action]. Without an action the button looks
+// disabled and keeps the keyboard, so the last step down does not send it to the start of the dialog.
+export function stepper(t, id, label, value, less, more) {
+  const [minus, plus] = ["−", "+"].map((sign, i) => {
+    const [tip, action] = i ? more : less;
+    const el = C.control(t, id + (i ? "-more" : "-less"), action, { tip, name: `${label}, ${value}. ${tip}`, still: !action,
+      hover: s => s.bg(t.hover).text_color(t.foreground) }).size(28).rounded(6).text_size(15).text_color(t.muted).child(sign);
+    return action ? el : el.opacity(0.4);
+  });
+  return h_flex().items_center().rounded(7).border_1().border_color(t.border).bg(t.raised).overflow_hidden()
+    .child(minus).child(div().min_w(54).px(4).text_center().text_size(13).text_color(t.foreground).child(value)).child(plus);
 }
 
 // The pieces of Herdr 0.1.19's Settings (frame/settings/main.js): a row says what a
@@ -46,6 +51,6 @@ export function caption(t, text, color = t.muted) {
 }
 
 export function input(t, state, multiline = false) {
-  return (multiline ? Textarea.new(state).h(55).py(4) : Input.new(state).h(30))
-    .w_full().px(8).rounded(6).bg(t.background).border_1().border_color(t.input).text_size(13).text_color(t.foreground);
+  const field = C.field(t, state);
+  return multiline ? field.h(55) : field;
 }

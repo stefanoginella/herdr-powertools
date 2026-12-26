@@ -123,7 +123,7 @@ export async function runAction(cx, a, target, answers = null) {
     } else {
       const cmd = { space: target.space, folder: target.folder, name: a.name, argv };
       const r = await exec("herdr-app", ["do", "tab.new", JSON.stringify(cmd)]);
-      if (r.code !== 0) throw new Error(r.stderr.trim() || "Could not open the action tab.");
+      if (r.code !== 0) throw new Error(r.stderr.trim() || "Couldn't open the action tab.");
       const reply = JSON.parse(r.stdout);
       if (!reply.tab) throw new Error(reply.error?.message || "The action tab did not open.");
     }

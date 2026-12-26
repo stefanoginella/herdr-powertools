@@ -17,10 +17,10 @@ test("each image revision comes from the selected comparison", () => {
   const work = { kind: "work" };
   assert.deepEqual(sources(work, "M", "staged"), ["HEAD:new.png", ":0:new.png"]);
   assert.deepEqual(sources(work, "M", "unstaged"), [":0:new.png", null]);
-  assert.deepEqual(sources(work, "U", "unstaged"), [null]);
+  assert.deepEqual(sources(work, "A", "unstaged"), [null]);
   assert.deepEqual(sources(work, "D", "unstaged"), [":0:new.png"]);
   assert.deepEqual(sources({ kind: "commit", sha: tip }, "A"), [tip + ":new.png"]);
-  assert.deepEqual(sources({ kind: "stash", sha: tip }, "U", "untracked"), [tip + "^3:new.png"]);
+  assert.deepEqual(sources({ kind: "stash", sha: tip }, "A", "untracked"), [tip + "^3:new.png"]);
   assert.deepEqual(sources({ kind: "stash", sha: tip }, "D"), [tip + "^1:new.png"]);
   assert.deepEqual(sources({ kind: "branch" }, "M", "files", { from: old, tip }), [old + ":new.png", tip + ":new.png"]);
   assert.deepEqual(sources({ kind: "compare", from: old, to: tip }, "M"), [old + ":new.png", tip + ":new.png"]);

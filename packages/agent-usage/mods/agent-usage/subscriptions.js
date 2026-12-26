@@ -1,23 +1,41 @@
 // A subscription can be reported by several apps. A source joins another only by the owner's
 // link or by the same account digest (`acct`), never by a guess. Never add account percentages together.
-import { agentOn, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
+import { agentOn, CLAUDE_QUOTA_NETWORK, MISTRAL_QUOTA_NETWORK, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, OMP_QUOTAS, OMP_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
 import { readSchedule } from "./forecast-schedule.js";
 import { project, machine } from "./alias.js";
 
 export const HIDDEN_QUOTAS = "agent-usage.hiddenQuotas";
 export const QUOTA_LINKS = "agent-usage.quotaLinks";
+const CLAUDE_SOURCES = "agent-usage.claudeSources";
+const FABLE = "cli:claude:fable:";
+const claudeEnabled = shared => shared(CLAUDE_QUOTA_NETWORK) === true && agentOn(shared, "claude");
 export const CODEX_SOURCES = "agent-usage.codexSources";
 const codexEnabled = shared => shared(CODEX_QUOTA_NETWORK) === true && agentOn(shared, "codex");
+// Storage is ordered by recency. Keep the display order stable across polls.
+const byHost = rows => [...(rows ?? [])].sort((a, b) =>
+  (a.machine ?? "") < (b.machine ?? "") ? -1 : (a.machine ?? "") > (b.machine ?? "") ? 1 : 0);
 export function quotaPrefs(shared) {
+  const claudeOnline = claudeEnabled(shared);
+  const claudeSources = [];
+  if (claudeOnline) for (const { machine, at, week, fable } of byHost(shared(CLAUDE_SOURCES))) {
+    if (machine == null && week) claudeSources.push({ id: "claude", source: "CLI", at: week.at ?? at, week });
+    if (fable) claudeSources.push({ id: FABLE + (machine ?? ""), source: "CLI", at: fable.at ?? at, week: fable });
+  }
   const codexOnline = codexEnabled(shared);
+  const mistralOnline = shared(MISTRAL_QUOTA_NETWORK) === true && agentOn(shared, "mistral");
   return {
     schedule: readSchedule(shared),
+    claudeOnline, claudeSources,
     codexOnline,
-    // Storage is ordered by recency. Keep the display order stable across polls.
-    codexSources: codexOnline ? [...(shared(CODEX_SOURCES) ?? [])].sort((a, b) =>
-      (a.machine ?? "") < (b.machine ?? "") ? -1 : (a.machine ?? "") > (b.machine ?? "") ? 1 : 0) : [],
+    codexSources: codexOnline ? byHost(shared(CODEX_SOURCES)) : [],
     online: shared(AGY_QUOTA_NETWORK) === true,
+    mistralOnline,
+    mistralSignedOut: mistralOnline && shared(HIDDEN_QUOTAS)?.mistral !== true &&
+      (shared(ONLINE_CHECKS) ?? []).some(c => c.id === "mistral" && c.host == null && c.signedOut === true),
     copilotOnline: shared(COPILOT_QUOTA_NETWORK) === true,
+    // omp's limits are local quota files: no agent switch, and on unless turned off.
+    ompQuotas: shared(OMP_QUOTAS) !== false,
+    ompNetwork: shared(OMP_QUOTA_NETWORK) === true,
     hidden: shared(HIDDEN_QUOTAS) ?? {},
     links: shared(QUOTA_LINKS) ?? {},
     masked: shared("names.hidden") === true,
@@ -42,6 +60,10 @@ export const copilotTarget = cache => cache?.cacheKey
   ? JSON.stringify(["copilot", cache.cacheMachine ?? null, cache.cacheKey]) : null;
 
 export function subscriptionName(id, masked = false) {
+  if (id.startsWith(FABLE)) {
+    const host = id.slice(FABLE.length);
+    return host ? `Fable · ${hostName(host, masked)}` : "Fable";
+  }
   if (isCodexCli(id)) {
     const host = id.slice(id.indexOf(":", CODEX_CLI.length) + 1);
     return host ? `Codex CLI · ${hostName(host, masked)}` : "Codex CLI";
@@ -85,14 +107,31 @@ export function linkTargets(q, quotas, links) {
 // sources of a provider sharing an account form a group under the smallest id. A hidden source
 // takes no part in the automatic merge, as a source or as a destination. Different accounts never
 // merge by themselves. A member of a group that itself joined another goes with it.
+// Two Claude plans on one email share an account ID: a reading that knows its plan (`plan`, a
+// digest of the account and its organization) is of that plan, whether or not it names the
+// account. One that names only the account is of the one plan known of it, and with two known it
+// could be of either, so it joins nothing by itself.
 const OWN_ROWS = ["claude", "codex"];
 const hasAcct = q => typeof q?.acct === "string" && q.acct !== "";
 const hasReading = r => r?.week?.pct != null || r?.fiveHour?.pct != null || r?.pct != null;
 export function sourceGroups(native, quotas, prefs = {}) {
   const { links = {}, hidden = {} } = prefs;
   const groups = new Map(), heads = new Map(), pooled = [], known = new Map();
-  const know = (id, q) => { if (hasAcct(q)) known.set(q.provider + ":" + q.acct, [...(known.get(q.provider + ":" + q.acct) ?? []), id]); };
-  for (const p of OWN_ROWS) if (hasAcct(native?.[p])) know(p, { provider: p, acct: native[p].acct });
+  const own = OWN_ROWS.filter(p => hasAcct(native?.[p])).map(p => ({ provider: p, acct: native[p].acct, plan: native[p].plan }));
+  const plans = new Map();
+  for (const q of [...own, ...quotas]) if (hasAcct(q) && q.plan) {
+    const account = q.provider + ":" + q.acct;
+    plans.set(account, (plans.get(account) ?? new Set()).add(q.plan));
+  }
+  // What a reading is of, as a key: null when it names neither, or an account with two plans.
+  const subject = q => {
+    if (q.plan) return q.provider + ":" + q.plan;
+    if (!hasAcct(q)) return null;
+    const account = q.provider + ":" + q.acct, all = plans.get(account);
+    return !all ? account : all.size === 1 ? q.provider + ":" + [...all][0] : null;
+  };
+  const know = (id, q) => { const s = subject(q); if (s) known.set(s, [...(known.get(s) ?? []), id]); };
+  for (const q of own) know(q.provider, q);
   const rest = [];
   for (const q of quotas) {
     const key = quotaId(q), dest = links[key];
@@ -110,22 +149,22 @@ export function sourceGroups(native, quotas, prefs = {}) {
   for (const p of OWN_ROWS) {
     const own = native?.[p];
     if (hasReading(own) || hasAcct(own) || [...groups.values()].some(g => g.id === p)) continue;
-    const accts = new Set(rest.filter(q => q.provider === p && hasAcct(q) && hidden[quotaId(q)] !== true).map(q => q.acct));
-    if (accts.size === 1) know(p, { provider: p, acct: [...accts][0] });
+    const named = rest.filter(q => q.provider === p && hasAcct(q) && hidden[quotaId(q)] !== true);
+    if (new Set(named.map(subject)).size === 1) know(p, named[0]);
   }
   // A built-in row before a file destination; among those, the smallest id.
   const rank = id => [OWN_ROWS.includes(id) ? 0 : 1, id];
   const first = ids => [...ids].sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0); })[0];
   for (const q of rest) {
     const key = quotaId(q);
-    const holder = hasAcct(q) ? (known.get(q.provider + ":" + q.acct) ?? []).filter(id => hidden[id] !== true) : [];
-    if (!hasAcct(q) || hidden[key] === true) groups.set(key, { id: key, how: null });
+    const account = subject(q);
+    const holder = account ? (known.get(account) ?? []).filter(id => hidden[id] !== true) : [];
+    if (!account || hidden[key] === true) groups.set(key, { id: key, how: null });
     else if (holder.length) {
       const id = first(holder);
       groups.set(key, { id, how: id === key ? null : "auto" });
     }
     else {
-      const account = q.provider + ":" + q.acct;
       if (!heads.has(account) || key < heads.get(account)) heads.set(account, key);
       pooled.push([key, account]);
     }
@@ -168,12 +207,17 @@ export function joinWeek(own, other) {
   const held = drop >= RESET_POINTS && newer.at - older.at < CONFIRM_MS;
   const reset = drop >= RESET_POINTS && !held;
   const from = held ? older : newer;
+  // The linked source's own history is more readings of the window, up to its reading. Points from
+  // before a restart either row recorded are of the limit before it, as its reading would be.
+  const restarts = [...pairs(own.week.restarts), ...pairs(other.week.restarts)].filter(Array.isArray).map(r => r[0]);
+  const theirs = pairs(other.week.trail).filter(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) &&
+    p[0] <= other.at && !restarts.some(r => r > p[0]));
   const week = {
     // The earlier reset: the chart then starts no later than the built-in trail does, and the
     // join is looked at again when the first of the two readings runs out.
     ...own.week, resets: Math.min(own.week.resets, other.week.resets),
     pct: reset ? newer.week.pct : Math.max(older.week.pct, newer.week.pct),
-    trail: [...pairs(own.week.trail), ...(held ? [] : [[older.at, older.week.pct]])],
+    trail: [...pairs(own.week.trail), ...theirs, ...(held ? [] : [[older.at, older.week.pct]])].sort((a, b) => a[0] - b[0]),
     restarts: [...pairs(own.week.restarts), ...(reset ? [[newer.at, older.week.pct]] : [])],
     // Readings from before a reset the linked source saw are of the limit before it.
     samples: reset && newer === other ? [] : pairs(own.week.samples),
@@ -325,14 +369,24 @@ export function subscriptionReadings(native, quotas = [], prefs = {}, now = Date
     // per linked row: the fallbacks below tell a change of window by the week's identity.
     const own = rows[0].source ? null : rows[0];
     const usable = r => r.week?.pct != null && r.week.resets > 0;
+    // Without a built-in reading, the source with the most history of the window stands in for
+    // it, so a newer reading with none (an online check) doesn't drop the trail another source
+    // recorded (omp's snapshots): Codex without session files charts its week from the start.
+    // Sources without a trail keep the old rule, the newest wins.
+    const history = r => pairs(r.week?.trail).length;
+    const baseFor = (long, at) => own ?? (long && rows.filter(r => usable(r) && r.week.resets > at && history(r) > 0 &&
+      sameWindow(r.week, long.week)).sort((a, b) => history(b) - history(a) || (quotaId(a) < quotaId(b) ? -1 : 1))[0]);
     const joins = new Map();
     const join = (long, at) => {
-      if (!own || !usable(own) || own.week.resets <= at) return null;
-      const other = long !== own ? long
-        : freshest(rows.filter(r => r !== own && usable(r) && r.week.resets > at && sameWindow(r.week, own.week)), "week", at);
-      if (!other || !usable(other) || !sameWindow(other.week, own.week)) return null;
-      if (!joins.has(other)) joins.set(other, joinWeek(own, other));
-      return joins.get(other);
+      const base = baseFor(long, at);
+      if (!base || !usable(base) || base.week.resets <= at) return null;
+      const other = long !== base ? long
+        : freshest(rows.filter(r => r !== base && usable(r) && r.week.resets > at && sameWindow(r.week, base.week)), "week", at);
+      if (!other || !usable(other) || !sameWindow(other.week, base.week)) return null;
+      if (!joins.has(base)) joins.set(base, new Map());
+      const mine = joins.get(base);
+      if (!mine.has(other)) mine.set(other, joinWeek(base, other));
+      return mine.get(other);
     };
     const select = at => {
       const long = freshest(rows, "week", at), short = freshest(rows, "fiveHour", at);
@@ -347,12 +401,16 @@ export function subscriptionReadings(native, quotas = [], prefs = {}, now = Date
     const selected = select(now);
     if (!selected) continue;
     // Past peaks belong to windows. Linking a new source must not drop earlier
-    // weeks from the previous source, nor count the same week twice.
-    const earlier = new Map();
+    // weeks from the previous source, nor count the same week twice: each
+    // source gives its reset a little differently. Compare with the first
+    // one of a week, never its replacement, so matches can't chain.
+    const earlier = [];
     for (const r of rows) for (const w of r.weeks ?? []) {
-      if (!earlier.has(w.resets) || earlier.get(w.resets).peak < w.peak) earlier.set(w.resets, w);
+      const same = earlier.find(x => sameWindow(x.first, w));
+      if (!same) earlier.push({ first: w, best: w });
+      else if (same.best.peak < w.peak) same.best = w;
     }
-    const reading = { id, name, ...selected, weeks: [...earlier.values()] };
+    const reading = { id, name, ...selected, weeks: earlier.map(x => x.best) };
     // Prepare alternate choices during collection, never build a chart in render().
     // Only the chosen window expiring can change a choice between collections.
     if (withFallbacks && rows.length > 1) {
@@ -376,7 +434,7 @@ const codexShorts = codex => codex?.shorts ?? (codex?.short ? [codex.short] : []
 
 // The built-in readings keyed by id, as both views group them (sourceGroups()).
 export function pollNative(claude, codex, now, copilot, agy) {
-  const weekly = (r) => r && { at: r.at, shortAt: r.shortAt, week: r.resets ? r : null, fiveHour: r.fiveHour, acct: r.acct };
+  const weekly = (r) => r && { at: r.at, shortAt: r.shortAt, week: r.resets ? r : null, fiveHour: r.fiveHour, acct: r.acct, plan: r.plan };
   const five = codexFiveHour(codexShorts(codex), now);
   return {
     claude: weekly(claude), copilot, agy,
@@ -386,10 +444,16 @@ export function pollNative(claude, codex, now, copilot, agy) {
 
 // Readings shared by the widget and the settings panel. Keep forecasts and
 // chart calculations out of the settings package.
-export function pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online) {
+export function pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online, mistral) {
   const fiveHours = 300 * 60_000;
-  const native = pollNative(claude, codex, now, copilot, agy);
+  const native = { ...pollNative(claude, codex, now, copilot, agy),
+    mistral: prefs?.mistralOnline && mistral && { ...mistral, monthly: true } };
   const rows = subscriptionReadings(native, [...quotas, ...(prefs?.codexSources ?? [])], prefs, now);
+  const claudeIndex = rows.findIndex(row => row.id === "claude");
+  const extra = (prefs?.claudeSources ?? [])
+    .filter(q => (prefs.showHidden || !prefs.hidden?.[q.id]) && (q.id !== "claude" || claudeIndex < 0))
+    .map(q => ({ ...q, name: subscriptionName(q.id, prefs.masked) }));
+  rows.splice(claudeIndex + 1, 0, ...extra);
   const x = rows.find(row => row.id === "codex");
   if (x) x.shorts = codexShorts(codex).filter(s => s.windowMs !== fiveHours);
   if (online.length && prefs?.copilotOnline) {
@@ -412,14 +476,20 @@ export function linkedViewAt(view, now) {
 // Online permission is independent of visibility. If a collector was started with
 // different permissions or links, its answer must not replace the current one.
 export function collectionKey(agents, prefs) {
-  return JSON.stringify([agents, prefs.online, prefs.copilotOnline, prefs.codexOnline, prefs.links]);
+  return JSON.stringify([agents, prefs.online, prefs.mistralOnline, prefs.copilotOnline, prefs.codexOnline, prefs.claudeOnline, prefs.links, prefs.ompQuotas, prefs.ompNetwork]);
 }
 
-export function quotaFlags(agents, prefs) {
+// omp writes quota files on this computer only: never on a connected machine (`local` false).
+// Turned off, the files it wrote go.
+export const ompFlags = prefs => prefs.ompQuotas ? ["--omp-quotas", ...(prefs.ompNetwork ? ["--omp-quota-network"] : [])] : ["--no-omp-quotas"];
+export function quotaFlags(agents, prefs, local = true) {
   return [
+    ...(prefs.claudeOnline && agents.includes("claude") ? ["--claude-quota-network"] : []),
     ...(prefs.codexOnline && agents.includes("codex") ? ["--codex-quota-network"] : []),
     ...(prefs.online && agents.includes("agy") ? ["--agy-quota-network"] : []),
+    ...(prefs.mistralOnline && agents.includes("mistral") ? ["--mistral-quota-network"] : []),
     ...(prefs.copilotOnline && agents.includes("copilot") ? ["--copilot-quota-network"] : []),
+    ...(local ? ompFlags(prefs) : []),
   ];
 }
 
@@ -431,6 +501,7 @@ export function settingsSources(shared) {
   const limits = { ...shared("agent-usage.limits") };
   const poll = shared(POLL_SOURCES);
   if (!poll) return limits;
+  if (poll.mistral?.at > (limits.mistral?.at ?? 0)) limits.mistral = poll.mistral;
   if (poll.quotasAt > (limits.quotasAt ?? limits.at ?? 0)) {
     limits.quotasAt = poll.quotasAt;
     limits.quotas = poll.quotas;
@@ -439,9 +510,9 @@ export function settingsSources(shared) {
   // the account, so Settings groups sources as the sidebar does. The collected reading of another
   // account is never given this one: the stand-in replaces it.
   if (poll.acctAt > (limits.at ?? 0)) {
-    const acct = poll.claudeAcct ?? undefined;
-    if (!acct) limits.claude = limits.claude && { ...limits.claude, acct };
-    else if (limits.claude?.acct !== acct) limits.claude = { acct };
+    const acct = poll.claudeAcct ?? undefined, plan = poll.claudePlan ?? undefined;
+    if (!acct) limits.claude = limits.claude && { ...limits.claude, acct, plan };
+    else if (limits.claude?.acct !== acct || (limits.claude.plan ?? undefined) !== plan) limits.claude = { acct, ...(plan && { plan }) };
   }
   const scanAt = limits.scanAt ?? limits.at ?? 0;
   if (poll.cacheAt > (limits.cacheAt ?? scanAt)) {
@@ -460,6 +531,23 @@ export function settingsSources(shared) {
     limits.online = poll.cli ? [poll.cli, ...remote] : remote;
   }
   return limits;
+}
+
+export function beginClaudeCheck(shared, setShared, machine = null) {
+  const finish = beginCheck(shared, setShared, "claude", machine);
+  return reading => {
+    if (!claudeEnabled(shared) || !finish(reading) || !reading) return;
+    const all = shared(CLAUDE_SOURCES) ?? [];
+    const others = all.filter(r => r.machine !== machine);
+    const old = all.find(r => r.machine === machine);
+    const next = { ...reading, machine };
+    // A limit reported but unreadable (null) keeps its last reading, with that reading's time.
+    // One that Claude Code left out is gone.
+    for (const key of ["week", "fable"]) {
+      if (next[key] === null && old?.[key]) next[key] = { ...old[key], at: old[key].at ?? old.at };
+    }
+    setShared(CLAUDE_SOURCES, [next, ...others].slice(0, 64));
+  };
 }
 
 // Both the sidebar and the dashboard may be checking this host. Publish only
@@ -495,17 +583,29 @@ export function beginCodexCheck(shared, setShared, machine = null) {
   };
 }
 
+// The time of the last sign-in started here. The sidebar then checks more often for a while.
+export const MISTRAL_LOGIN = "agent-usage.mistralLogin";
+
+// Only the program and its arguments: Herdr runs them through the person's shell, and fish and
+// PowerShell look for a program named "exec". So the space stays open, with a shell, when Vibe exits.
+// An empty machine name is this computer, also while a remote space is shown.
+export function logInToMistral(run, setShared, folder) {
+  setShared(MISTRAL_LOGIN, Date.now());
+  run("space.new", { name: "Mistral sign-in", machine: "", folder, argv: ["vibe", "--setup"] });
+}
+
 // Status is about the actual attempt, independent of any previous quota the
 // widget still displays. Never persist command output or error text. A slower
 // collector must not complete a newer check, even in the same millisecond.
+// `signedOut` is undefined when the check could not tell: what was known then stands.
 export function beginCheck(shared, setShared, id, host = null) {
   const read = () => shared(ONLINE_CHECKS) ?? [];
   const matches = c => c.id === id && c.host === host;
   const previous = read().find(matches);
   const started = Math.max(Date.now(), (previous?.started ?? 0) + 1);
-  const entry = { id, host, started, success: previous?.success ?? null };
+  const entry = { id, host, started, success: previous?.success ?? null, ...(previous?.signedOut && { signedOut: true }) };
   setShared(ONLINE_CHECKS, [entry, ...read().filter(c => !matches(c))].slice(0, 64));
-  return reading => {
+  return (reading, signedOut) => {
     const list = read();
     const current = list.find(matches);
     if (current?.started !== started) return false;
@@ -518,6 +618,8 @@ export function beginCheck(shared, setShared, id, host = null) {
       }
     }
     const done = { ...entry, ok, success: ok ? at ?? started : entry.success };
+    if (ok || signedOut === false) delete done.signedOut;
+    else if (signedOut) done.signedOut = true;
     setShared(ONLINE_CHECKS, list.map(c => matches(c) ? done : c));
     return true;
   };

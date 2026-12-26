@@ -21,13 +21,13 @@ You can browse, sort and page through tables. **Copy still puts real values on y
 
 ## Connect
 
-Open **Databases** beside Git, press **Ctrl+Cmd+D**, or choose **Databases** in the command palette. The button and the key close the panel again. The feature must be on in Power Tools Settings → Features to connect: turn it off there only to hide it. Only local spaces are supported. Each space keeps its own connections.
+Open **Databases** beside Git, press **Ctrl+Cmd+D**, or choose **Databases** in the command palette. The button and the key close the panel again. The feature must be on in Power Tools Settings → Features to connect: turn it off there only to hide it. While it is off, the panel says so, and its **Open Features…** button opens that page. Only local spaces are supported. Each space keeps its own connections.
 
 The panel's header has three buttons. Hover one to read what it does.
 
 - **Open a SQLite file…** opens an existing database file.
 - **Add a server…** connects to 127.0.0.1. Choose MySQL, MariaDB or PostgreSQL and enter the database, user, local port and optional password. Press Enter in a field to connect. Use this for standalone Docker containers too.
-- **Look for this space's databases again** discovers the running containers of the project the space is in. The space is where its terminals are now, not the folder it was made in. A DDEV project or a Compose folder is found from any folder inside it, and from up to three levels above it. A project can sit as high as two levels under the root, as `/opt/shop`. The root, a folder just under it, a disk root, a home folder, and a folder holding more than four database services find nothing. On Linux, ordinary project folders under `/mnt` work when the mount table is readable. Otherwise the explorer treats folders directly under `/mnt` as disk roots. The panel looks again by itself when a terminal moves to another folder. Publish port 3306 or 5432 to the host. If one container port maps to multiple local ports, discovery skips it. Use **Add a server…** to choose the intended port. DDEV uses its default database and login. MariaDB uses the MySQL protocol. For custom credentials or ports use **Add a server…**. Stopped or unpublished services stay unavailable.
+- **Look for this space's databases again** shows a spinner while it looks. It discovers the running containers of the project the space is in. The space is where its terminals are now, not the folder it was made in. A DDEV project or a Compose folder is found from any folder inside it, and from up to three levels above it. A project can sit as high as two levels under the root, as `/opt/shop`. The root, a folder just under it, a disk root, a home folder, and a folder holding more than four database services find nothing. On Linux, ordinary project folders under `/mnt` work when the mount table is readable. Otherwise the explorer treats folders directly under `/mnt` as disk roots. The panel looks again by itself when a terminal moves to another folder. Publish port 3306 or 5432 to the host. If one container port maps to multiple local ports, discovery skips it. Use **Add a server…** to choose the intended port. DDEV uses its default database and login. MariaDB uses the MySQL protocol. For custom credentials or ports use **Add a server…**. Stopped or unpublished services stay unavailable.
 
 The connections you added are listed under **Saved**, and the ones found running under **Found**. A row shows the database (or a SQLite file's name), then its engine and port in dimmer text. A found service that has no database yet is called by its container. Hover a row for the whole of it. Click a row to open or fold it.
 
@@ -37,19 +37,19 @@ Passwords use the system credential store under `herdr-db`. A new password gets 
 
 The helper normally removes its private temporary request file before processing it. If the helper fails to start, the explorer tries to clear the file. A crash or failed cleanup can leave SQL or a typed password on disk.
 
-**Filter tables** searches every table of the open connection by name, not only the 100 listed. It ignores case. On PostgreSQL it matches `schema.table`. An error in a connection shows under that connection.
+**Filter tables** searches every table of the open connection by name, not only the 100 listed. It ignores case. On PostgreSQL it matches `schema.table`. The X in the field clears it. An error in a connection shows under that connection.
 
 ## Browse and query
 
-Click a table or view to browse 100 rows at a time. A view has an eye for its icon. The table that the pane is showing is highlighted in the panel's list. The paging shows which rows are on screen and how many the table has, as in `101–200 of 2,340`. The total is counted apart from the page and appears when it is ready. A total reused after sorting or paging is marked **last count**. Execute clears earlier counts in this pane. The next page request counts again if needed. A failed count leaves the total out. Click a heading to sort. Rows come in a fixed order: the sorted column, then the primary key, or every column in a table without one. Rows tied on all of those can still move between pages: SQLite lets some primary keys hold NULL in more than one row. Each page is asked for apart, too: a row added or deleted before the page you are on can push a row onto the next page as well, or past it. Filter matches text across columns with SQL LIKE patterns, and the total follows the filter. Press Enter in the filter field to apply it. Use Structure, Indexes and Relations to inspect metadata.
+Click a table or view to browse 100 rows at a time. A view has an eye for its icon. The table that the pane is showing is highlighted in the panel's list. The paging shows which rows are on screen and how many the table has, as in `101–200 of 2,340`. The total is counted apart from the page and appears when it is ready. A total reused after sorting or paging is marked **last count**. Execute clears earlier counts in this pane. The next page request counts again if needed. A failed count leaves the total out. Click a heading to sort. Rows come in a fixed order: the sorted column, then the primary key, or every column in a table without one. Rows tied on all of those can still move between pages: SQLite lets some primary keys hold NULL in more than one row. Each page is asked for apart, too: a row added or deleted before the page you are on can push a row onto the next page as well, or past it. Filter matches text across columns with SQL LIKE patterns, and the total follows the filter. The filter is beside the views. Press Enter in its field to apply it. Use Structure, Indexes and Relations to inspect metadata.
 
-The headings stay in place while the rows scroll. Each shows the column's type, and **PK** on a primary key column of a table. A column is as wide as its heading and the values of the page need, up to a limit, so long text is cut in the grid. Numbers are right-aligned.
+The headings stay in place while the rows scroll. Each shows the column's type, and **PK** on a primary key column of a table. A column is as wide as its heading and the values of the page need, up to a limit, so long text is cut in the grid. Numbers are right-aligned. A NULL is dim and in italics, so you can tell it from the text `NULL`.
 
 Select a cell to inspect text, JSON or serialized PHP arrays and scalar values in a strip under the grid. The cell stays highlighted. Click it again, or the strip's close button, to close the strip. Copy the original value or copy a page as CSV or JSON. Results use text and null. CSV prefixes possible spreadsheet formulas with an apostrophe.
 
-After a click on a cell the grid takes keys. The arrows move the highlight and scroll it into view. **Enter** or **Space** opens or closes the value, **Escape** closes it, and **Cmd+C** copies the original value. Click a cell again after a menu or dialog has been open.
+After a click on a cell the grid takes keys. The arrows move the highlight and scroll it into view. **Page Up** and **Page Down** move it by the rows on screen, and **Home** and **End** to the first and the last column. **Enter** or **Space** opens or closes the value, **Escape** closes it, and **Cmd+C** copies the original value. Click a cell again after a menu or dialog has been open. In a table, **Up** from the first row goes to the column headings: **Enter** sorts by that column, and again turns the order.
 
-Zoom the pane from its header. Click **New SQL query** under a connection, or **+** after the pane's tabs, and use a selection or the whole editor. **Cmd+Enter** in the editor does what **Run** does. Results are limited to 100 rows and 512 KiB of values. Use LIMIT and OFFSET for more. A page whose values pass 512 KiB is not cut: it fails with an error. Select fewer columns or rows then, or leave the widest columns out. Requests time out after 15 seconds. While one runs, the previous result stays dimmed and a spinner with **Cancel** shows under the editor or the table toolbar. Errors appear there in red. Cancellation is best effort. Check the database before retrying an interrupted write.
+The pane's header says **Databases**. A name you give the pane yourself stays. Zoom the pane from its header. Click **New SQL query** under a connection, or **+** after the pane's tabs, and use a selection or the whole editor. **Cmd+Enter** in the editor does what **Run** does. Results are limited to 100 rows and 512 KiB of values. Use LIMIT and OFFSET for more. A page whose values pass 512 KiB is not cut: it fails with an error. Select fewer columns or rows then, or leave the widest columns out. Requests time out after 15 seconds. While one runs, the previous result stays dimmed and a spinner with **Cancel** shows under the editor or, for a table, at the right end of the row with the page arrows. With no table on screen, as on the first load or after an error, it is at the left of that row. Errors appear in the same places in red. Cancellation is best effort. Check the database before retrying an interrupted write.
 
 ## Tabs and history
 
@@ -63,7 +63,7 @@ Nothing runs by itself when the tabs come back. A table tab loads its first page
 
 ## Validation and writes
 
-**Cmd+Enter** never executes a write. For a write it opens the same confirmation as **Run**, and while the confirmation is open it does nothing. Enter does not confirm either: click **Execute**.
+**Cmd+Enter** never executes a write. For a write it opens the same confirmation as **Run**, and while the confirmation is open it does nothing. Enter in the editor or in the table's name does not confirm either: press **Execute**.
 
 The editor checks the statement after a pause. If you type during Execute, the result stays visible until you edit again or request another check. **Validate** asks the engine to compile it and reports errors below the editor. Checks depend on the engine. **Explain** requests a plan without ANALYZE. For MySQL and MariaDB writes it can only explain a supported preview.
 
@@ -77,15 +77,31 @@ Use trusted local databases and SQL. Read-only transactions cannot isolate exter
 
 ## Keys
 
+Cmd+Alt and an arrow go to the panel and to the pane as to any pane (Herdr's `pane.go`). In the pane the grid takes the keyboard, or the SQL editor when there is no grid. In the SQL editor, Cmd+Alt+Up and Cmd+Alt+Down add a cursor above or below. Press Escape first, then they go to the next pane. `/` goes back into the SQL. Escape in the panel, outside a field, goes back to the pane you came from. While the server form is open, it closes the form first.
+
+In the panel the arrows go through the connections and the tables. Opening a table with Enter gives the pane the keyboard. A click in the panel does not give the panel the keyboard.
+
 | Key | What it does |
 |---|---|
 | Ctrl+Cmd+D | Show or hide the Databases panel. `ctrl-cmd-d` in `global`, run by the Power Tools tab bar |
 | Cmd+Enter in the SQL editor | Run, as the button. `cmd-enter` in the section `mod:database-explorer > Input` |
+| Tab, Shift+Tab | Go to the next or previous button or field of the panel or the pane that has the keyboard, also to the pane's tabs and the query history. In the SQL editor, Tab indents |
+| Enter or Space on a button or a tab of the pane | Press it, or show the tab |
+| Up, Down in the panel | Go to the next connection or table, and to **Previous tables** and **More tables** |
+| Enter in the panel | Open or fold a connection, open a table, or turn the page |
+| Right, Left in the panel | Open or fold a connection. Left on a table goes to its connection |
 | Enter in the filter field | Apply the filter |
 | Enter in the server form | Connect or Save |
-| Arrows on the grid | Move the highlighted cell |
+| Arrows on the grid | Move the highlighted cell. Up from a table's first row goes to the column headings |
+| Enter or Space on a column heading | Sort by it, or turn the order |
+| Page Up, Page Down on the grid | Move it by the rows on screen |
+| Home, End on the grid | Move it to the first or the last column |
 | Enter or Space on the grid | Open or close the cell's value |
 | Escape on the grid | Close the value |
+| Escape in the SQL editor | Leave the text, for the grid or the pane |
+| / on the grid or the pane | Go back into the SQL. Not while a write waits for its confirmation |
+| Up, Down, Enter in the query history | Choose a query, and put it back in the editor |
+| Escape in the panel | Close the server form, else back to the pane |
 | Cmd+C on the grid | Copy the cell's original value |
 
 On Windows the panel is Alt+Shift+D and Run is Ctrl+Enter (`keys.windows.json`). Copy on the grid is Ctrl+C on Windows and Linux.

@@ -2,9 +2,10 @@ import { v_flex } from "gpui-base";
 import { shared, setShared } from "herdr";
 import { AGENTS, agentKey, agentOn, hasQuota, COLLECT_DEVCONTAINERS } from "./usage-agents.js";
 import { simpleMode, toggleMode } from "./usage-mode.js";
-import { row, section, toggle } from "./settings-ui.js";
+import { caption, row, section, toggle } from "./settings-ui.js";
 
-export function collectionSettings(t, setup, supportsSimple = true) {
+export function collectionSettings(t, setup, helpers) {
+  const supportsSimple = helpers?.simple !== false;
   const simple = supportsSimple && simpleMode(shared);
   const mode = supportsSimple && section(t, "Dashboard", "Choose what opens when you click the widget or use the shortcut.")
     .child(row(t, "Simple mode", "Show limits and forecasts only. Pause usage scans here and on connected machines.",
@@ -13,9 +14,13 @@ export function collectionSettings(t, setup, supportsSimple = true) {
     ? "Only local quota checks run. OpenCode and devcontainer preferences apply when you return to the dashboard. Imported limits still work."
     : "Choose which agents to read here and on connected machines. Turning an agent off pauses its online checks and keeps saved history. Imported limits still work.");
   for (const a of AGENTS) {
+    if (a.id === "mistral" && helpers?.mistral === false) {
+      agents.child(caption(t, "Update Agent Usage to collect Mistral Vibe sessions."));
+      continue;
+    }
     const on = agentOn(shared, a.id);
     const detail = hasQuota(a) ? `${a.files} · ${a.limit}` : `${a.files}. Usage only, no limit.`;
-    agents.child(row(t, a.long, detail, toggle(t, `agent-${a.id}`, on ? `Stop reading ${a.long}` : `Read ${a.long}`, on,
+    agents.child(row(t, a.long, detail, toggle(t, `agent-${a.id}`, a.long, on,
       () => setShared(agentKey(a.id), !agentOn(shared, a.id))), a.id));
   }
   const enabled = shared(COLLECT_DEVCONTAINERS) !== false;

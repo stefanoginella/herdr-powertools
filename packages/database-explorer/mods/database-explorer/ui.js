@@ -1,8 +1,10 @@
 // The look the panel and the pane share, drawn as the Git, Files and Search panels beside
-// them: 24 px controls with 6 px corners, 11 to 12.5 px text, theme colors only.
+// them: 24 px controls with 6 px corners, 11 to 12.5 px text, theme colors only. The controls
+// are those of controls.js, in the sizes of a side panel and a pane.
 import { div, svg } from "gpui-kit";
-import { h_flex, v_flex, Input } from "gpui-base";
-import { settings, theme } from "herdr";
+import { h_flex, v_flex } from "gpui-base";
+import { panes, props, run, settings, theme } from "herdr";
+import * as C from "./controls.js";
 
 // Herdr's own icons, by path, and this mod's: drawn in the same stroke, tinted like text.
 export const CHROME = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -31,119 +33,55 @@ export function code() {
   };
 }
 
-// What a click does. `o.off`: the control cannot be used now, and is dimmed. `o.still`: it
-// does nothing while a request runs, and whatever holds it is dimmed. Neither takes the
-// pointer. `lit`: the styles of a control under the pointer and of a pressed one.
-function press(el, action, o, lit) {
-  if (o.off) el.opacity(0.4);
-  if (o.off || o.still) return el;
-  return el
-    .cursor_pointer()
-    .hover((s) => lit(s, false))
-    .active((s) => lit(s, true))
-    .on_click((_, cx) => {
-      cx.stop_propagation();
-      action(cx);
-      cx.notify();
-    });
+// A press on a control stops there (controls.js), so Herdr does not hear that this pane was
+// pressed: the pane makes itself the focused one. In the panel and in a dialog, nothing.
+function press() {
+  const { tab, overlay } = props() ?? {};
+  if (!tab || overlay) return undefined;
+  return () => {
+    const me = panes().find((p) => p.mod === "database-explorer" && p.tab === tab);
+    if (me && !me.focused) run("pane.focus", { pane: me.pane });
+  };
 }
 
-// A button with a word on it. `o.kind`: "primary" (what the bar is for), "danger" (a write)
-// or none, quiet. `o.on`: switched on. `o.icon` before the word, `o.tip` a tooltip.
+// A button with a word on it. `o.kind`: "primary" (what the bar is for), "secondary", "red" (a
+// write) or none, quiet. The other options are those of controls.js: `off` cannot be used now, `still`
+// does nothing while a request runs, and whatever holds it is dimmed.
 export function button(id, label, action, o = {}) {
-  const t = theme();
-  const el = h_flex().id(id).flex_none().h(24).px(8).gap(5).items_center().rounded(6).text_size(12);
-  if (o.icon) el.child(svg(o.icon).size(13).flex_none());
-  el.child(div().flex_none().child(label));
-  if (o.tip) el.tooltip(o.tip);
-  if (o.kind) {
-    const danger = o.kind === "danger";
-    el.px(10)
-      .font_medium()
-      .bg(danger ? t.blocked : t.solid)
-      .text_color(danger ? t.background : t.solid_foreground);
-    return press(el, action, o, (s, down) => s.opacity(down ? 0.76 : 0.88));
-  }
-  el.text_color(o.on ? t.foreground : t.muted);
-  if (o.on) el.bg(t.selected);
-  return press(el, action, o, (s, down) => s.bg(down ? t.selected : t.hover).text_color(t.foreground));
+  const own = { ...o, press: press() };
+  if (o.kind) return C.button(theme(), id, label, action, { ...own, place: "panel" });
+  return C.tool(theme(), id, label, action, own);
 }
 
 // A button that is only an icon, with a tooltip saying what it does.
-export function icon(id, path, tip, action, o = {}) {
-  const t = theme();
-  const el = h_flex()
-    .id(id)
-    .size(o.size ?? 24)
-    .flex_none()
-    .items_center()
-    .justify_center()
-    .rounded(6)
-    .tooltip(tip)
-    .text_color(o.on ? t.foreground : o.color ?? t.muted)
-    .child(svg(path).size(o.glyph ?? 14).flex_none());
-  if (o.on) el.bg(t.selected);
-  return press(el, action, o, (s, down) => s.bg(down ? t.selected : t.hover).text_color(t.foreground));
+export const icon = (id, path, tip, action, o = {}) =>
+  C.icon(theme(), id, path, tip, action, { ...o, press: press() });
+
+// A control with a look of its own, such as a tab of the pane. `o.press(cx)` runs too when the left
+// button goes down on it.
+export function control(id, action, o = {}) {
+  const own = press();
+  const both = (cx) => {
+    own?.(cx);
+    o.press?.(cx);
+  };
+  return C.control(theme(), id, action, { ...o, press: both });
 }
 
-// One of a few, side by side in one box, as the Git panel's Graph and Refs.
-export function segmented(id, items, current, pick, still = false) {
-  const t = theme();
-  return h_flex()
-    .id(id)
-    .flex_none()
-    .p(2)
-    .gap(2)
-    .rounded(8)
-    .bg(t.raised)
-    .children(
-      items.map(([value, label]) => {
-        const on = value === current;
-        const el = h_flex().id(id + "-" + value).flex_none().h(22).px(9).items_center().rounded(6).text_size(11.5);
-        el.child(label).text_color(on ? t.foreground : t.muted);
-        if (on) el.bg(t.selected);
-        return press(el, (cx) => pick(value, cx), { still }, (s, down) =>
-          s.text_color(t.foreground).bg(down || on ? t.selected : t.hover),
-        );
-      }),
-    );
-}
+// Whether the keyboard is on a control that was drawn just now. controls.js shows it with a border
+// that stays whatever the caller sets, which is a `border_color` of the element's own (keyed()).
+export const hasRing = (el) => Object.hasOwn(el, "border_color");
 
-// A text field with a line around it.
-export function field(state) {
-  const t = theme();
-  return Input.new(state)
-    .h(26)
-    .min_w(60)
-    .px(8)
-    .rounded(6)
-    .border_1()
-    .border_color(t.input)
-    .bg(t.background)
-    .text_size(12.5)
-    .text_color(t.foreground);
-}
+// One of a few, side by side in one box, as the Git panel's Graph and Refs. `o.still` as above.
+// `o.again`: a click on the chosen one counts too.
+export const segmented = (id, items, current, pick, o = {}) =>
+  C.segmented(theme(), id, items, current, pick, { ...o, place: "panel", press: press() });
 
-// A field that filters a list, with the search glass, as the Git panel's.
-export function finder(id, state) {
-  const t = theme();
-  return h_flex()
-    .id(id)
-    .flex_1()
-    .min_w(0)
-    .h(28)
-    .pl(8)
-    .pr(4)
-    .gap(6)
-    .items_center()
-    .rounded(8)
-    .border_1()
-    .border_color(t.border)
-    .cursor_text()
-    .on_click(() => state.focus())
-    .child(svg(CHROME("search")).size(13).flex_none().text_color(t.dim))
-    .child(div().flex_1().min_w(0).child(Input.new(state).w_full().text_size(12).text_color(t.foreground)));
-}
+// A text field with a line around it. `error`: what is in it is wrong.
+export const field = (state, error = false) => C.field(theme(), state, { place: "panel", error }).min_w(60);
+
+// A field that filters a list, with the search glass, as the Git panel's. `clear(cx)`: what its X does.
+export const finder = (state, clear) => C.filter(theme(), state, { clear });
 
 // A request is running: a spinner that turns by itself, what it is doing, and a way out.
 export function working(text, stop) {
@@ -153,16 +91,17 @@ export function working(text, stop) {
   return el.child(button("cancel", "Cancel", stop, { tip: "Stop waiting for the database" }));
 }
 
-// A row of controls. It scrolls sideways when the pane is narrower than they are.
-export function bar(id) {
-  return h_flex().id(id).h(32).flex_none().px(12).gap(4).items_center().overflow_x_scrollbar();
+// A row of controls. It scrolls sideways when the pane is narrower than they are. `fit`: first what
+// can shrink in it does. With a scrollbar, Herdr makes the row as wide as all that is in it.
+export function bar(id, fit = false) {
+  const el = h_flex().id(id).h(32).flex_none().px(12).gap(4).items_center();
+  return fit ? el.overflow_x_scroll() : el.overflow_x_scrollbar();
 }
 
-// A small heading over a part of a list, as the Git panel's STAGED.
-export function heading(label, tip) {
-  const el = h_flex().h(24).flex_none().px(8).items_center().text_size(11).text_color(theme().dim);
-  el.child(div().child(label.toUpperCase()));
-  return tip ? el.id("head-" + label).tooltip(tip) : el;
+// A small heading over a part of a list, with how many there are, as the Git panel's STAGED.
+export function heading(label, count, tip) {
+  const el = C.heading(theme(), "head-" + label, label, count);
+  return tip ? el.tooltip(tip) : el;
 }
 
 // Nothing to show: a glyph, what this is and what to do, in the middle or (`o.start`) at
@@ -175,6 +114,6 @@ export function empty(title, text, o = {}) {
   el.child(svg(o.icon ?? ICON("database")).size(o.start ? 18 : 24).flex_none().text_color(t.dim))
     .child(div().text_size(12.5).font_medium().text_color(t.muted).child(title));
   for (const line of [].concat(text ?? [])) el.child(div().max_w(380).text_color(t.dim).child(line));
-  if (o.actions) el.child(v_flex().mt(4).mx(-8).gap(2).items_start().children(o.actions));
+  if (o.actions) el.child(v_flex().mt(4).mx(-7).gap(2).items_start().children(o.actions));
   return el;
 }

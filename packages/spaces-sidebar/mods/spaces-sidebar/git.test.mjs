@@ -27,7 +27,7 @@ function sidebar(folders, exec, model = {}, features = {}) {
   const { sh, needsGit } = functionsFrom(source("sh.js"), host, ["sh", "needsGit"]);
   const panel = view(source("main.js"), {
     ...host, sh, needsGit, Date: { now: () => now }, model, props: () => null,
-    ScrollHandle: { new() {} }, UnderSpaces: class { start() {} }, checking: () => false,
+    ScrollHandle: { new() {} }, StatsScroll: class {}, UnderSpaces: class { start() {} }, checking: () => false,
     nextCommand: () => new Promise(() => {}), stacks: { enabled: () => false },
     spaces: () => spaces, panes: () => panes, machines: () => machines,
     home: () => "/",

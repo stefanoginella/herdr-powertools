@@ -31,7 +31,7 @@ export async function probe(cwd, on) {
       /^fatal: not a git repository(?: \(|:|$)/.test(message) ||
       message === "fatal: this operation must be run in a work tree"
     )) return null;
-    throw new Error(message || "Could not read the Git checkout");
+    throw new Error(message || "Couldn't read the Git checkout");
   }
   const [root, dir, common, ...rest] = r.stdout.split("\n");
   if (!root) return null;

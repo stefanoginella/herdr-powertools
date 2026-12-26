@@ -6,15 +6,15 @@
     "caption": "Manage agents, edit files, and review Git changes in one workspace.",
     "shots": [
       {"picture": "usage", "crop": [73, 71, 1533, 706], "at": [588, 150], "width": 676},
-      {"picture": "spaces-sidebar", "crop": [81, 116, 722, 588], "at": [570, 414], "width": 356},
+      {"picture": "spaces-sidebar", "crop": [81, 146, 722, 601], "at": [570, 414], "width": 356},
       {"picture": "git-panel", "crop": [121, 71, 686, 615], "at": [920, 466], "width": 344}
     ]
   },
   "database-explorer": {
     "caption": "Browse local tables, check SQL and review each write.",
     "shots": [
-      {"crop": [64, 73, 1138, 798], "at": [537, 140], "width": 695},
-      {"crop": [1200, 150, 405, 578], "at": [983, 357], "width": 242}
+      {"crop": [40, 69, 1178, 805], "at": [537, 140], "width": 695},
+      {"crop": [1258, 147, 383, 545], "at": [983, 357], "width": 242}
     ]
   },
   "agent-usage": {
@@ -27,14 +27,14 @@
   "spaces-sidebar": {
     "caption": "Group spaces, see agent activity and open project services.",
     "shots": [
-      {"crop": [81, 116, 722, 677], "at": [600, 122], "width": 555},
-      {"crop": [876, 266, 722, 367], "at": [811, 478], "width": 449}
+      {"crop": [81, 146, 722, 671], "at": [600, 122], "width": 555},
+      {"crop": [876, 296, 722, 371], "at": [811, 478], "width": 449}
     ]
   },
   "machine-stats": {
     "caption": "See CPU, GPU, RAM, disk, power and temperature of every machine.",
     "shots": [
-      {"crop": [477, 338, 725, 373], "at": [600, 246], "width": 600}
+      {"crop": [80, 332, 725, 386], "at": [600, 240], "width": 600}
     ]
   },
   "mark-agents-unread": {
@@ -53,7 +53,7 @@
   "git-diff": {
     "caption": "Review changes side by side and mark files viewed.",
     "shots": [
-      {"crop": [78, 71, 1523, 915], "at": [578, 170], "width": 791}
+      {"crop": [78, 71, 1523, 905], "at": [578, 170], "width": 791}
     ]
   },
   "file-editor": {
@@ -66,7 +66,7 @@
   "project-search": {
     "caption": "Find and replace across your whole project.",
     "shots": [
-      {"crop": [161, 71, 838, 890], "at": [586, 161], "width": 489},
+      {"crop": [161, 71, 838, 870], "at": [586, 161], "width": 489},
       {"crop": [1021, 71, 490, 897], "at": [828, 108], "width": 389}
     ]
   },
@@ -92,21 +92,21 @@
   "go-to-file": {
     "caption": "Find a file by name. Jump straight to a line.",
     "shots": [
-      {"crop": [265, 126, 1149, 797], "at": [579, 157], "width": 691}
+      {"crop": [265, 107, 1150, 835], "at": [579, 157], "width": 691}
     ]
   },
   "back-and-forward": {
-    "caption": "Return to the tab and pane you left, or jump to a recent workspace.",
+    "caption": "Return to the tab and pane you left, or jump to a recent space.",
     "shots": [
-      {"picture": "workspace-tools", "crop": [422, 793, 464, 213], "at": [613, 208], "width": 574},
-      {"picture": "workspace-tools", "crop": [941, 857, 209, 78], "at": [900, 491], "width": 300}
+      {"picture": "workspace-tools", "crop": [452, 782, 460, 223], "at": [613, 190], "width": 574},
+      {"picture": "workspace-tools", "crop": [962, 858, 160, 73], "at": [957, 491], "width": 230}
     ]
   },
   "quick-actions": {
     "caption": "Run saved project commands in a new tab or in the background.",
     "shots": [
-      {"picture": "workspace-tools", "crop": [99, 44, 1474, 687], "at": [575, 172], "width": 682},
-      {"picture": "workspace-tools", "crop": [129, 253, 571, 121], "at": [652, 510], "width": 537}
+      {"picture": "workspace-tools", "crop": [99, 44, 1474, 686], "at": [575, 172], "width": 682},
+      {"picture": "workspace-tools", "crop": [135, 267, 567, 113], "at": [652, 510], "width": 537}
     ]
   },
   "spotify-mini": {
@@ -119,8 +119,8 @@
   "file-explorer": {
     "caption": "Browse files with icons and Git status. Move, rename, or search.",
     "shots": [
-      {"crop": [1021, 71, 490, 904], "at": [794, 85], "width": 422},
-      {"crop": [625, 216, 344, 742], "at": [608, 250], "width": 277}
+      {"crop": [1021, 41, 490, 904], "at": [794, 85], "width": 422},
+      {"crop": [627, 141, 342, 742], "at": [608, 250], "width": 277}
     ]
   },
   "pane-menu": {
@@ -132,8 +132,8 @@
   "hide-names": {
     "caption": "Disguise project names while you share your screen.",
     "shots": [
-      {"crop": [91, 71, 366, 536], "at": [599, 104], "width": 353},
-      {"crop": [576, 441, 366, 536], "at": [864, 226], "width": 364}
+      {"crop": [91, 57, 366, 517], "at": [599, 104], "width": 353},
+      {"crop": [576, 427, 366, 517], "at": [864, 226], "width": 364}
     ]
   }
 }

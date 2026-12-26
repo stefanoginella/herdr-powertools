@@ -9,7 +9,7 @@ export async function request(payload, task = {}) {
   } catch {
     throw Error("Install herdr-db on PATH. See Database Explorer setup in the Power Tools docs.");
   }
-  if (!path) throw Error("Could not create database request");
+  if (!path) throw Error("Couldn't create database request");
   const text = JSON.stringify(payload);
   let result;
   try {

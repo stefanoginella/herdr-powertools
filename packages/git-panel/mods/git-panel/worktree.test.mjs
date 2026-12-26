@@ -73,17 +73,20 @@ test("branch deletion errors offer checkout navigation or a refresh without retr
   }, ["find"]);
   const actions = [], clicks = new Map();
   const element = () => {
-    let id;
     const el = new Proxy({}, { get: (_, method) => (...args) => {
-      if (method === "id") id = args[0];
       if (method === "when" && args[0]) args[1](el);
-      if (method === "on_click") clicks.set(id, args[0]);
       return el;
     } });
     return el;
   };
+  // A control of controls.js, with what a click on it runs.
+  const C = new Proxy({}, { get: () => (_t, id, ...args) => {
+    const action = args.find(arg => typeof arg === "function");
+    if (action) clicks.set(id, (e, cx) => action(cx, e));
+    return element();
+  } });
   const panel = view(source("main"), {
-    ops, checkout, git, exec, lanes, focused: () => ({ tab: "original" }),
+    ops, checkout, git, exec, lanes, C, focused: () => ({ tab: "original" }),
     run: (command, args) => actions.push([command, { ...args }]),
     div: element, v_flex: element, h_flex: element, svg: element,
   });

@@ -3,11 +3,17 @@ import { agentAction, byAttention } from "./attention.js";
 
 const groups = {
   blocked: "Needs you",
-  done: "Finished & unread",
+  done: "Done",
   working: "Working",
   other: "Tabs & terminals",
   idle: "Idle",
 };
+
+// The mods of this repository that open as a pane, by the README's names. Another mod keeps its
+// folder's name.
+const features = { "database-explorer": "Database Explorer", "file-editor": "File Editor", "git-diff": "Git Diff" };
+// The names they give their own pane. They say nothing private, so they stay while names are hidden.
+const paneNames = { "database-explorer": "Databases", "file-editor": "File Editor", "git-diff": "Git Diff" };
 
 const reasons = { permission: "Approval", auth: "Sign in", question: "Question" };
 
@@ -30,7 +36,7 @@ function subject(a) {
 
 function destination(space, tab, item, agent, hidden) {
   const program = item.program;
-  const app = program?.name || item.mod || (agent ? "Agent" : "Terminal");
+  const app = program?.name || features[item.mod] || item.mod || (agent ? "Agent" : "Terminal");
   const named = tab.named ? tab.name : "";
   const live = agent ? subject(item) : "";
   const name = agent ? item.pane_name : item.name;
@@ -38,7 +44,7 @@ function destination(space, tab, item, agent, hidden) {
   const project = hidden ? alias.project(space.name) : space.name;
   const show = text => hidden ? alias.label(text, app) : text;
   // An unnamed shell or a title like "Codex" needs the space up front.
-  const primary = !title || title === app ? project : show(title);
+  const primary = !title || title === app ? project : name && name === paneNames[item.mod] ? name : show(title);
   const details = primary === project ? [] : [project];
   if (named && named.toLowerCase() !== title.toLowerCase() && named !== app) details.push(show(named));
   details.push(app);

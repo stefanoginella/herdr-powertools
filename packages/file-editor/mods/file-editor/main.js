@@ -37,7 +37,7 @@
 // bold, italic, code, strike, link, bullets, numbers, tasks, comment,
 // line-up, line-down, duplicate, next-same, next-change, prev-change, search-project.
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextareaState, Textarea, TextView, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Scrollbar } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, InputState, TextareaState, Textarea, TextView, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Scrollbar } from "gpui-base";
 import { props, shared, setShared, readTextFile, writeTextFile, exec, theme, settings, nextCommand, notify, keys, checking, panes, focused, layout, run, openOverlay, closeOverlay, appHome, window as app } from "herdr";
 import { needsGit as nativeWindows } from "./sh.js";
 import * as edit from "./edit.js";
@@ -49,6 +49,7 @@ import * as mediaZoom from "./media-zoom.mjs";
 import { formatShortcut } from "./shortcut.js";
 import { scanMarkdownImages } from "./markdown-images.mjs";
 import { closeMedia, mediaFor, prepareMedia, retryMedia } from "./markdown-media.js";
+import * as C from "./controls.js";
 
 const MOD = "file-editor";
 // The pane's name while it shows no file.
@@ -57,10 +58,20 @@ const OPEN = "file-editor.open", MOVED = "file-editor.moved", SHOWN = "file-edit
 const TAB_ACTION = "file-editor.tab-action";
 const TAB_ACTIONS = {
   "close": "Close",
-  "close-others": "Close Others",
-  "close-right": "Close to the Right",
-  "close-all": "Close All",
+  "close-others": "Close others",
+  "close-right": "Close to the right",
+  "close-all": "Close all",
 };
+// A tab's menu: the icons of its items, where another menu has one for the same action, and the
+// items that begin a group, under a line.
+const MENU_ICONS = {
+  "Close": "mods/workspace-chrome/x.svg", "Pin": "mods/workspace-chrome/pin.svg", "Unpin": "mods/workspace-chrome/pin-off.svg",
+  "Split right": "mods/workspace-chrome/panel-right.svg", "Split down": "mods/workspace-chrome/panel-bottom.svg",
+  "Copy path": `mods/${MOD}/copy.svg`, "Copy relative path": `mods/${MOD}/copy.svg`, "Open history": "mods/workspace-chrome/clock.svg",
+};
+const MENU_GROUPS = new Set(["split-right", "preview-aside", "copy-path"]);
+// The height of an item, and of the line over a group with the room around it.
+const MENU_ROW = 31, MENU_LINE = 9;
 // The diff pane (`git-diff`), which shows a file's history, and what it reads in shared state.
 const DIFF = "git-diff", DIFF_OPEN = "git-diff.open";
 // The Search panel (`project-search`), and what it reads in shared state (its header).
@@ -120,6 +131,8 @@ function openWeb(url, cx) {
 }
 // At most this many of the find bar's matches are lit in the preview: each is a call in render().
 const LIT_MOST = 300;
+// The most characters of a web address in the bar of source links. Its tooltip has all of it.
+const LINK_CHARS = 42;
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html", markdown: "md", mdx: "md" };
 // The step a task begun in render() waits before it does anything: out of the draw, and
 // still this pane's. Not `await null`: that continuation waits in the one job queue every mod
@@ -178,10 +191,15 @@ const codeColors = t => ({
 
 // A key as Herdr's own labels write it ("cmd-shift-z": "⇧⌘Z" on a Mac, "Super ⇧ Z" elsewhere).
 const keyLabel = chord => formatShortcut(chord, app()?.platform === "macos");
+// The key bound to a command, or null. `all`: what keys() says, for several commands at once. It is slow.
+function keyOf(command, all = keys()) {
+  const bound = all.find(k => k.action === `${MOD}.${command}` && !k.keys.includes(" "));
+  return bound ? keyLabel(bound.keys) : null;
+}
 // What a control says when pointed at: what it does, and the key bound to it.
 function hint(text, command) {
-  const bound = keys().find(k => k.action === `${MOD}.${command}` && !k.keys.includes(" "));
-  return bound ? `${text} (${keyLabel(bound.keys)})` : text;
+  const key = keyOf(command);
+  return key ? `${text} (${key})` : text;
 }
 
 export default class FileEditor extends View {
@@ -477,7 +495,9 @@ export default class FileEditor extends View {
         });
         d.state.on("change", (_e, cx) => this.changed(d, cx));
         d.state.on("submit", (e, cx) => this.entered(d, e, cx));
+        d.state.on("blur", () => { d.typing = false; });
         d.state.on("focus", (_e, cx) => {
+          d.typing = true;
           if (this.cur !== d.side) { this.enter(d.side); cx.notify(); }
           this.look(d, cx); this.head(d, cx);
         });
@@ -502,6 +522,13 @@ export default class FileEditor extends View {
     if (d?.csvEdit) d.csvEdit.state.focus();
     else if (d?.state && !d.preview) d.state.focus();
     else this.handle.focus();
+  }
+
+  // Whether the keyboard is here: on a control, in a find field or at the pane's own place, which
+  // controls.js knows, or in the text or a cell of the side in use.
+  hasKeyboard() {
+    const d = this.doc();
+    return C.viewHasKeyboard(this) || Boolean(d?.csvEdit ? d.csvEdit.typing : d?.typing && !d.preview);
   }
 
   // The text changed, by typing or by a command.
@@ -756,6 +783,8 @@ export default class FileEditor extends View {
       if (changed !== editing.changed) { editing.changed = changed; cx.notify(); }
       this.stash(cx);
     });
+    state.on("focus", () => { editing.typing = true; });
+    state.on("blur", () => { editing.typing = false; });
     cx.timer.after(REFOCUS_SOON, () => { if (d.csvEdit === editing && this.shown(d)) state.focus(); });
   }
 
@@ -1349,7 +1378,7 @@ export default class FileEditor extends View {
       }
     };
     const path = find(layout());
-    if (!path) return notify({ title: "This layout has no File Explorer panel" });
+    if (!path) return notify({ title: "This layout has no Files panel" });
     setShared("file-explorer.reveal", { tab: this.tab, path: d.path, on: d.on, at: Date.now() });
     for (let i = 0; i < path.length; i++) {
       const node = path[i];
@@ -1614,25 +1643,28 @@ export default class FileEditor extends View {
   openTabMenu(d) {
     const items = Object.entries(TAB_ACTIONS).map(([name, label]) => [name, label, this.closeTargets(name, d).length > 0]);
     items.splice(1, 0, ["toggle-pin", d.pinned ? "Unpin" : "Pin", !d.of]);
-    if (this.split) items.push(["split-right", "Move to Other Side", !d.of]);
+    if (this.split) items.push(["split-right", "Move to other side", !d.of]);
     else {
       const can = this.of(d.side).length > 1;
-      items.push(["split-right", "Split Right", can], ["split-down", "Split Down", can]);
+      items.push(["split-right", "Split right", can], ["split-down", "Split down", can]);
     }
     const src = d.of ?? d;
-    if (this.pageBeside(src)) items.push(["preview-aside", "Close Preview to the Side", true]);
-    else if (src.markdown && src.state) items.push(["preview-aside", "Preview to the Side", true]);
+    if (this.pageBeside(src)) items.push(["preview-aside", "Close preview to the side", true]);
+    else if (src.markdown && src.state) items.push(["preview-aside", "Preview to the side", true]);
     const file = { tab: this.tab, path: src.path, name: src.name, on: src.on, moved: shared(MOVED)?.at ?? null };
-    items.push(["copy-path", "Copy Path", true], ["copy-relative-path", "Copy Relative Path", false]);
-    if (this.diffThere && src.path) items.push(["history", "Open History", true]);
-    openOverlay({ mod: MOD, kind: "popup", width: 208, height: items.length * 28 + 14,
+    items.push(["copy-path", "Copy path", true], ["copy-relative-path", "Copy relative path", false]);
+    if (this.diffThere && src.path) items.push(["history", "Open history", true]);
+    const groups = items.filter(([name]) => MENU_GROUPS.has(name)).length;
+    // 12: the menu's padding, and the border Herdr draws inside this height. The width holds "Close
+    // preview to the side" with a key such as "Ctrl ⇧ V".
+    openOverlay({ mod: MOD, kind: "popup", width: 268, height: items.length * MENU_ROW + groups * MENU_LINE + 12,
       props: { tabMenu: { editor: this.editor, tab: d.n, items, file } } });
   }
 
   renderTabMenu() {
     const t = theme();
     const { editor, tab } = this.menu;
-    const items = this.menu.items;
+    const items = this.menu.items, bound = keys();
     const available = name => {
       if (name === "copy-path" || name === "copy-relative-path") return !!this.copyText(name === "copy-relative-path");
       return items.some(item => item[0] === name && item[2]);
@@ -1643,7 +1675,7 @@ export default class FileEditor extends View {
       else setShared(TAB_ACTION, { editor, tab, name });
       closeOverlay(props().overlay);
     };
-    return v_flex().id("fe-tab-menu").w_full().p(5).bg(t.popover).text_size(12.5).track_focus(this.handle)
+    return v_flex().id("fe-tab-menu").w_full().min_h(0).p(5).bg(t.popover).text_size(12.8).track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key === "enter") choose(items[this.menuAt][0], cx);
         else if (e.key === "escape") closeOverlay(props().overlay);
@@ -1655,30 +1687,66 @@ export default class FileEditor extends View {
         } else return;
         cx.stop_propagation();
       })
-      .children(items.map(([name, label], i) => h_flex().id(`fe-menu-${name}`).h(28).px(9).items_center().rounded(5)
-        .text_color(available(name) ? t.foreground : t.dim)
-        .when(i === this.menuAt, el => el.bg(t.selected))
-        .when(available(name), el => el.cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => choose(name, cx)))
-        .child(label)));
+      .children(items.map(([name, label], i) => {
+        const can = available(name), icon = MENU_ICONS[label];
+        // An item has the name of the command that does the same to the file shown. The copies have none.
+        const key = name.startsWith("copy-") ? null : keyOf(name, bound);
+        return v_flex().flex_none()
+          .when(MENU_GROUPS.has(name), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+          .child(h_flex().id(`fe-menu-${name}`).h(MENU_ROW).px(8).gap(9).items_center().rounded(7).text_color(t.foreground)
+            .when(i === this.menuAt, el => el.bg(t.selected))
+            .when(can, el => el.cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => choose(name, cx)))
+            .when(!can, el => el.opacity(0.4))
+            .child(icon ? svg(icon).size(14).flex_none().text_color(t.muted) : div().size(14).flex_none())
+            .child(div().flex_1().min_w(0).truncate().child(label))
+            .when(key !== null, el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(key))));
+      }));
   }
 
+  // What a control of controls.js needs here, on the side that is being drawn: its action, which
+  // brings that side into use first, and what a press on it does. The press ends at the control, so
+  // neither the side nor Herdr hears of it: the side and the pane are brought into use here. The
+  // keyboard stays with what has it on this side. From anywhere else, such as the other side or a
+  // side panel, it comes here.
+  uses(action) {
+    const side = this.drawing;
+    return [(cx, e) => { this.enter(side); action(cx, e); }, cx => {
+      if (this.cur !== side || !this.hasKeyboard()) { this.enter(side); this.focus(); cx.notify(); }
+      const me = panes().find(p => p.mod === MOD && p.tab === this.tab);
+      if (me && !me.focused) run("pane.focus", { pane: me.pane });
+    }];
+  }
+
+  // A button of a bar. `o`: as in controls.js, and `bold`, `italic`; `press` runs after a press.
   button(t, id, label, tip, action, o = {}) {
-    return h_flex().id(id).h(24).min_w(24).px(7).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
-      .text_size(12).text_color(o.on ? t.foreground : t.muted)
-      .when(Boolean(o.on), el => el.bg(t.selected))
-      .when(Boolean(o.bold), el => el.font_semibold())
-      .when(Boolean(o.italic), el => el.italic())
-      .when(Boolean(o.off), el => el.opacity(0.4))
-      .hover(s => s.bg(t.hover).text_color(t.foreground))
-      .tooltip(tip)
-      .on_click((_e, cx) => { if (!o.off) action(cx); cx.notify(); })
-      .child(label);
+    const [act, press] = this.uses(action);
+    const el = C.tool(t, id, label, act, { ...o, tip, press: cx => { press(cx); o.press?.(cx); } });
+    if (o.bold) el.font_semibold();
+    if (o.italic) el.italic();
+    return el;
   }
 
-  // A side's row of tabs, with its buttons (acts()) beside them: `acts` is empty when they
-  // have a row of their own. With two sides, the tab shown on the side the keyboard is not on
-  // is drawn fainter.
-  strip(t, side, acts) {
+  // One that is only an icon: `icon` is the name of one of Herdr's.
+  iconButton(t, id, icon, tip, action, o = {}) {
+    const [act, press] = this.uses(action);
+    return C.icon(t, id, C.chrome(icon), tip, act, { ...o, press });
+  }
+
+  // The end of a tab: the button that closes it. A dot in it says that the file has unsaved text.
+  // A pinned tab has no such button, only the dot.
+  closeMark(t, o, dirty) {
+    const id = `fe-shut-${o.n}`, dot = () => div().size(6).flex_none().rounded(3).bg(t.foreground);
+    if (o.pinned) return h_flex().id(id).size(20).flex_none().items_center().justify_center().tooltip("Unsaved").child(dot());
+    const tip = hint(dirty ? "Unsaved · close" : "Close", "close");
+    // The button goes with its tab, and the keyboard may be on it.
+    const [act, press] = this.uses(cx => { this.tabAction("close", o, cx); if (!this.docs.includes(o)) this.focus(); });
+    return dirty ? C.control(t, id, act, { tip, hover: s => s.bg(t.hover), press }).size(20).rounded(6).child(dot())
+      : C.icon(t, id, "mods/pane/close.svg", tip, act, { place: "row", press });
+  }
+
+  // A side's row of tabs. Its buttons (acts()) go beside them, or in a row of their own. With two
+  // sides, the tab shown on the side the keyboard is not on is drawn fainter.
+  strip(t, side) {
     const labels = this.labels ??= edit.tabLabels(this.docs.filter(o => !o.of));
     const k = side.k, here = side === this.cur;
     return h_flex().id(`fe-strip-${k}`).h(STRIP).flex_none().pl(STRIP_PAD).pr(8).gap(2).items_center().border_b(1).border_color(t.border).bg(t.background)
@@ -1712,15 +1780,8 @@ export default class FileEditor extends View {
             .when(Boolean(o.of), el => el.child(div().flex_none().text_color(t.dim).child("Preview")))
             // Herdr bundles Geist Mono's italic face. Its default UI font only has an upright face.
             .child(div().min_w(0).truncate().when(o.temporary, el => el.font_family("Geist Mono").italic()).child(label))
-            .when(!o.pinned || dirty, el => el.child(h_flex().id(`fe-shut-${o.n}`).size(18).flex_none().items_center().justify_center().rounded(5)
-              .text_size(dirty ? 9 : 13).text_color(dirty ? t.foreground : t.dim)
-              .when(o.pinned, mark => mark.tooltip("Unsaved"))
-              .when(!o.pinned, button => button.hover(s => s.bg(t.raised).text_color(t.foreground))
-                .tooltip(hint(dirty ? "Unsaved · close" : "Close", "close"))
-                .on_click((_e, cx) => { cx.stop_propagation(); this.tabAction("close", o, cx); cx.notify(); }))
-              .child(dirty ? "●" : "×")));
-        })))
-      .children(acts);
+            .when(!o.pinned || dirty, el => el.child(this.closeMark(t, o, dirty)));
+        })));
   }
 
   // The buttons of the file `side` shows: beside its tabs, or under them when the side is narrow.
@@ -1729,10 +1790,12 @@ export default class FileEditor extends View {
     // A button's command is for its own side, which the keyboard may not be on yet.
     const does = name => cx => { this.enter(side); this.command(name, cx); };
     if (d?.state) {
-      if (!d.preview) out.push(this.button(t, `fe-wrap-${k}`, "Wrap", hint(d.wrap ? "Long lines wrap: scroll them sideways instead" : "Long lines scroll sideways: wrap them instead", "wrap"), does("wrap"), { on: d.wrap }));
-      if (d.kind) out.push(this.button(t, `fe-preview-${k}`, d.preview ? "Edit" : "Preview", hint(d.preview ? "Back to the text" : "Show it rendered", "preview"), does("preview"), { on: d.preview }));
-      if (d.diff.marks.length > 0 && !d.preview) out.push(this.button(t, `fe-changes-${k}`, `±${d.diff.marks.length}`,
-        hint(`${d.diff.marks.length === 1 ? "1 change" : `${d.diff.marks.length} changes`} since the last commit: go to the next`, "next-change"), does("next-change")));
+      if (!d.preview) out.push(this.button(t, `fe-wrap-${k}`, "Wrap", hint(d.wrap ? "Don't wrap long lines" : "Wrap long lines", "wrap"), does("wrap"), { on: d.wrap }));
+      if (d.kind) out.push(this.button(t, `fe-preview-${k}`, "Preview", hint(d.preview ? "Back to the text" : "Show it rendered", "preview"), does("preview"), { on: d.preview }));
+      if (d.diff.marks.length > 0 && !d.preview) {
+        const says = `${d.diff.marks.length === 1 ? "1 change" : `${d.diff.marks.length} changes`} since the last commit: go to the next`;
+        out.push(this.button(t, `fe-changes-${k}`, `±${d.diff.marks.length}`, hint(says, "next-change"), does("next-change"), { name: says }));
+      }
       out.push(this.button(t, `fe-find-${k}`, "Find", hint("Find in this file", "find"), does("find"), { on: side.find.open }));
       if (!d.readonly) {
         const dirty = d.dirty || d.csvEdit?.changed;
@@ -1740,16 +1803,16 @@ export default class FileEditor extends View {
       }
     }
     if (["document", "sheet", "pdf"].includes(d?.kind)) {
-      out.push(this.button(t, `fe-external-${k}`, d.on ? "Open local copy" : "Open externally",
+      out.push(this.button(t, `fe-external-${k}`, d.on ? "Open local copy" : "Open with default app",
         d.on ? "Open a temporary copy. Changes will not be sent back" : "Open in the default application", cx => {
           const { path, on } = d;
           cx.spawn(async () => {
             try { await previews.openExternal(path, on); }
-            catch { notify({ title: "Could not open this file externally", level: "info" }); }
+            catch { notify({ title: "Couldn't open this file externally", level: "info" }); }
           });
         }));
     }
-    if (d?.kind === "html") out.push(this.button(t, `fe-browser-${k}`, "Open in Browser",
+    if (d?.kind === "html") out.push(this.button(t, `fe-browser-${k}`, "Open in browser",
       "Open trusted pages only. Scripts can read and share project web files, including JSON.", does("open-browser")));
     if (d?.kind === "image" && d.media && !d.mediaError) out.push(this.button(t, `fe-reload-image-${k}`, "Reload",
       "Reload this image", cx => this.refreshPreview(d, cx, true), { off: Boolean(d.previewJob) }));
@@ -1758,7 +1821,12 @@ export default class FileEditor extends View {
 
   // Markdown's own row: what the shortcuts do, as buttons.
   tools(t, side) {
-    const b = (name, label, tip, o) => this.button(t, `fe-md-${name}-${side.k}`, label, hint(tip, name), cx => { this.enter(side); this.command(name, cx); this.focus(); }, o);
+    const b = (name, label, tip, o) => this.button(t, `fe-md-${name}-${side.k}`, label, hint(tip, name), cx => {
+      this.enter(side);
+      // The press leaves the keyboard in a find field, where command() would do nothing.
+      side.find.focused = null;
+      this.command(name, cx); this.focus();
+    }, { ...o, name: tip });
     return h_flex().id(`fe-tools-${side.k}`).h(32).flex_none().px(6).gap(1).items_center().border_b(1).border_color(t.border).overflow_hidden()
       .child(b("bold", "B", "Bold", { bold: true }))
       .child(b("italic", "I", "Italic", { italic: true }))
@@ -1969,37 +2037,49 @@ export default class FileEditor extends View {
   finder(t, side, d) {
     const f = side.find, k = side.k, n = f.matches.length, has = Boolean(side.query.value());
     const count = f.error ? "Not a pattern" : !has ? "" : !n ? "No results" : f.at >= 0 ? `${f.at + 1} of ${n}` : `${n} found`;
-    const field = (state, name) => Input.new(state).h(26).flex_1().min_w(60).px(8).rounded(6).border_1()
-      .border_color(name === "query" && (f.error || (has && !n)) ? t.blocked : f.focused === name ? t.accent : t.input).bg(t.background).text_size(12.5).text_color(t.foreground);
+    const wrong = Boolean(f.error);
+    const field = (state, error) => C.field(t, state, { place: "panel", error }).flex_1().min_w(60);
     const can = !d.readonly && !d.preview;
+    // The replace field is made right after the search field, for Tab to go there before the buttons.
+    let to = null;
+    const query = () => { const el = field(side.query, wrong); if (f.replacing && can) to = field(side.to); return el; };
     // The line shortcut returns the keyboard to the native selection.
     const m = f.at >= 0 ? f.matches[f.at] : null;
     const at = m ? edit.position(d.text, m.start, f.source?.starts) : null;
     const part = m ? edit.findPreview(d.text, m, m.start - at.column + 1) : null;
     const move = by => { if (!f.focused) side.query.focus(); this.step(by, side); };
-    return v_flex().id(`fe-find-bar-${k}`).flex_none().px(8).py(6).gap(6).border_b(1).border_color(t.border).bg(t.surface)
-      // The pane's track_focus would take the keyboard on a button press.
-      .on_mouse_down("left", (_e, cx) => { if (f.focused) cx.stop_propagation(); })
-      .child(h_flex().gap(4).items_center()
-        .child(this.button(t, `fe-find-more-${k}`, f.replacing ? "▾" : "▸", hint("Replace", "replace"), () => { f.replacing = !f.replacing; }, { off: !can }))
-        .child(field(side.query, "query"))
-        .child(div().w(74).flex_none().text_right().text_size(11.5).text_color(f.error || (has && !n) ? t.blocked : t.dim).child(count))
-        .child(this.button(t, `fe-find-cs-${k}`, "Aa", "Match case", () => { f.cs = !f.cs; this.search(true, side); }, { on: f.cs }))
-        .child(this.button(t, `fe-find-re-${k}`, ".*", "Regular expression", () => { f.regex = !f.regex; this.search(true, side); }, { on: f.regex }))
-        .child(this.button(t, `fe-find-prev-${k}`, "↑", hint("Previous match", "find-prev"), () => move(-1), { off: !n }))
-        .child(this.button(t, `fe-find-next-${k}`, "↓", hint("Next match", "find-next"), () => move(1), { off: !n }))
-        .child(this.button(t, `fe-find-shut-${k}`, "×", hint("Close", "escape"), () => this.closeFind(side))))
-      .when(Boolean(part), el => el.child(h_flex().id(`fe-find-line-${k}`).ml(26).pl(4).pr(4).h(22).gap(10).items_center().rounded(5).cursor_pointer().text_size(11.5)
-        .hover(s => s.bg(t.hover))
-        .tooltip(`${d.preview ? "Go to this line in the text, with the keyboard there" : "Go to this line, with the keyboard in the text"} (${keyLabel("secondary-enter")})`)
+    const goTip = `${d.preview ? "Go to this line in the text, with the keyboard there" : "Go to this line, with the keyboard in the text"} (${keyLabel("secondary-enter")})`;
+    const goLink = () => {
+      const [act, press] = this.uses(cx => this.goTo(cx, side));
+      return C.link(t, `fe-find-go-${k}`, `Go to line ${at.line}`, act, { tip: goTip, press });
+    };
+    // Each row is as tall as a bar, 32 px. The last one leaves 1 px for the line under them.
+    const replacing = f.replacing && can;
+    const row = last => h_flex().h(last ? 31 : 32).flex_none().items_center();
+    return v_flex().id(`fe-find-bar-${k}`).flex_none().px(8).border_b(1).border_color(t.border).bg(t.surface)
+      .child(row(!part && !replacing).gap(4)
+        .child(this.button(t, `fe-find-more-${k}`, C.chevron(t, f.replacing), hint("Replace", "replace"), () => {
+          f.replacing = !f.replacing;
+          // Its field goes, and the press left the keyboard there.
+          if (!f.replacing && f.focused === "to") side.query.focus();
+        }, { off: !can, name: `Replace, ${f.replacing ? "open" : "folded"}` }).px(0))
+        .child(query())
+        .child(div().w(74).flex_none().text_right().text_size(11.5).text_color(wrong ? t.ansi1 : t.dim).child(count))
+        .child(this.button(t, `fe-find-cs-${k}`, "Aa", "Match case", () => { f.cs = !f.cs; this.search(true, side); }, { on: f.cs, name: "Match case" }))
+        .child(this.button(t, `fe-find-re-${k}`, ".*", "Regular expression", () => { f.regex = !f.regex; this.search(true, side); }, { on: f.regex, name: "Regular expression" }))
+        .child(this.button(t, `fe-find-prev-${k}`, "↑", hint("Previous match", "find-prev"), () => move(-1), { off: !n, name: "Previous match" }))
+        .child(this.button(t, `fe-find-next-${k}`, "↓", hint("Next match", "find-next"), () => move(1), { off: !n, name: "Next match" }))
+        .child(this.iconButton(t, `fe-find-shut-${k}`, "x", hint("Close", "escape"), () => this.closeFind(side))))
+      .when(Boolean(part), el => el.child(row(!replacing).id(`fe-find-line-${k}`).ml(26).pl(4).pr(4).gap(10).cursor_pointer().text_size(11.5)
+        .tooltip(goTip)
         .on_click((_e, cx) => { this.goTo(cx, side); cx.notify(); })
-        .child(div().flex_none().text_color(t.accent).child(`Go to line ${at.line}`))
+        .child(goLink())
         .child(h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().text_color(t.muted)
           .child(div().flex_none().child(part.before))
           .child(div().flex_none().px(1).rounded(3).bg(t.selection).text_color(t.foreground).child(part.hit))
           .child(div().flex_1().min_w(0).truncate().child(part.after)))))
-      .when(f.replacing && can, el => el.child(h_flex().gap(4).items_center().pl(28)
-        .child(field(side.to, "to"))
+      .when(replacing, el => el.child(row(true).gap(4).pl(28)
+        .child(to)
         .child(this.button(t, `fe-find-one-${k}`, "Replace", `Replace this match, and go to the next (${keyLabel("enter")})`, cx => this.replaceOne(cx, side), { off: !n }))
         .child(this.button(t, `fe-find-all-${k}`, "Replace all", "Replace every match", () => this.replaceAll(side), { off: !n }))));
   }
@@ -2053,9 +2133,9 @@ export default class FileEditor extends View {
         const figure = div().id(`fe-md-figure-${tab.n}-${block.start}`).min_w(0).flex_none();
         if (!media) return figure.text_color(t.muted).child(label);
         if (media.error) return figure.child(h_flex().gap(8).items_center()
-          .child(div().text_color(t.muted).child(label + " — " + media.error))
-          .when(media.retryable, el => el.child(this.button(t, `fe-md-retry-${tab.n}-${block.start}`, "Retry",
-            "Reload this image", cx => retryMedia(d, block.path, cx)))));
+          .child(div().text_color(t.ansi1).child(label + " — " + media.error))
+          .when(media.retryable, el => el.child(this.button(t, `fe-md-retry-${tab.n}-${block.start}`, "Try again",
+            "Reload this image", cx => { retryMedia(d, block.path, cx); this.focus(); }))));
         const natural = Math.min(media.width, media.displayWidth);
         const width = Math.min(tab.markdownWidth || 600, natural);
         const height = width * media.displayHeight / media.displayWidth;
@@ -2083,9 +2163,9 @@ export default class FileEditor extends View {
   }
 
   pageButtons(t, d, label, before, after) {
-    return [this.button(t, `fe-prev-page-${d.n}`, "‹", "Previous page", cx => this.previewPage(d, -1, cx), { off: !before }),
+    return [this.iconButton(t, `fe-prev-page-${d.n}`, "chevron-left", "Previous page", cx => this.previewPage(d, -1, cx), { off: !before }),
       div().px(4).flex_none().whitespace_nowrap().child(label),
-      this.button(t, `fe-next-page-${d.n}`, "›", "Next page", cx => this.previewPage(d, 1, cx), { off: !after })];
+      this.iconButton(t, `fe-next-page-${d.n}`, "chevron-right", "Next page", cx => this.previewPage(d, 1, cx), { off: !after })];
   }
 
   pager(t, d, label, before, after) {
@@ -2095,7 +2175,7 @@ export default class FileEditor extends View {
   }
 
   csvTable(t, d, empty) {
-    if (d.readonly) return empty(d.readonly);
+    if (d.readonly) return empty(d.readonly, true);
     const result = d.csv;
     const sheet = d.kind === "sheet";
     if (!result?.rowCount) return empty(sheet ? "This sheet is empty" : "This CSV file is empty");
@@ -2182,11 +2262,11 @@ export default class FileEditor extends View {
       })
       .child(this.pager(t, d, `Rows ${first + 1}–${first + result.rows.length} of ${result.rowCount}`,
         first > 0, first + result.rows.length < result.rowCount))
-      .when(result.columns > previews.CSV_COLS, el => el.child(h_flex().h(30).flex_none().gap(6).items_center().justify_center()
+      .when(result.columns > previews.CSV_COLS, el => el.child(h_flex().h(32).flex_none().gap(6).items_center().justify_center()
         .text_size(11).text_color(t.muted).border_b(1).border_color(t.border)
-        .child(this.button(t, `fe-prev-col-${d.n}`, "‹", "Previous columns", cx => this.csvColumns(d, -1, cx), { off: !firstCol }))
+        .child(this.iconButton(t, `fe-prev-col-${d.n}`, "chevron-left", "Previous columns", cx => this.csvColumns(d, -1, cx), { off: !firstCol }))
         .child(`Columns ${firstCol + 1}–${firstCol + cols} of ${result.columns}`)
-        .child(this.button(t, `fe-next-col-${d.n}`, "›", "Next columns", cx => this.csvColumns(d, 1, cx), { off: firstCol + cols >= result.columns }))))
+        .child(this.iconButton(t, `fe-next-col-${d.n}`, "chevron-right", "Next columns", cx => this.csvColumns(d, 1, cx), { off: firstCol + cols >= result.columns }))))
       .when(result.clipped || result.unclosed, el => el.child(div().px(8).py(4).flex_none().text_size(11).text_color(t.muted)
         .child([result.clipped ? "Long cells shortened in the grid" : "", result.unclosed ? "Fix the unclosed quote in source to edit cells" : ""].filter(Boolean).join(" · "))))
       .child(div().id(`fe-csv-scroll-${d.n}`).flex_1().min_h(0).min_w(0).overflow_x_scrollbar()
@@ -2198,7 +2278,7 @@ export default class FileEditor extends View {
               range => result.rows.slice(range.start, range.end).map((record, i) => row(record, i + range.start)))
               .track_scroll(d.csvScroll).flex_1().min_h(0))
             .child(Scrollbar.vertical(id).absolute().inset_0()))))
-      .child(h_flex().h(29).flex_none().items_center().px(8).gap(6).border_t(1).border_color(t.border).text_size(11).text_color(t.muted)
+      .child(h_flex().h(32).flex_none().items_center().px(8).gap(6).border_t(1).border_color(t.border).text_size(11).text_color(t.muted)
         .child(div().flex_1().min_w(0).truncate().child(sheet ? "Read-only · drag a column edge to resize" : editing ? "Editing cell · changes are saved with the file" : "Double-click a cell to edit · drag a column edge to resize"))
         .when(Boolean(editing), el => el
           .child(this.button(t, `fe-csv-cancel-${d.n}`, "Cancel", "Discard typing in this cell", cx => this.finishCsv(d, cx, true)))
@@ -2238,9 +2318,9 @@ export default class FileEditor extends View {
 
   zoomBar(t, d, current) {
     const labels = mediaZoom.labels(current);
-    const button = (id, label, tip, name, options) => this.button(t, `fe-zoom-${id}-${d.n}`, label, tip, () => {
-      this.enter(d.side); this.handle.focus(); this.zoomCommand(d, name);
-    }, options);
+    // A press brings the keyboard here, for the plain zoom keys. Enter on one leaves it on the button.
+    const button = (id, label, tip, name, options) => this.button(t, `fe-zoom-${id}-${d.n}`, label, tip, () => this.zoomCommand(d, name),
+      { ...options, name: C.spoken(tip), press: () => this.handle.focus() });
     const row = h_flex().min_w("100%").flex_none().gap(2).px(4).items_center().justify_center();
     if (d.media.pages) {
       const { page, pages } = d.media;
@@ -2380,7 +2460,7 @@ export default class FileEditor extends View {
       const tile = m.cache.get(item.page), at = item.at;
       const box = div().absolute().left(at.left).top(item.top).w(at.width).h(at.height).flex_none();
       canvas.child(tile?.asset ? box.child(image(tile.asset).w(at.width).h(at.height))
-        : box.bg(t.raised).flex().items_center().justify_center().text_color(t.muted)
+        : box.bg(t.raised).flex().items_center().justify_center().text_color(tile?.failed ? t.ansi1 : t.muted)
           .child(tile?.failed ? "Page unavailable" : String(item.page)));
     }
     const row = h_flex().flex_1().min_h(0).min_w(0).items_stretch();
@@ -2424,9 +2504,9 @@ export default class FileEditor extends View {
     const media = d.media;
     const message = d.mediaError ?? "Loading preview…";
     if (!media || d.mediaError) return v_flex().flex_1().min_h(0)
-      .child(empty(message))
+      .child(empty(message, Boolean(d.mediaError)))
       .when(!d.previewJob && Boolean(d.mediaError), el => el.child(h_flex().justify_center().pb(16)
-        .child(this.button(t, `fe-retry-${d.n}`, "Retry", "Try the preview again", cx => this.refreshPreview(d, cx, true)))));
+        .child(this.button(t, `fe-retry-${d.n}`, "Try again", "Try the preview again", cx => { this.refreshPreview(d, cx, true); this.focus(); }))));
     if (media.plain != null) return v_flex().flex_1().min_h(0)
       .child(div().px(12).py(6).text_color(t.muted).bg(t.surface).child("Text-only preview"))
       .child(div().id(`fe-plain-${d.n}`).flex_1().min_h(0).overflow_y_scrollbar().p(18)
@@ -2470,14 +2550,15 @@ export default class FileEditor extends View {
         .child(this.button(t, `fe-refresh-${d.n}`, d.previewJob ? "Rendering…" : "Refresh", "Refresh this HTML snapshot",
           cx => this.refreshPreview(d, cx, true), { off: Boolean(d.previewJob) }))
         .when(Boolean(media.cut), bar => bar.child(div().id(`fe-cut-${d.n}`).flex_1().min_w(0).truncate()
-          .text_size(11).text_color(t.muted).tooltip("Open in Browser shows the whole saved page")
-          .child(`Preview stops at ${media.height.toLocaleString()} px. Use Open in Browser for the whole page.`)))))
-      .when(Boolean(d.sourceLinks?.length), el => el.child(h_flex().id(`fe-source-links-${d.n}`).h(30).flex_none().min_w(0).gap(8).px(8)
+          .text_size(11).text_color(t.muted).tooltip("Open in browser shows the whole saved page")
+          .child(`Preview stops at ${media.height.toLocaleString()} px. Use Open in browser for the whole page.`)))))
+      .when(Boolean(d.sourceLinks?.length), el => el.child(h_flex().id(`fe-source-links-${d.n}`).h(32).flex_none().min_w(0).gap(8).px(8)
         .items_center().overflow_x_scroll().border_b(1).border_color(t.border).text_size(11)
         .child(div().flex_none().text_color(t.muted).child("Source links"))
-        .children(d.sourceLinks.map((url, i) => div().id(`fe-source-link-${d.n}-${i}`).max_w(240).flex_none().truncate()
-          .text_color(t.accent).cursor_pointer().tooltip(url)
-          .on_click((_e, cx) => openWeb(d.kind === "html" ? url.replace(/&amp;/gi, "&") : url, cx)).child(url)))))
+        .children(d.sourceLinks.map((url, i) => {
+          const [act, press] = this.uses(cx => openWeb(d.kind === "html" ? url.replace(/&amp;/gi, "&") : url, cx));
+          return C.link(t, `fe-source-link-${d.n}-${i}`, `${url.length > LINK_CHARS ? `${url.slice(0, LINK_CHARS - 1)}…` : url} ↗`, act, { tip: url, name: url, press });
+        }))))
       .child(body);
   }
 
@@ -2513,10 +2594,12 @@ export default class FileEditor extends View {
 
   // A line that asks about a disk change or a pending close.
   notice(t, d, closing = false) {
-    const act = (id, label, action, primary) => h_flex().id(id).h(24).px(10).flex_none().items_center().rounded(6).cursor_pointer()
-      .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
-      .text_size(12).hover(s => s.opacity(0.88)).on_click((_e, cx) => { action(cx); cx.notify(); }).child(label);
-    const row = (text, ...actions) => h_flex().id(closing ? `fe-close-notice-${d.n}` : `fe-notice-${d.n}`).flex_none().min_h(38).px(12).py(6).gap(8).items_center().border_b(1).border_color(t.border).bg(t.surface)
+    // Each action ends with focus(), here or in what it calls: its button goes with the question.
+    const act = (id, label, action, primary) => {
+      const [use, press] = this.uses(action);
+      return C.button(t, id, label, use, { kind: primary ? "primary" : null, place: "panel", press });
+    };
+    const row = (text, ...actions) => h_flex().id(closing ? `fe-close-notice-${d.n}` : `fe-notice-${d.n}`).flex_none().min_h(32).px(12).py(3).gap(8).items_center().border_b(1).border_color(t.border).bg(t.surface)
       .child(div().flex_1().min_w(0).text_size(12.5).text_color(t.foreground).child(text)).children(actions);
     if (closing) {
       const cancel = act(`fe-n-cancel-${d.n}`, "Cancel", () => this.cancelClose());
@@ -2524,12 +2607,13 @@ export default class FileEditor extends View {
       if (!d.dirty) return row(`Close “${d.name}”?`, cancel, act(`fe-n-close-${d.n}`, "Close", () => this.advanceClose(), true));
       const discard = act(`fe-n-discard-${d.n}`, "Discard", () => this.advanceClose(d));
       if (!d.state || d.readonly || d.notice === "changed") return row(`“${d.name}” has unsaved changes.`, cancel, discard);
-      return row(`“${d.name}” has unsaved changes.`, cancel, discard, act(`fe-n-save-${d.n}`, "Save", cx => this.save(d, cx), true));
+      return row(`“${d.name}” has unsaved changes.`, cancel, discard, act(`fe-n-save-${d.n}`, "Save", cx => { this.save(d, cx); this.focus(); }, true));
     }
     if (d.notice === "changed") return row("This file changed on disk while it was being edited here.",
       act(`fe-n-theirs-${d.n}`, "Load the file", cx => {
         this.take(d, d.disk, cx);
         if (!d.dirty && this.closing?.files.includes(d)) this.advanceClose();
+        this.focus();
       }),
       // What is on disk now is what a save may replace.
       act(`fe-n-mine-${d.n}`, "Keep my text", () => { d.base = d.disk; d.disk = null; d.notice = null; d.dirty = d.text !== d.base; this.store(); this.focus(); }, true));
@@ -2647,7 +2731,7 @@ export default class FileEditor extends View {
   // tabs the pointer is at (edit.tabGap()), with what draws the line there: where its row of
   // tabs starts and ends (`left`, `right`) and its top (`top`), in the pane's px at zoom 1, how
   // far the row is scrolled and its tabs' widths. undefined: over no strip. null: over one whose
-  // tabs are not all measured yet. A side's place in the pane is worked out as render() lays the
+  // tabs are not all measured yet. A side's place in the pane is worked out as draw() lays the
   // sides out, its strip is its first row, and its tabs start STRIP_PAD in. Widths come from each
   // tab's on_size_change, the scroll from the row's handle (side.scroll).
   overStrip(p, box) {
@@ -2723,23 +2807,25 @@ export default class FileEditor extends View {
   // on the other side, as the panes around do.
   sideView(t, side, narrow, veil, cx) {
     const d = this.doc(side), k = side.k;
+    this.drawing = side; // whose controls are made from here on (uses())
     // Keep the last size for drawing, but a returning PDF must measure its frame again.
     if (side.measuredPdf !== d || d?.mediaError) side.measuredPdf = null;
     if (d?.needsLook) {
       d.needsLook = false;
       cx.spawn(async cx => { await step(cx); if (this.docs.includes(d)) { this.look(d, cx); this.head(d, cx); } });
     }
-    const empty = text => v_flex().id(`fe-empty-${k}`).flex_1().min_h(0).items_center().justify_center().p(24).text_size(13).text_color(t.dim)
-      .on_mouse_down("left", () => this.handle.focus()).child(text);
-    const acts = this.acts(t, side, d);
+    const empty = (text, error) => v_flex().id(`fe-empty-${k}`).flex_1().min_h(0).items_center().justify_center()
+      .on_mouse_down("left", () => this.handle.focus()).child(C.message(t, text, error));
+    // Made in the order they are drawn in, which is the order Tab takes.
+    const strip = this.strip(t, side), acts = this.acts(t, side, d);
     return v_flex().id(`fe-side-${k}`).relative().min_w(0).min_h(0)
       // A press anywhere on a side brings the keyboard's commands to it.
       .on_mouse_down("left", (_e, cx) => { if (this.cur !== side) { this.enter(side); cx.notify(); } })
       // A mouse's side buttons go through the strip's tabs.
       .on_mouse_down("back", (_e, cx) => { this.cycle(-1, cx, side); cx.notify(); })
       .on_mouse_down("forward", (_e, cx) => { this.cycle(1, cx, side); cx.notify(); })
-      .child(this.strip(t, side, narrow ? [] : acts))
-      .when(narrow && acts.length > 0, el => el.child(h_flex().id(`fe-acts-${k}`).h(30).flex_none().px(6).gap(2).items_center().justify_end()
+      .child(narrow ? strip : strip.children(acts))
+      .when(narrow && acts.length > 0, el => el.child(h_flex().id(`fe-acts-${k}`).h(32).flex_none().px(6).gap(2).items_center().justify_end()
         .border_b(1).border_color(t.border).overflow_hidden().children(acts)))
       .when(Boolean(d?.state && d.markdown && !d.preview && !d.readonly), el => el.child(this.tools(t, side)))
       .when(Boolean(d?.state && side.find.open), el => el.child(this.finder(t, side, d)))
@@ -2751,7 +2837,7 @@ export default class FileEditor extends View {
             .on_mouse_down("left", () => this.handle.focus())
             .child(div().w_full().max_w(820).child(this.page(t, d.of, d)))
         : previews.binary(d.kind) || (d.preview && d.state && d.kind !== "markdown") ? this.previewContent(t, d, empty, cx)
-        : !d.state ? empty(d.error ?? "Loading…")
+        : !d.state ? empty(d.error ?? "Loading…", Boolean(d.error))
         : d.preview ? div().id(`fe-view-${d.n}`).flex_1().min_h(0).overflow_y_scrollbar().px(28).py(20)
             .on_mouse_down("left", () => this.handle.focus())
             .child(div().w_full().max_w(820).child(this.page(t, d)))
@@ -2772,7 +2858,14 @@ export default class FileEditor extends View {
       .when(veil > 0, el => el.child(div().absolute().inset_0().bg(tint(t.background, Math.round(veil * 255).toString(16).padStart(2, "0")))));
   }
 
+  // Tab goes around through the controls of the side in use (controls.js), and after the last one
+  // to where focus() puts the keyboard: the text, which has Tab for itself, or the pane.
   render(cx) {
+    const home = { focus: () => this.focus(), is_focused: () => this.handle.is_focused() };
+    return C.tabbed(this, cx, home, () => this.draw(cx));
+  }
+
+  draw(cx) {
     if (this.menu) return this.renderTabMenu();
     fieldKeys.watch(MOD, cx);
     this.requests(cx);
@@ -2788,7 +2881,8 @@ export default class FileEditor extends View {
     const veil = two && this.wasFocused ? Math.min(1, veilOf(layout())) : 0;
     const wide = i => (this.size?.width ?? Infinity) * (down || !two ? 1 : i ? 1 - ratio : ratio);
     const part = (side, i) => {
-      const el = this.sideView(t, side, two && wide(i) < NARROW, side === this.cur ? 0 : veil, cx);
+      const view = () => this.sideView(t, side, two && wide(i) < NARROW, side === this.cur ? 0 : veil, cx);
+      const el = side === this.cur ? view() : C.untabbed(view);
       if (!two || i) return el.flex_1();
       const first = down ? el.h(`${ratio * 100}%`).border_b(1) : el.w(`${ratio * 100}%`).border_r(1);
       return first.flex_none().border_color(t.border);

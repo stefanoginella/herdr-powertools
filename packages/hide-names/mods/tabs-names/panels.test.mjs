@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { panelTools } from "./panels.js";
+import { formatShortcut } from "./shortcut.js";
+import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
 const files = { id: "files", content: { mod: "file-explorer" } };
 const changes = { id: "changes", content: { mod: "git-panel" } };
@@ -48,4 +50,15 @@ test("stale preferences cannot draw or restore an unavailable panel", () => {
     assert.deepEqual(buttons, []);
     assert.equal(enabled.size, 0);
   }
+});
+
+test("a tooltip has the key that is bound to what its button does, and Herdr's own Changes has none", () => {
+  const { tipOf } = functionsFrom(new URL("./main.js", import.meta.url), { View: class {}, formatShortcut, window: () => ({ platform: "macos" }) }, ["tipOf"]);
+  const bindings = [["terminal", "alt-1", "tabs-names.toggle-git"], ["global", "ctrl-cmd-g", "tabs-names.toggle-git"], ["global", "ctrl-cmd-d", "tabs-names.toggle-database"]]
+    .map(([section, keys, action]) => ({ section, keys, action }));
+  const tips = (children, bindings) => panelTools({ children }).buttons.map(b => tipOf(b.label, b.toggle, bindings));
+  const database = { id: "database", content: { mod: "database-explorer" } };
+  assert.deepEqual(tips([files, changes, search, database], bindings), ["Files", "Search", "Git (⌃⌘G)", "Databases (⌃⌘D)"]);
+  assert.deepEqual(tips([changes, database], []), ["Git", "Databases"]);
+  assert.deepEqual(tips([{ id: "changes", content: { mod: "changes" } }], bindings), ["Changes"]);
 });

@@ -10,6 +10,7 @@
 //   take()      a request: reads the lists of files (lists(), read()) and shows one (open())
 //   open()      reads one file's diff and makes its rows (diff.js)
 //   table()     draws them, side by side or one under the other
+//   lineKey()   the keys of the lines, a list of their own that Tab goes to
 //   mark()      a file as viewed; a mark goes when the file changes again
 //   readHistory()  one file's commits (history.js), in the place of the list of files:
 //               showStep() shows what one of them changed, more() reads further back,
@@ -20,6 +21,10 @@
 // Keys, while the pane has the keyboard: J/K or ↓/↑ the next and the previous file, V viewed
 // (and on to the next one not viewed), S side by side or not, W the whole file, O the editor,
 // H the file's history and B back from it. In a history J/K are the older and the newer commit.
+// N and Shift+N mark the next and the previous hunk, and give the lines the keyboard.
+// While the lines have it: ↓/↑, Page Up, Page Down, Home and End move a mark through them, Enter and
+// Space do what a click on the marked line does, A stages or unstages the hunk the mark is in, and
+// Escape gives the keyboard back to the pane.
 // The mouse's back and forward buttons, over the pane: the previous and the next file.
 //
 // A task begun in render() (title(), requests(), filePicked(), wrapPlan(), and the pickers' and
@@ -41,12 +46,16 @@ import * as wrap from "./wrap.js";
 import { guard } from "./git-guard.js";
 import FilePicker, { FILE_PICK } from "./file-picker.js";
 import ReviewNotes from "./notes.js";
+import * as C from "./controls.js";
 import { needsGit, sh } from "./sh.js";
 
 const MOD = "git-diff";
 // The pane's name: a mod pane's own title is its folder's name.
-const TITLE = "Git Diff Viewer";
+const TITLE = "Git Diff";
 const OPEN = `${MOD}.open`;
+// What each tab's pane shows, for the mark in the Git panel's lists:
+// { [tab]: { root, on, source (sourceKey(), null for a branch), group, path } }.
+const SHOWN = `${MOD}.shown`;
 const EDITOR = "file-editor";
 const ICON = (name) => `mods/${MOD}/${name}.svg`;
 const CHROME = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -66,6 +75,10 @@ const APPLY_FILE = 'f=$1; shift; git -c apply.ignoreWhitespace=no apply --cached
 const READ_CONTEXT = `git cat-file blob "$1" | LC_ALL=C awk -v first="$2" -v last="$3" 'NR >= first {print substr($0, 1, 8004)} NR == last {exit}'`;
 const INDEX_CHANGED = "git-panel.index-changed";
 const staging = new Set();
+// When the dialog of a note closed last. It is a copy of this mod, and copies share this.
+let noteClosed = 0;
+// The keys of the lines.
+const LINE_KEYS = new Set(["up", "down", "pageup", "pagedown", "home", "end", "enter", "space", "escape"]);
 // A request older than this was left by a window that closed before taking it.
 const FRESH = 10000;
 // The text: its size, a character's width at that size, a row's height, a line number's room.
@@ -79,9 +92,13 @@ function fit() {
   ROW = Math.round(SIZE * (20 / 12));
   NUMBER = Math.round(SIZE * (44 / 12));
 }
+// The interface font, for the words among the lines of code.
+const uiFont = () => settings().ui_font_family ?? "Geist";
 // The list of files: its width, the most files drawn, and the pane's width under which it
 // is left out.
 const LIST = 250, FILES = 500, NARROW = 700;
+// The height of the header and of the bar over a diff, and the least of a branch review's, which wraps.
+const BAR = 32;
 // A row of a file's history: the subject, and under it who and when.
 const STEP = 42;
 // Side by side by itself only in a pane at least this wide.
@@ -99,7 +116,7 @@ const VIEWED_MOST = 800;
 
 const base = (path) => path.slice(path.lastIndexOf("/") + 1);
 const parent = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
-const markColor = (t, mark) => (mark === "A" || mark === "U" ? t.ansi2 : mark === "D" || mark === "!" ? t.ansi1 : t.blocked);
+const markColor = (t, mark) => (mark === "A" ? t.ansi2 : mark === "D" || mark === "!" ? t.ansi1 : t.blocked);
 const toneColor = { keyword: "ansi5", string: "ansi2", number: "ansi6", comment: "muted" };
 const lineKey = (line) => line.pair == null ? line.text : `${line.text}\0${line.pair}`;
 // A space the text element can't drop at the start or the end of a piece of a line.
@@ -122,6 +139,9 @@ export default class GitDiff extends View {
     this.tab = p.tab ?? null;
     this.pending = {};
     this.handle = cx.focus_handle();
+    // The lines of the diff have the keyboard apart from the rest of the pane.
+    this.linesHandle = cx.focus_handle();
+    this.line = { rows: [], i: 0 };
     this.scroll = VirtualListScrollHandle.new();
     this.splitScroll = ScrollHandle.new();
     this.stepScroll = VirtualListScrollHandle.new();
@@ -147,7 +167,7 @@ export default class GitDiff extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        if (c === "focus") this.handle.focus();
+        if (c === "focus") this.takeKeys();
         else this.command(c, cx);
         cx.notify();
       }
@@ -160,6 +180,8 @@ export default class GitDiff extends View {
 
   async close() {
     this.watched?.cancel?.();
+    if (this.tab) this.say(null);
+    if (this.notes) noteClosed = Date.now();
     this.opening = (this.opening ?? 0) + 1;
     if (this.imageCache) await images.discard(this.imageCache);
   }
@@ -275,7 +297,7 @@ export default class GitDiff extends View {
       ]);
       head = { branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : null,
         refs: [["HEAD", tip.code === 0 ? tip.stdout.trim() : null]] };
-      for (const path of fresh.stdout.split("\0").filter(Boolean)) unstaged.files.push({ path, mark: "U" });
+      for (const path of fresh.stdout.split("\0").filter(Boolean)) unstaged.files.push({ path, mark: "A", untracked: true });
       if (!staged.files.length) unstaged.label = "Changes";
       groups = [staged, unstaged];
     } else if (s.kind === "branch") {
@@ -287,7 +309,7 @@ export default class GitDiff extends View {
         git([...DIFF, "--raw", "--no-abbrev", "-z", ...args]), git([...DIFF, "--numstat", "-z", ...args]),
         range.incremental ? git([...DIFF, "--raw", "--no-abbrev", "-z", range.fork, range.tip, "--"]) : null,
       ]);
-      if (raw.code || stats.code || full?.code) throw new Error(raw.stderr.trim() || stats.stderr.trim() || full?.stderr.trim() || "Could not compare the branch.");
+      if (raw.code || stats.code || full?.code) throw new Error(raw.stderr.trim() || stats.stderr.trim() || full?.stderr.trim() || "Couldn't compare the branch.");
       const fullFiles = full ? review.rawFiles(full.stdout) : null;
       const counts = diff.parseNumstat(stats.stdout);
       groups = [{ id: "files", label: "Files", files: [...review.rawFiles(raw.stdout)].map(([path, info]) => ({ path, ...info, full: fullFiles?.get(path), ...counts[path] })) }];
@@ -302,7 +324,7 @@ export default class GitDiff extends View {
         const extra = await this.gitOf(req, ["rev-parse", "-q", "--verify", `${s.sha}^3`]);
         if (extra.code === 0) {
           const list = await this.gitOf(req, ["ls-tree", "-r", "-z", "--name-only", `${s.sha}^3`]);
-          groups.push({ id: "untracked", label: "Untracked", files: list.stdout.split("\0").filter(Boolean).map((path) => ({ path, mark: "U" })) });
+          groups.push({ id: "untracked", label: "Untracked", files: list.stdout.split("\0").filter(Boolean).map((path) => ({ path, mark: "A", untracked: true })) });
         }
       }
     }
@@ -475,7 +497,7 @@ export default class GitDiff extends View {
   historyOf(f) {
     const r = this.req, s = r?.source;
     if (!f || !s || s.kind === "history" || f.group === "untracked") return null;
-    if (s.kind === "work" && (f.mark === "U" || f.mark === "A")) return null;
+    if (s.kind === "work" && f.mark === "A") return null;
     const at = s.kind === "commit" ? s.sha : s.kind === "compare" ? s.to : s.kind === "branch" ? this.range?.tip : null;
     return { root: r.root, on: r.on, source: { kind: "history", path: f.path, ...(at ? { at } : {}) } };
   }
@@ -495,7 +517,7 @@ export default class GitDiff extends View {
     if (!f) return;
     const turn = this.opening = (this.opening ?? 0) + 1;
     const whole = this.whole, expect = this.workHead;
-    const editable = s.kind === "work" && !whole && f.mark !== "U" && f.mark !== "!";
+    const editable = s.kind === "work" && !whole && !f.untracked && f.mark !== "!";
     let parsed, raw, pictures;
     const previous = this.imageCache ?? [];
     try {
@@ -505,13 +527,13 @@ export default class GitDiff extends View {
           previous.find(p => p.path === f.path && p.label === side.label))));
         raw = JSON.stringify(pictures.map(p => [p.label, p.id, p.error]));
         parsed = { binary: true, hunks: [] };
-      } else if (s.kind === "work" && f.mark === "U") {
+      } else if (s.kind === "work" && f.untracked) {
         raw = await readTextFile(`${req.root}/${f.path}`, { on: req.on });
-        parsed = raw === null ? { note: "This file can't be shown (too large, or gone)" } : raw.includes("\0") ? { binary: true, hunks: [] } : diff.added(raw);
+        parsed = raw === null ? { note: "This file can't be shown (too large, or gone)", failed: true } : raw.includes("\0") ? { binary: true, hunks: [] } : diff.added(raw);
       } else if (cur.group === "untracked") {
         const r = await this.gitOf(req, ["show", `${s.sha}^3:${f.path}`]);
         raw = r.stdout;
-        parsed = r.code !== 0 ? { note: "This file can't be read" } : raw.includes("\0") ? { binary: true, hunks: [] } : diff.added(raw);
+        parsed = r.code !== 0 ? { note: "This file can't be read", failed: true } : raw.includes("\0") ? { binary: true, hunks: [] } : diff.added(raw);
       } else {
         const step = s.kind === "history" ? this.step() : null, context = whole ? WHOLE : CONTEXT;
         // A row's IDs become arguments of git: commit IDs and nothing else (history.js checks too).
@@ -530,7 +552,7 @@ export default class GitDiff extends View {
         if (parsed.conflict) parsed = { note: "This file is in conflict: open it in the editor to resolve it" };
       }
     } catch (e) {
-      parsed = { note: `This diff can't be shown: ${String(e?.message ?? e)}` };
+      parsed = { note: `This diff can't be shown: ${String(e?.message ?? e)}`, failed: true };
     }
     if (this.req !== req || this.cur !== cur || this.opening !== turn || this.whole !== whole) {
       if (pictures) await images.discard(pictures.filter(p => !previous.includes(p)));
@@ -553,9 +575,9 @@ export default class GitDiff extends View {
     const state = JSON.stringify(expect);
     if (!pictures && this.doc && !fresh && this.doc.text === text && this.doc.whole === whole && this.doc.state === state) return;
     const hunks = parsed.hunks ?? [];
-    const doc = { sum, text, whole, state, pictures, binary: Boolean(parsed.binary), cut: Boolean(parsed.cut), note: parsed.note ?? null,
+    const doc = { sum, text, whole, state, pictures, binary: Boolean(parsed.binary), cut: Boolean(parsed.cut), note: parsed.note ?? null, failed: Boolean(parsed.failed),
       hunks, oldBlob: parsed.oldBlob, expanded: new Map(), baseWidth: diff.widest({ hunks }), styles: new Map(),
-      oneSided: f.mark === "A" || f.mark === "D" || f.mark === "U",
+      oneSided: f.mark === "A" || f.mark === "D",
       grammar: syntax.language(f.path), colorLeft: COLOR_CHARS };
     const patches = editable ? hunks.map((_, i) => diff.hunkPatch(parsed, i)) : [];
     if (expect && patches.some(Boolean)) doc.stage = { patches, raw, expect, staged: cur.group === "staged" };
@@ -568,6 +590,7 @@ export default class GitDiff extends View {
     if (fresh) {
       this.reveal = 0.5;
       this.dragImage = null;
+      this.line = { rows: [], i: 0 };
       this.splitScroll.scroll_to_item(0);
       this.scrollGoal = this.wrap ? { doc, index: 0 } : null;
       this.scroll.scroll_to_item(0, "top");
@@ -625,7 +648,7 @@ export default class GitDiff extends View {
       try {
         const result = await sh(["-c", READ_CONTEXT, "git-diff-context", doc.oldBlob, String(first), String(last)], { cwd: req.root, on: req.on });
         const lines = result.stdout.replace(/\n$/, "").split("\n");
-        if (result.code !== 0 || lines.length !== count) throw new Error("Could not read the unchanged lines from Git.");
+        if (result.code !== 0 || lines.length !== count) throw new Error("Couldn't read the unchanged lines from Git.");
         if (this.doc !== doc || this.req !== req) return;
         doc.expanded.set(row.hunk, [...lines.map((line) => diff.showLine(line.replace(/\r$/, ""))), ...visible]);
         rebuild();
@@ -777,14 +800,14 @@ export default class GitDiff extends View {
     if (!this.range) return;
     const { root, on, source } = this.req, { tip, fork, from } = this.range;
     const file = this.file();
-    openOverlay({ mod: MOD, kind: "dialog", width: 550, height: choices ? 215 : 400, props: {
+    openOverlay({ mod: MOD, kind: "dialog", width: 550, height: choices ? 250 : 429, props: {
       reviewNotes: { key: this.reviewKey, root, on, source, tip, fork, from,
         ...(choices ? { choices, path: file.path, signature: file.signature } : {}) },
     } });
   }
 
   noteLine(row, split) {
-    if (!this.range || !row || !this.doc?.anchors) return;
+    if (!this.range || !row || !this.doc?.anchors) return false;
     const { anchors } = this.doc, choices = [];
     if (split) {
       if (row.left?.kind === "-") choices.push(anchors.get("old" + row.left.n));
@@ -793,6 +816,7 @@ export default class GitDiff extends View {
     else if (row.kind === "+") choices.push(anchors.get("new" + row.next));
     const usable = choices.filter(Boolean);
     if (usable.length) this.reviewNotes(usable);
+    return usable.length > 0;
   }
 
   // ---- commands
@@ -879,7 +903,7 @@ export default class GitDiff extends View {
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2);
     this.fileChoice = { id, req: this.req };
     const step = steps ? this.step() : null;
-    openOverlay({ mod: MOD, kind: "dialog", width: 500, height: 386, props: {
+    openOverlay({ mod: MOD, kind: "dialog", width: 500, height: 438, props: {
       filePicker: { id, files, current: steps ? { path: step?.subject, group: step?.id } : this.cur, ...(steps ? { title: "Commits", placeholder: "Find a commit", none: "No matching commits" } : {}) },
     } });
   }
@@ -914,14 +938,14 @@ export default class GitDiff extends View {
     else run("pane.split", { pane: me.pane, direction: "down", mod: EDITOR, props: { tab: this.tab } });
   }
 
-  // Names the pane TITLE, once, when it has no name: a name someone gave it stays. From render(),
-  // so a step later (a command is not run inside the draw).
+  // Names the pane TITLE, once, when it has no name or the one this mod gave it before: a name someone
+  // gave it stays. From render(), so a step later (a command is not run inside the draw).
   title(cx) {
     if (this.titled || !this.tab || checking()) return;
     const me = panes().find((p) => p.mod === MOD && p.tab === this.tab);
     if (!me) return;
     this.titled = true;
-    if (!me.name) cx.spawn(async (cx) => { await cx.sleep(0); run("pane.rename", { pane: me.pane, name: TITLE }); });
+    if (!me.name || me.name === "Git Diff Viewer") cx.spawn(async (cx) => { await cx.sleep(0); run("pane.rename", { pane: me.pane, name: TITLE }); });
   }
 
   // What the Git panel left in shared state, for this tab's pane.
@@ -946,15 +970,213 @@ export default class GitDiff extends View {
     this.wasFocused = now;
   }
 
+  // What the pane shows, for the Git panel, or null: the file asked for, from the moment it is. A
+  // branch review has none of the panel's lists.
+  showing() {
+    const r = this.req, ask = this.error == null && this.want?.path ? this.want : null;
+    const f = ask ? { group: ask.group ?? "files", path: ask.path } : this.cur;
+    return r && f ? { root: r.root, on: r.on ?? null, source: r.source.kind === "branch" ? null : sourceKey(r.source), group: f.group, path: f.path } : null;
+  }
+
+  // Says it when it is another file than the last time: a write to shared state draws every mod
+  // again. While a request that names no file is read, what was said stays.
+  tell(cx) {
+    if (!this.tab || checking() || (this.req && !this.loaded && this.error == null && !this.want?.path)) return;
+    if (JSON.stringify(this.showing()) === this.told) return;
+    this.told = JSON.stringify(this.showing());
+    cx.spawn(async (cx) => {
+      await cx.sleep(0);
+      const what = this.showing();
+      this.told = JSON.stringify(what);
+      this.say(what);
+    });
+  }
+
+  say(what) {
+    const all = { ...shared(SHOWN) };
+    if (!what && !all[this.tab]) return;
+    if (what) all[this.tab] = what; else delete all[this.tab];
+    setShared(SHOWN, all);
+  }
+
+  // ---- the lines and the keyboard
+  // `lined` is what is drawn now, { rows, plan, doc, side }, or null with no lines, and `line` is the
+  // line the keyboard is on, { rows, i }.
+
+  // The first and the last row on screen of the line `i`. A wrapped line has several.
+  span(plan, i) { return plan ? [plan.starts[i], plan.starts[i + 1] - 1] : [i, i]; }
+
+  // The whole rows on screen: the first one, and how many. Null before the first layout.
+  // A row is drawn a whole number of the screen's pixels tall, which at a zoom is not ROW. Over many
+  // rows that adds up, so its height is that of all of them divided by how many they are. Not when the
+  // list was not laid out as it was drawn last: then what it says is of another one.
+  screen() {
+    const high = this.scroll.viewport_size().height, all = this.scroll.content_size().height, drawn = this.drawn;
+    if (!high) return null;
+    const count = drawn ? drawn.plan?.starts[drawn.rows.length] ?? drawn.rows.length : 0;
+    const row = count && all > high && Math.abs(all - count * ROW) <= count + ROW ? all / count : ROW;
+    return { top: Math.ceil(this.scroll.offset().y / row - 0.1), most: Math.max(1, Math.floor(high / row + 0.1)) };
+  }
+
+  // Whether the marked line is on screen, in the rows drawn with `plan`.
+  inSight(plan) {
+    const now = this.screen(), [first, last] = this.span(plan, this.line.i);
+    return !now || (last >= now.top && first < now.top + now.most);
+  }
+
+  // Puts the mark on a line and brings it in sight. Of a line taller than the pane, the start.
+  goLine(i) {
+    const { rows, plan, doc } = this.lined, index = Math.max(0, Math.min(rows.length - 1, i));
+    this.line = { rows, i: index };
+    // While the wrap plan is still being made, reflow() goes to the line when it is there.
+    this.scrollGoal = this.wrap && !plan ? { doc, rows, index } : null;
+    const now = this.screen(), [first, last] = this.span(plan, index);
+    this.scroll.scroll_to_item(!now || first < now.top ? first : Math.min(last, first + now.most - 1));
+  }
+
+  // The first line that starts on screen.
+  firstLine() {
+    const { rows, plan } = this.lined, { top } = this.screen(), first = plan ? wrap.logicalRow(plan.starts, top) : top;
+    return Math.min(rows.length - 1, this.span(plan, first)[0] < top ? first + 1 : first);
+  }
+
+  // Marks the heading of the next hunk (`by` 1) or of the one before (-1), and gives the lines the
+  // keyboard, since the mark shows only while they have it. When they didn't have it nothing was marked:
+  // then a hunk whose heading is where the mark is, or the first line on screen, is the one.
+  goHunk(by) {
+    if (!this.lined) return;
+    const { rows, plan } = this.lined, keys = this.linesHandle.is_focused();
+    const from = keys || this.inSight(plan) ? this.line.i : this.firstLine();
+    let to = keys ? from + by : from;
+    while (rows[to] && rows[to].kind !== "hunk") to += by;
+    if (!rows[to]) return;
+    this.linesHandle.focus();
+    // The keyboard came to a line that is chosen: keepLine() has none to find.
+    this.lineKeys = true;
+    this.goLine(to);
+    // Down to its last line, or as much of it as there is room for.
+    let end = to;
+    while (rows[end + 1] && !["hunk", "gap"].includes(rows[end + 1].kind)) end++;
+    const now = this.screen(), first = this.span(plan, to)[0];
+    if (now && (first < now.top || this.span(plan, end)[1] >= now.top + now.most)) this.scroll.scroll_to_item(first, "top");
+  }
+
+  // The hunk that the marked line is in, by its number, or null. A gap is in none, nor are the lines it
+  // was opened to, which stand between it and the next heading. And nothing is marked while the lines
+  // don't have the keyboard, or while the mark is out of sight.
+  markedHunk() {
+    if (!this.lined || !this.linesHandle.is_focused() || !this.inSight(this.lined.plan)) return null;
+    const { rows } = this.lined;
+    let { i } = this.line;
+    while (i > 0 && !["hunk", "gap"].includes(rows[i].kind)) i--;
+    return rows[i].kind === "hunk" ? rows[i].hunk : null;
+  }
+
+  // N, Shift+N and A, from the pane and from its lines. True when the key is one of them.
+  hunkKey(e, cx) {
+    if (e.key === "n") this.goHunk(e.modifiers?.shift ? -1 : 1);
+    else if (e.key === "a") {
+      // Once a press: held down, it would go on to the hunk that comes in the place of this one.
+      const hunk = e.is_held ? null : this.markedHunk();
+      if (hunk !== null) this.stageHunk(this.lined.doc, hunk, cx);
+    } else return false;
+    return true;
+  }
+
+  // As the lines are drawn. When the rows are others (`was`: those drawn before), the mark stays on
+  // its line, and in sight if it was. When the keyboard comes to the lines and the mark is out of
+  // sight, it starts at the first line on screen.
+  keepLine(was) {
+    const keys = this.linesHandle.is_focused(), { rows, plan } = this.lined, { rows: old, i } = this.line;
+    if (old !== rows) {
+      const at = old.length ? diff.place(rows, old[i]) : 0, seen = keys && was?.rows === old && this.inSight(was.plan);
+      this.line = { rows, i: at < 0 ? Math.min(i, rows.length - 1) : at };
+      if (seen) this.goLine(this.line.i);
+    } else if (keys && !this.lineKeys && !this.inSight(plan)) {
+      this.line = { rows, i: this.firstLine() };
+    }
+    this.lineKeys = keys;
+  }
+
+  // The command `focus`: from Herdr after `pane.go`, and from a panel that gives the keyboard back.
+  // Herdr says it also after a dialog, at once, but only when `pane.go` had brought the keyboard here.
+  // After a note that a key opened from a line, the lines get it back.
+  takeKeys() {
+    const back = this.fromLine && this.lined && Date.now() - noteClosed < 500;
+    this.fromLine = false;
+    (back ? this.linesHandle : this.handle).focus();
+  }
+
+  // What a click on a line does, and Enter and Space on the marked one. True when it opened a dialog.
+  useLine(doc, row, side, cx) {
+    if (doc !== this.doc) return false;
+    if (row?.kind === "gap") this.expand(doc, row, cx);
+    else if (row?.kind === "hunk") this.stageHunk(doc, row.hunk, cx);
+    else return this.noteLine(row, side);
+    return false;
+  }
+
+  // A key while the lines have the keyboard. The keys that are not here go on to the pane.
+  lineKey(e, cx) {
+    const down = this.lineDown;
+    this.lineDown = null;
+    if (Object.values(e.modifiers ?? {}).some(Boolean) || !LINE_KEYS.has(e.key)) return;
+    cx.stop_propagation();
+    cx.notify();
+    // Not the Escape that closed a dialog, still held down.
+    if (e.key === "escape") return e.is_held ? undefined : this.handle.focus();
+    // Nothing is drawn while the next file is read.
+    if (!this.lined) return;
+    const { rows, plan } = this.lined, { i } = this.line, last = rows.length - 1;
+    // The line a screen further, and at least the next one.
+    const page = (by) => {
+      const to = Math.max(0, Math.min(this.span(plan, last)[1], this.span(plan, i)[0] + by * (this.screen()?.most ?? 1)));
+      const line = plan ? wrap.logicalRow(plan.starts, to) : to;
+      return by < 0 ? Math.min(i - 1, line) : Math.max(i + 1, line);
+    };
+    if (e.key === "up") this.goLine(i - 1);
+    else if (e.key === "down") this.goLine(i + 1);
+    else if (e.key === "pageup") this.goLine(page(-1));
+    else if (e.key === "pagedown") this.goLine(page(1));
+    else if (e.key === "home") this.goLine(0);
+    else if (e.key === "end") this.goLine(last);
+    // Only a press that began here.
+    else if (!e.is_held || down === e.key) this.lineDown = e.key;
+  }
+
+  // Enter and Space act when the key is let go, as on a button. Held down, the text of a note that
+  // opens would get the key too.
+  lineUp(e, cx) {
+    if (!this.lineDown || e.key !== this.lineDown) return;
+    this.lineDown = null;
+    cx.stop_propagation();
+    if (!this.lined) return;
+    const { rows, doc, side } = this.lined;
+    this.fromLine = this.useLine(doc, rows[this.line.i], side, cx);
+    cx.notify();
+  }
+
   // ---- drawing
 
+  // A press on a control stops there and Herdr doesn't hear of it, so the pane is made the
+  // focused one here. When it is that already, the keyboard comes back to it.
+  press() {
+    const me = panes().find((p) => p.mod === MOD && p.tab === this.tab);
+    if (me && !me.focused) run("pane.focus", { pane: me.pane });
+    else this.handle.focus();
+  }
+
+  // A button of a bar that runs a command: words with `o.label`, else only an icon.
   button(t, id, icon, tip, name, o = {}) {
-    return h_flex().id(id).flex_none().h(24).px(o.label ? 7 : 5).gap(4).items_center().rounded(6).text_size(11).tooltip(tip).cursor_pointer()
-      .text_color(o.on ? t.foreground : t.muted).when(Boolean(o.on), (e) => e.bg(t.selected))
-      .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click((_e, cx) => { cx.stop_propagation(); this.command(name, cx); if (name !== "review-notes") this.handle.focus(); cx.notify(); })
-      .when(Boolean(icon), (e) => e.child(svg(icon).size(13).flex_none()))
-      .when(Boolean(o.label), (e) => e.child(div().child(o.label)));
+    const act = (cx) => this.command(name, cx), press = () => this.press();
+    return o.label ? C.tool(t, id, o.label, act, { icon, tip, on: o.on, press }) : C.icon(t, id, icon, tip, act, { on: o.on, press });
+  }
+
+  // The name of the file or the commit shown, as wide as `most`. With the list hidden it is a
+  // button that opens the picker, and `tip` says so.
+  shownName(t, id, name, most, tip) {
+    if (this.listShown()) return div().flex_none().max_w(most).truncate().font_medium().child(name);
+    return C.dropdown(t, id, name, () => this.pickFile(), { tip, press: () => this.press() }).max_w(most);
   }
 
   head(t) {
@@ -963,9 +1185,14 @@ export default class GitDiff extends View {
     const title = !s ? "Diff" : past ? base(String(s.path)) : s.kind === "work" ? "Uncommitted changes" : s.kind === "branch" ? review.branchName(s.branch) : s.title || (s.kind === "compare" ? `${String(s.from).slice(0, 7)} → ${String(s.to).slice(0, 7)}` : s.sha.slice(0, 7));
     const sub = !s ? "" : past ? `History${dir ? ` · ${dir}` : ""}` : s.kind === "work" ? base(this.req.root) : s.kind === "branch" ? "against " + review.branchName(s.base) : s.sub ?? "";
     const mode = this.layout(), compact = this.width() < 490;
+    const layouts = [["unified", "Unified", { icon: ICON("unified"), tip: "Show one column (S)" }], ["split", "Split", { icon: ICON("split"), tip: "Show side by side (S)" }]];
+    if (this.canSlide()) layouts.push(["slider", "Slider", { tip: "Drag to compare the images (S)" }]);
+    // Auto shows one of the others, so it is never the chosen one, and is left out while it is on.
+    // A click on the one it shows (`again`) keeps that one.
+    if (this.mode !== "auto" || mode === "slider") layouts.push(["auto", "Auto", { tip: "Choose the layout to fit the pane" }]);
     // A history counts its commits where the other views count the files viewed.
     const count = h ? `${h.steps.length}${h.more || h.full ? "+" : ""} ${h.steps.length === 1 ? "commit" : "commits"}` : `${seen} / ${all.length} viewed`;
-    return h_flex().flex_none().h(40).px(12).gap(8).items_center().border_b(1).border_color(t.border)
+    return h_flex().flex_none().h(BAR).px(12).gap(8).items_center().border_b(1).border_color(t.border)
       .when(Boolean(past && this.before), (e) => e.child(this.button(t, "gd-back", CHROME("chevron-left"), "Back to what was shown before (B)", "back")))
       .when(!this.narrow() && all.length > 0, (e) => e.child(this.button(t, "gd-toggle-list", CHROME("panel-left"),
         `${this.listHidden ? "Show" : "Hide"} ${past ? "commit" : "file"} list`, "toggle-list", { label: past ? "Commits" : "Files", on: !this.listHidden })))
@@ -975,18 +1202,14 @@ export default class GitDiff extends View {
         .when(!compact, (x) => x.child(div().flex_none().text_size(11).text_color(!h && seen === all.length ? t.ansi2 : t.dim).child(count)))
         .child(compact
           ? this.button(t, "gd-mode", mode === "slider" ? null : ICON(mode), "Switch diff layout (S)", "mode", { label: mode === "split" ? "Split" : mode === "slider" ? "Slider" : "Unified", on: true })
-          : h_flex().flex_none().rounded(7).gap(1).p(2).bg(t.raised)
-            .child(this.button(t, "gd-unified", ICON("unified"), "Show one column (S)", "unified", { label: "Unified", on: mode === "unified" }))
-            .child(this.button(t, "gd-split", ICON("split"), "Show side by side (S)", "split", { label: "Split", on: mode === "split" }))
-            .when(this.canSlide(), (x) => x.child(this.button(t, "gd-slider", null, "Drag to compare the images (S)", "slider", { label: "Slider", on: mode === "slider" })))
-            .when(this.mode !== "auto" || mode === "slider", (x) => x.child(this.button(t, "gd-auto", null, "Choose the layout to fit the pane", "auto", { label: "Auto" }))))
+          : C.segmented(t, "gd-layout", layouts, mode, (name, cx) => this.command(name, cx), { place: "panel", again: true, press: () => this.press() }))
         .when(!this.doc?.pictures, (x) => x.child(this.button(t, "gd-whole", compact ? null : ICON("whole"), this.whole ? "Show changes only (W)" : "Show the whole file (W)", "whole", { label: "Whole file", on: this.whole }))));
   }
 
   reviewBar(t) {
     const r = this.range, state = this.reviewState ?? {}, count = (state.notes ?? []).length;
     const marked = r && state.checkpoint?.tip === r.tip && state.checkpoint.fork === r.fork;
-    return v_flex().flex_none().px(8).py(4).gap(3).border_b(1).border_color(t.border)
+    return v_flex().flex_none().min_h(BAR).justify_center().px(8).py(3).gap(3).border_b(1).border_color(t.border)
       .child(h_flex().flex_wrap().items_center().gap(4)
         .child(this.button(t, "gd-refresh-review", null, "Read both branch tips again", "review-refresh", { label: "Refresh" }))
         .when(Boolean(r?.since), (e) => e.child(this.button(t, "gd-scope", null, "Switch the comparison range", "review-scope",
@@ -994,7 +1217,7 @@ export default class GitDiff extends View {
         .when(Boolean(r && !marked), (e) =>
           e.child(this.button(t, "gd-checkpoint", null, "Remember the displayed branch tip", "checkpoint", { label: "Mark this revision reviewed" })))
         .when(Boolean(r), (e) => e.child(this.button(t, "gd-notes", null, "Read and copy saved feedback. Click a changed line to add a note.", "review-notes",
-          { label: count ? "Notes (" + count + ")" : "Notes" }))))
+          { label: count ? "Notes (" + count + ")…" : "Notes…" }))))
       .when(Boolean(r), (e) => e.child(div().text_size(11).text_color(t.dim)
         .child((r.incremental ? "Since your review" : "Whole branch") + " · " + r.from.slice(0, 7) + " → " + r.tip.slice(0, 7) + (r.notice ? " · " + r.notice : ""))));
   }
@@ -1003,14 +1226,14 @@ export default class GitDiff extends View {
     const out = [];
     let n = 0;
     for (const g of this.groups) {
-      if (this.groups.length > 1 || g.id !== "files") out.push(div().h(24).flex_none().px(8).flex().items_center().text_size(11).text_color(t.dim).child(`${g.label.toUpperCase()} · ${g.files.length}`));
+      if (this.groups.length > 1 || g.id !== "files") out.push(C.heading(t, `gd-g-${g.id}`, g.label, g.files.length));
       for (const f of g.files) {
         if (++n > FILES) break;
         const file = { ...f, group: g.id }, on = this.cur?.path === f.path && this.cur?.group === g.id, viewed = this.isViewed(file);
-        out.push(h_flex().id(`gd-f-${g.id}-${n}`).h(25).flex_none().px(8).gap(6).items_center().rounded(6).cursor_pointer().tooltip(f.path)
+        out.push(h_flex().id(`gd-f-${g.id}-${n}`).h(26).flex_none().px(8).gap(7).items_center().rounded(7).cursor_pointer().tooltip(f.path)
           .when(on, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => { this.select(file, cx); this.handle.focus(); cx.notify(); })
-          .child(viewed ? svg(CHROME("check")).size(11).flex_none().text_color(t.ansi2) : div().w(11).flex_none())
+          .child(viewed ? svg(CHROME("check")).size(12).flex_none().text_color(t.ansi2) : div().w(12).flex_none())
           .child(div().w(10).flex_none().text_size(11).text_color(markColor(t, f.mark)).child(f.mark))
           .child(div().flex_none().max_w(150).truncate().text_color(viewed ? t.muted : t.foreground).child(base(f.path)))
           .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(parent(f.path)))
@@ -1041,7 +1264,7 @@ export default class GitDiff extends View {
           continue;
         }
         const on = r.id === this.stepId, changed = r.mark !== "M";
-        out.push(v_flex().w(wide).h(STEP).flex_none().overflow_hidden().px(8).justify_center().gap(1).rounded(6).cursor_pointer()
+        out.push(v_flex().w(wide).h(STEP).flex_none().overflow_hidden().px(8).justify_center().gap(1).rounded(7).cursor_pointer()
           .when(on, (e) => e.bg(t.selected))
           .child(div().w_full().truncate().text_color(r.id === "work" ? t.muted : t.foreground).child(r.subject || "(no subject)"))
           .child(h_flex().w_full().gap(6).items_center().text_size(11).text_color(t.dim)
@@ -1068,23 +1291,20 @@ export default class GitDiff extends View {
   stepBar(t) {
     const h = this.hist, rows = h?.rows ?? [], at = rows.findIndex((r) => r.id === this.stepId), row = rows[at], f = this.file();
     if (!row || !f) return div();
-    const narrow = this.narrow(), pick = !this.listShown(), compact = this.width() < 490;
-    return h_flex().flex_none().h(34).px(10).gap(7).items_center().border_b(1).border_color(t.border).bg(t.surface)
+    const narrow = this.narrow(), compact = this.width() < 490;
+    return h_flex().flex_none().h(BAR).px(10).gap(7).items_center().border_b(1).border_color(t.border).bg(t.surface)
       .child(div().flex_none().text_size(11).text_color(markColor(t, f.mark)).child(f.mark))
-      .child(h_flex().id("gd-current-step").flex_1().min_w(0).h(25).gap(5).items_center()
-        .when(pick, (e) => e.px(4).rounded(5).cursor_pointer().hover((x) => x.bg(t.hover))
-          .tooltip(`Choose a commit (F) · ${row.sub}`).on_click(() => this.pickFile()))
-        .child(div().flex_none().max_w(narrow ? "85%" : "55%").truncate().font_medium().child(row.subject || "(no subject)"))
-        .when(!narrow, (e) => e.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(row.sub)))
-        .when(pick, (e) => e.child(svg(CHROME("chevron-down")).size(10).flex_none().text_color(t.muted))))
+      .child(h_flex().flex_1().min_w(0).gap(5).items_center()
+        .child(this.shownName(t, "gd-current-step", row.subject || "(no subject)", narrow ? "100%" : "55%", `Choose a commit… (F) · ${row.sub}`))
+        .when(!narrow, (e) => e.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(row.sub))))
       .child(this.counts(t, f))
       .when(rows.length > 1, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(`${at + 1} / ${rows.length}${h.more || h.full ? "+" : ""}`)))
       .when(rows.length > 1 && !compact, (e) => e
         .child(this.button(t, "gd-newer", CHROME("chevron-left"), "The newer commit (K)", "prev"))
         .child(this.button(t, "gd-older", CHROME("chevron-right"), "The older commit (J)", "next")))
-      .when(f.mark !== "D", (e) => e.child(this.button(t, "gd-edit", ICON("edit"), "Open the file as it is now in the editor (O)", "edit")))
+      .when(f.mark !== "D", (e) => e.child(this.button(t, "gd-edit", CHROME("square-pen"), "Open the file as it is now in the editor (O)", "edit")))
       .when(Boolean(this.doc?.hunks.length), (e) => e.child(this.button(t, "gd-wrap", null,
-        this.wrap ? "Turn off line wrapping" : "Wrap long lines to fit the pane", "wrap", { label: "Wrap", on: this.wrap })));
+        this.wrap ? "Don't wrap long lines" : "Wrap long lines", "wrap", { label: "Wrap", on: this.wrap })));
   }
 
   counts(t, file) {
@@ -1098,25 +1318,22 @@ export default class GitDiff extends View {
     const f = this.file(), all = this.all();
     if (!f) return div();
     const at = all.findIndex((x) => x.path === f.path && x.group === f.group), viewed = this.isViewed(f), dir = parent(f.path);
-    const narrow = this.narrow(), pick = !this.listShown(), compact = this.width() < 490;
-    return h_flex().flex_none().h(34).px(10).gap(7).items_center().border_b(1).border_color(t.border).bg(t.surface)
+    const narrow = this.narrow(), compact = this.width() < 490;
+    return h_flex().flex_none().h(BAR).px(10).gap(7).items_center().border_b(1).border_color(t.border).bg(t.surface)
       .child(div().flex_none().text_size(11).text_color(markColor(t, f.mark)).child(f.mark))
-      .child(h_flex().id("gd-current-file").flex_1().min_w(0).h(25).gap(5).items_center()
-        .when(pick, (e) => e.px(4).rounded(5).cursor_pointer().hover((x) => x.bg(t.hover))
-          .tooltip(`Choose a changed file (F) · ${f.path}`).on_click(() => this.pickFile()))
-        .child(div().flex_none().max_w(narrow ? "85%" : "45%").truncate().font_medium().child(base(f.path)))
-        .when(!narrow, (e) => e.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(dir)))
-        .when(pick, (e) => e.child(svg(CHROME("chevron-down")).size(10).flex_none().text_color(t.muted))))
+      .child(h_flex().flex_1().min_w(0).gap(5).items_center()
+        .child(this.shownName(t, "gd-current-file", base(f.path), narrow ? "100%" : "45%", `Choose a changed file… (F) · ${f.path}`))
+        .when(!narrow, (e) => e.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(dir))))
       .child(this.counts(t, f))
       .when(all.length > 1, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(`${at + 1} / ${all.length}`)))
       .when(all.length > 1 && !compact, (e) => e
         .child(this.button(t, "gd-prev", CHROME("chevron-left"), "The previous file (K)", "prev"))
         .child(this.button(t, "gd-next", CHROME("chevron-right"), "The next file (J)", "next")))
-      .when(f.mark !== "D", (e) => e.child(this.button(t, "gd-edit", ICON("edit"), "Open the file in the editor (O)", "edit")))
+      .when(f.mark !== "D", (e) => e.child(this.button(t, "gd-edit", CHROME("square-pen"), "Open the file in the editor (O)", "edit")))
       .when(Boolean(this.historyOf(f)), (e) => e.child(this.button(t, "gd-history", CHROME("clock"), "Show the commits that changed this file (H)", "history")))
       .when(Boolean(this.doc?.hunks.length), (e) => e.child(this.button(t, "gd-wrap", null,
-        this.wrap ? "Turn off line wrapping" : "Wrap long lines to fit the pane", "wrap", { label: "Wrap", on: this.wrap })))
-      .child(this.button(t, "gd-viewed", CHROME("check"), viewed ? "Viewed: click to take the mark back (V)" : "Mark as viewed, and go to the next file (V)", "viewed", { label: "Viewed", on: viewed }));
+        this.wrap ? "Don't wrap long lines" : "Wrap long lines", "wrap", { label: "Wrap", on: this.wrap })))
+      .child(this.button(t, "gd-viewed", viewed ? CHROME("check") : null, viewed ? "Viewed: click to take the mark back (V)" : "Mark as viewed, and go to the next file (V)", "viewed", { label: viewed ? "Viewed" : "Mark viewed", on: viewed }));
   }
 
   // The text of one line: in pieces where words changed, so those are colored stronger.
@@ -1138,9 +1355,9 @@ export default class GitDiff extends View {
     const words = `${count}${!hide && count < remaining ? ` of ${remaining}` : ""} unchanged line${count === 1 ? "" : "s"}`;
     const reading = !hide && this.gapBusy?.doc === doc && this.gapBusy.hunk === row.hunk;
     return h_flex().w_full().h(ROW).flex_none().px(10).gap(5).items_center().bg(t.surface)
-      .font_family(".SystemUIFont").text_size(11).text_color(doc.oldBlob ? t.accent : t.dim)
+      .font_family(uiFont()).text_size(11).text_color(doc.oldBlob ? t.accent : t.dim)
       .when(Boolean(doc.oldBlob), (e) => e.cursor_pointer())
-      .child(div().flex_none().child(hide ? "▴" : "▾"))
+      .child(C.chevron(t, hide))
       .child(div().min_w(0).truncate().child(doc.oldBlob ? (reading ? "Reading context…" : `${hide ? "Hide" : "Show"} ${words}`) : words));
   }
 
@@ -1149,7 +1366,7 @@ export default class GitDiff extends View {
     const busy = this.hunkBusy?.doc === doc && this.hunkBusy.index === row.hunk;
     return h_flex().w_full().h(ROW).flex_none().px(10).gap(8).items_center().bg(t.raised).border_t(1).border_color(t.border)
       .text_size(11).when(Boolean(action && !this.hunkBusy), (e) => e.cursor_pointer())
-      .when(Boolean(action), (e) => e.child(div().flex_none().px(7).rounded(4).bg(t.surface).font_family(".SystemUIFont")
+      .when(Boolean(action), (e) => e.child(div().flex_none().px(7).rounded(4).bg(t.surface).font_family(uiFont())
         .text_color(busy ? t.muted : t.foreground).child(busy ? "Updating index…" : doc.stage.staged ? "Unstage hunk" : "Stage hunk")))
       .child(div().flex_none().text_color(t.dim).child(`@@ ${row.old} → ${row.next}`))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(hard(row.note || "")));
@@ -1158,7 +1375,7 @@ export default class GitDiff extends View {
   tint(kind, t) { return kind === "+" ? t.ansi2 + "40" : kind === "-" ? t.ansi1 + "40" : null; }
 
   number(n, t) {
-    return div().w(NUMBER).flex_none().pr(8).text_right().text_color(t.dim).child(n === undefined || n === null ? "" : String(n));
+    return div().w(NUMBER).flex_none().pr(8).text_right().text_color(t.muted).child(n === undefined || n === null ? "" : String(n));
   }
 
   unifiedRow(doc, row, t, part, ends) {
@@ -1169,6 +1386,13 @@ export default class GitDiff extends View {
       .child(this.number(part ? null : row.old, t)).child(this.number(part ? null : row.next, t))
       .child(div().w(SIGN).flex_none().text_color(row.kind === "+" ? t.ansi2 : row.kind === "-" ? t.ansi1 : t.dim).child(part || row.kind === " " ? "" : row.kind === "-" ? "−" : "+"))
       .child(this.text(doc, row, t, part, ends));
+  }
+
+  // The row `el` of the line the keyboard is on. The mark is under a line of code, whose green or red
+  // is see-through and stays. A heading has a solid background, so there it is over that.
+  marked(row, el, t) {
+    const own = row.kind === "hunk" ? t.raised : row.kind === "gap" ? t.surface : null;
+    return div().w_full().h(ROW).flex_none().bg(own ?? t.selected).child(own ? el.bg(t.selected) : el);
   }
 
   splitRow(doc, row, t, part, ends, scrollWidth) {
@@ -1275,14 +1499,15 @@ export default class GitDiff extends View {
 
   table(t, cx) {
     const doc = this.doc, f = this.file();
-    const say = (text) => div().p(16).text_color(t.dim).child(text);
-    if (!doc) return say(this.error ?? (!this.req ? "Click a file in the Git panel to see its diff here" : this.cur || !this.loaded ? "Reading…"
-      : this.req.source.kind === "history" ? "No commit changed this file: Git doesn't have it yet, or it is not in this repository" : "Nothing changed here"));
-    if (doc.note) return say(doc.note);
+    const say = (text, error) => C.message(t, text, error);
+    if (!doc && this.error != null) return say(this.error, true);
+    if (!doc) return say(!this.req ? "Click a file in the Git panel to see its diff here" : this.cur || !this.loaded ? "Reading…"
+      : this.req.source.kind === "history" ? "No commit changed this file: Git doesn't have it yet, or it is not in this repository" : "Nothing changed here");
+    if (doc.note) return say(doc.note, doc.failed);
     if (doc.pictures) {
       const mode = this.layout(), split = mode === "split";
       const available = this.diffWidth();
-      const availableHeight = (this.size?.height ?? 400) / (settings()?.zoom || 1) - (this.reviewKey ? 150 : 100);
+      const availableHeight = (this.size?.height ?? 400) / (settings()?.zoom || 1) - BAR * 2 - 26 - (this.reviewKey ? 48 : 0);
       if (mode === "slider") return this.slider(t, doc.pictures, Math.max(1, available - 24), Math.max(1, availableHeight - 36));
       const width = Math.max(1, available / (split ? doc.pictures.length : 1) - 24);
       const height = Math.max(1, availableHeight / (split ? 1 : doc.pictures.length) - 36);
@@ -1290,13 +1515,16 @@ export default class GitDiff extends View {
         const scale = Math.min(1, width / p.width, height / p.height);
         return v_flex().flex_1().min_w(0).min_h(0).overflow_hidden().items_center().justify_center().gap(6)
           .child(div().text_size(11).text_color(t.muted).child(p.error ? p.label : `${p.label} · ${p.width} × ${p.height}`))
-          .child(p.error ? say(p.error) : image(p.asset).w(Math.max(1, p.width * scale)).h(Math.max(1, p.height * scale)));
+          .child(p.error ? say(p.error, true) : image(p.asset).w(Math.max(1, p.width * scale)).h(Math.max(1, p.height * scale)));
       }));
     }
     if (doc.binary) return say("A binary file: there are no lines to compare");
     const side = this.layout() === "split", rows = side ? doc.split : doc.unified;
     if (!rows.length) return say(f?.mark === "D" ? "The file was deleted, and it was empty" : f?.from ? `Renamed from ${f.from}, with no line changed` : "No lines changed (only the file's mode, or it is empty)");
     const plan = this.wrapPlan(rows, side, cx);
+    const before = this.drawn;
+    this.lined = { rows, plan, doc, side };
+    this.keepLine(before);
     this.drawn = { rows, plan, height: ROW };
     const textWidth = (doc.widest + 2) * CHAR;
     const room = this.diffWidth(), codeRoom = (room - 1) / 2 - NUMBER;
@@ -1305,19 +1533,18 @@ export default class GitDiff extends View {
     const count = plan?.starts[rows.length] ?? rows.length;
     const lines = v_virtual_list("gd-rows", count, ROW, (i) => `${index(i)}:${i}`, (range) => {
       const out = [];
+      // Asked at each drawing of the rows, which Herdr does also when only the keyboard moved. So the
+      // mark needs no drawing of the whole pane to go.
+      const at = this.linesHandle.is_focused() && this.line.rows === rows ? this.line.i : -1;
+      if (at < 0) this.lineKeys = false;
       for (let i = range.start; i < range.end; i++) {
         const n = index(i), part = plan ? i - plan.starts[n] : 0, ends = plan?.ends[n];
-        out.push(side ? this.splitRow(doc, rows[n], t, part, ends, scrollSplit ? textWidth : 0) : this.unifiedRow(doc, rows[n], t, part, ends?.[0]));
+        const row = side ? this.splitRow(doc, rows[n], t, part, ends, scrollSplit ? textWidth : 0) : this.unifiedRow(doc, rows[n], t, part, ends?.[0]);
+        out.push(n === at ? this.marked(rows[n], row, t) : row);
       }
       return out;
     }).track_scroll(this.scroll).size_full()
-      .on_item_click((key, cx) => {
-        if (doc !== this.doc) return;
-        const row = rows[parseInt(key, 10)];
-        if (row?.kind === "gap") this.expand(doc, row, cx);
-        else if (row?.kind === "hunk") this.stageHunk(doc, row.hunk, cx);
-        else this.noteLine(row, side);
-      });
+      .on_item_click((key, cx) => this.useLine(doc, rows[parseInt(key, 10)], side, cx));
     const body = div().flex_1().min_h(0).relative()
       .child(side || this.wrap ? lines : div().id("gd-x").size_full().overflow_x_scrollbar()
         .child(div().w_full().min_w(NUMBER * 2 + SIGN + textWidth).h_full().child(lines)))
@@ -1333,6 +1560,10 @@ export default class GitDiff extends View {
   render(cx) {
     if (this.picker) return this.picker.render(cx);
     if (this.notes) return this.notes.render(cx);
+    return C.tabbed(this, cx, this.handle, () => this.draw(cx));
+  }
+
+  draw(cx) {
     this.reviewState = this.reviewKey ? shared(this.reviewKey) : null;
     fit();
     this.title(cx);
@@ -1341,6 +1572,9 @@ export default class GitDiff extends View {
     this.requests(cx);
     this.filePicked(cx);
     this.arrived(cx);
+    this.tell(cx);
+    if (this.handle.is_focused()) this.fromLine = false;
+    this.lined = null;
     const t = theme();
     return v_flex().id("git-diff").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(12.5)
       .track_focus(this.handle)
@@ -1351,6 +1585,7 @@ export default class GitDiff extends View {
       .on_key_down((e, cx) => {
         const m = e.modifiers ?? {};
         if (m.control || m.alt || m.platform) return;
+        if (this.hunkKey(e, cx)) { cx.stop_propagation(); cx.notify(); return; }
         const name = { j: "next", down: "next", k: "prev", up: "prev", v: "viewed", s: "mode", w: "whole", o: "edit", f: "files", h: "history", b: "back" }[e.key];
         if (!name) return;
         this.command(name, cx);
@@ -1365,8 +1600,16 @@ export default class GitDiff extends View {
           .child(this.hist ? this.stepBar(t) : this.bar(t))
           .when(Boolean(this.actionError), (e) => e.child(h_flex().flex_none().px(10).py(5).gap(6).items_center().bg(t.surface)
             .child(div().flex_1().min_w(0).text_size(11).text_color(t.ansi1).child(this.actionError))
-            .child(div().id("gd-dismiss-error").cursor_pointer().text_color(t.muted).tooltip("Dismiss")
-              .on_click((_e, cx) => { this.actionError = null; cx.notify(); }).child("×"))))
-          .child(div().flex_1().min_h(0).child(this.table(t, cx)))));
+            .child(C.icon(t, "gd-dismiss-error", CHROME("x"), "Dismiss", () => { this.actionError = null; }, { place: "row", press: () => this.press() }))))
+          .child(div().flex_1().min_h(0).child(this.table(t, cx)).child(this.lineStop()))));
+  }
+
+  // The element that has the keyboard for the lines. It has no size, so a press on the diff goes on
+  // giving the keyboard to the pane, where Up and Down change the file. With no lines Tab doesn't stop
+  // here, but while the next file is read the keyboard stays.
+  lineStop() {
+    const reading = !this.doc && this.error == null && (this.cur || !this.loaded) && this.linesHandle.is_focused();
+    return div().id("gd-lines").absolute().size(0)
+      .when(Boolean(this.lined || reading), (e) => e.track_focus(C.listStop(this.linesHandle)).on_key_down((e, cx) => this.lineKey(e, cx)).on_key_up((e, cx) => this.lineUp(e, cx)));
   }
 }

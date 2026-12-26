@@ -2,7 +2,7 @@
 
 How busy each machine is, right under its name in the Spaces sidebar: CPU, GPU, RAM and disk, with power and temperature. This computer and every connected machine, on macOS, Linux and Windows, with nothing installed on the other machines.
 
-![The Spaces sidebar with a row of CPU, GPU, RAM and SSD figures, power and temperature under This computer](images/machine-stats.webp)
+![Machine Stats at the top of Spaces and after scrolling. The readings stay visible as the bars fade out.](images/machine-stats.webp)
 
 ## What the row shows
 
@@ -17,7 +17,13 @@ How busy each machine is, right under its name in the Spaces sidebar: CPU, GPU, 
 
 CPU, GPU, RAM and the disk each have an icon, a figure and a thin load bar under it; rest the pointer on one for its name. Power and temperature are at the right of the machine's name, on the line above. On a very narrow sidebar the four columns become two lines, CPU and GPU over RAM and the disk. A figure is plain until it is high. A load's bar is blue, and figure and bar turn magenta from 70% and bright magenta from 85%; the disk's bar is grey, and turns with its figure from 85% and 95%. A CPU, RAM or disk figure a machine can't read shows as `–`, and its column stays. The GPU column is left out without an NVIDIA GPU on Linux or Windows, and power and temperature are left out when the machine can't tell them, as on a Mac without macmon. CPU+GPU power is not what the machine draws from the wall: the board, memory, drives, fans and the power supply's loss come on top.
 
-With only this computer there is no machine header in the sidebar, so the row comes under a "This computer" label of its own.
+On Linux and Windows with several NVIDIA GPUs, the row shows the average of the available loads. On Linux the temperature stays the CPU's when the machine can read it. Without it, and on Windows, it is the hottest GPU's. GPU power is the sum across devices. If a device lacks a power reading, only CPU power can contribute to the header.
+
+With only this computer, the readings stay below **Spaces** as you scroll. Power and temperature sit beside **Spaces**. On a narrow sidebar they move below the heading.
+
+With several machines, the name and readings of the machine at the top stay together. The next machine takes their place as its name reaches the top. Scrolling leaves your selected space unchanged.
+
+The bars fade out as you scroll down through a machine’s spaces. The icons and numbers stay visible. Scroll back to the start of that machine to see the bars again. If the panel is too short to fit the header and one space, the whole list scrolls together.
 
 ## The detail card
 
@@ -30,7 +36,9 @@ Click a row for the detail card, and click outside it or press Escape to close i
 | RAM | used / total, free, swap | the same | the same, swap from the page file |
 | Disks | every local volume: free, size, how full, SSD or HDD (`diskutil`) | every `/dev` disk but loops and `/boot`, SSD or HDD (`/sys/block/*/queue/rotational`) | every lettered drive, with its label, SSD or HDD (`Get-PhysicalDisk`) |
 
-with the power split into CPU and GPU, and where the temperature comes from. The row keeps the system disk; the card lists every disk, the system one first, and the name the row's disk icon gives is HDD instead of SSD when the system disk spins. The CPU's name is asked once: on Linux and macOS with a machine's first read (and again when a new volume shows up), on Windows with the card's extras (below). Whether a disk is an SSD or an HDD is read each time on Linux; on a Mac it is asked on the first read and again when a new volume shows up; on Windows when collection starts, so a drive added later has no kind until you restart Herdr or turn Machine stats off and back on. For the card's list only local disks are asked: a network share (NFS, SMB, CIFS) never is, so one that stops answering can't hold up the read. The row's own disk figure is the system disk's, as it always was, wherever `/` is mounted from. On a Mac, APFS volumes that share a container count as one disk.
+with the power split into CPU and GPU, and where the temperature comes from. The row keeps the system disk; the card lists every disk, the system one first, and the name the row's disk icon gives is HDD instead of SSD when the system disk spins. The CPU's name is asked once: on Linux and macOS with a machine's first read (and again when a new volume shows up), on Windows with the card's extras (below). Whether a disk is an SSD or an HDD is read each time on Linux; on a Mac it is asked on the first read and again when a new volume shows up; on Windows when collection starts, so a drive added later has no kind until you restart Herdr or turn Machine Stats off and back on. For the card's list only local disks are asked: a network share (NFS, SMB, CIFS) never is, so one that stops answering can't hold up the read. The row's own disk figure is the system disk's, as it always was, wherever `/` is mounted from. On a Mac, APFS volumes that share a container count as one disk.
+
+With several GPUs, click the row to see each device by its `nvidia-smi` index, with load, VRAM used and total in GiB, temperature and power. Different models have their names beside their readings. Scroll the list on machines with many devices. A missing reading shows as `–`. If only two of three loads are available, `Avg 2/3` marks their average. The card shows combined VRAM only when every device reports it.
 
 On Windows the card's extras (the CPU's name, each drive's kind, label and size, the page file's size) take a few seconds to ask, so they are asked on their own, right after a read, once the row has its first figures. No read waits for them: the card shows them from the read after they came (up to a Stats refresh later), and a call that fails, takes too long or brings only some of them is tried again ten minutes on.
 
@@ -44,7 +52,7 @@ Linux reads the CPU's power from its energy counter, `/sys/class/powercap/intel-
 
 ## When it reads
 
-Every 10 seconds, and only while Herdr is the active window. **Stats refresh** in **[Power Tools Settings](powertools-settings.md) → Features** makes it 30 or 60 seconds. Turn **Machine stats** off there to remove the rows and stop the timer and all local and remote checks. Power Tools discards any readings still on the way. Turning it back on starts fresh.
+Every 10 seconds, and only while Herdr is the active window. **Stats refresh** in **[Power Tools Settings](powertools-settings.md) → Features** makes it 30 or 60 seconds. Turn **Machine Stats** off there to remove the rows and stop the timer and all local and remote checks. Power Tools discards any readings still on the way. Turning it back on starts fresh.
 
 Each machine is read on its own, so a slow one holds no other row back. A read that brought only some of CPU, RAM and disk shows `–` for the rest. A connected machine whose read fails keeps its last figures, dimmed, and is asked less often until it answers again (up to every 5 minutes). A machine that isn't connected has no row: its header already says so (asleep, for one). Hide Names applies: a failed read's message, which can name the machine, isn't shown.
 
@@ -53,6 +61,7 @@ Each machine is read on its own, so a slow one holds no other row back. A read t
 - When collection starts, Machine Stats asks Windows for counter names in its display language. The counter lookup has been tested on English and Russian Windows, and an earlier version on German Windows. Tests simulate Japanese, Chinese and Russian counter names and encodings.
 - Windows needs admin rights for the CPU's temperature, so the temperature there is the GPU's. The CPU's power comes from Intel's counter, which most AMD processors don't have.
 - Linux CPU power needs `/sys/class/powercap/intel-rapl:0/energy_uj` to be readable by the account (above).
+- On Linux, a suspended NVIDIA GPU is left asleep, since `nvidia-smi` would wake it: its figures are gone until something else wakes it. With several NVIDIA GPUs, none is read while one of them is suspended.
 - The figures are saved with Herdr's state, and a row shows none more than three minutes old: removed, or before a restart's first read, the package leaves no old sample on screen.
 - Tried on macOS with a Windows 11 machine connected, Ubuntu in WSL, and a native Ubuntu 20.04.6 remote with Intel integrated graphics. An automated check also verified local readings in Herdr on Russian Windows 11.
 

@@ -5,12 +5,12 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
-import { AGENTS, AGENT_IDS, COLLECT_DEVCONTAINERS, QUOTA_AGENTS, QUOTA_AGENT_IDS, agentKey, agentOf, agentsOn, quotaAgentsOn } from "./usage-agents.js";
+import { AGENTS, AGENT_IDS, CLAUDE_QUOTA_NETWORK, COLLECT_DEVCONTAINERS, QUOTA_AGENTS, QUOTA_AGENT_IDS, agentKey, agentOf, agentsOn, quotaAgentsOn } from "./usage-agents.js";
 import * as reduce from "./reduce.js";
 import { HOUR_MS, WEEK_MS } from "./pace.js";
 import { byDanger, limitBlock, verdict, widgetRows } from "./limits.js";
 import * as rules from "./model-rules.js";
-import { beginCheck, hostName, ONLINE_CHECKS, mergeAgy, codexFiveHour, settingsSources, POLL_SOURCES, quotaPrefs, collectionKey, quotaFlags, subscriptionName, visibleAgy, linkedViewAt } from "./subscriptions.js";
+import { beginCheck, beginClaudeCheck, hostName, ONLINE_CHECKS, mergeAgy, codexFiveHour, settingsSources, POLL_SOURCES, quotaPrefs, collectionKey, quotaFlags, subscriptionName, visibleAgy, linkedViewAt } from "./subscriptions.js";
 
 const source = name => new URL(name, import.meta.url);
 const dashboard = "agent-usage.limits";
@@ -19,8 +19,9 @@ const panel = { ...mode, prepareRemote, layoutOptions: () => ({}), codexFiveHour
 test("the widget applies switches on redraw and ignores a poll for the old selection", async () => {
   const { cx, settle } = events();
   const now = Date.now(), week = { at: now, pct: 0, resets: now + WEEK_MS };
-  const state = { [dashboard]: { at: now, claude: week, codex: { week }, copilot: { ...week, start: now - WEEK_MS }, agy: { gemini: { label: "Agy Gemini", at: now, week } } },
-    "agent-usage.agyQuotaNetwork": true };
+  const state = { [dashboard]: { at: now, claude: week, codex: { week }, copilot: { ...week, start: now - WEEK_MS },
+      mistral: { ...week, start: now - 3 * WEEK_MS }, agy: { gemini: { label: "Agy Gemini", at: now, week } } },
+    "agent-usage.agyQuotaNetwork": true, "agent-usage.mistralQuotaNetwork": true };
   const shared = key => state[key];
   const mod = view(source("glance.js"), { layoutOptions: () => ({}), shared, mergeAgy, codexFiveHour, settingsSources, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, checking: () => true, app: () => ({ active: true }), AGENTS, quotaAgentsOn, quotaPrefs, widgetRows,
     theme: () => ({}), layout: () => null });
@@ -124,6 +125,7 @@ test("an open panel retires each Copilot Free balance at its own reset", () => {
   mod.snap = { at: now, weeks: { copilot: { at: now, none: true, free } } };
   assert.deepEqual(Array.from(mod.reading().rulers, r => r.name), ["Copilot Chat", "Copilot Completions"]);
   assert.equal(mod.reading().verdicts[0].at, free.chat.at);
+  assert.deepEqual(Array.from(mod.reading().rulers, r => r.headline), [true, false]); // Only Chat has a forecast.
   now = chatReset;
   assert.deepEqual(Array.from(mod.reading().rulers, r => r.name), ["Copilot Completions"]);
   assert.equal(mod.reading().verdicts.length, 0);
@@ -137,6 +139,8 @@ test("a live agent's known program key wins, with its reported app as a fallback
   const { kindOf } = functionsFrom(source("main.js"), { ...panel, View: class {} }, ["kindOf"]);
   assert.equal(kindOf({ program: { key: "opencode" }, app: "claude" }), "opencode");
   assert.equal(kindOf({ app: "OpenCode" }), "opencode");
+  assert.equal(kindOf({ program: { key: "vibe" } }), "mistral");
+  assert.equal(kindOf({ app: "Vibe" }), "mistral");
   assert.equal(kindOf({ program: { key: "agent" }, app: "claude-code" }), "claude");
   for (const app of ["pi", "cursor", "gemini"]) assert.equal(kindOf({ program: { key: app }, app }), null);
 });
@@ -159,7 +163,7 @@ test("every host runs the collector from a file locally and through runRemote on
     await mod.collect(events().cx);
     assert.equal(mod.failed, null, platform);
     const flags = ["--no-devcontainers", "--no-opencode"];
-    assert.deepEqual(local, [["node", ["/fixture/mods/agent-usage/collect.mjs", ...flags], 120_000]]);
+    assert.deepEqual(local, [["node", ["/fixture/mods/agent-usage/collect.mjs", ...flags, "--omp-quotas"], 120_000]]);
     assert.deepEqual(remote, [[exec, "box", "collector source", [...flags, "--no-quotas"], "Asia/Seoul", 120_000]]);
     assert.deepEqual(Array.from(mod.snap.machines, m => [m.name, m.ok]), [["box", true], ["offline", false]]);
   }
@@ -433,6 +437,24 @@ test("changing agents wakes a stalled collection and discards the preview", asyn
   assert.deepEqual([saved.length, published.length, timers.size], [0, 0, 0]);
 });
 
+test("a price change during a preview discards its online views with its snapshot", async () => {
+  const state = { [CLAUDE_QUOTA_NETWORK]: true };
+  const { mod, cx, settle, calls, shared } = dashboardScan(["stuck"], state, { host: { beginClaudeCheck, verdict } });
+  const job = mod.collect(cx);
+  const now = Date.now();
+  calls[0].resolve({ code: 0, stdout: JSON.stringify({ rows: [],
+    limits: { claudeOnline: { at: now, fable: { pct: 73, resets: now + WEEK_MS / 2 } } } }) });
+  await turn();
+  assert.equal(mod.partial, true);
+  assert.equal(Object.keys(mod.reading().weeks).filter(id => subscriptionName(id) === "Fable").length, 1);
+  state[rules.PRICES] = { example: { in: 1, out: 2 } };
+  mod.followSettings(cx, agentsOn(shared));
+  await settle();
+  await job;
+  assert.equal(mod.snap, null);
+  assert.deepEqual(Object.keys(mod.reading().weeks), []);
+});
+
 test("the deadline includes reading the remote script and a late read cannot start a copy", async () => {
   let release;
   const script = new Promise(resolve => { release = resolve; });
@@ -592,7 +614,7 @@ test("WSL runs only the local dashboard in Linux and reads the remote source fro
   const job = mod.collect(cx);
   await turn();
   assert.deepEqual(paths, ["D:\\Demo App/mods/agent-usage/collect.mjs"]);
-  assert.deepEqual(launches, [[["D:\\Demo App\\mods\\agent-usage\\collect.mjs", "--no-devcontainers"], 120_000]]);
+  assert.deepEqual(launches, [[["D:\\Demo App\\mods\\agent-usage\\collect.mjs", "--no-devcontainers", "--omp-quotas"], 120_000]]);
   assert.deepEqual(calls.map(c => c.machine), ["box"]);
   calls[0].resolve(usage(20));
   await job;

@@ -10,9 +10,9 @@ import { KEY } from "./store.js";
 
 export const VARIABLES = [
   ["folder", "The folder of the terminal"],
-  ["repo", "The root folder of its git repository (empty outside a repository)"],
+  ["repo", "The root folder of its Git repository (empty outside a repository)"],
   ["repo_name", "The name of that repository folder"],
-  ["branch", "The git branch of the terminal"],
+  ["branch", "The Git branch of the terminal"],
   ["space", "The name of the space"],
   ["tab", "The name of the tab"],
   ["terminal", "The address of the terminal (t7, wsl/t7)"],

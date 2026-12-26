@@ -6,12 +6,13 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, closeOverlay, theme } from "herdr";
+import * as C from "./controls.js";
 import * as model from "./model.js";
 
 export default class Naming {
   init(cx) {
     this.text = props()?.naming?.value ?? "";
-    this.input = InputState.new({ value: this.text, placeholder: "Folder name" });
+    this.input = InputState.new({ value: this.text, placeholder: "Name" });
     if (this.text) this.input.set_selected_range({ start: 0, end: this.text.length });
     this.input.on("change", (_e, cx) => { this.text = this.input.value(); cx.notify(); });
     this.input.on("submit", () => this.submit());
@@ -50,20 +51,15 @@ export default class Naming {
     const p = props() ?? {};
     const n = p.naming ?? {};
     const ok = Boolean(model.clean(this.text));
-    const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).items_center().rounded(8)
-      .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
-      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
-      .when(primary && !ok, (el) => el.opacity(0.5))
-      .hover((s) => s.opacity(0.88)).on_click(action).child(text);
     return v_flex().id("naming").track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
       .w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
       .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().child(n.title ?? "Folder"))
-        .child(div().text_size(11).text_color(t.dim).child("Esc")))
+        .child(C.esc(t, () => closeOverlay(p.overlay))))
       .child(div().pt(16).pb(7).text_size(11.5).text_color(t.dim).child("Name"))
       .child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(this.inputFocused ? t.accent : t.input).bg(t.background).text_size(12.8).text_color(t.foreground))
-      .child(h_flex().pt(20).gap(8).justify_end()
-        .child(button("nm-cancel", "Cancel", false, () => closeOverlay(p.overlay)))
-        .child(button("nm-save", "Save", true, () => this.submit())));
+      .child(h_flex().pt(32).gap(8).justify_end()
+        .child(C.button(t, "nm-cancel", "Cancel", () => closeOverlay(p.overlay)))
+        .child(C.button(t, "nm-save", n.folder ? "Rename" : "Create", () => this.submit(), { kind: "primary", off: !ok })));
   }
 }

@@ -130,7 +130,7 @@ function planFor(state, app, target) {
 export function choices(state, target, { reveal = true } = {}) {
   if (!state || !target.path) return [];
   const rows = state.apps.filter((app) => planFor(state, app, target)).map(({ id, label }) => ({ id, label: `Open in ${label}` }));
-  if (!target.dir && state.desktop) rows.push({ id: DEFAULT, label: "Open with Default App" });
+  if (!target.dir && state.desktop) rows.push({ id: DEFAULT, label: "Open with default app" });
   if (reveal && (state.desktop || state.select)) rows.push({ id: REVEAL, label: labels[state.platform] });
   return rows;
 }

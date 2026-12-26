@@ -25,6 +25,7 @@ The README's [How the repository works](README.md#how-the-repository-works) expl
 - **Edit the sources under `packages/<feature>/mods/<name>/`,** never the copies in the Herdr home: the next sync replaces them. Keep `python3 docs/sync-mods.py --watch` running while you work, and Herdr reloads each mod as you save.
 - **Read the mod's notes first.** Each mod has a file in [docs/agents/](docs/agents) that says what its files do, where its state lives, and what behavior must be preserved and why. [AGENTS.md](AGENTS.md) lists which notes belong to which mod.
 - **Some helper files are kept the same in several mods,** because a mod can only import from its own folder. AGENTS.md lists them. Change every copy together, and check with `python3 docs/check-shared.py`.
+- **What a mod shows follows the design guide,** [docs/agents/design.md](docs/agents/design.md): sizes, colors, icons, wording and keys. `python3 docs/check-ui.py` tests the part of it that a script can, for all mods or for the ones you name. When something has to stay different, add an entry with the reason to `docs/check-ui.json`. The top of the script says how.
 - **Don't edit generated files by hand.** The package shortcuts come from the root `keys.json`, and the gallery previews from `docs/gallery.py`. After changing a file that ships, run `python3 docs/gallery.py`.
 - **One change per pull request.** A fix and an unrelated cleanup are two pull requests.
 
@@ -46,9 +47,9 @@ The README's [How the repository works](README.md#how-the-repository-works) expl
 
 3. Try the change by hand in Herdr. The check loads a mod but doesn't click, drag or type in it, so nothing replaces using it.
 
-A bug fix should come with a test when the logic can run under `node`. Before a push, the `pre-push` hook runs the tests of the packages you changed. It also checks that the Herdr home holds what the checkout does (not from a linked worktree, which leaves the home alone), that the shared helpers match and that the gallery files are up to date.
+A bug fix should come with a test when the logic can run under `node`. Before a push, the `pre-push` hook runs the tests of the packages you changed. It also checks that the Herdr home holds what the checkout does (not from a linked worktree, which leaves the home alone), that the shared helpers match, that the mods pass the design guide's check and that the gallery files are up to date.
 
-Every pull request also gets the tests, the shared helpers check and the gallery check from GitHub Actions. They can't run Herdr, so trying the change by hand stays with you. [CodeRabbit](https://coderabbit.ai) reviews it too, following `.coderabbit.yaml` and AGENTS.md. Its comments are suggestions: answer or resolve them, and write `@coderabbitai` in a reply to talk to it.
+Every pull request also gets the tests, the shared helpers check, the design guide's check and the gallery check from GitHub Actions. They can't run Herdr, so trying the change by hand stays with you. [CodeRabbit](https://coderabbit.ai) reviews it too, following `.coderabbit.yaml` and AGENTS.md. Its comments are suggestions: answer or resolve them, and write `@coderabbitai` in a reply to talk to it.
 
 ## Update the docs
 

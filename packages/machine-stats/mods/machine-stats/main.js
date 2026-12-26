@@ -1,4 +1,4 @@
-// Machine stats: reads this computer and every connected machine (CPU, GPU, RAM, disk,
+// Machine Stats: reads this computer and every connected machine (CPU, GPU, RAM, disk,
 // temperature, power) and publishes the numbers in shared state under "machine-stats", so any
 // mod can draw them (spaces-sidebar puts a row under each machine header).
 //
@@ -11,7 +11,7 @@
 //
 // What it costs, and what keeps it small:
 // - One copy collects, whichever started first (module scope is shared by every copy of the mod).
-// - Nothing runs while the Machine stats switch is off, or while Herdr isn't the active window.
+// - Nothing runs while the Machine Stats switch is off, or while Herdr isn't the active window.
 // - Each machine has its own schedule: a slow or unreachable one holds no other row back, and one
 //   that keeps failing is asked less often (doubling, up to 5 minutes).
 // - A machine's OS is decided once per enabled period; then it's asked with that OS's commands only (collect.js).

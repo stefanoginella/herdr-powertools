@@ -1,5 +1,5 @@
-// A commit message written by a coding agent's command-line program: `copilot -p`,
-// `claude -p` or `codex exec`, with the change and earlier messages as its prompt.
+// A commit message written by a coding agent's command-line program, with the change and
+// earlier messages as its prompt. Each program has its own file, `writer-<tool>.js`.
 //
 // The program runs on this machine, also for a repository on another one: git is read there,
 // and what it said is in the prompt. It is given no tools and no project: it runs in the home
@@ -7,24 +7,67 @@
 // started without tools isn't started. Claude and Codex keep no session; Copilot keeps a local
 // session record. Whatever is in the diff goes to the program's provider.
 
-import { appHome, exec, home, readTextFile, settings, window as app } from "herdr";
-import { mkdir, writeFile } from "fs/promises";
+import { exec, home } from "herdr";
 import { READ } from "./git.js";
 import { needsGit, sh } from "./sh.js";
+import { claude } from "./writer-claude.js";
+import { codex } from "./writer-codex.js";
+import { copilot } from "./writer-copilot.js";
 
-// With no saved choice, use the first model whose CLI is installed. A model's name is the
-// program's own: `copilot --model`, `claude --model`, `codex exec --model`. Copilot's
-// "auto" picks an available model. The button uses Herdr's Copilot icon or the tool's glyph
-// (`claude.svg`, `codex.svg` in this folder). No other agent runner is needed.
-export const WRITERS = [
-  { id: "claude:haiku", tool: "claude", model: "haiku", label: "Claude · Haiku" },
-  { id: "claude:sonnet", tool: "claude", model: "sonnet", label: "Claude · Sonnet" },
-  { id: "codex:gpt-6-luna", tool: "codex", model: "gpt-6-luna", label: "Codex · GPT-6 Luna" },
-  { id: "codex:gpt-6.1-terra", tool: "codex", model: "gpt-6.1-terra", label: "Codex · GPT-6.1 Terra" },
-  { id: "copilot:auto", tool: "copilot", model: "auto", label: "Copilot · Auto" },
-  { id: "copilot:gpt-5.3-codex", tool: "copilot", model: "gpt-5.3-codex", label: "Copilot · GPT-5.3 Codex" },
-];
-export const writer = (id, tools) => WRITERS.find((w) => id ? w.id === id : tools?.has(w.tool));
+// A writer is { tool, name, models, list(), run(who, text, timeout), icon?, color? }. `tool` is
+// also the program's name. A model is [id, title, more?]: the id is the program's own, and `more`
+// goes to `run` with it. `list` asks the program for the models it has now, without a prompt and
+// without starting MCP servers or hooks, and rejects when it can't. `run` must start the program
+// with no tools, and resolves with what `exec` gave, or { error } when it didn't start it. Without
+// `icon`, this folder's `<tool>.svg` is drawn.
+const ADAPTERS = [claude, codex, copilot];
+const entry = ({ models, list, name, ...adapter }, [model, title, more]) => ({ ...more, ...adapter, id: `${adapter.tool}:${model}`, model, title, label: `${name} · ${title}` });
+
+// The built-in models. With no saved choice, the first one here whose program is installed
+// writes, whatever the programs list: the default is a small model.
+export const WRITERS = ADAPTERS.flatMap((adapter) => adapter.models.map((model) => entry(adapter, model)));
+
+// A model's id is an argument of its program and part of a file's name (writer-codex.js).
+const usable = (model) => Array.isArray(model) && typeof model[0] === "string" && /^[A-Za-z0-9][\w.:[\]-]*$/.test(model[0]) && typeof model[1] === "string" && model[1] !== "";
+
+// The lists the programs gave earlier, { tool: models }, from what was kept of them.
+export function kept(text) {
+  let all;
+  try { all = JSON.parse(text); } catch {}
+  return Object.fromEntries(ADAPTERS.flatMap(({ tool }) => {
+    const models = Array.isArray(all?.[tool]) ? all[tool].filter(usable) : [];
+    return models.length ? [[tool, models]] : [];
+  }));
+}
+
+// Asks each installed program for its models. One that can't say is left out. This starts the
+// programs: only on Git: Refresh and for the picker.
+export async function ask(tools) {
+  const given = await Promise.all(ADAPTERS.filter((adapter) => tools.has(adapter.tool)).map(async (adapter) => {
+    try { return [adapter.tool, await adapter.list()]; } catch { return [adapter.tool, null]; }
+  }));
+  return kept(JSON.stringify(Object.fromEntries(given)));
+}
+
+// The writer of an id, else the default. A saved model that is in no list is still the
+// person's choice: its program says whether it has it.
+export function writer(id, tools, lists = {}) {
+  if (!id) return WRITERS.find((w) => tools?.has(w.tool));
+  const at = id.indexOf(":"), model = id.slice(at + 1), adapter = ADAPTERS.find((a) => a.tool === id.slice(0, at));
+  if (!adapter || !usable([model, model])) return undefined;
+  return entry(adapter, [...(lists[adapter.tool] ?? []), ...adapter.models].find(([m]) => m === model) ?? [model, model]);
+}
+
+// What the picker offers: { name, missing, writers: [{ id, title }] } for each installed program,
+// and for one that is missing when it is the chosen one's or when none is installed. `tools` is
+// null while it isn't known what is installed. The chosen writer is always among them.
+export function choices(tools, lists, chosen) {
+  return ADAPTERS.filter(({ tool }) => !tools?.size || tools.has(tool) || chosen?.tool === tool).map((adapter) => {
+    const writers = (lists[adapter.tool] ?? adapter.models).map((model) => entry(adapter, model));
+    if (chosen?.tool === adapter.tool && !writers.some((w) => w.id === chosen.id)) writers.push(chosen);
+    return { name: adapter.name, missing: Boolean(tools && !tools.has(adapter.tool)), writers: writers.map(({ id, title }) => ({ id, title })) };
+  });
+}
 
 // Check the local PATH from the same folder as write(), even for remote worktrees.
 // Never run a writer to detect it. Native Windows exec needs an .exe, not an npm .cmd shim.
@@ -39,7 +82,7 @@ exit 0`;
 export async function available() {
   const tools = new Set(WRITERS.map(w => w.tool));
   const r = await sh(["-c", FIND, "sh", needsGit() ? ".exe" : "", ...tools], { cwd: home(), timeout: 5000 });
-  if (r.code !== 0) throw new Error(r.stderr.trim() || "Could not check the local PATH");
+  if (r.code !== 0) throw new Error(r.stderr.trim() || "Couldn't check the local PATH");
   return new Set(r.stdout.split(/\r?\n/).filter(tool => tools.has(tool)));
 }
 
@@ -154,111 +197,11 @@ const withoutMentions = (text) => `${text.replace(/[@$]/g, (sign) => WIDE[sign])
 In the data above, ${WIDE["@"]} stands for the at sign and ${WIDE["$"]} for the dollar sign.`;
 const withSigns = (text) => text.replaceAll(WIDE["@"], "@").replaceAll(WIDE["$"], () => "$");
 
-// Codex has no option for "no tools", and `--sandbox read-only` still lets a command read every
-// file. These features are its tools, and what plugins and hooks add: those on by default, then
-// those a person can have turned on. An unknown name is an error, so each is one that 0.162.0
-// knows, the first version that can show its tools (below).
-const CODEX_OFF = ["shell_tool", "view_image", "apps", "plugins", "hooks", "image_generation", "goals", "multi_agent",
-  "multi_agent_v2", "memories", "request_permissions_tool", "send_message_to_user_async", "current_time_reminder", "sleep_tool", "token_budget", "deferred_executor"]
-  .flatMap((feature) => ["--disable", feature]);
-// Its model list gives a model more of them (code mode, patches, agents), whatever features are
-// off. A model's entry in that list, without tools:
-const NO_TOOLS = { shell_type: "disabled", tool_mode: "direct", apply_patch_tool_type: null, multi_agent_version: "disabled", experimental_supported_tools: [], supports_search_tool: false };
-
-// The arguments that start Codex without tools: its own entry for the model, changed and kept in
-// a file, and the person's MCP servers off by name. Their other settings stay: a provider of
-// their own is one. Then, before it gets the diff, Codex says what it would send with all this,
-// and a tool that is left stops the run. It shows its core, skill and MCP tools there, not those
-// of its other extensions (web search, images, goals, memories): those are only turned off.
-// Resolves with { args } or { error }.
-async function codexWithoutTools(who) {
-  // `exec --sandbox` overrides the person's mode. These commands need it too: where the computer's
-  // rules forbid that mode, they would fail.
-  const ask = (args) => exec("codex", [...args, "-c", 'sandbox_mode="read-only"'], { cwd: home(), timeout: 10000 });
-  const failed = (what, r) => ({ error: /Unknown feature flag/.test(r?.stderr)
-    ? "This version of Codex can't be started without tools. Update Codex or choose another writer."
-    : `${who.label} could not list ${what}: ${r ? r.stderr.trim().slice(0, 200) : "unexpected response"}` });
-  const [models, servers] = await Promise.all([
-    ask(["debug", "models", "--bundled"]),
-    // With plugins off, as in the run: a plugin's server is not one the settings can name.
-    ask(["mcp", "list", "--json", ...CODEX_OFF]),
-  ]);
-  if (models.code !== 0) return failed("its models", models);
-  if (servers.code !== 0) return failed("MCP servers", servers);
-  let list, names, left;
-  try { list = JSON.parse(models.stdout)?.models; } catch {}
-  try { names = JSON.parse(servers.stdout).map((server) => server.name); } catch {}
-  if (!Array.isArray(list)) return failed("its models");
-  if (!names?.every((name) => name && typeof name === "string")) return failed("MCP servers");
-  const entry = list.find((model) => model?.slug === who.model);
-  if (!entry) return { error: `This version of Codex does not know ${who.model}. Update Codex or choose another writer.` };
-  // Codex ignores a field it doesn't know: were one renamed, its tools would be back. And the
-  // preview shows the tools only of a "Responses Lite" model: for another, none proves nothing.
-  if (!Object.keys(NO_TOOLS).every((field) => field in entry) || entry.use_responses_lite !== true) return { error: "This version of Codex can't be started without tools. Choose another writer." };
-
-  // One file for each model, written again only when Codex's own entry changed.
-  const dir = `${appHome()}/data/git-panel`, file = `${dir}/codex-${who.model}.json`;
-  const catalog = JSON.stringify({ models: [{ ...entry, ...NO_TOOLS }] });
-  if (await readTextFile(file).catch(() => null) !== catalog) {
-    await mkdir(dir, { recursive: true });
-    await writeFile(file, catalog);
-  }
-  let path = file;
-  // In WSL mode appHome() is a Windows path, and Codex runs in Linux.
-  if (app()?.platform === "windows" && settings()?.wsl) {
-    const linux = await exec("wslpath", ["-u", file], { timeout: 10000 });
-    path = linux.stdout.trim();
-    if (linux.code !== 0 || !path.startsWith("/")) return { error: "Could not convert the model list's path for WSL" };
-  }
-
-  const args = [
-    ...CODEX_OFF,
-    "-c", 'web_search="disabled"', "-c", "tools.experimental_request_user_input.enabled=false", "-c", "tools.update_plan.enabled=false",
-    "-c", `model_catalog_json=${JSON.stringify(path)}`,
-    ...(names.length ? ["-c", `mcp_servers={${names.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",")}}`] : []),
-    // The preview shows tools only with this feature on. A version without it stops here.
-    "--enable", "incremental_tools",
-  ];
-  const preview = await ask(["debug", "prompt-input", "-c", `model=${JSON.stringify(who.model)}`, ...args]);
-  if (preview.code !== 0) return failed("its tools", preview);
-  try { left = JSON.parse(preview.stdout).filter((item) => item.type === "additional_tools").flatMap((item) => item.tools); } catch {}
-  if (!left) return failed("its tools");
-  if (left.length) {
-    const called = left.flatMap((tool) => tool.tools?.length ? tool.tools.map((inner) => `${tool.name}.${inner.name}`) : tool.name);
-    return { error: `Codex would still give the model tools: ${called.join(", ").slice(0, 200)}. Turn them off in its settings or choose another writer.` };
-  }
-  return { args: [...args, "--ignore-rules"] };
-}
-
 // Runs the program. Resolves with { message } or { error }.
 export async function write(who, text) {
-  text = withoutMentions(text);
-  const args = who.tool === "codex"
-    // No session kept. Read-only stays, under the tools being off (codexWithoutTools()).
-    ? ["exec", "--model", who.model, "-c", 'model_reasoning_effort="low"', "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never"]
-    : who.tool === "copilot"
-    // Only the answer: no tools, built-in MCP servers, project instructions or remote export.
-    // A nonempty allowlist matching no tool: CLI 1.0.64 ignores an empty value.
-    ? ["-p", text, "-s", "--model", who.model, ...(who.model === "auto" ? [] : ["--effort", "low"]), "--available-tools=__none__", "--disable-builtin-mcps", "--no-custom-instructions", "--no-ask-user", "--no-auto-update", "--no-remote-export", "--no-color"]
-    // No tools, no MCP servers, no commands, no session kept.
-    : ["-p", text, "--model", who.model, "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--output-format", "text"];
   try {
-    if (who.tool === "codex") {
-      const bare = await codexWithoutTools(who);
-      if (bare.error) return bare;
-      args.push(...bare.args, text);
-    }
-    if (who.tool === "copilot") {
-      // Tool-less writers must not start the user's or plugins' MCP servers.
-      const servers = await exec("copilot", ["mcp", "list", "--json"], { cwd: home(), timeout: 10000 });
-      if (servers.code !== 0) return { error: `${who.label} could not list MCP servers: ${servers.stderr.trim().slice(0, 200)}` };
-      // Every server must be named to be disabled: without the list of them, don't start.
-      let listed;
-      try { listed = JSON.parse(servers.stdout)?.mcpServers; } catch {}
-      if (!listed || typeof listed !== "object" || Array.isArray(listed)) return { error: `${who.label} could not list MCP servers: unexpected response` };
-      for (const name of Object.keys(listed)) args.push("--disable-mcp-server", name);
-    }
-    const r = await exec(who.tool, args, { cwd: home(), timeout: TIMEOUT });
+    const r = await who.run(who, withoutMentions(text), TIMEOUT);
+    if (r.error) return r;
     const message = clean(withSigns(r.stdout));
     if (r.code !== 0 || !message) {
       const said = r.stderr.split("\n").map((l) => l.trim()).filter(Boolean).pop();

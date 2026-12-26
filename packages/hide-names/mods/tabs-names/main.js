@@ -4,12 +4,16 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
 // names: appHome, readTextFile, focused, nextCommand and notify serve the Editor button and the key commands.
-import { appHome, readTextFile, focused, nextCommand, notify, spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
+import { appHome, readTextFile, focused, nextCommand, notify, spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, keys } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 // names: made-up tab names while shared `names.hidden` is on.
 import * as alias from "./alias.js";
+// names: seasonal pictures in place of the icons.
+import { goodie } from "./goodie.js";
 // names: panel buttons in toolbar order.
 import { panelTools } from "./panels.js";
+// names: the key in a toolbar button's tooltip.
+import { formatShortcut } from "./shortcut.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -62,6 +66,11 @@ const EDITOR_WIDTH = 71;
 const TOOL_ICON_WIDTH = 28;
 const TOOLBAR_LABELS = "tabs-names.toolbarLabels";
 const EDITOR_GAP = 4;
+// names: a toolbar button's tooltip, with the key bound to the command of this mod that does the same.
+function tipOf(text, command, bindings) {
+  const bound = command && bindings.find(b => b.section === "global" && b.action === `tabs-names.${command}`)?.keys;
+  return bound ? `${text} (${formatShortcut(bound, window()?.platform === "macos")})` : text;
+}
 // names: how far (px at zoom 1) the pointer moves with a tab held before it is a drag, so a plain
 // click draws nothing new; and how a dragged tab and the place it would land look.
 const DRAG_FROM = 4;
@@ -70,8 +79,10 @@ const DRAG_DIM = 0.4;
 export default class Tabs extends View {
   init(_props, cx) {
     // Opened as the popup listing tabs scrolled out of view.
+    // names: or every tab of the space (the tab-list button), from the selected one (`at`).
     if (props()?.hidden) {
-      this.menu = { ids: props().hidden, at: 0, focus: cx.focus_handle(), scroll: ScrollHandle.new() };
+      this.menu = { ids: props().hidden, at: props().at ?? 0, focus: cx.focus_handle(), scroll: ScrollHandle.new() };
+      this.menu.scroll.scroll_to_item(this.menu.at);
       this.menu.focus.focus();
       return;
     }
@@ -350,7 +361,7 @@ export default class Tabs extends View {
           .text_color(t.foreground).when(i === this.menu.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
           .on_click(() => pick(tab))
           .child(div().size(14).flex_none().when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14))))
-          .child(div().flex_1().min_w(0).truncate().child(name))
+          .child(div().flex_1().min_w(0).truncate().when(Boolean(tab.active), el => el.text_color(t.accent)).child(name))
           .when(tab.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
           .when(tab.status === "blocked" || tab.status === "done", el => el.child(div().size(6).rounded(3).flex_none().bg(t[tab.status])));
       }));
@@ -390,11 +401,13 @@ export default class Tabs extends View {
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
     const restore = sidebar?.hidden ? 28 : 0;
-    const compact = rowWidth - Math.max(11, lightsPadding) - 12 - captions - restore - 28 < 90;
+    // names: the + button, and the one listing every tab.
+    const tabButtons = shown.length > 1 ? 56 : 28;
+    const compact = rowWidth - Math.max(11, lightsPadding) - 12 - captions - restore - tabButtons < 90;
     const left = Math.max(compact ? 4 : 11, lightsPadding);
     const right = compact ? 4 : 12;
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
-    const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
+    const tabRoom = rowWidth - left - right - restore - captionWidth - tabButtons;
     // Keep room for the active tab before giving any of it to the panels.
     const panelWidths = buttons.reduce((sum, button) => sum + button.width, editor ? EDITOR_WIDTH + EDITOR_GAP : 0);
     const iconWidths = buttons.length * TOOL_ICON_WIDTH + (editor ? TOOL_ICON_WIDTH + EDITOR_GAP : 0);
@@ -427,6 +440,8 @@ export default class Tabs extends View {
       const programSheet = c.active && sheetColor;
       const ink = c.active ? sheetInk ?? t.foreground : t.muted;
       const squeeze = c.active && narrowTab;
+      // names: a goodie's picture, if there is one. A wide one needs room.
+      const extra = goodie(lead), picture = squeeze && extra?.width > extra?.height ? null : extra;
       const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(9).items_center().flex_none().text_size(12.5)
         .when(c.active, el => el.bg(sheetColor ?? t.background).font_medium()
           .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 18))).tooltip(name)))
@@ -445,7 +460,8 @@ export default class Tabs extends View {
         .on_mouse_up("left", (_e, cx) => this.release(c, shown, cx))
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
-          .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
+          .child(picture ? image(picture.path).w(picture.width).h(picture.height)
+            : program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
         .child(div().min_w(0).max_w(170).truncate().child(name))
         .when(!squeeze && Boolean(c.zoomed), el => el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent)))
         .when(!squeeze && c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
@@ -501,9 +517,10 @@ export default class Tabs extends View {
       .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
       .on_click(click).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
-    const panelButton = ({ id, label, icon }) => {
+    const bindings = panelIcons ? keys() : [];
+    const panelButton = ({ id, label, icon, toggle }) => {
       const on = panel && !panel.hidden && body?.active === id;
-      return toolButton(`panel-${id}`, label, icon, on, (_e, cx) => this.togglePanel(id, cx));
+      return toolButton(`panel-${id}`, label, icon, on, (_e, cx) => this.togglePanel(id, cx), panelLabels ? null : tipOf(label, toggle, bindings));
     };
     const windowIcon = name => svg(`mods/tabs-names/win-${name}.svg`).size(windows && !compact ? 16 : 14);
     const captionSize = compact ? 20 : windows ? 28 : 22;
@@ -553,12 +570,16 @@ export default class Tabs extends View {
         .when(hiddenRight.length > 0, el => el.child(fade("right"))))
       .when(hiddenRight.length > 0, el => el.child(more("right", hiddenRight)))
       .child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
-        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
+        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
+        // names: lists every tab of the space, in the popup of more().
+        .when(shown.length > 1, el => el.child(button("tab-list", svg("mods/workspace-chrome/chevron-down.svg").size(14), "List all tabs",
+          () => openOverlay({ mod: "tabs-names", kind: "popup", width: 320, height: Math.min(310, shown.length * 31 + 10),
+            props: { hidden: shown.map(tab => tab.id), at: Math.max(0, active) } })))))
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         // names: Editor, then the panels of panels.js.
         .when(panelIcons && editor, el => el.child(toolButton("toggle-editor", "Editor", "mods/workspace-chrome/square-pen.svg", editorOpen,
-          () => this.editorAction(selected, "toggle-editor"), editorOpen ? "Close this tab’s file editor" : "Open this tab’s file editor").mr(EDITOR_GAP)))
+          () => this.editorAction(selected, "toggle-editor"), tipOf(editorOpen ? "Close this tab’s File Editor" : "Open this tab’s File Editor", "toggle-editor", bindings)).mr(EDITOR_GAP)))
         .when(panelIcons, el => el.children(buttons.map(panelButton)))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))

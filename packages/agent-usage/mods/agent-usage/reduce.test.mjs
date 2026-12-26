@@ -2,7 +2,7 @@
 // What the dashboard works out, on a small made-up answer of collect.mjs from two machines.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { prepare, weekView, rangeView, yearView, modelName, dayString, burning, tokens, weekSpan, SCRATCH_KEY, EVAL_BOX } from './reduce.js';
+import { prepare, weekView, rangeView, yearView, modelName, dayString, burning, tokens, weekSpan, weekSlots, SCRATCH_KEY, EVAL_BOX } from './reduce.js';
 
 const H = 3_600_000;
 const now = new Date(2026, 10, 24, 18, 30).getTime(); // Tue 24 Nov, 18:30 local
@@ -395,6 +395,28 @@ test('Codex\'s earlier weeks: a week cut short by the next window is marked, a g
     { resets: resets - 12 * D, peak: 100 },
     { resets: resets - 5 * D, peak: 13, ended: resets - 7 * D },
   ]);
+});
+
+test('earlier weeks as drawn: a week without a record keeps an empty place', () => {
+  const D = 86_400_000, W = 7 * D;
+  const week = (n, peak) => ({ resets: resets - n * W, peak });
+  const none = (n) => ({ resets: resets - n * W, none: true });
+  assert.deepEqual(weekSlots({ end: resets, earlier: [week(2, 80), week(1, 40)] }), [week(2, 80), week(1, 40)]);
+  // Between two weeks, and before the current one. A reset a few seconds off is the same week.
+  assert.deepEqual(weekSlots({ end: resets, earlier: [week(5, 100), week(2, 30)] }), [week(5, 100), none(4), none(3), week(2, 30), none(1)]);
+  const near = { resets: resets - 2 * W + 4000, peak: 30 };
+  assert.deepEqual(weekSlots({ end: resets, earlier: [near] }), [near, none(1)]);
+  // The last window ended without a new reading: weeks are counted from it.
+  assert.deepEqual(weekSlots({ none: true, stale: resets, earlier: [week(3, 9)] }), [week(3, 9), none(2), none(1)]);
+  assert.deepEqual(weekSlots({ none: true, stale: null, earlier: [week(3, 9)] }), [week(3, 9)]);
+  // Six places at most, and none before the oldest week with a record.
+  assert.deepEqual(weekSlots({ end: resets, earlier: [week(8, 70), week(3, 20)] }), [week(3, 20), none(2), none(1)]);
+  assert.deepEqual(weekSlots({ end: resets, earlier: [week(60, 70)] }), []);
+  assert.deepEqual(weekSlots(undefined), []);
+  // Codex: ten idle days hold one whole week, three idle days none, a window cut short none.
+  const codex = [{ resets: resets - 27 * D, peak: 7 }, { resets: resets - 10 * D, peak: 50 }, { resets: resets - 5 * D, peak: 13, ended: resets - W }];
+  assert.deepEqual(weekSlots({ end: resets, earlier: codex }), [codex[0], { resets: resets - 17 * D, none: true }, codex[1], codex[2]]);
+  assert.equal(weekSlots({ end: resets, earlier: [{ resets: resets - 10 * D, peak: 50 }] }).length, 1);
 });
 
 test('Codex\'s week: its own trail, its estimate as the weight, its earlier weeks', () => {

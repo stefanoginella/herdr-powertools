@@ -2,6 +2,8 @@
 // column, text, replace } }. `path` (under root) is the file; `id`, `line` and `column` name a
 // match in it, and `text` is that match's line. `replace`: the list can be replaced now.
 // ↑/↓ move, Enter runs, Esc closes. Drawn like Herdr's own menu.
+// `refocus` beside `menu` in the props: Space or M opened it, and the list takes the keyboard back when it
+// closes, but not after a click beside it (main.js, close()).
 // What needs a program is left for the panel (ops.js); the clipboard is written here.
 
 import { div, svg } from "gpui-kit";
@@ -14,25 +16,26 @@ const MOD = "project-search";
 const ROW = 31;
 const ICON = {
   settings: "mods/workspace-chrome/settings.svg",
-  open: "mods/workspace-chrome/file-text.svg", app: "mods/file-explorer/open.svg", reveal: "mods/workspace-chrome/folder.svg",
-  copy: "mods/file-explorer/copy.svg", replace: `mods/${MOD}/replace.svg`, dismiss: "mods/workspace-chrome/x.svg",
+  open: "mods/workspace-chrome/square-pen.svg", app: `mods/${MOD}/open.svg`, reveal: "mods/workspace-chrome/folder.svg",
+  copy: `mods/${MOD}/copy.svg`, replace: `mods/${MOD}/replace.svg`, dismiss: "mods/workspace-chrome/x.svg",
 };
 
 // Rows: { label, icon, act(cx), rule? (a line above) } and { section } (a heading, not a choice).
+// `away`: the choice takes the keyboard elsewhere, to a pane or a dialog.
 function rows(m, apps) {
   if (!m.path) return [];
   const target = { panel: m.panel, revision: m.revision, root: m.root, on: m.on, path: m.path, id: m.id ?? null }, abs = ops.under(m.root, m.path);
   const out = [{ section: m.id ? `${ops.base(m.path)} · line ${m.line}` : ops.base(m.path) }];
-  out.push({ label: "Open in Editor", icon: "open", act: () => ops.request({ op: "open", ...target }) });
+  out.push({ label: "Open in File Editor", icon: "open", away: true, act: () => ops.request({ op: "open", ...target }) });
   for (const { id, label } of external.choices(apps, { path: abs })) {
     out.push({ label, icon: external.isReveal(id) ? "reveal" : "app", act: () => ops.request({ op: "app", app: id, ...target }) });
   }
-  out.push({ label: "Copy Path", icon: "copy", rule: true, act: (cx) => cx.write_to_clipboard(abs) });
-  out.push({ label: "Copy Relative Path", icon: "copy", act: (cx) => cx.write_to_clipboard(m.path) });
-  if (m.id && typeof m.text === "string") out.push({ label: "Copy Line", icon: "copy", act: (cx) => cx.write_to_clipboard(m.text) });
-  if (m.replace) out.push({ label: m.id ? "Replace" : "Replace in File", icon: "replace", rule: true, act: () => ops.request({ op: "replace", ...target }) });
+  out.push({ label: "Copy path", icon: "copy", rule: true, act: (cx) => cx.write_to_clipboard(abs) });
+  out.push({ label: "Copy relative path", icon: "copy", act: (cx) => cx.write_to_clipboard(m.path) });
+  if (m.id && typeof m.text === "string") out.push({ label: "Copy line", icon: "copy", act: (cx) => cx.write_to_clipboard(m.text) });
+  if (m.replace) out.push({ label: m.id ? "Replace" : "Replace in file", icon: "replace", rule: true, act: () => ops.request({ op: "replace", ...target }) });
   out.push({ label: "Dismiss", icon: "dismiss", rule: !m.replace, act: () => ops.request({ op: "dismiss", ...target }) });
-  if (apps?.settingsInstalled) out.push({ label: "Configure external apps…", icon: "settings", rule: true,
+  if (apps?.settingsInstalled) out.push({ label: "Configure external apps…", icon: "settings", rule: true, away: true,
     act: () => run("mod.open", { name: "powertools-settings" }) });
   return out;
 }
@@ -40,6 +43,7 @@ function rows(m, apps) {
 export default class Menu {
   init(cx) {
     this.at = 0;
+    this.back = true; // whether the list takes the keyboard back when this closes
     this.scroll = ScrollHandle.new();
     this.handle = cx.focus_handle();
     this.handle.focus();
@@ -57,6 +61,7 @@ export default class Menu {
     const list = rows(p.menu ?? {}, this.apps);
     const choices = list.filter((r) => r.act);
     const choose = (r, cx) => {
+      this.back = !r.away;
       closeOverlay(p.overlay);
       r.act(cx);
     };
@@ -89,6 +94,14 @@ export default class Menu {
       .p(5)
       .bg(t.popover)
       .text_size(12.8)
+      // A click beside the menu, which then closes: the keyboard is for what was clicked. Escape and
+      // Cmd+W close it too, and Herdr tells the menu of neither. A press that closes the menu does so
+      // at once. When the menu is still there a step later, the press was for something above it, such
+      // as a notification.
+      .on_mouse_down_out((_e, cx) => {
+        this.back = false;
+        cx.timer.after(0, () => { this.back = true; });
+      })
       .on_key_down((e, cx) => {
         if (e.key === "down") this.at = (this.at + 1) % choices.length;
         else if (e.key === "up") this.at = (this.at + choices.length - 1) % choices.length;

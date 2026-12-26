@@ -74,9 +74,10 @@ export function fromCache(text) {
     for (const s of samples) pct = Math.max(pct, s[1]);
   }
   const fiveHour = typeof c.fiveHour === "number" ? { pct: c.fiveHour, resets: ms(c.fiveHourResets) } : null;
-  // The account digest the statusline helper records, as claudeLimits() passes it on.
-  const acct = typeof c.acct === "string" && /^[0-9a-f]{64}$/.test(c.acct) ? c.acct : undefined;
-  return { pct, resets, samples, fiveHour, ...(acct && { acct }) };
+  // The account and plan digests the statusline helper records, as claudeLimits() passes them on.
+  const digest = (d) => (typeof d === "string" && /^[0-9a-f]{64}$/.test(d) ? d : undefined);
+  const acct = digest(c.acct), plan = acct && digest(c.plan);
+  return { pct, resets, samples, fiveHour, ...(acct && { acct }), ...(plan && { plan }) };
 }
 
 // The widget's Codex, by collect.mjs's rules: readings of a window whose resets are this close
@@ -208,7 +209,8 @@ export function byDanger(list, get = (x) => x.block ?? x) {
 // One weekly ruler's forecast, using the same recent pace as its chart. "Pace" is the ruler's even
 // line only ("3 points over pace"): the projection is said as "heading for", because in the week's
 // first usable day the forecast counts what was used as a whole day, and the projection can be far under
-// 100% while the ruler is over its even line. The second line then says so.
+// 100% while the ruler is over its even line. The second line then says so. From 85% on the first
+// line also says "tight", as short() does.
 // Copilot's month is said the same way ("Copilot's month is dry.").
 export function verdict(name, b, burst, now) {
   if (b.pace.state === "out") {
@@ -235,7 +237,7 @@ export function verdict(name, b, burst, now) {
     const r = dryAt(p.runsOutAt);
     return { one: `${name} runs ${short(b, now)}.`, two: `${dur(b.resets - r)} before reset. ${detail}` };
   }
-  return { one: `${name} is heading for ${Math.round(p.projected)}%.`, two: detail };
+  return { one: `${name} is ${b.level === "tight" ? "tight, " : ""}heading for ${Math.round(p.projected)}%.`, two: detail };
 }
 
 // The sidebar widget's words: "dry Fri ~11:30", "tight: heading for 97%", "heading for 86%",
@@ -251,14 +253,14 @@ export function short(b, now) {
 
 // Turn the lightweight polls into the same subscription inputs as the panel. Keep the
 // native readings separate so changing a link never replaces an agent's own reading.
-export function widgetRows(claude, codex, now, copilot = null, agy = null, quotas = [], prefs, online = []) {
-  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online), now, false, prefs?.schedule);
+export function widgetRows(claude, codex, now, copilot = null, agy = null, quotas = [], prefs, online = [], mistral = null) {
+  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online, mistral), now, false, prefs?.schedule);
 }
 
 // Both views use the same live windows, pace and stale-reading rules. The
 // sidebar picks one per subscription. The compact list keeps all of them.
-export function limitRows(claude, codex, now, copilot = null, agy = null, quotas = [], prefs, online = []) {
-  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online), now, true, prefs?.schedule);
+export function limitRows(claude, codex, now, copilot = null, agy = null, quotas = [], prefs, online = [], mistral = null) {
+  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online, mistral), now, true, prefs?.schedule);
 }
 
 function subscriptionRows(subscriptions, now, all, schedule) {

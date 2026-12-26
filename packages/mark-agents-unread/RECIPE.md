@@ -6,7 +6,7 @@ See which agents need you and follow their tasks as they work. Group agents by p
 
 ## What you see
 
-Show the agent count and sort button beside **Agents**. Keep pinned agents first, then group the rest by priority (Needs you, Done, Working, Idle) or by space. Show each agent's tasks and helpers below its row. At the end of an idle row, use the existing status-dot space for a clickable ring. An unread agent takes the Done color. Show Pin or Unpin on hover. Offer Close on hover and in the row's menu for unpinned idle agents with a pane and no unread mark.
+Show the agent count and sort button beside **Agents**. The sort menu starts on the current choice and takes Up, Down, Enter and Escape. Keep pinned agents first, then group the rest by priority (Needs you, Done, Working, Idle) or by space. Show each agent's tasks and helpers below its row. At the end of an idle row, use the existing status-dot space for a clickable ring. An unread agent takes the Done color. Show Pin or Unpin on hover. Offer Close on hover and in the row's menu for unpinned idle agents with a pane and no unread mark.
 
 ## How it behaves
 
