@@ -28,6 +28,8 @@ COPIES = {
     "app-config.js": {"file-explorer", "project-search", "spaces-sidebar", "powertools-settings"},
     "git-guard.js": {"git-panel", "git-diff"},
     "goodie.js": {"tabs-names", "pane-names"},
+    "syntax.js": {"file-editor", "git-diff"},
+    "wrap.js": {"file-editor", "git-diff"},
     "sh.js": {"agent-usage", "file-editor", "file-explorer", "git-diff", "git-panel", "go-to-file", "mark-agents-unread", "project-search", "spaces-sidebar", "machine-stats", "pane-menu"},
     "stats-row.js": {"machine-stats", "spaces-sidebar"},
     # The icons stats-row.js draws: svg() reads a mod's pictures from its own folder.

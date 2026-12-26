@@ -4,6 +4,8 @@
 //   { range, insert, select }   replace `range` with `insert`, then select `select`
 //   { select }                  only move the selection
 // main.js applies an edit as one change, so one undo takes it back.
+import * as syntax from "./syntax.js";
+import { CLUSTER, EXTEND, cells as glyphCells, logicalRow } from "./wrap.js";
 
 const WORD = /[\p{L}\p{N}_]/u;
 
@@ -339,6 +341,292 @@ export function find(text, query, o) {
   return { matches };
 }
 
+// Ordinary characters in long lines need no regex per occurrence. Only
+// modifiers, joiners and regional indicators can extend wrap.js's glyphs.
+const glyph = new RegExp(CLUSTER);
+const characters = new Map();
+function character(code) {
+  if (code === undefined || code < 128) return null;
+  if (!characters.has(code)) {
+    if (characters.size >= 2048) characters.clear();
+    const ch = String.fromCodePoint(code);
+    characters.set(code, { width: glyphCells(ch), extend: ch === "\u200d" || EXTEND.test(ch),
+      regional: /\p{Regional_Indicator}/u.test(ch) });
+  }
+  return characters.get(code);
+}
+
+function nextGlyph(text, at) {
+  const next = at + (text.codePointAt(at) > 0xffff ? 2 : 1);
+  const following = character(text.codePointAt(next));
+  if (!following || (!following.extend && !following.regional)) return next;
+  glyph.lastIndex = at;
+  return at + glyph.exec(text)[0].length;
+}
+
+function cells(text, at, next, tab) {
+  const code = text.codePointAt(at);
+  if (code === 9) return tab;
+  if (next - at > (code > 0xffff ? 2 : 1)) return glyphCells(text.slice(at, next));
+  return code < 128 ? 1 : character(code).width;
+}
+
+// Back up to the base if a match or clip edge falls inside a glyph.
+// Regional indicators pair from the left. Remember the run so clipping
+// successive flags does not scan the line again for each one.
+const indicators = /(?<=(\p{Regional_Indicator}*))\p{Regional_Indicator}+/uy;
+function glyphStart(text, at, floor, flags) {
+  while (at > floor) {
+    if (/[\udc00-\udfff]/.test(text[at])) at--;
+    if (at <= floor) break;
+    const ch = character(text.codePointAt(at));
+    if (ch?.regional) {
+      if (!(at >= flags.start && at < flags.end)) {
+        indicators.lastIndex = at;
+        flags.start = at - indicators.exec(text)[1].length;
+        flags.end = indicators.lastIndex;
+      }
+      return at - (at - flags.start) % 4;
+    }
+    if (!ch?.extend && text[at - 1] !== "\u200d") break;
+    at--;
+  }
+  return at;
+}
+
+// The three pieces of the Go to line preview are shaped separately. Never
+// pass half of a surrogate pair to Herdr or split a joined emoji at a cut.
+export function findPreview(text, match, lineStart) {
+  const flags = {};
+  const cut = at => at >= text.length ? text.length : glyphStart(text, at, lineStart, flags);
+  const a = cut(match.start), last = cut(match.end - 1);
+  const b = last < text.length ? Math.max(match.end, nextGlyph(text, last)) : text.length;
+  return {
+    before: text.slice(cut(Math.max(lineStart, a - 32)), a).trimStart(),
+    hit: text.slice(a, Math.min(b, cut(a + 80))).split("\n")[0],
+    after: text.slice(b, cut(b + 80)).split("\n")[0],
+  };
+}
+
+// Keep single-width text together for shaping. Give wide glyphs their own
+// space so a fallback font cannot shift every column that follows.
+export function findRuns(value, tab) {
+  if (/^[\x20-\x7e]+$/.test(value)) return [{ text: value, width: value.length }];
+  const runs = [];
+  let start = 0, width = 0, separate = false;
+  for (let at = 0; at < value.length;) {
+    const next = nextGlyph(value, at), count = cells(value, at, next, tab);
+    if (width && count && (separate || count > 1)) {
+      runs.push({ text: value.slice(start, at), width });
+      start = at;
+      width = 0;
+    }
+    if (count) separate = count > 1;
+    width += count;
+    at = next;
+  }
+  if (start < value.length) runs.push({ text: value.slice(start), width });
+  return runs;
+}
+
+export function findRows(text, starts, columns, tab) {
+  if (!columns) return starts;
+  const rows = [], flags = {};
+  let measured = 0;
+  for (let i = 0; i < starts.length; i++) {
+    const start = starts[i], end = (starts[i + 1] ?? text.length + 1) - 1;
+    rows.push(start);
+    if ((end - start) * Math.max(2, tab) <= columns) continue;
+    const line = text.slice(start, end), plain = !/[^\x20-\x7e]/.test(line);
+    // Stay inside Herdr's event budget on large inputs. Past the scan limit,
+    // reserve the widest cell count and keep each glyph on the same row.
+    if (!plain) measured += line.length;
+    const wide = !plain && measured > 100000;
+    const stride = wide ? Math.max(1, Math.floor(columns / (line.includes("\t") ? Math.max(tab, 2) : 2))) : columns;
+    for (let at = start; at < end;) {
+      let next = at + stride;
+      if (wide && next < end) next = nextGlyph(text, glyphStart(text, next - 1, at, flags));
+      if (!plain && !wide) {
+        next = at;
+        let used = 0;
+        while (next < end) {
+          const after = nextGlyph(text, next), width = cells(text, next, after, tab);
+          if (width && used && used + width > columns) break;
+          used += width;
+          next = after;
+        }
+      }
+      if (next >= end) break;
+      // Prefer a space, but split a token wider than the pane.
+      const space = text.slice(at, next).lastIndexOf(" ");
+      at = text[next] === " " ? next + 1 : space > 0 ? at + space + 1 : next;
+      if (at >= end) break;
+      rows.push(at);
+    }
+  }
+  return rows;
+}
+
+// Git Diff has a final end marker. Here the last entry starts a real row.
+export function rowAt(starts, offset) {
+  const last = starts.length - 1;
+  return offset >= starts[last] ? last : logicalRow(starts, offset);
+}
+
+// Walk whole glyphs until the column budget is spent. A joined emoji
+// can take more than two UTF-16 units per column.
+function measureSlice(text, start, end, tab, left) {
+  let at = start;
+  while (at < end && left > 0) {
+    const next = nextGlyph(text, at);
+    left -= cells(text, at, next, tab);
+    at = next;
+  }
+  return { end: Math.min(end, at), left };
+}
+
+// A row and its hit test must start at the same source offset. With Wrap off,
+// keep a bounded window around a distant match instead of shaping a whole file.
+export function findRow({ text, rows, starts, columns, tab, capacity }, i, m) {
+  const line = rowAt(starts, rows[i]);
+  let start = rows[i], end = Math.min(rows[i + 1] ?? text.length, (starts[line + 1] ?? text.length + 1) - 1);
+  const flags = {};
+  let a = Math.max(start, m.start), b = Math.min(end, m.end);
+  const newline = a === end && text[end] === "\n" && m.end > end;
+  const hit = a < b || newline;
+  // Only expand the painted range. Replace and Go to line keep the exact match.
+  if (a < b) {
+    a = glyphStart(text, a, start, flags);
+    b = Math.min(end, Math.max(b, nextGlyph(text, glyphStart(text, b - 1, a, flags))));
+  }
+  if (!columns) {
+    if (hit && end - start > capacity / Math.max(tab, 2)) {
+      let { left } = measureSlice(text, a, b, tab, capacity - (newline ? 1 : 0));
+      let p = a;
+      while (p > start && left > 0) {
+        const prev = glyphStart(text, p - 1, start, flags);
+        left -= cells(text, prev, p, tab);
+        if (left >= 0) p = prev;
+      }
+      start = p;
+    }
+    if (end - start > capacity) end = measureSlice(text, start, end, tab, capacity).end;
+  }
+  return { line, start, end, a, b: Math.min(b, end), hit, newline };
+}
+
+// The editor doesn't expose its tokens. Start with Git Diff's line grammar and
+// add declarations and operators outside its strings, comments and numbers.
+const SYMBOLS = /[a-zA-Z_$][\w$]*|[-+*/=<>!%&|^~]+/g;
+function sourceColors(text, grammar) {
+  const colors = syntax.spans(text, grammar);
+  const extra = [];
+  let i = 0, declaration = null;
+  for (const match of text.matchAll(SYMBOLS)) {
+    const word = match[0], start = match.index, end = start + word.length;
+    while (colors[i]?.end <= start) i++;
+    if (colors[i]?.start < end) {
+      declaration = colors[i].tone === "keyword" && /^(function|fn|func|def|fun)$/.test(word) ? "function" : null;
+      continue;
+    }
+    const tone = /^[-+*/=<>!%&|^~]/.test(word) ? "operator"
+      : declaration || (text[start - 1] === "." && text[end] === "(" ? "function"
+      : /^[A-Z][A-Z_0-9]+$/.test(word) ? "constant" : /^([A-Z]|console$)/.test(word) ? "type" : null);
+    if (tone) extra.push({ start, end, tone });
+    declaration = null;
+  }
+  return colors.concat(extra).sort((a, b) => a.start - b.start);
+}
+
+// Rows can be drawn in any order. Record the start and end of each fenced
+// block once so a heading inside a code example still looks like code.
+function markdownFences(text) {
+  const edges = [];
+  if (!text.includes("```") && !text.includes("~~~")) return edges;
+  let fence = null;
+  for (const m of text.matchAll(/^ {0,3}(`{3,}|~{3,})(.*)$/gm)) {
+    const marker = m[1];
+    if (!fence) {
+      if (marker[0] === "`" && m[2].includes("`")) continue;
+      fence = marker;
+      edges.push(m.index);
+    } else if (marker.startsWith(fence) && !m[2].trim()) {
+      edges.push(m.index + m[0].length);
+      fence = null;
+    }
+  }
+  return edges;
+}
+
+function markdownColors(line, from, fences) {
+  if (fences.length && from >= fences[0] && rowAt(fences, from) % 2 === 0) {
+    const tag = /^ {0,3}(?:`{3,}|~{3,})(\S+)/.exec(line);
+    const end = tag ? tag[0].length - tag[1].length : line.length;
+    const colors = [{ start: 0, end, tone: "code" }];
+    if (tag) colors.push({ start: end, end: tag[0].length, tone: "emphasis" });
+    return colors;
+  }
+  const base = /^ {0,3}#{1,6}(?:\s|$)/.test(line) ? "heading" : /^ {0,3}>/.test(line) ? "quote" : null;
+  const colors = [];
+  const list = /^\s*(?:[-+*]|\d+[.)])(?=\s)/.exec(line);
+  if (list) colors.push({ start: 0, end: list[0].length, tone: "list" });
+  let at = 0;
+  // Stop at the next matching delimiter, including an invalid closing
+  // marker, so a line of unmatched openers isn't rescanned to its end.
+  const inline = /\\.|(?<!`)`+[^`]+`+|(\*\*?|\b__?)(?![\s*_])(?:(?!\1).)+(?<!\s)\1|\]\(([^)\s]+)\)/g;
+  for (const m of line.matchAll(inline)) {
+    if (m[0][0] === "\\") continue;
+    const tone = m[1] ? (m[1].length === 2 ? "strong" : "emphasis") : m[2] ? "link" : "code";
+    const start = m.index + (m[2] ? 2 : 0), end = start + (m[2] ?? m[0]).length;
+    if (base && at < start) colors.push({ start: at, end: start, tone: base });
+    colors.push({ start, end, tone });
+    at = end;
+  }
+  if (base && at < line.length) colors.push({ start: at, end: line.length, tone: base });
+  return colors;
+}
+
+// Cache logical lines, never a match or a theme. A wrapped continuation must
+// inherit the string or comment that started on the first row of its line.
+export function findStyles(name, text, starts) {
+  const grammar = syntax.language(name);
+  const fences = /\.(md|markdown|mdx)$/i.test(name) ? markdownFences(text) : null;
+  if (!grammar && !fences) return null;
+  const cache = new Map();
+  return ({ line, start, end, a, b, hit, newline }) => {
+    const from = starts[line], until = (starts[line + 1] ?? text.length + 1) - 1;
+    // Bound work in the virtual list callback, including on minified files.
+    if (newline || until - from > 4096) return null;
+    if (!cache.has(line)) {
+      if (cache.size >= 256) cache.clear();
+      const value = text.slice(from, until);
+      cache.set(line, fences ? markdownColors(value, from, fences) : sourceColors(value, grammar));
+    }
+    const colors = [];
+    for (const token of cache.get(line)) {
+      if (from + token.start >= end) break;
+      if (from + token.end <= start) continue;
+      colors.push({ start: Math.max(start, from + token.start) - start,
+        end: Math.min(end, from + token.end) - start, tone: token.tone });
+    }
+    if (!colors.length) return null;
+    return syntax.colorPieces(text.slice(start, end), hit ? [[a - start, b - start]] : null, colors);
+  };
+}
+
+// Pointer x is relative to the first visible character. Return both the glyph
+// under it and the nearest caret boundary, in the editor's UTF-16 offsets.
+export function findPoint({ text, tab }, row, x, cell) {
+  let at = row.start;
+  while (at < row.end) {
+    const next = Math.min(row.end, nextGlyph(text, at)), width = cells(text, at, next, tab) * cell;
+    if (x < width) return { glyph: at, at: x < width / 2 ? at : next };
+    x -= width;
+    at = next;
+  }
+  return { glyph: row.newline && x < cell ? at : -1, at };
+}
+
 // Both the blocks and the non-overlapping matches are in source order. Walk each once.
 export function previewHighlights(blocks, matches, active, limit, links) {
   const byBlock = new Map();
@@ -414,7 +702,11 @@ export function indent(text, name = "", fallback = { size: 2, hard: false }) {
 }
 
 // Where the cursor is, for the status line: { line, column }, both from 1.
-export function position(text, at) {
+export function position(text, at, starts) {
+  if (starts) {
+    const i = rowAt(starts, at);
+    return { line: i + 1, column: at - starts[i] + 1 };
+  }
   let line = 1, from = 0;
   for (let i = text.indexOf("\n"); i >= 0 && i < at; i = text.indexOf("\n", i + 1)) { line++; from = i + 1; }
   return { line, column: at - from + 1 };

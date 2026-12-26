@@ -90,6 +90,10 @@ const STASH_AFTER = 800;
 const MARK_AFTER = 200, HEAD_EVERY = 2000;
 // The strip of marks: its width, and the least height of a mark.
 const RULER = 8, MARK = 4;
+// Herdr 0.1.21 input/base/element.rs uses window pixels for the gutter and
+// wrap margin. The scrollbar's hit area (scrollbar.rs) is wider than the margin.
+const MIN_DIGITS = 3, FOLD_WIDTH = 18, NUMBER_GAP = 6, RIGHT_MARGIN = 10;
+const SCROLLBAR_WIDTH = 16;
 // The text's size: the terminals' (as Herdr's own Files preview has it since 0.1.17), else SIZE.
 // And how tall a row of it is for that size (GPUI's line height, the golden ratio, on whole
 // pixels of the zoomed window).
@@ -180,6 +184,10 @@ const veilOf = node => (node?.content?.tab ? Number(node.content.pane?.veil) || 
 const tint = (color, alpha) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color + alpha : color);
 // The editor's indent for a text (edit.indent()).
 const indentOf = d => edit.indent(d.text, d.name);
+const codeColors = t => ({
+  keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6, operator: t.ansi6,
+  heading: t.ansi5, list: t.ansi5, code: t.ansi2, quote: t.dim, link: t.ansi4, strong: t.ansi3, emphasis: t.ansi6,
+});
 
 // A key as Herdr's own labels write it ("cmd-shift-z": "⇧⌘Z" on a Mac, "Super ⇧ Z" elsewhere).
 const keyLabel = chord => formatShortcut(chord, app()?.platform === "macos");
@@ -276,10 +284,16 @@ export default class FileEditor extends View {
     };
     side.query.on("change", (_e, cx) => { this.search(true, side); cx.notify(); });
     side.query.on("submit", (e, cx) => { if (e.secondary) this.goTo(cx, side); else this.step(e.shift ? -1 : 1, side); cx.notify(); });
-    side.to.on("submit", (_e, cx) => { this.replaceOne(side); cx.notify(); });
+    side.to.on("submit", (_e, cx) => { this.replaceOne(cx, side); cx.notify(); });
     for (const [name, input] of [["query", side.query], ["to", side.to]]) {
-      input.on("focus", (_e, cx) => { side.find.focused = name; this.enter(side); cx.notify(); });
-      input.on("blur", (_e, cx) => { if (side.find.focused === name) side.find.focused = null; cx.notify(); });
+      input.on("focus", (_e, cx) => { side.find.focused = name; this.enter(side); this.locateMatch(this.doc(side)); cx.notify(); });
+      input.on("blur", (_e, cx) => {
+        if (side.find.focused === name) {
+          this.finishAlignment(side);
+          side.find.focused = null;
+        }
+        cx.notify();
+      });
     }
     return side;
   }
@@ -477,12 +491,7 @@ export default class FileEditor extends View {
         d.state = EditorState.new({
           language: LANG[ext] ?? ext, value: shown, readonly: Boolean(d.readonly), soft_wrap: d.wrap,
           font_family: settings().font_family, font_size: textSize(), tab_size: indent.size, hard_tabs: indent.hard,
-          // Markdown's own as code's: headings and list marks as keywords, code as strings,
-          // quotes as comments, links as functions; bold and italic as types and constants.
-          syntax: {
-            keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6,
-            heading: t.ansi5, list: t.ansi5, code: t.ansi2, quote: t.dim, link: t.ansi4, strong: t.ansi3, emphasis: t.ansi6,
-          },
+          syntax: codeColors(t),
         });
         d.state.on("change", (_e, cx) => this.changed(d, cx));
         d.state.on("submit", (e, cx) => this.entered(d, e, cx));
@@ -832,6 +841,7 @@ export default class FileEditor extends View {
 
   // The file's text, as it is on disk, becomes the editor's.
   take(d, text, cx) {
+    this.finishAlignment(d.side);
     const sel = d.state.selected_range();
     d.base = d.text = d.prev = text;
     this.textStats(d);
@@ -918,6 +928,7 @@ export default class FileEditor extends View {
   // The cursor goes through `moves` (selections of the text as it is now), a frame or two
   // apart, and the keyboard goes to the text: see change().
   travel(d, moves, cx) {
+    this.finishAlignment(d.side);
     const text = d.text;
     const turn = this.turn = (this.turn ?? 0) + 1;
     const move = (i, cx) => {
@@ -1041,6 +1052,7 @@ export default class FileEditor extends View {
     empty.query?.release();
     empty.to?.release();
     empty.scroll?.release();
+    empty.find.scroll?.release();
   }
 
   // After tabs went or changed sides: an empty side goes, and a side that shows another file
@@ -1239,6 +1251,7 @@ export default class FileEditor extends View {
   // reader's last selection, or the match the find bar is at). The preview doesn't move the
   // text's selection: going back to the text goes to that place (command("preview")).
   cursor(d) {
+    this.finishAlignment(d.side);
     return d.preview && d.place ? d.place : d.state.selected_range();
   }
 
@@ -1266,6 +1279,7 @@ export default class FileEditor extends View {
   indexPreviewMatches(d) {
     if (!d || !this.shown(d)) return;
     const f = d.side.find;
+    this.locateMatch(d);
     f.highlights = null;
     if (!f.open || !f.matches.length || (!d.preview && !this.pageBeside(d))) return;
     const preview = d.markdownPreview?.source === d.text ? d.markdownPreview : null;
@@ -1297,6 +1311,7 @@ export default class FileEditor extends View {
   // The keyboard goes to the text, with the current match selected: there it shows. From the
   // preview too, which can't be scrolled to it.
   goTo(cx, side = this.cur) {
+    this.finishAlignment(side);
     const f = side.find, d = this.doc(side);
     if (!d?.state) return;
     const m = f.at >= 0 ? f.matches[f.at] : null;
@@ -1306,15 +1321,17 @@ export default class FileEditor extends View {
   }
 
   // Replaces the match selected and goes to the next; with none selected, only goes to one.
-  replaceOne(side = this.cur) {
+  replaceOne(cx, side = this.cur) {
     const f = side.find, d = this.editable(side);
     if (!d || !f.matches.length) return;
-    const sel = d.state.selected_range(), m = f.matches.find(m => same(m, sel));
+    const sel = this.cursor(d), m = f.matches.find(m => same(m, sel));
     if (!m) return this.step(1, side);
     const insert = edit.replacement(d.text.slice(m.start, m.end), side.query.value(), f, side.to.value());
     const at = m.start + insert.length;
     this.apply(d, { range: m, insert, select: { start: at, end: at } });
-    this.search(false, side);
+    // The native change event may arrive after this handler. Use the new
+    // offsets now so a longer or shorter replacement selects the next hit.
+    this.changed(d, cx);
     this.step(1, side);
   }
 
@@ -1323,7 +1340,7 @@ export default class FileEditor extends View {
     if (!d) return;
     const r = edit.replaceAll(d.text, side.query.value(), side.find, side.to.value());
     if (!r.count) return;
-    const at = Math.min(d.state.selected_range().start, r.text.length);
+    const at = Math.min(this.cursor(d).start, r.text.length);
     this.apply(d, { range: { start: 0, end: d.text.length }, insert: r.text, select: { start: at, end: at } });
     this.search(false, side);
     notify({ title: `Replaced ${r.count} ${r.count === 1 ? "match" : "matches"}`, body: `in ${d.name}` });
@@ -1334,7 +1351,7 @@ export default class FileEditor extends View {
     f.open = true;
     if (replacing && !d?.preview) f.replacing = true;
     // What is selected, on one line, is what is looked for: in the preview, what its selection says.
-    const sel = d?.state && !d.preview ? d.state.selected_range() : null;
+    const sel = d?.state && !d.preview ? this.cursor(d) : null;
     const picked = d?.preview ? d.picked ?? "" : sel && sel.end > sel.start ? d.text.slice(sel.start, sel.end) : "";
     if (picked && !picked.includes("\n")) side.query.set_value(picked);
     side.query.set_selected_range({ start: 0, end: side.query.value().length });
@@ -1343,7 +1360,9 @@ export default class FileEditor extends View {
   }
 
   closeFind(side = this.cur) {
+    this.finishAlignment(side);
     side.find.open = false;
+    side.find.source = null;
     side.find.replacing = false;
     this.enter(side);
     this.focus();
@@ -1370,6 +1389,7 @@ export default class FileEditor extends View {
 
   // A key command (keys.json), or a button here.
   command(name, cx) {
+    this.finishAlignment(this.cur);
     const side = this.cur, d = this.doc(), f = side.find;
     if (name === "focus") return this.focus();
     if (name === "split-right" || name === "split-down") return d ? this.tabAction(name, d, cx) : undefined;
@@ -1419,7 +1439,7 @@ export default class FileEditor extends View {
     if (name === "prev-change") return this.change(-1, null, cx);
     if (name === "search-project") {
       // What is selected, on one line, is what is looked for: as in the find bar.
-      const sel = d?.state && !d.preview ? d.state.selected_range() : null;
+      const sel = d?.state && !d.preview ? this.cursor(d) : null;
       const picked = sel && sel.end > sel.start ? d.text.slice(sel.start, sel.end) : "";
       setShared(ASK, { ...(picked && !picked.includes("\n") ? { query: picked } : {}), at: Date.now() });
       return void run(`${SEARCH}.toggle`);
@@ -1439,6 +1459,7 @@ export default class FileEditor extends View {
       if (!d?.state) return;
       d.wrap = !d.wrap;
       d.state.set_soft_wrap(d.wrap);
+      this.locateMatch(d);
       this.store();
       return this.focus();
     }
@@ -1818,6 +1839,201 @@ export default class FileEditor extends View {
       .child(b("tasks", "☐ Tasks", "Task list: again ticks them"));
   }
 
+  // Editor hides its selection while Find owns the keyboard. Keep it mounted
+  // underneath a scrollable source view so returning to editing preserves undo.
+  locateMatch(d) {
+    if (!d) return;
+    this.finishAlignment(d.side);
+    const f = d.side.find, m = f.matches[f.at];
+    if (!f.open || !m || d.preview || !d.state) { f.source = null; return; }
+    if (f.source?.text !== d.text || f.source.doc !== d.n || f.source.name !== d.name) {
+      const starts = [0];
+      for (let i = d.text.indexOf("\n"); i >= 0; i = d.text.indexOf("\n", i + 1)) starts.push(i + 1);
+      f.source = { doc: d.n, name: d.name, text: d.text, starts, tab: indentOf(d).size,
+        styles: edit.findStyles(d.name, d.text, starts) };
+    }
+    if (!f.cell || !f.width) return; // Keep the editor visible until the first measurement.
+    const s = f.source, zoom = settings().zoom || 1;
+    const digits = Math.max(MIN_DIGITS, String(s.starts.length).length);
+    const gap = FOLD_WIDTH + NUMBER_GAP;
+    s.numberGap = gap / zoom;
+    s.gutter = s.numberGap + digits * f.cell;
+    // Subtract fixed insets in window pixels before rounding to whole cells.
+    s.capacity = Math.max(1, Math.floor((f.width * zoom - gap - RIGHT_MARGIN) / (f.cell * zoom)) - digits);
+    const columns = d.wrap ? s.capacity : 0;
+    if (s.columns !== columns) {
+      s.columns = columns;
+      s.rows = edit.findRows(s.text, s.starts, columns, s.tab);
+    }
+    f.scroll ??= VirtualListScrollHandle.new();
+    // Clip the active row outside the draw, even for a match far into a long line.
+    s.activeRow = edit.rowAt(s.rows, m.start);
+    s.activeRange = edit.findRow(s, s.activeRow, m);
+    s.press = s.click = null;
+    s.reveal = true;
+    f.scroll.scroll_to_item(s.activeRow, "center");
+  }
+
+  // Herdr exposes no editor scroll offset. Like travel(), reveal a row below
+  // the viewport, then the first visible row, then the match. Only do this
+  // behind Find. Never let a temporary caret become an edit or search origin.
+  finishAlignment(side) {
+    const f = side.find, move = f.align;
+    if (!move) return;
+    f.align = null;
+    const { doc, caret, match, text } = move;
+    if (caret && this.docs.includes(doc) && doc.text === text && same(doc.state.selected_range(), caret))
+      doc.state.set_selected_range(match);
+  }
+
+  alignFind(d, height, cx) {
+    const side = d.side, f = side.find, source = f.source, match = f.matches[f.at];
+    if (!source?.rows || !match || !f.height || source.rows.length * height <= f.height) return;
+    const move = f.align = { doc: d, text: d.text, match };
+    const current = () => f.align === move && d.side === side && this.docs.includes(d) && this.shown(d);
+    cx.spawn(async cx => {
+      // The list applies scroll_to_item during layout. Let rapid typing settle.
+      await step(cx);
+      await cx.sleep(MOVE_AFTER);
+      try {
+        if (!current() || !f.focused || !f.open || f.source !== source) return;
+        const top = Math.round(f.scroll.offset().y / height);
+        source.top = top;
+        const visible = f.height / height;
+        const { rows, activeRow } = source;
+        if (activeRow < top || activeRow >= top + visible) return;
+        for (const i of [Math.min(rows.length - 1, top + Math.ceil(visible)), top]) {
+          if (d.preview || d.text !== move.text || !same(d.state.selected_range(), move.caret ?? match)) return;
+          move.caret = { start: rows[i], end: rows[i] };
+          d.state.set_selected_range(move.caret);
+          await cx.sleep(MOVE_AFTER);
+          if (!current()) return;
+        }
+      } finally {
+        if (f.align === move) this.finishAlignment(side);
+      }
+    });
+  }
+
+  // Virtual rows only draw. The parent uses the same bounds for pointer input.
+  sourceRows(t, f, id, height, bounds) {
+    const source = f.source, { text, starts, rows, tab, gutter } = source;
+    const palette = codeColors(t);
+    const span = value => {
+      const runs = edit.findRuns(value, tab);
+      const part = r => div().flex_none().whitespace_nowrap().w(r.width * f.cell)
+        .child(r.text.replace(/\t/g, " ".repeat(tab)).replace(/ /g, "\u00a0"));
+      return runs.length === 1 ? part(runs[0]) : h_flex().flex_none().children(runs.map(part));
+    };
+    return i => {
+      const range = bounds(i), { start, line, end, a, b, hit, newline } = range;
+      const el = h_flex().id(`${id}-${i}`).h(height).items_center().overflow_hidden()
+        .child(div().w(gutter).pr(source.numberGap).flex_none().whitespace_nowrap().text_right()
+          .text_color(hit ? t.accent : t.muted).child(rows[i] === starts[line] ? String(line + 1) : ""));
+      const pieces = source.styles?.(range);
+      if (pieces) return el.children(pieces.map(p => span(p.text).text_color(palette[p.tone] ?? t.foreground)
+        .when(p.tone === "strong" || p.tone === "heading", part => part.font_bold())
+        .when(p.tone === "emphasis", part => part.italic())
+        .when(p.marked, part => part.bg(t.selection))));
+      const before = text.slice(start, hit ? a : end);
+      return el
+        .child(h_flex().min_w(0).flex_shrink_1().overflow_hidden().child(span(before)))
+        .when(hit, el => el.child(span(newline ? " " : text.slice(a, b)).bg(t.selection))
+          .child(span(text.slice(b, end)).flex_1().min_w(0).overflow_hidden()));
+    };
+  }
+
+  findSource(t, d, cx) {
+    const f = d.side.find, m = f.matches[f.at], source = f.source;
+    const { text, starts, rows, gutter } = source;
+    const id = `fe-source-${d.n}`, size = textSize(), zoom = settings().zoom || 1, height = rowHeight(zoom, size);
+    const bounds = i => i === source.activeRow ? source.activeRange : edit.findRow(source, i, m);
+    const measure = (key, count = 1) => ({ width, height }, cx) => {
+      const value = width / zoom / count;
+      if (value <= 0 || !this.shown(d) || d.side.find !== f) return;
+      if (value === f[key] && (key !== "width" || (f.height === height / zoom && f.zoom === zoom))) return;
+      if (key === "width") { f.height = height / zoom; f.zoom = zoom; }
+      f[key] = value;
+      this.locateMatch(d);
+      cx.notify();
+    };
+    const point = e => {
+      if (!e.local_position || f.source !== source || !this.shown(d) || d.text !== text) return;
+      const x = e.local_position.x / zoom - gutter;
+      const i = Math.floor((e.local_position.y / zoom + f.scroll.offset().y) / height);
+      const margin = rows.length * height > f.height ? SCROLLBAR_WIDTH : RIGHT_MARGIN;
+      if (i < 0 || i >= rows.length || x < 0 || x + gutter >= f.width - margin / zoom) return;
+      const range = bounds(i), p = edit.findPoint(source, range, x, f.cell);
+      p.onMatch = range.hit && p.glyph >= range.a && (p.glyph < range.b || range.newline);
+      return p;
+    };
+    // Average several line numbers so rounding a single digit to pixels
+    // doesn't shift the caret near the far edge of a long row.
+    const label = String(starts.length).repeat(8);
+    const body = v_flex().id(id + "-body").absolute().inset_0().size_full()
+      .font_family(settings().font_family).text_size(size).overflow_hidden()
+      .on_size_change(measure("width"))
+      .child(div().id(id + "-cell").absolute().top(0).left(0).opacity(0).whitespace_nowrap()
+        .child(label).on_size_change(measure("cell", label.length)));
+    if (!rows) return body;
+    if (source.reveal) {
+      source.reveal = false;
+      this.alignFind(d, height, cx);
+    }
+    const row = this.sourceRows(t, f, id, height, bounds);
+    const realign = (_e, cx) => {
+      source.press = null;
+      this.finishAlignment(d.side);
+      this.alignFind(d, height, cx);
+    };
+    return body.bg(t.background).text_color(t.foreground)
+      .on_scroll_wheel(realign)
+      // A scrollbar drag moves the list without a wheel event.
+      .on_window_mouse_up("left", (e, cx) => {
+        if (f.source !== source || !f.focused || source.press || source.click || !this.shown(d)) return;
+        if (source.top !== Math.round(f.scroll.offset().y / height)) realign(e, cx);
+      })
+      .on_mouse_down("left", (e, cx) => {
+        source.press = point(e);
+        if (source.press) cx.stop_propagation();
+      })
+      .on_mouse_up("left", (e, cx) => {
+        const from = source.press, to = point(e);
+        source.press = null;
+        if (!from || !to) return;
+        cx.stop_propagation();
+        this.finishAlignment(d.side);
+        const click = from.at === to.at;
+        const range = click && to.onMatch ? m : { start: Math.min(from.at, to.at), end: Math.max(from.at, to.at) };
+        source.click = click ? { range, glyph: to.glyph } : null;
+        d.state.set_selected_range(range);
+        d.state.focus();
+        cx.notify();
+      })
+      .child(v_virtual_list(id, rows.length, height, i => String(i),
+        range => Array.from({ length: range.end - range.start }, (_, i) => row(range.start + i)))
+        .track_scroll(f.scroll).flex_1().min_h(0))
+      .child(Scrollbar.vertical(id).absolute().inset_0());
+  }
+
+  // The second press can land on another word after the list disappears.
+  // Use the first press's source offset. A new single press passes through.
+  findClick(d) {
+    const s = d.side.find.source;
+    return div().id(`fe-find-click-${d.n}`).absolute().inset_0()
+      .on_mouse_down("left", (e, cx) => {
+        const click = s.click;
+        if (e.click_count > 1 && click && s.text === d.text && same(d.state.selected_range(), click.range)) {
+          cx.stop_propagation();
+          const word = click.glyph >= 0 && edit.wordAt(d.text, click.glyph);
+          if (e.click_count >= 3) click.range = edit.lines(d.text, click.range);
+          else if (word && word.end > click.glyph) click.range = word;
+          d.state.set_selected_range(click.range);
+        } else s.click = null;
+        cx.notify();
+      });
+  }
+
   finder(t, side, d) {
     const f = side.find, k = side.k, n = f.matches.length, has = Boolean(side.query.value());
     const count = f.error ? "Not a pattern" : !has ? "" : !n ? "No results" : f.at >= 0 ? `${f.at + 1} of ${n}` : `${n} found`;
@@ -1827,16 +2043,11 @@ export default class FileEditor extends View {
     // The replace field is made right after the search field, for Tab to go there before the buttons.
     let to = null;
     const query = () => { const el = field(side.query, wrong); if (f.replacing && can) to = field(side.to); return el; };
-    // Where the match is: the text shows a selection only while it has the keyboard, and here
-    // the field has it. So the bar says the line, and shows the match in it.
+    // The line shortcut returns the keyboard to the native selection.
     const m = f.at >= 0 ? f.matches[f.at] : null;
-    const at = m ? edit.position(d.text, m.start) : null;
-    const lineEnd = m ? (d.text.indexOf("\n", m.end) < 0 ? d.text.length : d.text.indexOf("\n", m.end)) : 0;
-    const part = m ? {
-      before: d.text.slice(Math.max(m.start - at.column + 1, m.start - 32), m.start).trimStart(),
-      hit: d.text.slice(m.start, Math.min(m.end, m.start + 80)).split("\n")[0],
-      after: d.text.slice(m.end, Math.max(m.end, Math.min(lineEnd, m.end + 80))),
-    } : null;
+    const at = m ? edit.position(d.text, m.start, f.source?.starts) : null;
+    const part = m ? edit.findPreview(d.text, m, m.start - at.column + 1) : null;
+    const move = by => { if (!f.focused) side.query.focus(); this.step(by, side); };
     const goTip = `${d.preview ? "Go to this line in the text, with the keyboard there" : "Go to this line, with the keyboard in the text"} (${keyLabel("secondary-enter")})`;
     const goLink = () => {
       const [act, press] = this.uses(cx => this.goTo(cx, side));
@@ -1856,8 +2067,8 @@ export default class FileEditor extends View {
         .child(div().w(74).flex_none().text_right().text_size(11.5).text_color(wrong ? t.ansi1 : t.dim).child(count))
         .child(this.button(t, `fe-find-cs-${k}`, "Aa", "Match case", () => { f.cs = !f.cs; this.search(true, side); }, { on: f.cs, name: "Match case" }))
         .child(this.button(t, `fe-find-re-${k}`, ".*", "Regular expression", () => { f.regex = !f.regex; this.search(true, side); }, { on: f.regex, name: "Regular expression" }))
-        .child(this.button(t, `fe-find-prev-${k}`, "↑", hint("Previous match", "find-prev"), () => this.step(-1, side), { off: !n, name: "Previous match" }))
-        .child(this.button(t, `fe-find-next-${k}`, "↓", hint("Next match", "find-next"), () => this.step(1, side), { off: !n, name: "Next match" }))
+        .child(this.button(t, `fe-find-prev-${k}`, "↑", hint("Previous match", "find-prev"), () => move(-1), { off: !n, name: "Previous match" }))
+        .child(this.button(t, `fe-find-next-${k}`, "↓", hint("Next match", "find-next"), () => move(1), { off: !n, name: "Next match" }))
         .child(this.iconButton(t, `fe-find-shut-${k}`, "x", hint("Close", "escape"), () => this.closeFind(side))))
       .when(Boolean(part), el => el.child(row(!replacing).id(`fe-find-line-${k}`).ml(26).pl(4).pr(4).gap(10).cursor_pointer().text_size(11.5)
         .tooltip(goTip)
@@ -1869,7 +2080,7 @@ export default class FileEditor extends View {
           .child(div().flex_1().min_w(0).truncate().child(part.after)))))
       .when(replacing, el => el.child(row(true).gap(4).pl(28)
         .child(to)
-        .child(this.button(t, `fe-find-one-${k}`, "Replace", `Replace this match, and go to the next (${keyLabel("enter")})`, () => this.replaceOne(side), { off: !n }))
+        .child(this.button(t, `fe-find-one-${k}`, "Replace", `Replace this match, and go to the next (${keyLabel("enter")})`, cx => this.replaceOne(cx, side), { off: !n }))
         .child(this.button(t, `fe-find-all-${k}`, "Replace all", "Replace every match", () => this.replaceAll(side), { off: !n }))));
   }
 
@@ -2631,12 +2842,16 @@ export default class FileEditor extends View {
             .on_mouse_down("left", () => this.handle.focus())
             .child(div().w_full().max_w(820).child(this.page(t, d)))
         : h_flex().flex_1().min_h(0).items_stretch()
-            .child(v_flex().id(`fe-text-${d.n}`).flex_1().min_w(0).min_h(0).on_key_down((e, cx) => this.typed(d, e, cx))
+            .child(v_flex().id(`fe-text-${d.n}`).relative().flex_1().min_w(0).min_h(0).on_key_down((e, cx) => this.typed(d, e, cx))
               .on_mouse_down("left", e => {
                 this.linkPress = linkModifier(e) && e.click_count === 1 ? { doc: d, x: e.position.x, y: e.position.y } : null;
               })
               .on_mouse_up("left", (e, cx) => this.sourceLink(d, e, cx))
-              .child(Editor.new(d.state).font_family(settings().font_family).text_size(textSize()).flex_1().min_h(0)))
+              .child(Editor.new(d.state).font_family(settings().font_family).text_size(textSize()).flex_1().min_h(0))
+              .when(Boolean(side.find.source?.click && side.find.source.doc === d.n && !side.find.focused),
+                el => el.child(this.findClick(d)))
+              .when(Boolean(side.find.open && side.find.focused && side.find.source?.text === d.text && side.find.matches[side.find.at]),
+                el => el.child(this.findSource(t, d, cx))))
             .when(d.head !== null, el => el.child(this.ruler(t, d))))
       .when(Boolean(d), el => el.child(this.statusBar(t, d.of ?? d, d.n)))
       // No id: presses go through it to the side.
