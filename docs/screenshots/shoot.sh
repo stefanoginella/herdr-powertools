@@ -291,16 +291,38 @@ s_window() {
   h hide-names.toggle; nap 1; draw 3
 }
 
-# Usage, with figures made just now ("Burning now" is the last hour): the whole dialog, then the
-# sidebar's widget and the dialog's top one after the other, so that both say the same. The dialog
-# keeps its layout through a zoom change: it is opened again after each.
+# Take all four shots with the same readings. Reopen the dialog after each zoom change
+# because it keeps its original layout while open.
 s_usage() {
-  node "$SHOTS/gen-usage.mjs" "$DEMO/home"
-  usage_open() { herdr-app do mod.open '{"name":"agent-usage"}' >/dev/null; nap 2; draw 6; nap 4; draw 6; nap 2; draw 4; }
-  h layout.show '{"id":"sidebar"}'
-  zoom 1.1; usage_open; shot usage-whole; h overlay.close; nap 0.8
+  node "$SHOTS/gen-usage.mjs" "$DEMO/home" || exit 1
+  usage_open() {
+    h mod.open --name agent-usage; nap 2; draw 6
+    h agent-usage.month || exit 1
+    nap 4; draw 6; nap 2; draw 4
+  }
+  h layout.show '{"id":"sidebar"}'; widget_grown
+  # Let the dashboard save its first scan. Fold the model groups in that snapshot
+  # so every agent's logo and total fit above Machines.
+  zoom 1.025; usage_open; h overlay.close; nap 0.8
+  py - "$HOME/.local/state/herdr-usage/view.json" <<'P' || exit 1
+import json, sys
+path = sys.argv[1]
+view = json.load(open(path))
+groups = view["ranges"]["month"]["byAgent"]
+missing = [agent for agent in view["agents"] if not groups.get(agent, {}).get("models")]
+if missing:
+    sys.exit("No demo usage in 30 days for " + ", ".join(missing))
+view["folds"] = {agent: True for agent in groups}
+json.dump(view, open(path, "w"))
+P
+  usage_open; shot usage-whole; h overlay.close; nap 0.8
   zoom 2.5; h layout.hide '{"id":"agents"}'; nap 1.5; draw 3; shot widget; h layout.show '{"id":"agents"}'
   zoom 1.2; usage_open; shot usage-top; h overlay.close
+  # Hide the charts for a close view of Models without scrolling.
+  zoom 1.9
+  req '[{"shared":["agent-usage.hiddenQuotas",{"claude":true,"codex":true,"copilot":true}]}]' 2
+  usage_open; shot usage-models; h overlay.close
+  req '[{"shared":["agent-usage.hiddenQuotas",null]}]' 2
   zoom 1.3
 }
 

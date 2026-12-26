@@ -20,8 +20,8 @@
   "agent-usage": {
     "caption": "Track usage and limits across coding agents.",
     "shots": [
-      {"crop": [73, 71, 1533, 706], "at": [550, 170], "width": 690},
-      {"crop": [884, 817, 721, 208], "at": [708, 456], "width": 492}
+      {"crop": [73, 71, 1533, 618], "at": [550, 105], "width": 690},
+      {"crop": [938, 787, 630, 358], "at": [706, 410], "width": 504}
     ]
   },
   "spaces-sidebar": {

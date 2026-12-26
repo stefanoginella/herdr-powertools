@@ -4,7 +4,7 @@ Open **Agent Usage** from the command palette, click the widget above Spaces or 
 
 [Setup by agent](#what-works-out-of-the-box) · [Settings](#settings) · [Forecasts](#will-it-last) · [Sidebar](#the-sidebar-widget) · [Keys](#keys) · [Data sources](#where-the-figures-come-from)
 
-![The Usage dialog: a forecast and ruler for each agent, two weekly charts and the Copilot monthly chart, then projects, models, sessions and a year calendar](images/usage-whole.webp)
+![The dashboard shows Claude and Codex weekly forecasts, a Copilot monthly forecast, 30 days of usage by project and session, and a year of activity. Models shows the logos and totals for Claude Code, Codex, GitHub Copilot CLI, Mistral Vibe, OpenCode and Antigravity CLI.](images/usage-whole.webp)
 
 *The Usage dialog. Every project, session and figure in the picture is made up.*
 

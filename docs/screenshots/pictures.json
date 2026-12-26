@@ -62,15 +62,17 @@
       ]
     },
     "usage": {
+      "canvas": [1680, 1216],
       "cards": [
-        {"src": "raw/usage-top.png", "crop": [342, 49, 1536, 1311], "at": [72, 70], "radius": 10},
-        {"src": "raw/widget.png", "crop": [0, 115, 725, 210], "at": [883, 816], "radius": 14}
+        {"src": "raw/usage-top.png", "crop": [342, 49, 1536, 733], "at": [72, 70], "radius": 10},
+        {"src": "raw/widget.png", "crop": [0, 115, 725, 210], "at": [111, 887], "radius": 14},
+        {"src": "raw/usage-models.png", "crop": [1586, 300, 632, 360], "at": [937, 786], "radius": 14}
       ]
     },
     "usage-whole": {
       "canvas": [1680, 1470],
       "cards": [
-        {"src": "raw/usage-whole.png", "crop": [406, 49, 1408, 1311], "at": [136, 80], "radius": 10}
+        {"src": "raw/usage-whole.png", "crop": [454, 49, 1312, 1311], "at": [184, 80], "radius": 10}
       ]
     },
     "usage-simple": {

@@ -50,7 +50,7 @@ Open **[Power Tools Settings](docs/powertools-settings.md) → Features** from t
 
 **Will your limits last?** Follow weekly and monthly forecasts. Open **Settings…** on the dashboard to choose subscriptions, see readings of the same account merged (or link them), control collection and set model prices. [See what each agent reports](docs/usage.md#what-works-out-of-the-box) and how to set up [Claude Code](docs/usage.md#set-up-claude-code) or [Pi](docs/usage.md#set-up-pi). Online checks for Claude, Codex, Copilot, Mistral Vibe and Antigravity are off by default.
 
-![The Usage dialog: a forecast and ruler for each agent split by project, and the Claude and Codex weekly charts and Copilot monthly chart, with the sidebar widget over it](docs/images/usage.webp)
+![Agent Usage shows three forecasts, the sidebar widget and 30-day totals with the logos of Claude Code, Codex, GitHub Copilot CLI, Mistral Vibe, OpenCode and Antigravity CLI.](docs/images/usage.webp)
 
 - **The week as a chart:** what was used against an even pace, and where this pace ends.
 - **Burning now:** the projects that used an agent in the last hour, and how fast.
