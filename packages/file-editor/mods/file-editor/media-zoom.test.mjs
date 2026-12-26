@@ -906,30 +906,39 @@ test("an in-flight page redraws after a cached jump, but not after the file chan
   }
 });
 
+function findView(text, query, host = {}) {
+  const ui = editorView({ formatShortcut, theme: () => ({ selection: "match" }), ...host });
+  const d = ui.open("text", null), f = d.side.find;
+  d.text = text;
+  let selection = { start: 0, end: 0 };
+  d.state.selected_range = () => selection;
+  d.state.set_selected_range = range => { selection = range; };
+  Object.assign(f, { open: true, focused: "query" });
+  d.side.query.set_value(query);
+  const measureCell = () => {
+    const id = "fe-source-1-cell";
+    ui.fire(id, "on_size_change", windowSize(texts(ui.nodes.get(id))[0].length * 8, 21));
+  };
+  const selected = () => d.text.slice(selection.start, selection.end);
+  return { ...ui, d, f, measureCell, selected };
+}
+
 test("Find highlights only the active occurrence and keeps the editor mounted", () => {
-  const { editor, open, draw, nodes, fire } = editorView({ formatShortcut, theme: () => ({ selection: "match" }) });
-  const d = open("text", null);
-  d.text = "first\n검색 🍀 검색";
-  let selected = { start: 0, end: 0 };
-  d.state.selected_range = () => selected;
-  d.state.set_selected_range = range => { selected = range; };
-  d.side.find.open = true;
-  d.side.find.focused = "query";
-  d.side.query.set_value("검색");
+  const { editor, d, draw, nodes, fire, measureCell } = findView("first\n검색 🍀 검색", "검색");
   editor.search(true);
   editor.step(1);
   draw();
   assert.ok(nodes.has("fe-text-1"));
   assert.equal(nodes.has("fe-source-1-1"), false);
   assert.match(texts(nodes.get("fe-source-1-cell")).join(""), /^2+$/);
-  fire("fe-source-1-cell", "on_size_change", windowSize(texts(nodes.get("fe-source-1-cell"))[0].length * 8, 21));
+  measureCell();
   fire("fe-source-1-body", "on_size_change", windowSize(400, 300));
   draw();
   const row = nodes.get("fe-source-1-1");
   const hits = row.items.filter(item => item.props.bg === "match");
   assert.equal(hits.length, 1);
   assert.equal(texts(hits[0]).join(""), "검색");
-  assert.equal(selected.start, d.text.lastIndexOf("검색"));
+  assert.equal(d.state.selected_range().start, d.text.lastIndexOf("검색"));
   assert.equal(texts(row.items[1]).join("").replaceAll("\u00a0", " "), "검색 🍀 ");
   d.side.find.focused = null;
   draw();
@@ -937,22 +946,15 @@ test("Find highlights only the active occurrence and keeps the editor mounted", 
 });
 
 test("Find scrolls to wrapped matches, keeps source line numbers and reflows on resize", () => {
-  const { editor, open, draw, nodes, fire } = editorView({ formatShortcut, theme: () => ({ selection: "match" }) });
-  const d = open("text", null), f = d.side.find;
+  const { editor, d, f, draw, nodes, fire, measureCell } = findView("top\nhit123456hit1234567890hit\nend", "hit");
   d.wrap = true;
-  d.text = "top\nhit123456hit1234567890hit\nend";
-  let selected = { start: 0, end: 0 }, scrolled;
-  d.state.selected_range = () => selected;
-  d.state.set_selected_range = range => { selected = range; };
-  f.open = true;
-  f.focused = "query";
+  let scrolled;
   f.scroll = { scroll_to_item(i) { scrolled = i; } };
-  d.side.query.set_value("hit");
   editor.search(true);
   draw();
   fire("fe-source-1-body", "on_size_change", windowSize(128, 300));
   assert.equal(f.source.rows, undefined);
-  fire("fe-source-1-cell", "on_size_change", windowSize(texts(nodes.get("fe-source-1-cell"))[0].length * 8, 21)); // ten columns
+  measureCell(); // ten columns
   const rows = f.source.rows;
   editor.step(1);
   draw();
@@ -973,14 +975,18 @@ test("Find scrolls to wrapped matches, keeps source line numbers and reflows on 
   draw();
   assert.equal(scrolled, 1);
   assert.deepEqual(hits(1), ["hit"]);
-  assert.equal(selected.start, d.text.lastIndexOf("hit"));
+  assert.equal(d.state.selected_range().start, d.text.lastIndexOf("hit"));
   fire("fe-source-1-body", "on_size_change", windowSize(128, 300));
   editor.step(-1);
-  d.state.replace = value => { d.text = d.text.slice(0, selected.start) + value + d.text.slice(selected.end); };
+  d.state.value = () => d.text;
+  d.state.replace = value => {
+    const { start, end } = d.state.selected_range();
+    d.text = d.text.slice(0, start) + value + d.text.slice(end);
+  };
   d.side.to.set_value("new");
   editor.replaceOne();
   assert.equal(d.text, "top\nhit123456new1234567890hit\nend");
-  assert.equal(selected.start, d.text.lastIndexOf("hit"));
+  assert.equal(d.state.selected_range().start, d.text.lastIndexOf("hit"));
   d.state.set_soft_wrap = () => {};
   editor.command("wrap");
   assert.equal(f.source.rows, f.source.starts);
@@ -991,31 +997,25 @@ test("Find rows keep UTF-16 offsets through tabs, Korean, emoji and blank lines"
   const rows = edit.findRows(text, starts, 4, 2);
   assert.deepEqual(rows, [0, 2, 5, 7, 8]);
   assert.equal(edit.rowAt(rows, 3), 1);
+  assert.equal(edit.rowAt(rows, text.length), rows.length - 1);
   assert.deepEqual(edit.findRows("one two three", [0], 5, 2), [0, 4, 8]);
   const long = "🍀".repeat(50001);
   assert.ok(edit.findRows(long, [0], 42, 2).every(offset => offset % 2 === 0));
 });
 
 test("Find keeps the change strip outside its overlay and hits text after scrolling at 2x zoom", () => {
-  const { editor, open, draw, fire, nodes } = editorView({ formatShortcut, diff: { say: () => "Changed" } });
-  const d = open("text", null), f = d.side.find;
-  d.text = "top\n0123456789abcdefghij\nend";
+  const { editor, d, f, draw, fire, nodes, measureCell } = findView("top\n0123456789abcdefghij\nend", "ef", {
+    diff: { say: () => "Changed" },
+  });
   d.head = "before";
   d.diff = { lines: 3, marks: [{ line: 1, count: 1, kind: "changed" }] };
   d.wrap = true;
-  let selection = { start: 0, end: 0 };
-  d.state.selected_range = () => selection;
-  d.state.set_selected_range = r => { selection = r; };
-  editor.bring = (_, r) => { selection = r; };
-  f.focused = "query";
-  f.open = true;
   f.scroll = { scroll_to_item() {}, offset: () => ({ y: 42 }) };
-  d.side.query.set_value("ef");
   editor.search(true);
   draw();
   const body = "fe-source-1-body";
   fire(body, "on_size_change", windowSize(128, 300));
-  fire("fe-source-1-cell", "on_size_change", windowSize(texts(nodes.get("fe-source-1-cell"))[0].length * 8, 21));
+  measureCell();
   draw();
   assert.equal(f.source.columns, 10);
   assert.ok(nodes.get("fe-text-1").items.includes(nodes.get(body)));
@@ -1026,7 +1026,8 @@ test("Find keeps the change strip outside its overlay and hits text after scroll
   const select = (a, b = a) => {
     fire(body, "press-left", point(a));
     fire(body, "on_mouse_up", point(b));
-    return [selection.start, selection.end];
+    const { start, end } = d.state.selected_range();
+    return [start, end];
   };
   assert.deepEqual(select(2), [16, 16]); // c on the continuation, outside the match
   assert.deepEqual(select(4.25), [18, 20]); // the match
@@ -1072,19 +1073,11 @@ test("Find uses the same columns to draw, wrap, clip and hit mixed scripts", () 
 });
 
 test("Find keeps code colors and changes only the active match background in Find and Replace", () => {
-  const theme = { ansi5: "keyword", ansi4: "fn", ansi2: "string", ansi1: "number", dim: "comment", selection: "active" };
-  const { editor, open, draw, nodes } = editorView({ formatShortcut, theme: () => theme });
-  const d = open("text", null), f = d.side.find;
+  const theme = { ansi5: "keyword", ansi6: "theme operator", ansi4: "fn", ansi2: "string", ansi1: "number", dim: "comment", selection: "active" };
+  const text = 'function total() { return 12; }\nconst s = "total"; // total';
+  const { editor, d, f, draw, nodes } = findView(text, "total", { theme: () => theme });
   d.name = "example.js";
-  d.text = 'function total() { return 12; }\nconst s = "total"; // total';
-  let selection = { start: 0, end: 0 };
-  d.state.selected_range = () => selection;
-  d.state.set_selected_range = r => { selection = r; };
-  f.open = true;
-  f.focused = "query";
-  f.width = 400;
-  f.cell = 8;
-  d.side.query.set_value("total");
+  Object.assign(f, { width: 400, cell: 8 });
   editor.search(true);
   const colors = () => {
     draw();
@@ -1092,6 +1085,7 @@ test("Find keeps code colors and changes only the active match background in Fin
     const named = word => tokens.filter(el => texts(el).join("") === word);
     assert.equal(named("return")[0].props.text_color, "keyword");
     assert.equal(named("12")[0].props.text_color, "number");
+    assert.equal(named("=")[0].props.text_color, "theme operator");
     return tokens.filter(el => el.props.bg === "active").map(el => [texts(el).join(""), el.props.text_color]);
   };
   assert.deepEqual(colors(), [["total", "fn"]]);
@@ -1112,4 +1106,217 @@ test("Find clips tokens at wrapped row boundaries and leaves large and unknown f
   ]);
   assert.equal(edit.findStyles("sample.txt", text, [0]), null);
   assert.equal(edit.findStyles("huge.js", text.repeat(20000), [0])(row), null);
+});
+
+test("Find keeps emoji together when drawing, wrapping, clipping and placing the caret", () => {
+  const sample = "⚠️ warning 👍🏽 thumb 🇮🇹 flag";
+  assert.deepEqual(edit.findRuns(sample, 4).map(r => [r.text, r.width]), [
+    ["⚠️", 2], [" warning ", 9], ["👍🏽", 2], [" thumb ", 7], ["🇮🇹", 2], [" flag", 5],
+  ]);
+  for (const glyph of ["⚠️", "👍🏽", "🇮🇹", "👩🏾‍💻", "1️⃣"]) {
+    const text = "a" + glyph + "bc", b = text.indexOf("b");
+    assert.deepEqual(edit.findRows(text, [0], 2, 4), [0, 1, b]);
+    const s = { text, tab: 4, starts: [0], rows: [0], columns: 0, capacity: 4 };
+    const row = edit.findRow(s, 0, { start: b, end: b + 2 });
+    assert.equal(row.start, 1);
+    assert.deepEqual(edit.findPoint(s, row, 14, 8), { glyph: 1, at: b });
+    assert.equal(edit.findPoint(s, row, 16, 8).glyph, b);
+    const partial = edit.findRow(s, 0, { start: b - 1, end: b });
+    assert.equal(text.slice(partial.a, partial.b), glyph);
+  }
+  const long = "👍🏽🇮🇹".repeat(13000);
+  assert.ok(edit.findRows(long, [0], 19, 4).every(offset => offset % 4 === 0));
+});
+
+test("Markdown source keeps the editor's heading, strong and code colors under Find", () => {
+  const theme = { ansi5: "purple", ansi3: "yellow", ansi2: "green", selection: "active" };
+  const text = "# warning\n**warning**\n`warning`\n\n```\n# warning\n```\n## warning";
+  const { editor, d, f, draw, nodes } = findView(text, "warning", { theme: () => theme });
+  d.name = "sample.md";
+  Object.assign(f, { width: 400, cell: 8 });
+  editor.search(true);
+  for (const [line, color, bold] of [[0, "purple", true], [1, "yellow", true], [2, "green", false],
+    [5, "green", false], [7, "purple", true]]) {
+    draw();
+    const lit = nodes.get("fe-source-1-" + line).items.find(el => el.props.bg === "active");
+    assert.equal(texts(lit).join(""), "warning");
+    assert.equal(lit.props.text_color, color);
+    assert.equal(Boolean(lit.props.font_bold), bold);
+    f.focused = "to";
+    editor.step(1);
+  }
+});
+
+test("Find keeps partial matches and pointer positions inside the original source line", () => {
+  const text = "🇮🇹\u0301\nx\u200d\n";
+  const s = { text, starts: [0, 6, 9], rows: [0, 6, 9], columns: 20, tab: 4 };
+  const m = { start: 4, end: 5 };
+  const row = edit.findRow(s, 0, m);
+  assert.equal(text.slice(row.a, row.b), "🇮🇹\u0301");
+  assert.deepEqual(m, { start: 4, end: 5 });
+  assert.equal(edit.findPoint(s, edit.findRow(s, 1, m), 6, 8).at, 8);
+  assert.equal(edit.findRuns("\t\u0301", 4)[0].width, 4);
+});
+
+test("Find distinguishes Markdown inline code from fences and leaves identifier underscores alone", () => {
+  const lines = ["foo_bar_baz", "```hello``` text", "**bold**", "~~~js", "# code", "~~~", "# title"];
+  const text = lines.join("\n"), starts = [0, ...Array.from(text.matchAll(/\n/g), m => m.index + 1)];
+  for (const name of ["a.md", "b.MARKDOWN", "c.mdx"]) {
+    const styles = edit.findStyles(name, text, starts);
+    const tone = line => styles({ line, start: starts[line], end: starts[line] + lines[line].length })?.[0].tone;
+    assert.equal(tone(0), undefined);
+    assert.equal(tone(1), "code");
+    assert.equal(tone(2), "strong");
+    assert.equal(tone(6), "heading");
+    assert.equal(tone(4), "code");
+  }
+});
+
+// Pause between the editor's scroll requests to exercise input during the handoff.
+function longFind() {
+  const rows = Array.from({ length: 200 }, (_, i) => "row" + String(i + 1).padStart(3, "0"));
+  rows[99] = rows[149] = "target";
+  const ui = findView(rows.join("\n"), "tar", { notify() {} });
+  const { editor, d, f, cx } = ui;
+  let top = 92;
+  d.state.focus = () => { f.focused = null; };
+  let nativeText = d.text;
+  d.state.value = () => nativeText;
+  d.state.replace = value => {
+    const { start, end } = d.state.selected_range();
+    nativeText = nativeText.slice(0, start) + value + nativeText.slice(end);
+  };
+  d.counting = true;
+  editor.stash = () => {};
+  const ticks = [];
+  cx.sleep = ms => ms ? new Promise(resolve => ticks.push(resolve)) : Promise.resolve();
+  const tick = async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(ticks.length);
+    ticks.shift()();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  Object.assign(f, { width: 400, height: 15 * 21, cell: 8,
+    scroll: { scroll_to_item() {}, offset: () => ({ y: top * 21 }) } });
+  editor.search(true);
+  ui.draw();
+  const point = { local_position: { x: (f.source.gutter + 12) * appZoom, y: (7 * 21 + 10) * appZoom } };
+  return { ...ui, tick, point, scroll: row => { top = row; } };
+}
+
+test("Find aligns the editor to the visible rows before returning the keyboard", async () => {
+  const { d, f, tick, settle, fire, scroll } = longFind();
+  const at = () => d.state.selected_range().start;
+  await tick();
+  assert.equal(at(), f.source.rows[107]);
+  await tick();
+  assert.equal(at(), f.source.rows[92]);
+  await tick();
+  assert.equal(at(), f.matches[0].start);
+  assert.equal(f.focused, "query");
+  for (const [row, event] of [[96, "on_scroll_wheel"], [94, "on_window_mouse_up"]]) {
+    scroll(row);
+    fire("fe-source-1-body", event);
+    await tick();
+    await tick();
+    assert.equal(at(), f.source.rows[row]);
+    await tick();
+    await settle();
+    assert.equal(at(), f.matches[0].start);
+  }
+});
+
+test("An interrupted alignment cannot change the next match, Replace or Escape", async () => {
+  for (const action of ["next", "replace", "all", "escape", "go-to", "clear"]) {
+    const { d, f, editor, tick, settle, selected, cx } = longFind();
+    await tick();
+    assert.equal(selected(), "");
+    if (action === "next") editor.step(1);
+    if (action === "escape") editor.closeFind();
+    if (action === "go-to") editor.goTo();
+    if (action === "clear") { d.side.query.set_value(""); editor.search(true); }
+    if (action === "replace" || action === "all") {
+      d.side.to.set_value("overbud");
+      if (action === "all") { editor.replaceAll(); editor.changed(d, cx); }
+      else editor.replaceOne(cx);
+      assert.equal(d.text.split("\n")[99], "overbudget");
+      assert.equal(d.text.split("\n")[149], action === "all" ? "overbudget" : "target");
+    }
+    await tick();
+    await settle();
+    assert.equal(f.align, null);
+    assert.equal(d.state.selected_range().start, action === "replace" ? d.text.lastIndexOf("target") : action === "next" ? 149 * 7 : 99 * 7);
+    if (action !== "all") assert.equal(selected(), "tar");
+  }
+});
+
+test("A second press uses the original word even if a different row is now under the mouse", async () => {
+  const { d, f, draw, fire, tick, settle, point, selected } = longFind();
+  await tick();
+  fire("fe-source-1-body", "press-left", point);
+  fire("fe-source-1-body", "on_mouse_up", point);
+  assert.equal(selected(), "tar");
+  draw();
+  const guard = "fe-find-click-1";
+  assert.equal(fire(guard, "press-left", { ...point, click_count: 2 }).stopped, 1);
+  await tick();
+  await settle();
+  assert.equal(selected(), "target");
+  assert.equal(d.state.selected_range().start, d.text.indexOf("target"));
+  assert.equal(fire(guard, "press-left", { ...point, click_count: 1 }).stopped, 0);
+  assert.equal(f.source.click, null);
+});
+
+test("Find never restores an old caret over a new edit or a released tab", async () => {
+  for (const closed of [false, true]) {
+    const { d, editor, tick, settle } = longFind();
+    await tick();
+    if (closed) editor.docs = [];
+    else d.text += "!";
+    d.state.selected_range = d.state.set_selected_range = () => assert.fail("stale editor accessed");
+    await tick();
+    await settle();
+  }
+});
+
+test("Find measures the editor margin in window pixels at each zoom", () => {
+  for (const zoom of [1, 1.25, 2]) {
+    const { editor, open } = editorView({ settings: () => ({ zoom }) });
+    const d = open("text", null), f = d.side.find;
+    d.wrap = true;
+    d.text = "abcdefghijk";
+    d.state.selected_range = () => ({ start: 0, end: 1 });
+    // Three digits and ten letters at 8px each, plus the fold hitbox and two margins.
+    Object.assign(f, { open: true, width: 13 * 8 + (18 + 6 + 10) / zoom, cell: 8 });
+    d.side.query.set_value("a");
+    editor.search(false);
+    assert.equal(f.source.columns, 10);
+    assert.deepEqual(f.source.rows, [0, 10]);
+  }
+});
+
+test("Changing matches during a press cannot select the intervening lines", async () => {
+  const { editor, d, draw, fire, scroll, tick, point, selected } = longFind();
+  fire("fe-source-1-body", "press-left", point);
+  editor.step(1);
+  scroll(142);
+  draw();
+  fire("fe-source-1-body", "on_mouse_up", point);
+  assert.equal(selected(), "tar");
+  assert.equal(d.state.selected_range().start, d.text.lastIndexOf("target"));
+  editor.closeFind();
+  await tick();
+  await tick();
+});
+
+test("Go to line never cuts an emoji at either edge or inside the match", () => {
+  const left = "a".repeat(31), right = "b".repeat(79);
+  const text = "line\n🙂" + left + "hit" + right + "🙂";
+  const start = text.indexOf("hit");
+  const part = edit.findPreview(text, { start, end: start + 3 }, 5);
+  assert.deepEqual(part, { before: "🙂" + left, hit: "hit", after: right });
+  assert.equal(edit.findPreview(right + "🙂", { start: 0, end: 81 }, 0).hit, right);
+  const match = { start: 0, end: 2 };
+  assert.deepEqual(edit.findPreview("👍🏽 ok\nnext", match, 0), { before: "", hit: "👍🏽", after: " ok" });
+  assert.equal(match.end, 2);
 });
