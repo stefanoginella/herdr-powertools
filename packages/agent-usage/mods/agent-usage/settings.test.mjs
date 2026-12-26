@@ -382,6 +382,7 @@ test("Escape goes back from a guide, a link confirmation or a forecast day befor
     [() => { dialog.setup = "claude"; }, "claude"],
     [() => { dialog.guide = true; }, "statusline"],
     [() => { dialog.linking = { id: "q:claude:demo:" }; }, "link"],
+    [() => { dialog.naming = { id: "claude" }; }, "subscriptions"], // the field for an account's name, on the same page
     [day, "forecast-edit"],
     [() => { day(); click("forecast-add"); click("forecast-remove-1"); }, "forecast-edit"],
     // The question before the hours are restored stands above the list, on the same page.

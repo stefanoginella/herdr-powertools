@@ -51,7 +51,7 @@ import { collectorPath, runLocal } from "./local-run.js";
 import { prepareRemote, runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
 import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, COLLECT_DEVCONTAINERS, supportsMistral } from "./usage-agents.js";
-import { beginCheck, beginClaudeCheck, beginCodexCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt, visibleAgy, POLL_SOURCES } from "./subscriptions.js";
+import { beginCheck, beginClaudeCheck, beginCodexCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, rowNames, collectionKey, linkedViewAt, visibleAgy, POLL_SOURCES } from "./subscriptions.js";
 import { simpleMode, modeRevision } from "./usage-mode.js";
 import { compactView } from "./compact.js";
 import UsageSettings from "./settings.js";
@@ -1172,6 +1172,21 @@ export default class Usage extends View {
       if (id === "mistral" && !prefs.mistralOnline) { delete weeks[id]; continue; }
       weeks[id] = linkedViewAt(weeks[id], wallTime);
     }
+    // The owner's names for the accounts, as the sidebar shows them. An expired week or a
+    // five-hour window alone is still a reading: it keeps the row from taking a source's account
+    // (sourceGroups()).
+    const own = id => {
+      const w = s?.weeks?.[id], pct = w?.pct ?? (w?.stale ? 0 : null);
+      return { acct: s?.acct?.[id], week: { pct }, fiveHour: w?.fiveHour };
+    };
+    const native = { claude: { ...own("claude"), plan: s?.acct?.claudePlan },
+      codex: { ...own("codex"), primary: s?.codex?.primary, secondary: s?.codex?.secondary } };
+    for (const [id, label] of rowNames(native, [...(s?.quotas ?? []), ...prefs.codexSources], prefs)) {
+      // The online check names no account, so its view in Claude's row takes no name. A file can be
+      // that row's account while its view is missing: a restored snapshot keeps the imports as they
+      // were grouped, so a source shown again since joins the row only after a scan.
+      if (weeks[id] && !(id === "claude" && cli?.claude)) weeks[id] = { ...weeks[id], label };
+    }
     const ids = Object.keys(weeks);
     const lx = weeks.codex ? s?.codex : null;
     const verdicts = [];
@@ -1234,7 +1249,7 @@ export default class Usage extends View {
       if (x?.windowMinutes === 300 && x !== five) continue;
       if (!x || x.pct == null || !x.windowMinutes || x.windowMinutes >= 10080 || !current("codex", x.resets)) continue;
       const b = limitBlock(x.pct, x.resets, x.windowMinutes * 60_000, now, prefs.schedule);
-      if (b) rulers.push({ id: `codex-${x.windowMinutes}`, agent: "codex", week: false, name: x.windowMinutes === 300 ? "Codex 5 hours" : `Codex ${dur(x.windowMinutes * 60_000)}`, plan: null, block: b, windowMs: x.windowMinutes * 60_000 });
+      if (b) rulers.push({ id: `codex-${x.windowMinutes}`, agent: "codex", week: false, name: `${displayName("codex", weeks.codex)} ${x.windowMinutes === 300 ? "5 hours" : dur(x.windowMinutes * 60_000)}`, plan: null, block: b, windowMs: x.windowMinutes * 60_000 });
     }
     const visible = id => prefs.hidden[id.startsWith("agy:") ? "agy" : id] !== true;
     const displayed = rulers.filter(r => visible(r.agent));

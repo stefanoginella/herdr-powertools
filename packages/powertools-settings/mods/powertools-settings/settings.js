@@ -33,6 +33,7 @@ export default class UsageSettings {
     this.guide = false;
     this.setup = null;
     this.linking = null;
+    this.naming = null;
     this.handle.focus();
     cx.notify();
   }
@@ -42,6 +43,7 @@ export default class UsageSettings {
     else if (this.asks()) this.forecast.asking = false;
     else if (this.guide) this.guide = false;
     else if (this.linking) this.linking = null;
+    else if (this.naming) this.naming = null;
     else if (this.setup) this.setup = null;
     else return false;
     this.handle.focus();
@@ -51,7 +53,7 @@ export default class UsageSettings {
 
   // Whether Escape goes back a step before it closes the dialog. "devcontainers" only puts that
   // section first in Collection: there is no page to leave.
-  hasStep() { return this.asks() || (this.setup !== "devcontainers" && this.pageId() !== this.tab); }
+  hasStep() { return this.asks() || Boolean(this.naming) || (this.setup !== "devcontainers" && this.pageId() !== this.tab); }
 
   // The question on the Forecast page. It is no page of its own: the list stays under it.
   asks() { return this.tab === "forecast" && Boolean(this.forecast?.asks()); }

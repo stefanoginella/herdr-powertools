@@ -1,6 +1,6 @@
 // A subscription can be reported by several apps. A source joins another only by the owner's
 // link or by the same account digest (`acct`), never by a guess. Never add account percentages together.
-import { agentOn, CLAUDE_QUOTA_NETWORK, MISTRAL_QUOTA_NETWORK, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, OMP_QUOTAS, OMP_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
+import { agentOn, CLAUDE_QUOTA_NETWORK, MISTRAL_QUOTA_NETWORK, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, OMP_QUOTAS, OMP_QUOTA_NETWORK, ACCOUNT_NAMES, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
 import { readSchedule } from "./forecast-schedule.js";
 import { project, machine } from "./alias.js";
 
@@ -11,6 +11,17 @@ const FABLE = "cli:claude:fable:";
 const claudeEnabled = shared => shared(CLAUDE_QUOTA_NETWORK) === true && agentOn(shared, "claude");
 export const CODEX_SOURCES = "agent-usage.codexSources";
 const codexEnabled = shared => shared(CODEX_QUOTA_NETWORK) === true && agentOn(shared, "codex");
+// The owner's names for accounts, by account key (accountReader()).
+const NAME_MOST = 24;
+export const cleanName = text => [...String(text ?? "").replace(/\s+/g, " ").trim()].slice(0, NAME_MOST).join("").trim();
+function readNames(shared) {
+  const names = {};
+  for (const [key, text] of Object.entries(shared(ACCOUNT_NAMES) ?? {})) {
+    const name = typeof text === "string" ? cleanName(text) : "";
+    if (name) names[key] = name;
+  }
+  return names;
+}
 // Storage is ordered by recency. Keep the display order stable across polls.
 const byHost = rows => [...(rows ?? [])].sort((a, b) =>
   (a.machine ?? "") < (b.machine ?? "") ? -1 : (a.machine ?? "") > (b.machine ?? "") ? 1 : 0);
@@ -38,6 +49,7 @@ export function quotaPrefs(shared) {
     ompNetwork: shared(OMP_QUOTA_NETWORK) === true,
     hidden: shared(HIDDEN_QUOTAS) ?? {},
     links: shared(QUOTA_LINKS) ?? {},
+    names: readNames(shared),
     masked: shared("names.hidden") === true,
   };
 }
@@ -59,23 +71,25 @@ export const hostName = (host, masked) => !host ? "This computer" : masked ? mac
 export const copilotTarget = cache => cache?.cacheKey
   ? JSON.stringify(["copilot", cache.cacheMachine ?? null, cache.cacheKey]) : null;
 
-export function subscriptionName(id, masked = false) {
+// `own`: the owner's name for its account, shown instead of the digest or label the source gives.
+export function subscriptionName(id, masked = false, own = null) {
+  const named = own && (masked ? project(own) : own);
   if (id.startsWith(FABLE)) {
     const host = id.slice(FABLE.length);
     return host ? `Fable · ${hostName(host, masked)}` : "Fable";
   }
   if (isCodexCli(id)) {
     const host = id.slice(id.indexOf(":", CODEX_CLI.length) + 1);
-    return host ? `Codex CLI · ${hostName(host, masked)}` : "Codex CLI";
+    return ["Codex CLI", host && hostName(host, masked), named].filter(Boolean).join(" · ");
   }
   if (isCli(id)) {
     const host = id.slice(CLI.length);
     return `Copilot CLI · ${hostName(host, masked)}`;
   }
-  if (!id.startsWith("q:")) return agentOf(id)?.name ?? id;
+  if (!id.startsWith("q:")) return [agentOf(id)?.name ?? id, named].filter(Boolean).join(" · ");
   const [, provider, source, account] = id.split(":");
   const name = agentOf(provider)?.name ?? title(provider);
-  return [name, title(source), account && (masked ? project(account) : account)].filter(Boolean).join(" · ");
+  return [name, title(source), named || account && (masked ? project(account) : account)].filter(Boolean).join(" · ");
 }
 
 // A link targets the built-in subscription or another independent reading of
@@ -98,6 +112,61 @@ export function linkTargets(q, quotas, links) {
   return targets;
 }
 
+const OWN_ROWS = ["claude", "codex"];
+const hasAcct = q => typeof q?.acct === "string" && q.acct !== "";
+// Codex's other short windows count too (`shorts` of the poll, `primary` and `secondary` of a
+// collection): they are drawn in its row.
+const hasReading = r => [r, r?.week, r?.fiveHour, r?.primary, r?.secondary, ...(r?.shorts ?? [])].some(w => w?.pct != null);
+const ownAccounts = native => OWN_ROWS.filter(p => hasAcct(native?.[p])).map(p => ({ provider: p, acct: native[p].acct, plan: native[p].plan }));
+
+// What a reading is of: { key }, or null when it names neither a plan nor an account, or an
+// account with two plans. `bare`: the key of the account alone, when `key` is its only plan
+// known: a name given before the plan was known is still under it.
+export function accountReader(native, quotas) {
+  const plans = new Map();
+  for (const q of [...ownAccounts(native), ...quotas]) if (hasAcct(q) && q.plan) {
+    const account = q.provider + ":" + q.acct;
+    plans.set(account, (plans.get(account) ?? new Set()).add(q.plan));
+  }
+  return q => {
+    const account = hasAcct(q) ? q.provider + ":" + q.acct : null, all = plans.get(account);
+    const plan = q?.plan || (all?.size === 1 ? [...all][0] : null);
+    if (plan) return { key: q.provider + ":" + plan, ...(all?.size === 1 && { bare: account }) };
+    return account && !all ? { key: account } : null;
+  };
+}
+
+// The account of every row that has a known one, by row id: the built-in reading's or the
+// destination's own, else that of the first source in the row that names one.
+export function rowAccounts(native, quotas, groups) {
+  const of = accountReader(native, quotas), rows = new Map();
+  const add = (id, account) => { if (account && !rows.has(id)) rows.set(id, account); };
+  for (const q of ownAccounts(native)) add(q.provider, of(q));
+  for (const q of quotas) if (groups.get(quotaId(q)).id === quotaId(q)) add(quotaId(q), of(q));
+  for (const q of quotas) add(groups.get(quotaId(q)).id, of(q));
+  return rows;
+}
+
+export const accountName = (names, account) => account ? names?.[account.key] ?? names?.[account.bare] ?? null : null;
+
+// Every named row's name as both views show it, by row id: "Claude · Work", whichever app reads
+// the account. A source's own row says its source too when it would read like another row
+// (a source kept separate).
+export function rowNames(native, quotas, prefs, groups) {
+  const shown = new Map();
+  if (!Object.keys(prefs.names ?? {}).length) return shown;
+  const used = new Map();
+  for (const [id, account] of rowAccounts(native, quotas, groups ?? sourceGroups(native, quotas, prefs))) {
+    const own = accountName(prefs.names, account);
+    if (!own) continue;
+    const short = subscriptionName(account.key.slice(0, account.key.indexOf(":")), prefs.masked, own);
+    shown.set(id, { own, short });
+    used.set(short, (used.get(short) ?? 0) + 1);
+  }
+  for (const [id, { own, short }] of shown) shown.set(id, used.get(short) > 1 ? subscriptionName(id, prefs.masked, own) : short);
+  return shown;
+}
+
 // The group of every source (quotaId → { id, how }), in the owner's order: a link that still
 // resolves wins ("link"), and a self-link keeps the source on its own ("self"). Else a source
 // with an account digest joins a group known to read that account ("auto"): the built-in row of
@@ -111,25 +180,11 @@ export function linkTargets(q, quotas, links) {
 // digest of the account and its organization) is of that plan, whether or not it names the
 // account. One that names only the account is of the one plan known of it, and with two known it
 // could be of either, so it joins nothing by itself.
-const OWN_ROWS = ["claude", "codex"];
-const hasAcct = q => typeof q?.acct === "string" && q.acct !== "";
-const hasReading = r => r?.week?.pct != null || r?.fiveHour?.pct != null || r?.pct != null;
 export function sourceGroups(native, quotas, prefs = {}) {
   const { links = {}, hidden = {} } = prefs;
   const groups = new Map(), heads = new Map(), pooled = [], known = new Map();
-  const own = OWN_ROWS.filter(p => hasAcct(native?.[p])).map(p => ({ provider: p, acct: native[p].acct, plan: native[p].plan }));
-  const plans = new Map();
-  for (const q of [...own, ...quotas]) if (hasAcct(q) && q.plan) {
-    const account = q.provider + ":" + q.acct;
-    plans.set(account, (plans.get(account) ?? new Set()).add(q.plan));
-  }
-  // What a reading is of, as a key: null when it names neither, or an account with two plans.
-  const subject = q => {
-    if (q.plan) return q.provider + ":" + q.plan;
-    if (!hasAcct(q)) return null;
-    const account = q.provider + ":" + q.acct, all = plans.get(account);
-    return !all ? account : all.size === 1 ? q.provider + ":" + [...all][0] : null;
-  };
+  const own = ownAccounts(native), of = accountReader(native, quotas);
+  const subject = q => of(q)?.key ?? null;
   const know = (id, q) => { const s = subject(q); if (s) known.set(s, [...(known.get(s) ?? []), id]); };
   for (const q of own) know(q.provider, q);
   const rest = [];
@@ -350,7 +405,7 @@ export function subscriptionReadings(native, quotas = [], prefs = {}, now = Date
       for (const [key, reading] of visibleAgy(r)) groups.set(`agy:${key}`, [reading]);
     }
   }
-  const of = sourceGroups(native, quotas, prefs);
+  const of = sourceGroups(native, quotas, prefs), names = rowNames(native, quotas, prefs, of);
   for (const q of quotas) {
     const id = of.get(quotaId(q)).id;
     if (!groups.has(id)) groups.set(id, []);
@@ -359,7 +414,7 @@ export function subscriptionReadings(native, quotas = [], prefs = {}, now = Date
   const out = [];
   for (const [id, rows] of groups) {
     if (!prefs.showHidden && hidden[id] === true) continue;
-    const name = id.startsWith("agy:") ? rows[0].label : subscriptionName(id, masked);
+    const name = id.startsWith("agy:") ? rows[0].label : names.get(id) ?? subscriptionName(id, masked);
     if (rows.length === 1 && !rows[0].source) {
       out.push({ ...rows[0], id, name });
       continue;
@@ -438,7 +493,7 @@ export function pollNative(claude, codex, now, copilot, agy) {
   const five = codexFiveHour(codexShorts(codex), now);
   return {
     claude: weekly(claude), copilot, agy,
-    codex: codex && { at: codex.week?.at ?? codex.at, week: codex.week, fiveHour: five, shortAt: five?.at ?? codex.at, acct: codex.acct },
+    codex: codex && { at: codex.week?.at ?? codex.at, week: codex.week, fiveHour: five, shorts: codexShorts(codex), shortAt: five?.at ?? codex.at, acct: codex.acct },
   };
 }
 
@@ -514,6 +569,9 @@ export function settingsSources(shared) {
     if (!acct) limits.claude = limits.claude && { ...limits.claude, acct, plan };
     else if (limits.claude?.acct !== acct || (limits.claude.plan ?? undefined) !== plan) limits.claude = { acct, ...(plan && { plan }) };
   }
+  // Its Codex reading stands as it is, account and all: after a login switch the last collection's
+  // is the account's before.
+  if (poll.codexAt > (limits.at ?? 0)) limits.codex = poll.codex;
   const scanAt = limits.scanAt ?? limits.at ?? 0;
   if (poll.cacheAt > (limits.cacheAt ?? scanAt)) {
     // A changed or removed local cache supersedes that cache even if the

@@ -24,11 +24,14 @@ export const COPILOT_QUOTA_NETWORK = "agent-usage.copilotQuotaNetwork";
 // false), and with the second switch (literal true only) fresh ones it may ask the providers for.
 export const OMP_QUOTAS = "agent-usage.ompQuotas";
 export const OMP_QUOTA_NETWORK = "agent-usage.ompQuotaNetwork";
+// The owner's names for accounts: { "<provider>:<account or plan digest>": "Work" }.
+export const ACCOUNT_NAMES = "agent-usage.accountNames";
 
 // Either mod can be upgraded independently. Check the other copy of the registry.
-export function supportsMistral(readTextFile, dir) {
-  return readTextFile(dir + "/usage-agents.js").then(text => text?.includes(MISTRAL_QUOTA_NETWORK) === true, () => false);
-}
+const registryHas = key => (readTextFile, dir) =>
+  readTextFile(dir + "/usage-agents.js").then(text => text?.includes(key) === true, () => false);
+export const supportsMistral = registryHas(MISTRAL_QUOTA_NETWORK);
+export const supportsNames = registryHas(ACCOUNT_NAMES);
 
 export const AGENTS = [
   { id: "claude", name: "Claude", long: "Claude Code", icon: "icons/claude.svg", files: "~/.claude/projects",

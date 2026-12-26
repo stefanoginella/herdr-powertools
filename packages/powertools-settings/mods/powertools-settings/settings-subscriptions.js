@@ -1,10 +1,10 @@
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex, v_flex, InputState } from "gpui-base";
 import { appHome, home, run, shared, setShared, window as app } from "herdr";
-import { QUOTA_AGENTS, ONLINE_QUOTAS, OMP_QUOTAS, OMP_QUOTA_NETWORK, agentOn } from "./usage-agents.js";
-import { settingsSources, ONLINE_CHECKS, copilotTarget, hostName, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, subscriptionName, linkTargets, sourceGroups, cliId, isCli, isCodexCli, pollReadings, pollNative, logInToMistral } from "./subscriptions.js";
+import { QUOTA_AGENTS, ONLINE_QUOTAS, OMP_QUOTAS, OMP_QUOTA_NETWORK, ACCOUNT_NAMES, agentOn } from "./usage-agents.js";
+import { settingsSources, ONLINE_CHECKS, copilotTarget, hostName, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, subscriptionName, linkTargets, sourceGroups, accountReader, rowAccounts, accountName, cleanName, cliId, isCli, isCodexCli, pollReadings, pollNative, logInToMistral } from "./subscriptions.js";
 import { simpleMode } from "./usage-mode.js";
 import * as C from "./controls.js";
-import { button, caption, pathRow, row, section, toggle } from "./settings-ui.js";
+import { button, caption, input, pathRow, row, section, toggle } from "./settings-ui.js";
 
 function change(key, id, value) {
   const next = { ...shared(key) };
@@ -19,6 +19,40 @@ function controls(items) {
 
 function labeledSwitch(t, id, label, title, on, click) {
   return h_flex().gap(7).items_center().child(caption(t, label)).child(toggle(t, id, title, on, click));
+}
+
+// A name belongs to the account, not to the row: it stays when another app reads the account or
+// you sign in to it again. Saved under the plan once that is known, an earlier name is replaced.
+function saveName({ key, bare }, text) {
+  const names = { ...shared(ACCOUNT_NAMES) }, name = cleanName(text);
+  delete names[key];
+  if (bare) delete names[bare];
+  if (name) names[key] = name;
+  setShared(ACCOUNT_NAMES, Object.keys(names).length ? names : null);
+}
+
+// Name… beside a row whose account is known, and the field it opens. The field holds the real
+// name, so with names hidden there is neither.
+function nameControls(view, t, id, account, name, prefs) {
+  if (!account || prefs.masked || view.helpers?.names === false) return [];
+  const own = accountName(prefs.names, account);
+  const done = cx => { view.naming = null; view.handle?.focus(); cx.notify(); };
+  const naming = view.naming;
+  if (naming?.id !== id) {
+    return [button(t, "name-" + id, own ? "Rename…" : "Name…", cx => {
+      const field = InputState.new({ value: own ?? "", placeholder: "Name" });
+      const save = cx => { saveName(view.naming.account, field.value()); done(cx); };
+      field.on("submit", (_e, cx) => save(cx));
+      view.naming = { id, key: account.key, account, field, save };
+      field.focus();
+      cx.notify();
+    }).accessibility_label(`${own ? "Rename" : "Name"} ${name}…`)];
+  }
+  naming.account = account; // Its `bare` can change while the field is open, as plans come and go.
+  return [v_flex().w(150).child(input(t, naming.field)),
+    ...(own ? [button(t, "name-remove-" + id, "Remove name", cx => { saveName(account, ""); done(cx); })] : []),
+    button(t, "name-cancel-" + id, "Cancel", done),
+    button(t, "name-save-" + id, "Save", naming.save, null, true)];
 }
 
 function age(at, now) {
@@ -124,7 +158,6 @@ function linkPage(view, t, source, targets, cache, prefs, name) {
 export function subscriptionSettings(view, t, cx) {
   if (view.guide || view.setup === "claude" || view.setup === "pi") return localSetup(view, t);
   const prefs = quotaPrefs(shared);
-  const name = id => subscriptionName(id, prefs.masked);
   const limits = settingsSources(shared);
   const quotas = [...(limits.quotas ?? []), ...prefs.codexSources];
   const now = Date.now();
@@ -139,6 +172,13 @@ export function subscriptionSettings(view, t, cx) {
   // The groups both views draw: links, then the same account (subscriptions.js).
   const native = pollNative(value("claude"), value("codex"), now);
   const groups = sourceGroups(native, quotas, prefs);
+  const known = rowAccounts(native, quotas, groups), accountOf = accountReader(native, quotas);
+  // Each source says which app it is, also under a name its account has.
+  const name = id => subscriptionName(id, prefs.masked, accountName(prefs.names, known.get(id) ?? accountOf(sources.get(id))));
+  // The field closes when its row is another account's now, or names are hidden: Escape then has
+  // nothing to go back from (settings.js, hasStep()).
+  if (view.naming && (prefs.masked || known.get(view.naming.id)?.key !== view.naming.key)) view.naming = null;
+  const naming = id => nameControls(view, t, id, known.get(id), name(id), prefs);
   const destination = id => {
     const saved = prefs.links[id];
     if (isCli(id)) return cacheTarget && saved === cacheTarget ? "copilot" : null;
@@ -221,8 +261,8 @@ export function subscriptionSettings(view, t, cx) {
     }
     if (expired) detail += "\nWaiting for a new reading after reset.";
     if (incoming.has(a.id)) detail += "\n" + combined(a.id);
-    actions.push(visibility(a.id));
-    subs.child(row(t, online?.name ?? a.name, detail, controls(actions), a.id, failed));
+    actions.push(...naming(a.id), visibility(a.id));
+    subs.child(row(t, accountName(prefs.names, known.get(a.id)) ? name(a.id) : online?.name ?? a.name, detail, controls(actions), a.id, failed));
     if (a.id === "claude") for (const { id } of prefs.claudeSources) {
       if (id !== "claude") subs.child(row(t, name(id), "Separate weekly limit from Claude Code.", controls([visibility(id)]), id));
     }
@@ -249,7 +289,7 @@ export function subscriptionSettings(view, t, cx) {
         cx.notify();
       }));
     }
-    if (!dest && !auto) actions.push(visibility(id));
+    if (!dest && !auto) actions.push(...naming(id), visibility(id));
     const reset = Math.max(q.week?.resets ?? 0, q.fiveHour?.resets ?? 0, q.resets ?? 0,
       q.free?.chat?.resets ?? 0, q.free?.completions?.resets ?? 0);
     const state = q.unlimited ? "Unlimited" : reset <= now ? "Awaiting reading"

@@ -6,7 +6,7 @@ import { readBirthday, showBirthday } from "./birthday.js";
 import * as C from "./controls.js";
 import { segmented } from "./settings-ui.js";
 import UsageSettings from "./settings.js";
-import { supportsMistral } from "./usage-agents.js";
+import { supportsMistral, supportsNames } from "./usage-agents.js";
 import { button, caption, card, heading, icon, input, row, stepper, toggle } from "./ui.js";
 
 const FILE = "external-apps.json";
@@ -49,7 +49,7 @@ export default class PowerToolsSettings extends View {
     this.birthday.on("submit", (_e, cx) => this.saveBirthday(cx));
     this.usage = new UsageSettings();
     this.usage.init(this.section === "usage" ? p : {}, cx, this.handle);
-    this.usage.helpers = { claude: false, pi: false, simple: false, forecast: false, mistral: false };
+    this.usage.helpers = { claude: false, pi: false, simple: false, forecast: false, mistral: false, names: false };
     this.doc = apps.readApps(null);
     if (!checking()) {
       this.load(cx);
@@ -258,12 +258,13 @@ export default class PowerToolsSettings extends View {
   // being upgraded. Only offer setup commands for helpers actually installed.
   findUsage(cx) {
     const present = (file, mod = "agent-usage") => readTextFile(`${appHome()}/mods/${mod}/${file}`).then(text => text != null, () => false);
+    const dir = `${appHome()}/mods/agent-usage`;
     cx.spawn(async cx => {
-      const [installed, claude, pi, spotify, stats, spaces, simple, forecast, database, list, issues, goodies, mistral] = await Promise.all([
+      const [installed, claude, pi, spotify, stats, spaces, simple, forecast, database, list, issues, goodies, mistral, names] = await Promise.all([
         present("mod.json"), present("claude-statusline.mjs"), present("pi-quotas.js"),
         present("mod.json", "spotify-mini"), present("mod.json", "machine-stats"), present("mod.json", "spaces-sidebar"), present("compact.js"),
         present("forecast-schedule.js"), present("mod.json", "database-explorer"), present("mod.json", "mark-agents-unread"),
-        present("mod.json", "issues"), present("mod.json", "holiday-goodies"), supportsMistral(readTextFile, `${appHome()}/mods/agent-usage`),
+        present("mod.json", "issues"), present("mod.json", "holiday-goodies"), supportsMistral(readTextFile, dir), supportsNames(readTextFile, dir),
       ]);
       // Agent tasks are drawn by the agents list, or by the spaces sidebar under its spaces.
       this.available = {
@@ -278,7 +279,7 @@ export default class PowerToolsSettings extends View {
         holiday_goodies: goodies,
       };
       this.hasUsage = installed;
-      this.usage.helpers = { claude, pi, simple, forecast, mistral };
+      this.usage.helpers = { claude, pi, simple, forecast, mistral, names };
       if (!installed && this.section === "usage") this.section = "apps";
       cx.notify();
     });

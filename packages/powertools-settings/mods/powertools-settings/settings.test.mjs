@@ -77,10 +77,12 @@ test("Settings checks the installed registry even when an old installation has a
   mod.findUsage(cx);
   await settle();
   assert.equal(mod.usage.helpers.mistral, false);
+  assert.equal(mod.usage.helpers.names, false);
   text = readFileSync(new URL("./usage-agents.js", import.meta.url), "utf8");
   mod.findUsage(cx);
   await settle();
   assert.equal(mod.usage.helpers.mistral, true);
+  assert.equal(mod.usage.helpers.names, true);
 });
 
 test("Settings without Agent Usage falls back to External apps on an old section link", async () => {
