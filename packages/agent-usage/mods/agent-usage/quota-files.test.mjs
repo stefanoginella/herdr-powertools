@@ -177,6 +177,48 @@ test('another plan of the account under the same slugs starts the imported histo
   assert.equal(read(30, 3, { acct }).pct, 5);
 });
 
+test('readings of another plan added by a version from before plans stay when the plan is told apart again', t => {
+  const acct = 'a1'.repeat(32), a = 'b2'.repeat(32), b = 'c3'.repeat(32);
+  const first = now + 5 * day, second = now + 12 * day, hour = 60 * minute;
+  // `later`: the week of the readings added by the older version, which takes no notice of plans:
+  // it leaves the entry's `plan`, and moves `at` on.
+  const upgraded = (later, ids, before = []) => {
+    const { state, put, run } = fixture(t);
+    const file = path.join(state, 'limits.json');
+    const read = (at, pct, who, resets) => {
+      put('pi.json', { ...quota, at, ...who, week: { pct, resets } });
+      return run(at, '--limits').quotas[0];
+    };
+    read(now, 80, { acct, plan: a }, first);
+    const l = JSON.parse(fs.readFileSync(file, 'utf8')), [entry] = Object.values(l.quotaHistory);
+    const start = later === first ? now + hour : now + 6 * day;
+    const added = [[start, 20], [start + 2 * hour, 30]];
+    entry.weeks[later] = [...(entry.weeks[later] ?? []), ...added];
+    if (later !== first) entry.samples = {};
+    entry.at = added[1][0];
+    fs.writeFileSync(file, JSON.stringify(l));
+    for (const [pct, who] of before) read(start + 3 * hour, pct, who, later);
+    const q = read(start + 4 * hour, 45, ids, later);
+    return { q, added, at: start + 4 * hour, week: q.week, read, later };
+  };
+  // Plan B in a new week: its 20% and 30% stay, and plan A's week goes.
+  const next = upgraded(second, { acct, plan: b });
+  assert.deepEqual(next.week.trail, [...next.added, [next.at, 45]]);
+  assert.deepEqual(next.q.weeks ?? [], []);
+  // In the same week too: only plan A's 80% goes.
+  const same = upgraded(first, { acct, plan: b });
+  assert.deepEqual([same.week.pct, same.week.trail], [45, [...same.added, [same.at, 45]]]);
+  // A reading in between that names no plan settles nothing.
+  const between = upgraded(second, { acct, plan: b }, [[35, { acct }]]);
+  assert.deepEqual(between.week.trail, [...between.added, [between.at - hour, 35], [between.at, 45]]);
+  // The next change of plan is this version's own again: everything before it goes.
+  const change = next.read(next.at + hour, 5, { acct, plan: a }, second);
+  assert.deepEqual(change.week.trail, [[next.at + hour, 5]]);
+  // Another account: nothing the older version added is that account's.
+  const other = upgraded(second, { acct: 'd4'.repeat(32), plan: b });
+  assert.deepEqual(other.week.trail, [[other.at, 45]]);
+});
+
 test('a file\'s week.trail joins its history by the trail rules; a bad one drops only itself', t => {
   const { put, run } = fixture(t);
   const hour = 60 * minute, resets = now + 5 * day; // the window started two days ago

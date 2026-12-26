@@ -630,6 +630,38 @@ test("after a Codex login switch the session file's reading is the new login's, 
   assert.deepEqual([mod.codex.week.pct, mod.codex.acct], [5, acct(2)]);
 });
 
+test("Settings takes the Codex reading the sidebar shows: after a login switch, without a collection, and until a newer collection", async () => {
+  const now = Date.now(), acct = n => String(n).repeat(64), resets = now + WEEK_MS;
+  const line = pct => JSON.stringify({ timestamp: new Date(now - 60_000).toISOString(), type: "event_msg",
+    payload: { type: "token_count", rate_limits: { primary: { used_percent: pct, window_minutes: 10080, resets_at: resets / 1000 }, secondary: null, limit_id: "codex" } } });
+  const collected = at => ({ at, codex: { at, week: { pct: 80, resets, at, windowMs: WEEK_MS, samples: [] }, shorts: [], acct: acct(1) } });
+  const look = async (state, login, code = 0) => {
+    Object.assign(state, { "agent-usage.claude": false, "agent-usage.copilot": false, [OMP_QUOTAS]: false });
+    const { mod, cx } = widget(state, {
+      exec: async () => ({ code, stdout: JSON.stringify({ at: now, quotasAt: now, quotas: [], limits: {}, codexLogin: login }) }),
+      home: () => "/fixture", sh: async () => ({ code: 0, stdout: line(5) + "\n" }), codexLast, codexPick, sampledCodexWeek });
+    await mod.look(cx, true, true);
+    const settings = settingsSources(k => state[k]).codex;
+    return { shown: [mod.codex.week.pct, mod.codex.acct], settings: [settings.week.pct, settings.acct] };
+  };
+  // The dashboard was last collected on account 1. Signed in to account 2, which replied 5%.
+  const state = { [dashboard]: collected(now - 3_600_000) };
+  const login = { acct: acct(2), since: now - 120_000 };
+  assert.deepEqual(await look(state, login), { shown: [5, acct(2)], settings: [5, acct(2)] });
+  // A newer collection stands again.
+  state[dashboard] = collected(Date.now() + 1000);
+  assert.equal(settingsSources(k => state[k]).codex.acct, acct(1));
+  // No collection ever: Settings still knows the row and its account.
+  assert.deepEqual(await look({}, login), { shown: [5, acct(2)], settings: [5, acct(2)] });
+  // The collector's limits step failed: the shown reading names no account, and Settings none either.
+  const failed = await look({}, login, 1);
+  assert.deepEqual(failed, { shown: [5, undefined], settings: [5, undefined] });
+  // Codex off: this poll settles nothing about it.
+  const off = { "agent-usage.codex": false };
+  await look(off, login).catch(() => {});
+  assert.deepEqual([off[POLL_SOURCES].quotasAt, off[POLL_SOURCES].codexAt], [now, undefined]);
+});
+
 test("the cache file alone keeps the collected peak of the same week only for the same account", async () => {
   const now = Date.now(), acct = n => String(n).repeat(64), resets = now + WEEK_MS;
   const state = { [OMP_QUOTAS]: false, [dashboard]: { at: now - 1000, claude: { pct: 60, resets, at: now - 1000, acct: acct(1) } } };

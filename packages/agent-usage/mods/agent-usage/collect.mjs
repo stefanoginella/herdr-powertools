@@ -4106,6 +4106,14 @@ function agyGroupHistory(weeks, samples, buckets, reading, now) {
   for (const k of Object.keys(samples)) if (!weeks[k] || Number(k) <= now) delete samples[k];
 }
 
+// Take every point up to `at` out of an imported history (changed in place).
+function dropUntil(entry, at) {
+  for (const map of [entry.weeks, entry.samples]) for (const k of Object.keys(map)) {
+    map[k] = pairs(map[k]).filter(([ts]) => ts > at);
+    if (!map[k].length) delete map[k];
+  }
+}
+
 function extraWeeks(l, agy, quotas, now) {
   if (!agy && !quotas.length) return false;
   const snapshot = () => JSON.stringify([l.agyWeeks, l.agySamples, l.agyBuckets, l.quotaHistory]);
@@ -4119,10 +4127,16 @@ function extraWeeks(l, agy, quotas, now) {
       if (entry.at > q.at) continue; // An overlapping poll already saved a newer reading.
       // Another known account under the same slugs: its history starts over, so no trail or week
       // of the account before is shown for it. A reading or entry with no digest keeps the trail.
-      // Another plan of the account is another limit too.
+      // Another plan of the account is another limit too. A version from before plans were told
+      // apart leaves `plan` as it is and adds the readings of any plan: `planAt` is the last
+      // reading taken with `plan` in mind, so a later `at` is that version's. What it added may be
+      // the new plan's and stays; only what was the plan's before goes.
       const other = name => q[name] && entry[name] && entry[name] !== q[name];
-      if (other('acct') || other('plan')) entry = store[key] = { weeks: {}, samples: {} };
+      const older = entry.at > entry.planAt;
+      if (other('acct') || (other('plan') && !older)) entry = store[key] = { weeks: {}, samples: {} };
+      else if (other('plan')) dropUntil(entry, entry.planAt);
       for (const name of ['acct', 'plan']) if (q[name]) entry[name] = q[name];
+      if (q.plan || (entry.plan && !older)) entry.planAt = q.at;
       entry.at = q.at;
       sampledWeek(entry.weeks, entry.samples, q, now);
     }

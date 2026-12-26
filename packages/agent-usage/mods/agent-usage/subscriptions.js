@@ -567,6 +567,9 @@ export function settingsSources(shared) {
     if (!acct) limits.claude = limits.claude && { ...limits.claude, acct, plan };
     else if (limits.claude?.acct !== acct || (limits.claude.plan ?? undefined) !== plan) limits.claude = { acct, ...(plan && { plan }) };
   }
+  // Its Codex reading stands as it is, account and all: after a login switch the last collection's
+  // is the account's before.
+  if (poll.codexAt > (limits.at ?? 0)) limits.codex = poll.codex;
   const scanAt = limits.scanAt ?? limits.at ?? 0;
   if (poll.cacheAt > (limits.cacheAt ?? scanAt)) {
     // A changed or removed local cache supersedes that cache even if the

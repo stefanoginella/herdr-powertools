@@ -1790,6 +1790,20 @@ test("Settings names an account, renames it and takes the name away, by the plan
   assert.ok(![...controls.keys()].some(k => k.startsWith("name-")));
 });
 
+test("naming Codex names the account the sidebar shows, also after a login switch and without a collection", () => {
+  const week = { at: now, pct: 5, resets, windowMs: WEEK_MS };
+  const poll = { [subscriptions.POLL_SOURCES]: { codexAt: now, codex: { week, shorts: [], short: null, acct: acct(6) } } };
+  const collected = { "agent-usage.limits": { at: now - HOUR_MS, codex: { at: now - HOUR_MS, week: { ...week, pct: 80 }, shorts: [], acct: acct(5) } } };
+  for (const before of [collected, {}]) {
+    const state = { ...before, ...poll }, viewState = {};
+    const { click } = settingsPanel(state, viewState);
+    click("name-codex");
+    viewState.naming.field.set_value("Work");
+    click("name-save-codex");
+    assert.deepEqual({ ...state[ACCOUNT_NAMES] }, { ["codex:" + acct(6)]: "Work" });
+  }
+});
+
 test("linking into a source kept separate keeps it separate", () => {
   const plain = { ...pi, account: "plain" }, dest = { ...pi, account: "dest", acct: acct(1) };
   const d = quotaId(dest), s = quotaId(plain);

@@ -194,7 +194,8 @@ export default class Glance {
 
   // The sidebar and Settings use the same winner when a full scan overlaps
   // a local poll. An empty successful scan counts, a failed one does not.
-  publishSources(doc, now, onlineCopilot) {
+  // `codex`: the Codex reading this poll shows, undefined when it settled none.
+  publishSources(doc, now, onlineCopilot, codex) {
     const next = { ...shared(POLL_SOURCES) };
     const at = doc?.quotasAt ?? doc?.at ?? now;
     if (doc && at >= (next.quotasAt ?? 0)) {
@@ -213,6 +214,12 @@ export default class Glance {
       next.claudeAcct = claude?.acct ?? null;
       next.claudePlan = claude?.plan ?? null;
     }
+    // Codex's reading is the sidebar's own (readCodex()), also without a collector reply. Settings
+    // names the account of the row that is shown, not the last collection's.
+    if (codex !== undefined && now >= (next.codexAt ?? 0)) {
+      next.codexAt = now;
+      next.codex = codex;
+    }
     if (onlineCopilot && now >= (next.onlineAt ?? 0)) {
       this.copilotOnlineAt = next.onlineAt = now;
       const cli = doc?.limits?.copilotOnline;
@@ -222,7 +229,7 @@ export default class Glance {
     if (mistral?.at > (next.mistral?.at ?? 0) && quotaPrefs(shared).mistralOnline) {
       next.mistral = { at: mistral.at, ...mistral.month };
     }
-    if (doc || onlineCopilot) setShared(POLL_SOURCES, next);
+    if (doc || onlineCopilot || codex !== undefined) setShared(POLL_SOURCES, next);
     this.syncSources(settingsSources(shared));
   }
 
@@ -314,7 +321,8 @@ export default class Glance {
       this.prefs.claudeSources = sources.claudeSources;
       this.prefs.codexSources = sources.codexSources;
       this.prefs.mistralSignedOut = sources.mistralSignedOut;
-      this.publishSources(doc, now, onlineCopilot);
+      // A dashboard collection published meanwhile has the newer Codex reading.
+      this.publishSources(doc, now, onlineCopilot, on("codex") && dashboardAt === this.dashboardAt ? codex : undefined);
       if (dashboardAt !== this.dashboardAt) {
         if (this.updateShown(Date.now())) cx.notify();
         return;
