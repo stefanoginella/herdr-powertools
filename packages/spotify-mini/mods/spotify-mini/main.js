@@ -360,6 +360,7 @@ export default class SpotifyMini extends View {
     } else if (command === "volume") {
       this.player = { ...s, volume: value };
       this.volume?.set_value(value);
+      if (this.risen) this.showVolume(cx);
     } else if (command !== "like") {
       this.playIntent = null;
     }
@@ -440,6 +441,27 @@ export default class SpotifyMini extends View {
       } catch (e) { if (enabled()) notify({ title: "Spotify", body: message(e), level: "warning" }); }
       finally { if (this.likeMenu) this.closePanel(); }
     });
+  }
+
+  // Apple Music's player shows the volume in the place of the elapsed time, for as long as it is used.
+  showVolume(cx) {
+    this.volumeUntil = Date.now() + 3000;
+    cx.notify();
+    if (this.volumeShown) return;
+    this.volumeShown = true;
+    cx.spawn(async cx => {
+      while (this.volumeShown && (this.dragVolume != null || Date.now() < this.volumeUntil))
+        await cx.sleep(Math.max(200, this.volumeUntil - Date.now()));
+      this.volumeShown = false;
+      cx.notify();
+    });
+  }
+
+  toggleVolume(cx) {
+    if (!this.volumeShown) { this.showVolume(cx); return; }
+    this.volumeUntil = 0;
+    this.volumeShown = false;
+    cx.notify();
   }
 
   openApp() {

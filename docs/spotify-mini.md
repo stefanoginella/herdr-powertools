@@ -49,8 +49,9 @@ Opening the player can download the current album cover from Spotify’s image C
 Choose **Apple Music** under **[Power Tools Settings](powertools-settings.md) → Features → Music app** to control Apple's Music app in the same place, with the same shortcuts. Spotify is the choice at first. The status bar changes at once, and nothing is sent to the other app.
 
 - The player rises from the status bar, just above the song, and sinks back with Escape or a click beside it.
+- The speaker, or Up and Down, shows the volume in the place of the elapsed time. It goes away after three seconds without use.
 - The heart shows whether the song is a favorite. Clicking it, Ctrl+Cmd+L or L in the player adds or removes the favorite. A radio station has none.
-- **Playlists** lists your own playlists and those you added from Apple Music. Click one to play it. Music's own smart playlists are left out.
+- **Playlists** lists your own playlists and those you added from Apple Music. The list shows three and scrolls. Click one to play it. Music's own smart playlists are left out.
 - The cover comes from the Music app, not from the network. The eight newest stay in `data/spotify-mini/art/`.
 
 Allow Herdr to control Music when macOS asks. It needs no Accessibility permission.

@@ -872,3 +872,26 @@ test("the playlists are the person's own and the added ones, without Music's lib
   assert.deepEqual(musicApp().send("playlists").playlists.map(p => p.name), ["Added", "Mine"]);
   assert.match(musicApp().send("play-playlist", "x").error, /Unknown playlist/);
 });
+
+test("the volume takes the place of the time while it is used, and leaves by itself", async () => {
+  const { v } = music();
+  const tasks = [], naps = [];
+  const cx = { notify() {}, sleep: () => new Promise(resolve => naps.push(resolve)), spawn(fn) { tasks.push(fn(cx)); } };
+  v.showVolume(cx);
+  v.showVolume(cx);
+  assert.deepEqual([v.volumeShown, tasks.length], [true, 1]);
+  // It stays through a drag, however long.
+  v.volumeUntil = 0;
+  v.dragVolume = 30;
+  naps.shift()();
+  await tick();
+  assert.equal(v.volumeShown, true);
+  v.dragVolume = null;
+  naps.shift()();
+  await Promise.all(tasks);
+  assert.equal(v.volumeShown, false);
+  v.toggleVolume(cx);
+  assert.equal(v.volumeShown, true);
+  v.toggleVolume(cx);
+  assert.equal(v.volumeShown, false);
+});

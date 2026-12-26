@@ -128,6 +128,9 @@ function controls(v, t, small) {
     ["next", "next", "Next track", "right", !s.running],
     ["like", liked ? "like-filled" : "like", !library ? likeTip : liked ? "Remove from favorites" : "Add to favorites", "l", !canLike(v, s)],
   ];
+  // It evens the heart out on the other side, so Play is in the middle.
+  if (library && !small) group.child(button(t, "volume", v.volumeShown ? "Hide volume" : "Volume (" + ["up", "down"].map(k => formatShortcut(k, v.mac)).join(" / ") + ")", cx => v.toggleVolume(cx),
+    { glyph: "volume", size: 36, pressed: v.volumeShown, press: toPlayer(v), name: "Volume", disabled: !v.mac || !s.running }));
   const bindings = keys();
   for (const [cmd, glyph, tip, localKey, disabled] of items) {
     const global = globalChord(cmd, bindings, v.mac);
@@ -304,7 +307,9 @@ export function panel(v, t) {
 
 // ---- Apple Music's player, which rises from the status row
 
-const WIDE = 340, TALL = 456, START = 150;
+const WIDE = 340, START = 150;
+// The list is three playlists tall and scrolls. The rest of the player is 244 px.
+const PLAYLIST = 32, TALL = 244 + 3 * PLAYLIST;
 // The springs of a drop let go: it goes a little past its size and comes back. On the way down it hardly does.
 const RISE = { response: 360, damping: 0.65 }, SINK = { response: 320, damping: 0.82 };
 const DROPS = [[14, 8], [34, 14], [58, 18]];
@@ -313,7 +318,7 @@ function playlistRows(v, t) {
   const list = v_flex().id("playlists").w_full().flex_1().min_h(0).overflow_y_scrollbar();
   const { playlists = [], error } = v.library ?? {};
   for (const p of playlists) {
-    list.child(h_flex().id("playlist-" + p.id).h(32).flex_none().gap(9).px(6).items_center().rounded(8).cursor_pointer()
+    list.child(h_flex().id("playlist-" + p.id).h(PLAYLIST).flex_none().gap(9).px(6).items_center().rounded(8).cursor_pointer()
       .role("button").accessibility_label("Play " + p.name).hover(h => h.bg(t.hover))
       .on_click((_e, cx) => v.control("play-playlist", cx, p.id))
       .child(icon("playlist", 14).text_color(t.accent)).child(label(p.name, 12.5, t.foreground)));
@@ -331,17 +336,16 @@ function musicPlayer(v) {
     .child(track ? marquee(v, "player-artist", subtitle, 12.5, t.muted) : div().text_size(12).text_color(s.error ? t.ansi1 : t.muted).child(subtitle));
   if (track?.album && track.album !== title) info.child(label(track.album, 11, t.dim).tooltip(track.album));
   const sleeve = v.cover ? image(v.cover) : image("mods/spotify-mini/record.svg");
-  const body = v_flex().w(WIDE).h(TALL).flex_none().px(18).pt(18).pb(10).gap(12)
+  const body = v_flex().w(WIDE).h(TALL).flex_none().px(18).pt(18).pb(14).gap(12)
     .child(h_flex().flex_none().gap(14).items_center().child(sleeve.size(76).flex_none().rounded(10)).child(info)
       .child(playingMark(s.playing, t.muted, RED)));
   // The row keeps its place without a length, which a radio station doesn't have.
   const timed = track?.duration > 0, fraction = timed ? Math.min(1, Math.max(0, (track.position || 0) / track.duration)) : 0;
-  body.child(h_flex().flex_none().gap(8).items_center().h(13)
+  body.child(v.volumeShown && s.running ? volume(v, t).flex_none() : h_flex().flex_none().gap(8).items_center().h(24)
     .child(label(timed ? clock(track.position) : "–:––", 10, t.muted))
     .child(div().flex_1().min_w(0).h(3).rounded(2).bg(t.input).child(div().w((fraction * 100) + "%").h_full().rounded(2).bg(t.accent)))
     .child(label(timed ? clock(track.duration) : "–:––", 10, t.muted)));
   body.child(h_flex().flex_none().justify_center().child(controls(v, t, false)));
-  if (s.running) body.child(div().flex_none().child(volume(v, t)));
   return body.child(v_flex().flex_1().min_h(0).gap(4)
     .child(h_flex().h(26).flex_none().items_center().justify_between().child(label("Playlists", 12.5, t.muted).font_semibold())
       .child(button(t, "open-music", "Open Music", () => v.openApp(), { glyph: "open", text: "Open Music", press: toPlayer(v), disabled: !v.mac })))
