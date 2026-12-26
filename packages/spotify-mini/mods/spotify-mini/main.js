@@ -1,33 +1,39 @@
 import { View, div } from "gpui-kit";
 import { InputState, SliderState } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, keys, layout, layoutOptions, nextCommand, notify, openOverlay, props, readTextFile, run, shared, theme, window, writeTextFile } from "herdr";
+import { appHome, checking, closeOverlay, exec, keys, layout, layoutOptions, nextCommand, notify, openOverlay, props, readTextFile, run, setShared, settings, shared, theme, window, writeTextFile } from "herdr";
 import * as fs from "fs/promises";
 import { platform } from "os";
 import { pinPlaylist, readPins } from "./pins.js";
-import { coverAsset, hasStatus, statusWidth } from "./display.js";
-import { likedSongMenu, panel, statusBar } from "./views.js";
+import { RIM, clearArea, coverAsset, hasStatus, statusEdge, statusWidth } from "./display.js";
+import { chosenPlayer } from "./players.js";
+import { likedSongMenu, panel, risingPanel, statusBar } from "./views.js";
 
 const MOD = "spotify-mini";
 const enabled = () => (shared("powertools.features") ?? layoutOptions()).spotify_mini !== false;
+const chosen = () => chosenPlayer(shared("powertools.features"));
+// Counts the players that rose from the status row: only the newest stays open.
+const RISEN = "spotify-mini.risen";
 const directory = () => appHome() + "/data/" + MOD;
 const pinFile = () => directory() + "/playlists.json";
 const message = e => String(e?.message ?? e);
 const transportKeys = ["toggle", "play", "pause", "previous", "next", "louder", "quieter", "like"];
 
-async function spotify(command, ...args) {
+async function ask(app, command, ...args) {
   // Leave time for macOS's first Automation / Accessibility prompts on a deliberate press.
   const timeout = command === "wait" ? 30000 : command === "state" ? 15000 : 90000;
-  const r = await exec("osascript", ["-l", "JavaScript", appHome() + "/mods/" + MOD + "/macos.jxa", command, ...args],
+  const r = await exec("osascript", ["-l", "JavaScript", appHome() + "/mods/" + MOD + "/" + app.helper, command, ...args],
     { timeout });
-  if (r.code !== 0) throw new Error(r.stderr?.trim() || "The Spotify helper did not answer.");
+  if (r.code !== 0) throw new Error(r.stderr?.trim() || "The " + app.name + " helper did not answer.");
   const result = JSON.parse(r.stdout.trim());
-  if (!result.ok) throw new Error(result.error || "Spotify did not answer.");
+  if (!result.ok) throw new Error(result.error || app.name + " did not answer.");
   return result;
 }
 
 // Tab does nothing in the heart's menu. Herdr's own Tab goes through the stops of the whole window, so the
 // keyboard would go to the player's buttons under the menu, and a binding runs before on_key_down.
 let boundKeys = null;
+// What the copies of this mod last read, so that a player opens with the song in it. Memory only.
+let last = {};
 function bindMenuKeys(cx) {
   const version = JSON.stringify(keys());
   if (version === boundKeys) return;
@@ -47,6 +53,14 @@ export default class SpotifyMini extends View {
     // The status block can initialize before Herdr's first window snapshot exists.
     const localOS = platform();
     this.mac = localOS === "darwin" || localOS === "macos";
+    this.app = chosen();
+    // Apple Music's player rises from the status row. Herdr opens the dialog of mod.json for the
+    // shortcut and the palette, and that copy only hands over to one that rises.
+    this.risen = p.risen;
+    if (this.app.library && this.overlay && !this.risen && !p.likeMenu && !checking()) {
+      this.handOver = true;
+      return;
+    }
     this.likeMenu = p.likeMenu;
     if (this.likeMenu) {
       this.at = 0; // the row the keyboard is on
@@ -69,6 +83,12 @@ export default class SpotifyMini extends View {
       this.volume.on("release", (v, cx) => { this.dragVolume = null; this.control("volume", cx, Number(v)); });
     }
     if (checking() || !enabled()) return;
+    if (this.risen) {
+      if (last.app === this.app) Object.assign(this, { player: last.player ?? {}, library: last.library ?? null });
+      this.loadCover(cx, this.player.track?.art);
+      this.volume.set_value(this.player.volume ?? 0);
+      this.rise(cx);
+    }
     if (!this.block) {
       this.focus.focus();
       cx.spawn(async cx => {
@@ -105,12 +125,13 @@ export default class SpotifyMini extends View {
   // A hidden status copy gets no redraw on switch-off. End its loop as soon as the
   // current helper or sleep returns. The next shown render can start one new loop.
   listen(cx) {
-    if (this.listening || !enabled()) return;
-    this.listening = true;
+    if (this.listening && this.listening.app === this.app || !enabled()) return;
+    // Another app chosen in Settings gets a loop of its own at once. The old one ends when its helper answers.
+    const loop = this.listening = { app: this.app };
     cx.spawn(async cx => {
       try {
         await this.refresh(cx);
-        while (enabled()) {
+        while (enabled() && this.listening === loop) {
           if (this.block && !this.player.error) {
             await this.refresh(cx, "wait");
           } else {
@@ -119,6 +140,7 @@ export default class SpotifyMini extends View {
           }
         }
       } finally {
+        if (this.listening !== loop) return;
         this.listening = false;
         this.player = {};
         this.playIntent = null;
@@ -140,15 +162,30 @@ export default class SpotifyMini extends View {
       this.playIntent = null;
       this.revision++;
     }
+    const app = chosen();
+    this.app ??= app;
+    if (this.app !== app) {
+      this.app = app;
+      this.requests.length = 0;
+      this.playIntent = null;
+      this.player = {};
+      this.cover = this.coverRequest = null;
+      this.library = null;
+      this.libraryRead = false;
+      this.editing = false;
+      this.observed = 0;
+      this.revision++;
+    }
     return generation;
   }
 
   async refresh(cx, command = "state") {
     if (!enabled()) return;
-    const revision = this.revision;
+    this.syncTransport();
+    const revision = this.revision, app = this.app;
     const started = Date.now();
     let state;
-    try { state = await spotify(command); }
+    try { state = await ask(app, command); }
     catch (e) { state = { error: message(e) }; }
     const observed = state.observed ?? (state.error ? started : Date.now());
     this.syncTransport();
@@ -159,6 +196,7 @@ export default class SpotifyMini extends View {
     if (intent && (!state.running || state.error || (state.track && state.track.id !== intent.track)))
       this.playIntent = null;
     this.player = this.playIntent ? { ...state, playing: this.playIntent.playing } : state;
+    last = { ...(last.app === app ? last : null), app, player: this.player };
     if (this.volume && this.dragVolume == null) this.volume.set_value(state.volume ?? 0);
     if (this.block) {
       const width = statusWidth(state);
@@ -168,6 +206,7 @@ export default class SpotifyMini extends View {
       }
     } else {
       this.loadCover(cx, state.track?.art);
+      if (app.library && state.running && !this.libraryRead) this.loadLibrary(cx);
     }
     cx.notify();
     return state;
@@ -179,11 +218,12 @@ export default class SpotifyMini extends View {
     this.coverRequest = path;
     this.cover = null;
     if (!path) return;
-    this.coverRetry = Date.now() + 60000;
+    this.coverRetry = Date.now() + this.app.coverRetry;
+    const app = this.app;
     cx.spawn(async cx => {
       const file = appHome() + "/" + path;
       try {
-        if (!await fs.exists(file) && enabled()) await spotify("cover", url, file);
+        if (!await fs.exists(file) && enabled()) await ask(app, "cover", url, file);
         if (!enabled()) return;
         const available = await fs.exists(file);
         if (enabled() && available && this.coverRequest === path) {
@@ -194,8 +234,59 @@ export default class SpotifyMini extends View {
     });
   }
 
-  openPanel() { if (enabled()) run("mod.open", { name: MOD }); }
-  closePanel() { if (this.overlay) closeOverlay(this.overlay); }
+  loadLibrary(cx) {
+    const app = this.app;
+    this.libraryRead = true;
+    cx.spawn(async cx => {
+      let library;
+      try { library = { playlists: (await ask(app, "playlists")).playlists }; }
+      catch (e) { library = { playlists: [], error: message(e) }; }
+      if (!enabled() || this.app !== app) return;
+      this.library = library;
+      if (!library.error) last.library = library;
+      cx.notify();
+    });
+  }
+
+  openPanel() {
+    if (!enabled()) return;
+    if (chosen().library) this.openRisen();
+    else run("mod.open", { name: MOD });
+  }
+
+  area() { return clearArea(globalThis.window?.viewport_size?.(), settings()?.zoom); }
+
+  // The overlay is the whole window but for its rim, and draws nothing beside the player, so that
+  // the player can spring past its size and a click anywhere else lets it sink.
+  openRisen() {
+    const risen = (Number(shared(RISEN)) || 0) + 1;
+    setShared(RISEN, risen);
+    openOverlay({ mod: MOD, kind: "popup", frame: "none", at: { x: RIM, y: RIM }, ...this.area(), props: { risen } });
+  }
+
+  // A spring runs when its target changes, so the player is drawn small once first.
+  rise(cx) {
+    this.up = false;
+    cx.spawn(async cx => {
+      await cx.sleep(16);
+      if (this.sinking) return;
+      this.up = true;
+      cx.notify();
+    });
+  }
+
+  closePanel(cx) {
+    if (!this.overlay) return;
+    if (!this.risen || !cx) { closeOverlay(this.overlay); return; }
+    if (this.sinking) return;
+    this.sinking = true;
+    this.up = false;
+    cx.notify();
+    cx.spawn(async cx => {
+      await cx.sleep(260);
+      closeOverlay(this.overlay);
+    });
+  }
 
   openLikeMenu(track, at, allowToggle = false) {
     if (!enabled() || !this.mac || !track?.startsWith("spotify:track:")) return;
@@ -212,7 +303,7 @@ export default class SpotifyMini extends View {
     cx.notify();
     cx.spawn(async () => {
       try {
-        await spotify("toggle-liked-song", menu.track);
+        await ask(chosen(), "toggle-liked-song", menu.track);
         if (enabled()) notify({ title: "Spotify", body: "Sent like / unlike to Spotify.", timeout: 1800 });
       } catch (e) { if (enabled()) notify({ title: "Spotify", body: message(e), level: "warning" }); }
       finally { this.closePanel(); }
@@ -223,7 +314,7 @@ export default class SpotifyMini extends View {
     if (!enabled() || !this.mac) return;
     this.syncTransport();
     const s = this.player;
-    if (command === "like") {
+    if (command === "like" && !this.app.library) {
       this.openLikeMenu(value ?? s.track?.id);
       return;
     }
@@ -232,7 +323,14 @@ export default class SpotifyMini extends View {
       command = "volume";
     }
     if (["previous", "next", "volume"].includes(command) && !s.running) return;
-    const args = value == null ? [] : [String(value)];
+    let args = value == null ? [] : [String(value)];
+    if (command === "like") {
+      const track = s.track;
+      // A click belongs to the song its heart was drawn for.
+      if (typeof track?.liked !== "boolean" || value && value !== track.id) return;
+      args = [track.id, String(!track.liked)];
+      this.player = { ...s, track: { ...track, liked: !track.liked } };
+    }
     if (command === "playlists") {
       // A first-time Accessibility prompt must not hold up playback commands.
       if (this.desktopAction) {
@@ -243,8 +341,8 @@ export default class SpotifyMini extends View {
       cx.notify();
       cx.spawn(async cx => {
         try {
-          await spotify(command, ...args);
-        } catch (e) { if (enabled()) notify({ title: "Spotify", body: message(e), level: "warning" }); }
+          await ask(this.app, command, ...args);
+        } catch (e) { if (enabled()) notify({ title: this.app.name, body: message(e), level: "warning" }); }
         finally { this.desktopAction = null; cx.notify(); }
       });
       return;
@@ -262,14 +360,14 @@ export default class SpotifyMini extends View {
     } else if (command === "volume") {
       this.player = { ...s, volume: value };
       this.volume?.set_value(value);
-    } else {
+    } else if (command !== "like") {
       this.playIntent = null;
     }
     this.revision++;
     // Slider releases and repeated volume keys can replace an unsent level.
     // Every skip and play/pause press keeps its place in the sequence.
     if (command === "volume" && this.requests.at(-1)?.command === "volume") this.requests.pop();
-    this.requests.push({ command, button, args, intent: playback ? this.playIntent : null });
+    this.requests.push({ app: this.app, command, button, args, intent: playback ? this.playIntent : null });
     cx.notify();
     this.drain(cx);
   }
@@ -284,12 +382,12 @@ export default class SpotifyMini extends View {
         this.pressed = request.button;
         cx.notify();
         try {
-          await spotify(request.command, ...request.args);
+          await ask(request.app, request.command, ...request.args);
         } catch (e) {
           if (!enabled()) break;
           if (generation !== this.syncTransport()) continue;
           if (request.intent && this.playIntent === request.intent) this.playIntent = null;
-          notify({ title: "Spotify", body: message(e), level: "warning" });
+          notify({ title: request.app.name, body: message(e), level: "warning" });
         }
         this.syncTransport();
       }
@@ -319,7 +417,7 @@ export default class SpotifyMini extends View {
       // actually failed to stick on the same track, send one idempotent Pause.
       if (attempt === 2 && !intent.retried && !intent.playing && state?.playing && state.track?.id === intent.track) {
         intent.retried = true;
-        this.requests.push({ command: "pause", button: "toggle", args: [], intent });
+        this.requests.push({ app: this.app, command: "pause", button: "toggle", args: [], intent });
         this.drain(cx);
         return;
       }
@@ -330,7 +428,7 @@ export default class SpotifyMini extends View {
     this.playIntent = null;
     const state = await this.refresh(cx);
     if (revision === this.revision && state?.running && state.playing !== intent.playing)
-      notify({ title: "Spotify", body: intent.playing ? "Spotify did not start playing." : "Spotify did not stay paused.", level: "warning" });
+      notify({ title: this.app.name, body: this.app.name + (intent.playing ? " did not start playing." : " did not stay paused."), level: "warning" });
   }
 
   openUri(uri, cx) {
@@ -342,6 +440,13 @@ export default class SpotifyMini extends View {
       } catch (e) { if (enabled()) notify({ title: "Spotify", body: message(e), level: "warning" }); }
       finally { if (this.likeMenu) this.closePanel(); }
     });
+  }
+
+  openApp() {
+    if (!enabled() || !this.mac) return;
+    const app = this.app;
+    exec("open", ["-b", app.bundle]).then(result => { if (result.code !== 0) throw new Error("Couldn't open " + app.name + "."); })
+      .catch(e => { if (enabled()) notify({ title: app.name, body: message(e), level: "warning" }); });
   }
 
   editPin(cx) {
@@ -391,7 +496,7 @@ export default class SpotifyMini extends View {
     const key = e.keystroke;
     if (key === "escape") {
       if (this.editing) this.endEdit(cx);
-      else this.closePanel();
+      else this.closePanel(cx);
     } else if (this.editing) return;
     else if (key === "up" || key === "down") {
       this.control(key === "up" ? "louder" : "quieter", cx);
@@ -404,24 +509,40 @@ export default class SpotifyMini extends View {
   }
 
   render(cx) {
+    if (this.handOver) {
+      cx.spawn(async cx => {
+        await cx.sleep(0);
+        if (!this.handOver) return;
+        this.handOver = false;
+        closeOverlay(this.overlay);
+        if (enabled()) this.openRisen();
+      });
+      return div().size_0();
+    }
     if (!enabled() || this.disabled) {
       if (this.overlay && !this.closing && !checking()) {
         this.closing = true;
         cx.spawn(async cx => {
           await cx.sleep(0);
           this.closePanel();
-          if (this.disabled) notify({ title: "Spotify Mini is off", body: "Turn it on in Power Tools Settings → Features." });
+          if (this.disabled) notify({ title: "Music player is off", body: "Turn it on in Power Tools Settings → Features." });
         });
       }
       return div().size_0();
     }
     if (!this.likeMenu) this.syncTransport();
-    if (this.block && this.mac && !this.listening && !checking()) cx.spawn(async cx => {
+    if (this.mac && !checking() && (this.listening ? this.listening.app !== this.app : this.block)) cx.spawn(async cx => {
       await cx.sleep(0);
       this.start(cx);
     });
     const t = theme();
     if (this.likeMenu) return likedSongMenu(this, t);
-    return this.block ? statusBar(this, t, shared("names.hidden") === true, cx) : panel(this, t);
+    if (this.block) return statusBar(this, t, shared("names.hidden") === true, cx);
+    if (!this.risen) return panel(this, t);
+    if (!this.sinking && (shared(RISEN) !== this.risen || !this.app.library)) cx.spawn(async cx => {
+      await cx.sleep(0);
+      this.closePanel(cx);
+    });
+    return risingPanel(this, this.area(), statusEdge(layout()));
   }
 }

@@ -1,6 +1,6 @@
 # Spotify Mini
 
-A macOS-only local player for the Power Tools status row. Its playback notification listener in `macos.jxa` is adapted from the MIT-licensed macOS helper in [jeffarese/herdr-spotify](https://github.com/jeffarese/herdr-spotify/blob/4eef56bb58d70e858a52c257936a56b5a57a79cb/mods/spotify/macos.jxa). The upstream notice is in the mod's LICENSE.
+A macOS-only local player for the Power Tools status row, for Spotify or Apple Music ([below](#apple-music)). Its playback notification listener in `macos.jxa` is adapted from the MIT-licensed macOS helper in [jeffarese/herdr-spotify](https://github.com/jeffarese/herdr-spotify/blob/4eef56bb58d70e858a52c257936a56b5a57a79cb/mods/spotify/macos.jxa). The upstream notice is in the mod's LICENSE.
 
 ## Files and state
 
@@ -34,6 +34,19 @@ The Power Tools switch disables the entire feature. Check `spotify_mini` in shar
 The status block's title and tooltip respect Hide Names. The open player shows the content the user selected. Typing a playlist name or pasting a link must never trigger playback. Escape ends the pin form first, and the next one closes the player. Herdr binds Escape to `overlay.close` in every dialog, and a binding runs before `on_key_down`, so `panel()` takes that command with `on_action` while `editing` is set. A click on "Esc" does the same. `endEdit()` gives the keyboard to the player, since the field with it leaves the screen. A press on a button of the player gives it the keyboard too (`toPlayer()`), so Space and the arrows work after a click. A press on a disabled button does not move it. In the pin form a field keeps the keyboard while it has it. Escape still closes the player after another popup was opened over it and closed, and after Tab took the keyboard out of the player: it is then outside the mod. Simulated keys in Herdr 0.1.21’s headless test window covered the form with the keyboard in a field, not a key pressed by hand. Opening or removing a pin only navigates to it or removes its local shortcut. All music commands act on this Mac even in remote project spaces.
 
 Transport commands update the visible play/pause state on press, queue skips in order and coalesce only adjacent pending volume values. A readback runs after dispatch and never holds the input queue. Ignore observations that predate a later action or a newer snapshot. A paused observation without metadata retains the last loaded track. A rendered Pause button sends only Pause. The handler holds its requested state through stale observations and confirms it twice. If the same track is still playing, it can queue one more explicit Pause. Newer input supersedes that check. **Toggle like / unlike** and **My playlists** can require an OS permission dialog and run independently of transport.
+
+## Apple Music
+
+`players.js` holds the two apps and `chosenPlayer()`, which reads `music_player` in shared `powertools.features`. Everything but the helper, the heart, the lower half of the player and how it opens is common. `syncTransport()` notices another choice: it drops the queue, the state and any pending answer. Each listener loop belongs to one app, and `render()` starts one for the new app without waiting up to 20 seconds for the old helper. A queued request keeps the app it was made for.
+
+- `music.jxa` answers as `macos.jxa` does. Read through the PID too. On macOS 27 `com.apple.Music.playerInfo` arrives for each change, along with a copy under `com.apple.iTunes.playerInfo`, and its first note can carry the old state: take a note as a signal, wait 0.2 s and read the app.
+- A streamed song outside the library has a persistent ID that Music may give to another song later, so covers are kept under a hash of title, artist and album. JavaScript for Automation can't read an artwork's raw data. `NSAppleScript` in the same process can, and checks the ID in the same script.
+- `like` sets `favorited` for the expected ID only and reads it back. The heart shows the wanted state until the readback.
+- The player is a popup without a frame over the whole window (`openRisen()`), so that the spring can pass the player's size and a click beside it lets it sink. Herdr keeps a popup 8 px from the window's edges, takes its size in px only, and makes the frame as tall as what the mod draws: `clearArea()`. `statusEdge()` places it over the status block. `mod.open` (the shortcut, the palette) opens the dialog of `mod.json`, whose copy closes itself and opens the popup. Shared `spotify-mini.risen` counts them, and an older one sinks.
+- `rise()` draws it small once, then gives the springs their targets: 360 ms at 0.65 up, 320 ms at 0.82 down. Three narrower shapes behind it have a slightly shorter response, so the middle of the upper edge leads. `overlay.close` from the CLI closes it with no motion.
+- `last`, in memory, is what any copy read last, so that the player opens with the song in it.
+
+Seen in the real window, playing a song outside the library: the status row, the player with cover and playlists, and frames of it rising. Not tried by hand: changing a favorite, playing a playlist, radio and the way down.
 
 ## Trying it
 

@@ -4,7 +4,8 @@ import vm from "node:vm";
 import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 import { readFileSync } from "node:fs";
 import { pinPlaylist, playlistId, readPins } from "./pins.js";
-import { coverAsset, hasStatus, scrollDistance, statusWidth } from "./display.js";
+import { RIM, clearArea, coverAsset, hasStatus, scrollDistance, statusEdge, statusWidth } from "./display.js";
+import { chosenPlayer } from "./players.js";
 
 test("pausing keeps the transport visible while a closed or empty player folds to its launcher", () => {
   const state = { running: true, track: { id: "spotify:track:demo" } };
@@ -254,21 +255,22 @@ const viewScript = readFileSync(new URL("./main.js", import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "").replace("export default class SpotifyMini", "class SpotifyMini");
 
 function controlHarness(options = {}, shared = () => null) {
-  const calls = [], warnings = [], tasks = [], overlays = [], closed = [];
+  const calls = [], warnings = [], tasks = [], overlays = [], closed = [], ran = [];
   const track = { id: "spotify:track:" + id };
   const state = { ok: true, running: true, playing: true, volume: 60, track };
   const viewType = vm.runInNewContext(viewScript + "\nSpotifyMini", {
-    View: class {}, shared: k => k === "powertools.features" ? options : shared(k), layoutOptions: () => ({}), appHome: () => "/demo", statusWidth, run() {},
+    View: class {}, shared: k => k === "powertools.features" ? options : shared(k), layoutOptions: () => ({}), appHome: () => "/demo", statusWidth, coverAsset, chosenPlayer, RIM, clearArea, settings: () => ({}), run: (name, args) => ran.push([name, args]),
+    setShared: (key, value) => { options[key] = value; }, layout: () => ({}),
     openOverlay: overlay => overlays.push(overlay),
     closeOverlay: id => closed.push(id),
     notify: n => warnings.push(n.body),
-    exec: (bin, args) => new Promise(resolve => calls.push({
+    exec: (bin, args) => new Promise(resolve => calls.push({ helper: args[2]?.split("/").at(-1),
       name: bin === "open" ? "open" : args[3], args: bin === "open" ? args : args.slice(4),
       reply: (result = { ok: true }) => resolve({ code: 0, stdout: JSON.stringify(result) }) })),
   });
   const v = Object.assign(new viewType(), { mac: true, block: "spotify-status", player: state, requests: [], generation: 0, revision: 0, observed: 0 });
   const cx = { notify() {}, async sleep() {}, spawn(fn) { tasks.push(fn(cx)); } };
-  return { v, cx, calls, tasks, warnings, state, overlays, closed };
+  return { v, cx, calls, tasks, warnings, state, overlays, closed, ran };
 }
 
 test("the primary heart only offers to open the track, even on repeated presses", async () => {
@@ -673,7 +675,7 @@ test("Tab and Shift+Tab are bound to nothing in the heart's menu, again only whe
   const { likedSongMenu } = functionsFrom(new URL("./views.js", import.meta.url), { div: element, h_flex: element, v_flex: element, svg: element }, ["likedSongMenu"]);
   let bindings = [];
   const v = view(new URL("./main.js", import.meta.url), {
-    likedSongMenu, props: () => ({ overlay: "o1", likeMenu: { track: "spotify:track:" + id, allowToggle: true } }),
+    likedSongMenu, chosenPlayer, props: () => ({ overlay: "o1", likeMenu: { track: "spotify:track:" + id, allowToggle: true } }),
     shared: () => null, layoutOptions: () => ({}), platform: () => "darwin", checking: () => false, theme: () => ({}), keys: () => bindings,
   });
   const cx = { focus_handle: () => ({ focus() {} }), bind_keys: list => bound.push(...list) };
@@ -686,4 +688,187 @@ test("Tab and Shift+Tab are bound to nothing in the heart's menu, again only whe
   bindings = [{ section: "global", keys: "cmd-t", action: "tab.new" }];
   v.init(null, cx);
   assert.equal(bound.length, 4);
+});
+
+// ---- Apple Music
+
+const SONG = { id: "D64C2B93FCA88552", title: "Song", artist: "Band", album: "Album", liked: false, duration: 180, position: 12 };
+const music = () => {
+  const h = controlHarness({ music_player: "apple_music" });
+  h.v.player = { ok: true, running: true, playing: true, volume: 60, track: SONG };
+  return h;
+};
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test("Spotify is the player until Apple Music is chosen", () => {
+  for (const preferences of [null, undefined, {}, { music_player: "spotify" }, { music_player: "other" }])
+    assert.equal(chosenPlayer(preferences).helper, "macos.jxa");
+  assert.equal(chosenPlayer({ music_player: "apple_music" }).helper, "music.jxa");
+});
+
+test("a Music cover is kept under the song's hash, and no other path comes out of its name", () => {
+  assert.equal(coverAsset("music:0123456789abcdef:D64C2B93FCA88552"), "data/spotify-mini/art/music-0123456789abcdef.jpg");
+  for (const art of ["music:../secret:D64C2B93FCA88552", "music:0123456789abcdef:x", "music:0123456789abcdef"]) assert.equal(coverAsset(art), null);
+});
+
+test("the heart changes Music's favorite for the song it was drawn for, and follows each press", async () => {
+  const { v, cx, calls, tasks, overlays } = music();
+  v.control("like", cx, "0000000000000000");
+  assert.equal(calls.length, 0);
+  v.control("like", cx, SONG.id);
+  assert.equal(v.player.track.liked, true);
+  v.control("like", cx);
+  assert.equal(v.player.track.liked, false);
+  assert.deepEqual([calls[0].helper, calls[0].name, ...calls[0].args], ["music.jxa", "like", SONG.id, "true"]);
+  calls[0].reply();
+  await tick();
+  assert.deepEqual([calls[1].name, ...calls[1].args], ["like", SONG.id, "false"]);
+  calls[1].reply({ ok: false, error: "Music did not change the favorite." });
+  await tick();
+  // What Music says then is what shows.
+  assert.equal(calls[2].name, "state");
+  calls[2].reply({ ...v.player, track: { ...SONG, liked: true } });
+  await Promise.all(tasks);
+  assert.equal(v.player.track.liked, true);
+  assert.equal(overlays.length, 0);
+  // A radio station has no favorite.
+  v.player = { ...v.player, track: { ...SONG, liked: null } };
+  v.control("like", cx);
+  assert.equal(calls.length, 3);
+});
+
+test("choosing the other app drops the queue and the old app's answer, and listens to the new one at once", async () => {
+  const options = {};
+  const { v, cx, calls, state, tasks } = controlHarness(options);
+  v.marquees = new Map();
+  v.listen(cx);
+  calls[0].reply(state);
+  await tick();
+  assert.deepEqual([calls[1].helper, calls[1].name], ["macos.jxa", "wait"]);
+  options.music_player = "apple_music";
+  v.syncTransport();
+  assert.equal(v.player.track, undefined);
+  v.listen(cx);
+  v.listen(cx);
+  assert.equal(calls.length, 3);
+  assert.deepEqual([calls[2].helper, calls[2].name], ["music.jxa", "state"]);
+  calls[2].reply({ ok: true, running: true, playing: true, track: SONG });
+  await tick();
+  assert.equal(calls[3].name, "wait");
+  // The old wait ends last. Its answer changes nothing and its loop does not go on.
+  calls[1].reply(state);
+  await tick();
+  assert.equal(v.player.track.id, SONG.id);
+  assert.equal(calls.length, 4);
+  options.spotify_mini = false;
+  calls[3].reply(state);
+  await Promise.all(tasks);
+  assert.equal(v.listening, false);
+});
+
+test("queued presses go to the app they were made for only", async () => {
+  const options = {};
+  const { v, cx, calls, tasks } = controlHarness(options);
+  v.control("next", cx);
+  v.control("next", cx);
+  options.music_player = "apple_music";
+  calls[0].reply();
+  await tick();
+  assert.deepEqual(calls.map(c => [c.helper, c.name]), [["macos.jxa", "next"], ["music.jxa", "state"]]);
+  calls[1].reply({ ok: true, running: false });
+  await Promise.all(tasks);
+});
+
+test("Spotify opens the dialog and Apple Music a player that rises, which sinks before it closes", async () => {
+  const spotify = controlHarness();
+  spotify.v.openPanel();
+  assert.equal(spotify.ran[0][0], "mod.open");
+  assert.equal(spotify.overlays.length, 0);
+  const { v, cx, overlays, closed, ran } = music();
+  v.openPanel();
+  assert.equal(ran.length, 0);
+  assert.equal(overlays[0].kind, "popup");
+  assert.deepEqual(clearArea({ width: 1470, height: 922 }, 2), { width: 719, height: 445 });
+  assert.equal(overlays[0].props.risen, 1);
+  Object.assign(v, { overlay: "o1", risen: 1 });
+  const tasks = [], slow = [];
+  const own = { notify() {}, sleep: () => new Promise(resolve => slow.push(resolve)), spawn(fn) { tasks.push(fn(own)); } };
+  v.rise(own);
+  assert.equal(v.up, false);
+  slow.shift()();
+  await tasks[0];
+  assert.equal(v.up, true);
+  v.closePanel(own);
+  v.closePanel(own);
+  assert.deepEqual([v.up, closed.length, slow.length], [false, 0, 1]);
+  slow.shift()();
+  await Promise.all(tasks);
+  assert.deepEqual(closed, ["o1"]);
+});
+
+test("the player rises over the status block, whatever follows the block in its row", () => {
+  const block = (px, more) => ({ type: "block", size: { px }, ...more });
+  const status = { content: { mod: "spotify-mini", props: { statusBlock: "spotify-status" } } };
+  const tree = (...row) => ({ type: "row", children: [{ type: "column", children: [{ type: "row", children: row }] }] });
+  assert.equal(statusEdge(tree(block(9), block(32, status), block(58), block(34))), 92);
+  assert.equal(statusEdge(tree(block(32, status), block(58, { hidden: true }), block(34))), 34);
+  assert.equal(statusEdge(tree(block(58))), null);
+  assert.equal(statusEdge(tree(block(32, { ...status, hidden: true }), block(58))), null);
+});
+
+const musicHelper = readFileSync(new URL("./music.jxa", import.meta.url), "utf8");
+function musicApp({ closed = false, gone = false, radio = false, stuck = false } = {}) {
+  const fail = errorNumber => { throw Object.assign(new Error("Can't get object."), { errorNumber }); };
+  const byBundle = [];
+  let liked = false;
+  const track = {
+    persistentID: () => gone ? fail(-2700) : SONG.id, name: () => radio ? "Station" : "Song",
+    artist: () => radio ? fail(-1728) : "Band", album: () => radio ? fail(-1728) : "Album", duration: () => radio ? fail(-1728) : 180,
+    get favorited() { return () => radio ? fail(-1728) : liked; }, set favorited(value) { if (!stuck) liked = value; },
+  };
+  const app = { playerState: () => gone ? fail(-2700) : "playing", playerPosition: () => 12, soundVolume: () => 40,
+    currentStreamTitle: () => radio ? "On air" : null, currentTrack: track,
+    userPlaylists: { name: () => ["Music", "Mine", "Top 25"], persistentID: () => ["A", "B", "C"].map(c => c.repeat(16)),
+      specialKind: () => ["Music", "none", "none"], smart: () => [false, false, true] },
+    subscriptionPlaylists: { name: () => ["Added"], persistentID: () => ["D".repeat(16)] } };
+  let now = 0;
+  const ctx = vm.createContext({ ObjC: { import() {}, unwrap: s => s }, Date: { now: () => now += 50 },
+    $: { NSWorkspace: {}, NSDefaultRunLoopMode: "", NSDate: { dateWithTimeIntervalSinceNow() {} }, NSRunLoop: { currentRunLoop: { runModeBeforeDate() {} } },
+      NSRunningApplication: { runningApplicationsWithBundleIdentifier: () => ({ count: closed ? "0" : "1", objectAtIndex: () => ({ processIdentifier: "42", isTerminated: false }) }) } },
+    Application(target) { if (target !== 42) byBundle.push(target); return app; } });
+  vm.runInContext(musicHelper, ctx);
+  return { send: (...args) => JSON.parse(ctx.run(args)), byBundle, liked: () => liked };
+}
+
+test("reading Music goes through its process and never starts it", () => {
+  const open = musicApp();
+  const { track, ...state } = open.send("state");
+  assert.deepEqual([state.running, state.playing, state.volume], [true, true, 40]);
+  assert.deepEqual([track.id, track.title, track.liked, track.duration], [SONG.id, "Song", false, 180]);
+  assert.match(coverAsset(track.art), /music-/);
+  for (const options of [{ closed: true }, { gone: true }]) {
+    const app = musicApp(options);
+    assert.equal(app.send("state").running, false);
+    assert.deepEqual(app.byBundle, []);
+  }
+  assert.deepEqual(musicApp({ closed: true }).send("playlists").playlists, []);
+});
+
+test("a radio station shows the song of its stream, with no favorite and no length", () => {
+  const { track } = musicApp({ radio: true }).send("state");
+  assert.deepEqual([track.title, track.artist, track.liked, track.duration], ["On air", "", null, 0]);
+});
+
+test("the helper changes the favorite of the expected song only, and says when Music did not", () => {
+  const app = musicApp();
+  assert.match(app.send("like", "0".repeat(16), "true").error, /track changed/);
+  assert.equal(app.liked(), false);
+  assert.equal(app.send("like", SONG.id, "true").ok, true);
+  assert.equal(app.liked(), true);
+  assert.match(musicApp({ stuck: true }).send("like", SONG.id, "true").error, /did not change/);
+});
+
+test("the playlists are the person's own and the added ones, without Music's library and smart ones", () => {
+  assert.deepEqual(musicApp().send("playlists").playlists.map(p => p.name), ["Added", "Mine"]);
+  assert.match(musicApp().send("play-playlist", "x").error, /Unknown playlist/);
 });

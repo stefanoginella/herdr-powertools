@@ -15,6 +15,8 @@ const savedExtensions = () => {
   const extensions = shared(EXTERNAL_EXTENSIONS);
   return Array.isArray(extensions) ? extensions.join(", ") : "";
 };
+// The apps spotify-mini can control, by the values its players.js reads.
+const MUSIC_PLAYERS = [["spotify", "Spotify"], ["apple_music", "Apple Music"]];
 const DIR = "quick-actions.scriptDir", TIMEOUT = "quick-actions.timeoutMin";
 // Whether tabs-names labels its Editor, Files, Search and Git buttons: off unless true.
 const TOOLBAR_LABELS = "tabs-names.toolbarLabels";
@@ -336,6 +338,12 @@ export default class PowerToolsSettings extends View {
         h_flex().gap(6).items_center().child(div().w(130).child(input(t, this.birthday)))
           .child(button(t, "save-birthday", "Apply", cx => this.saveBirthday(cx)))));
     }
+    const music = [];
+    if (this.platform === "macos" && this.available?.spotify_mini && prefs.spotify_mini !== false) {
+      music.push(row(t, "Music app", "The app the status bar and the player control on this Mac.",
+        segmented(t, "music-player", MUSIC_PLAYERS, prefs.music_player === "apple_music" ? "apple_music" : "spotify",
+          value => this.setFeature("music_player", value))));
+    }
     return v_flex().w_full().gap(22)
       .child(v_flex().w_full().child(heading(t, "Sidebar")).child(card(t, [
         feature("agent_usage", "Agent Usage", "Show the widget and check usage limits."),
@@ -351,7 +359,8 @@ export default class PowerToolsSettings extends View {
       .child(v_flex().w_full().child(heading(t, "Tabs and pane headers")).child(card(t, tabs))
         .when(festive && Boolean(this.birthdayError), el => el.child(caption(t, this.birthdayError, t.ansi1))))
       .child(v_flex().w_full().child(heading(t, "Status bar")).child(card(t, [
-        feature("spotify_mini", "Spotify Mini", "Show playback controls and enable the player and its shortcuts."),
+        feature("spotify_mini", "Music player", "Show playback controls and enable the player and its shortcuts."),
+        ...music,
       ])).child(caption(t, "Turning a feature off stops its background work across layouts. Commands already running can finish.")));
   }
 

@@ -5,6 +5,8 @@ export function statusWidth(state) {
 }
 
 export function coverAsset(url) {
+  const music = /^music:([0-9a-f]{16}):[0-9A-F]{16}$/.exec(url || "");
+  if (music) return "data/spotify-mini/art/music-" + music[1] + ".jpg";
   const match = /^https:\/\/i\.scdn\.co\/image\/([a-fA-F0-9]{40})$/.exec(url || "");
   return match ? "data/spotify-mini/art/" + match[1].toLowerCase() + ".jpg" : null;
 }
@@ -39,3 +41,25 @@ export function hasStatus(tree, values, mod) {
   };
   return shown(tree);
 }
+
+// How far the right end of the status block is from the window's: the fixed widths of what follows
+// it in its row. null in a layout without the block, or where it is hidden.
+export function statusEdge(tree) {
+  let edge = null;
+  const visit = node => {
+    const children = node?.children ?? [];
+    const at = node?.type === "row" ? children.findIndex(child => child.content?.props?.statusBlock && !child.hidden) : -1;
+    if (at >= 0) edge = children.slice(at + 1).filter(child => !child.hidden).reduce((sum, child) => sum + (child.size?.px ?? 0), 0);
+    else children.forEach(visit);
+  };
+  visit(tree);
+  return edge;
+}
+
+// Herdr keeps a popup this far from the edges of the window. A popup's width and height are px, and
+// its mod has to be given the height too: the frame is only as tall as what the mod draws.
+export const RIM = 8;
+export const clearArea = (viewport, zoom) => ({
+  width: Math.max(400, (viewport?.width ?? 1280) / (zoom || 1) - 2 * RIM),
+  height: Math.max(300, (viewport?.height ?? 800) / (zoom || 1) - 2 * RIM),
+});

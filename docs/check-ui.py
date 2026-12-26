@@ -60,7 +60,7 @@ ICONS = {
 NAMES = """Agent Usage|Agents Sidebar|Back and Forward|Database Explorer|File Editor|File Explorer|Git Diff|Git Panel
 Go To|Go to File|Hide Names|Holiday Goodies|Machine Stats|Power Tools Settings|Power Tools|Project Search|Quick Actions
 Spaces Sidebar|Spotify Mini|Git|VS Code|Visual Studio Code|Finder|Trash|Recycle Bin|Docker Compose|Docker|Claude Code
-Claude|Codex|Copilot|Spotify|Herdr|Markdown|Pi|Agy|Antigravity|Mistral Vibe|Mistral|Gemini|Pro Lite|AI Credits|Adminer
+Claude|Codex|Copilot|Spotify|Apple Music|Music|Herdr|Markdown|Pi|Agy|Antigravity|Mistral Vibe|Mistral|Gemini|Pro Lite|AI Credits|Adminer
 Mailpit|Anthropic|Keybinds|Mac|Windows|Linux|Node.js|Python|Geist Mono|JetBrains Mono|Enter|Escape|Esc|Cmd|Ctrl|Alt
 Option|Shift|Page Up|Page Down""".replace("\n", "|").split("|")
 NAME = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(NAMES, key=len, reverse=True))) + r")\b")
