@@ -2,7 +2,8 @@
 // remotes, hub, forge, kind, … } }. `branch` is the one HEAD is on (null: detached) and `head` its
 // commit, as the panel showed them; `remotes` the remotes' names; `hub` the repository's
 // address on GitHub or GitLab, or null, and `forge` which of them (forge.js). `kind` says what was clicked, and what else is there:
-//   "commit": { sha, subject, branches?, selected?, run? }  run: its workflow run or pipeline;
+//   "commit": { sha, subject, branches?, switches?, selected?, run? }  run: its workflow run or pipeline;
+//                                               switches: the branches to switch to (main.js, switches());
 //                                               selected: the other commit selected in the graph
 //   "branch": { name, sha, upstream, remote, remoteBranch, ahead, behind, gone, pr? }
 //   "remote": { name ("origin/x"), sha, remote, short, local }   local: a local branch has that name
@@ -86,8 +87,21 @@ function rows(m) {
     else for (const name of branches) out.push({ ...copy(`Copy ${name}`, name), tip: name });
     // What changed between the commit selected in the graph and this one, opened in Git Diff.
     if (m.selected && m.selected !== m.sha) out.push({ label: "Compare with selected commit", icon: "graph", rule: true, away: true, act: ask({ op: "compare", sha: m.sha, with: m.selected, tab: m.tab, refocus: m.refocus === true }) });
+    // The commit is the tip that was shown: a branch that moved since is not switched to. A branch open in
+    // another worktree can't be switched to here, so its checkout is offered in that place.
+    const switches = m.switches ?? [];
+    switches.forEach((b, i) => {
+      const named = branches.length > 1 || b.remote, row = named ? { rule: i === 0, tip: b.name } : { rule: i === 0 };
+      if (b.checkedOut) out.push({ ...row, label: named ? `Go to open checkout of ${b.name}` : "Go to open checkout", icon: "open", act: ask({ op: "open-checkout", branch: b.name }) });
+      else out.push({
+        ...row, label: named ? `Switch to ${b.name}` : "Switch to branch", icon: "check",
+        act: ask(b.remote
+          ? { op: "pick-branch", row: b.remote, expect: { ...here, refs: [[b.remote.ref, m.sha]] } }
+          : { op: "switch", branch: b.name, expect: { refs: [[`refs/heads/${b.name}`, m.sha]] } }),
+      });
+    });
     // At the commit HEAD is on, a new branch can be switched to without touching a file.
-    out.push({ label: "New branch here…", icon: "branch", rule: true, away: true, act: naming({ what: "branch", at: m.sha, go: m.sha === m.head }) });
+    out.push({ label: "New branch here…", icon: "branch", rule: !switches.length, away: true, act: naming({ what: "branch", at: m.sha, go: m.sha === m.head }) });
     out.push({ label: "New tag here…", icon: "tag", away: true, act: naming({ what: "tag", at: m.sha }) });
     if (m.hub) out.push(web(`Open commit on ${WORDS.name}`, links.commit(m.hub, m.sha), true));
     if (m.run?.state === "fail" && m.run.id) out.push({ label: `Show ${WORDS.step}…`, icon: "graph", away: true, act: ask({ op: "failure", run: m.run }) });

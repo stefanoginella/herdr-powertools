@@ -825,11 +825,15 @@ export default class GitPanel extends View {
     } });
   }
 
+  // The local branch that tracks this remote one: the one of the same name first.
+  trackingOf(r) {
+    return this.heads.find((h) => h.upstream === r.name && h.name === r.branch) ?? this.heads.find((h) => h.upstream === r.name);
+  }
+
   async pickBranch(r, cx) {
     const row = r.row;
     const local = row.remote
-      ? this.heads.find((h) => h.upstream === row.name && h.name === row.branch)
-        ?? this.heads.find((h) => h.upstream === row.name)
+      ? this.trackingOf(row)
       : this.heads.find((h) => h.name === row.name);
     if (local?.name === this.status.branch) return;
     if (local?.checkedOut) {
@@ -1257,6 +1261,23 @@ export default class GitPanel extends View {
     if (this.root && any(all)) openOverlay({ mod: MOD, kind: "popup", width: m.kind === "repos" ? 381 : 268, height: height(all), props: { menu: all } });
   }
 
+  // What the menu of a commit offers to switch to: { name, checkedOut } for a local branch, and
+  // { name, remote } for a remote one, where `name` is the branch it leads to and `remote` its row for
+  // pickBranch(). Not the branch HEAD is on, and nothing twice. A remote branch that no local one tracks
+  // is left out when its name is taken: Git could not make the local branch.
+  switches(pills) {
+    const out = [], seen = new Set([this.status.branch]);
+    const add = (h, more) => { if (!seen.has(h.name)) { seen.add(h.name); out.push({ name: h.name, checkedOut: Boolean(h.checkedOut), ...more }); } };
+    const named = (kind, list) => pills.filter((p) => p.kind === kind).map((p) => list.find((x) => x.name === p.name)).filter(Boolean);
+    for (const h of named("head", this.heads)) add(h);
+    for (const r of named("remote", this.remotes)) {
+      const remote = { name: r.name, branch: r.branch, ref: `refs/remotes/${r.name}`, remote: true }, local = this.trackingOf(r);
+      if (local) add(local, { remote });
+      else if (!this.heads.some((h) => h.name === r.branch)) add({ name: r.name }, { remote });
+    }
+    return out;
+  }
+
   // The menu of a row of the graph: on a right-click, and on M while the keyboard is on it. `pills`: what
   // points at the commit, in the list the row is from.
   rowMenu(sha, pills, refocus) {
@@ -1266,7 +1287,7 @@ export default class GitPanel extends View {
     const branches = (pills ?? []).filter(branchPill).map((p) => p.name);
     // The commit selected, when it is another one: the menu offers to compare the two.
     const selected = this.sel?.kind === "commit" && this.sel.sha !== sha && this.index.has(this.sel.sha) ? this.sel.sha : null;
-    this.menu({ kind: "commit", sha, subject: c.subject, branches, selected, run: this.hub?.runs?.[sha] ?? null }, refocus);
+    this.menu({ kind: "commit", sha, subject: c.subject, branches, switches: this.switches(pills ?? []), selected, run: this.hub?.runs?.[sha] ?? null }, refocus);
   }
 
   // The pane of `mod` in the focused tab takes what was left for it in shared state, or one
@@ -1665,7 +1686,7 @@ export default class GitPanel extends View {
           const ref = `refs/remotes/${r.name}`;
           const to = (cx) => this.ask({ op: "pick-branch", row: { ...r, ref, remote: true }, expect: { branch: st.branch, refs: [[ref, r.sha]] } }, cx);
           // Looked for when it is asked: a repository can have thousands of these rows.
-          const local = () => this.heads.find((h) => h.upstream === r.name && h.name === r.branch) ?? this.heads.find((h) => h.upstream === r.name);
+          const local = () => this.trackingOf(r);
           // Its local branch is the one checked out: there is nowhere to switch to.
           const here = (tracking) => Boolean(tracking && tracking.name === st.branch);
           line(id, {
