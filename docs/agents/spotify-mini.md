@@ -37,7 +37,7 @@ Transport commands update the visible play/pause state on press, queue skips in 
 
 ## The apps
 
-`players.js` holds the apps and `chosenPlayer()`, which reads `music_player` in shared `powertools.features`. The player, the status row, the keys and the queue are the same for every app. An app is an entry there, a helper script that answers `state`, `wait`, `cover` and the transport commands as `macos.jxa` does, and a set of colors in `views.js`. Settings lists the choices in its own `MUSIC_PLAYERS`. `heart` says whether the heart shows and changes a favorite or opens the menu, and `playlists` whether the helper lists them or the person pins links.
+`players.js` holds the apps and `chosenPlayer()`, which reads `music_player` in shared `powertools.features`. The player, the status row, the keys and the queue are the same for every app. An app is an entry there, a helper script that answers `state`, `wait`, `cover` and the transport commands as `macos.jxa` does, and a set of colors in `views.js`. Settings lists the choices in its own `MUSIC_PLAYERS`. `like` says whether a star shows and changes a favorite, as in Music, or a heart opens the menu, and `playlists` whether the helper lists them or the person pins links.
 
 Only the chosen app is asked and commanded. `syncTransport()` notices another choice: it drops the queue, the state, the turn of a command that is still waiting (`sending`) and any pending answer or error. Each listener loop belongs to one app, and `render()` starts one for the new app at once. The old helper's last wait can still run for up to 20 seconds. It is passive, and its answer is dropped. `openUri()` and the heart's menu are Spotify's own and do nothing while another app is chosen.
 
@@ -49,7 +49,7 @@ Only the chosen app is asked and commanded. `syncTransport()` notices another ch
 
 - `music.jxa` reads through the PID too. On macOS 27 `com.apple.Music.playerInfo` arrives for each change, along with a copy under `com.apple.iTunes.playerInfo`, and its first note can carry the old state: take a note as a signal, wait 0.2 s and read the app.
 - A streamed song outside the library has a persistent ID that Music may give to another song later, so covers are kept under a hash of title, artist and album. JavaScript for Automation can't read an artwork's raw data. `NSAppleScript` in the same process can, and checks the ID in the same script.
-- `like` sets `favorited` for the expected ID only and reads it back. The heart shows the wanted state until the readback.
+- `like` sets `favorited` for the expected ID only and reads it back. The star shows the wanted state until the readback.
 
 In the sandbox, with stand-ins for both helpers: the player of each app at zoom 1 and 1.6, the pin form with an error, the volume, the shortcut's command opening and closing it, another app chosen with the player open (only the new one's helper ran), and the switch off with it open (it closed, and neither helper ran). In the real window with the Music app: a song outside the library, its cover and the playlists. Not tried by hand: changing a favorite, playing a playlist and radio.
 

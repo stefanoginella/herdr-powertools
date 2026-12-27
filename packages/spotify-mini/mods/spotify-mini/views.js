@@ -37,7 +37,7 @@ const STATUS_SCROLL_PAUSE_MS = 2000;
 const file = name => "mods/spotify-mini/" + name + ".svg";
 const icon = (name, size) => svg(file(name)).size(size).flex_none();
 const label = (text, size, color) => div().min_w(0).truncate().text_size(size).text_color(color).child(text);
-const canLike = (v, s) => v.app?.heart === "favorite" ? typeof s.track?.liked === "boolean" : Boolean(s.track?.id?.startsWith("spotify:track:"));
+const canLike = (v, s) => v.app?.like === "favorite" ? typeof s.track?.liked === "boolean" : Boolean(s.track?.id?.startsWith("spotify:track:"));
 const likeTip = "Save song in Spotify · Right-click for like / unlike";
 // A key as Herdr's own labels write it ("ctrl-cmd-p": "⌃⌘P"). `mac` is the view's: the local OS.
 function globalChord(command, bindings, mac) {
@@ -125,15 +125,15 @@ function button(t, id, title, action, { glyph, size = 24, primary = false, disab
 
 function controls(v, t, small) {
   const s = v.player;
-  const favorite = v.app?.heart === "favorite", liked = Boolean(favorite && s.track?.liked);
+  const favorite = v.app?.like === "favorite", liked = Boolean(favorite && s.track?.liked);
   const group = h_flex().items_center().gap(small ? 1 : 6).flex_none();
   const items = [
     ["previous", "previous", "Previous track", "left", !s.running],
     ["toggle", s.playing ? "pause" : "play", s.playing ? "Pause" : "Play", "space", false],
     ["next", "next", "Next track", "right", !s.running],
-    ["like", liked ? "like-filled" : "like", !favorite ? likeTip : liked ? "Remove from favorites" : "Add to favorites", "l", !canLike(v, s)],
+    ["like", !favorite ? "like" : liked ? "star-filled" : "star", !favorite ? likeTip : liked ? "Remove from favorites" : "Add to favorites", "l", !canLike(v, s)],
   ];
-  // It evens the heart out on the other side, so Play is in the middle.
+  // It evens the heart or star out on the other side, so Play is in the middle.
   if (!small) group.child(button(t, "volume", v.volumeShown ? "Hide volume" : "Volume (" + ["up", "down"].map(k => formatShortcut(k, v.mac)).join(" / ") + ")", cx => v.toggleVolume(cx),
     { glyph: "volume", size: 36, pressed: v.volumeShown, press: toPlayer(v), name: "Volume", disabled: !v.mac || !s.running }));
   const bindings = keys();

@@ -285,7 +285,7 @@ export default class SpotifyMini extends View {
   }
 
   openLikeMenu(track, at, allowToggle = false) {
-    if (!enabled() || !this.mac || chosen().heart !== "menu" || !track?.startsWith("spotify:track:")) return;
+    if (!enabled() || !this.mac || chosen().like !== "menu" || !track?.startsWith("spotify:track:")) return;
     openOverlay({
       mod: MOD, kind: "popup", at, width: 242, height: allowToggle ? 74 : 43,
       props: { likeMenu: { track, allowToggle, inPlayer: !this.block } },
@@ -294,7 +294,7 @@ export default class SpotifyMini extends View {
 
   toggleLikedSong(cx) {
     const menu = this.likeMenu;
-    if (!enabled() || !this.mac || chosen().heart !== "menu" || this.desktopAction || !menu?.allowToggle || !menu.track?.startsWith("spotify:track:")) return;
+    if (!enabled() || !this.mac || chosen().like !== "menu" || this.desktopAction || !menu?.allowToggle || !menu.track?.startsWith("spotify:track:")) return;
     this.desktopAction = "toggle-liked-song";
     cx.notify();
     cx.spawn(async () => {
@@ -310,7 +310,7 @@ export default class SpotifyMini extends View {
     if (!enabled() || !this.mac) return;
     this.syncTransport();
     const s = this.player;
-    if (command === "like" && this.app.heart === "menu") {
+    if (command === "like" && this.app.like === "menu") {
       this.openLikeMenu(value ?? s.track?.id);
       return;
     }
@@ -554,7 +554,7 @@ export default class SpotifyMini extends View {
     });
     const t = theme();
     if (this.likeMenu) {
-      if (chosen().heart !== "menu") this.closeSoon(cx);
+      if (chosen().like !== "menu") this.closeSoon(cx);
       return likedSongMenu(this, t);
     }
     return this.block ? statusBar(this, t, shared("names.hidden") === true, cx) : panel(this, t);

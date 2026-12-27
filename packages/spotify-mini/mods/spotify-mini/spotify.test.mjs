@@ -512,7 +512,7 @@ test("Escape ends the edit of a pin before it closes the player, and a press on 
 const LIGHT = { foreground: "#1b1b1e", chrome: "#f1f1ee" }, DARK = { foreground: "#eeeeef", chrome: "#101114" };
 /** What views.js draws: `draw(name, …)` calls that function and gives each text its color, `fields` the colors a field gets, `controls` those of a control, and `colors` every color there is. */
 function painted() {
-  const seen = { texts: {}, fields: [], controls: new Map(), colors: new Set() };
+  const seen = { texts: {}, fields: [], controls: new Map(), colors: new Set(), icons: new Set() };
   const element = () => {
     const own = {};
     const el = new Proxy({}, { get: (_, method) => (...args) => {
@@ -529,7 +529,7 @@ function painted() {
   const C = { hasKeyboard: () => false, message: (t, text, error) => { seen.texts[text] = { ink: error ? t.ansi1 : t.dim }; return element(); },
     field: (t, _state, o) => { seen.fields.push({ ...t, error: o.error }); return element(); }, icon: element,
     control: (t, id, _action, o) => { seen.controls.set(id, t); o.hover(element()); return element(); } };
-  const views = functionsFrom(new URL("./views.js", import.meta.url), { C, div: element, h_flex: element, v_flex: element, svg: element, image: element,
+  const views = functionsFrom(new URL("./views.js", import.meta.url), { C, div: element, h_flex: element, v_flex: element, svg: path => { seen.icons.add(path); return element(); }, image: element,
     Slider: slider, SliderTrack: slider, SliderIndicator: slider, SliderThumb: slider, keys: () => [], settings: () => ({}), window: () => ({}), scrollDistance, formatShortcut: () => "" },
   ["panel", "statusBar", "likedSongMenu"]);
   const { v, cx } = controlHarness();
@@ -710,7 +710,7 @@ test("a Music cover is kept under the song's hash, and no other path comes out o
   for (const art of ["music:../secret:D64C2B93FCA88552", "music:0123456789abcdef:x", "music:0123456789abcdef"]) assert.equal(coverAsset(art), null);
 });
 
-test("the heart changes Music's favorite for the song it was drawn for, and follows each press", async () => {
+test("the star changes Music's favorite for the song it was drawn for, and follows each press", async () => {
   const { v, cx, calls, tasks, overlays } = music();
   v.control("like", cx, "0000000000000000");
   assert.equal(calls.length, 0);
@@ -734,6 +734,18 @@ test("the heart changes Music's favorite for the song it was drawn for, and foll
   v.player = { ...v.player, track: { ...SONG, liked: null } };
   v.control("like", cx);
   assert.equal(calls.length, 3);
+});
+
+test("Music's favorite is a star, filled when it is one, and Spotify keeps its heart", () => {
+  const glyphs = (app, liked) => {
+    const p = painted();
+    Object.assign(p.v, { app: PLAYERS[app], player: { running: true, track: { ...SONG, id: app === "spotify" ? "spotify:track:" + id : SONG.id, liked } } });
+    p.draw("panel", DARK);
+    return [...p.icons].filter(path => /like|star/.test(path)).map(path => path.split("/").at(-1));
+  };
+  assert.deepEqual(glyphs("apple_music", false), ["star.svg"]);
+  assert.deepEqual(glyphs("apple_music", true), ["star-filled.svg"]);
+  assert.deepEqual(glyphs("spotify", undefined), ["like.svg"]);
 });
 
 test("choosing the other app drops the queue and the old app's answer, and listens to the new one at once", async () => {
