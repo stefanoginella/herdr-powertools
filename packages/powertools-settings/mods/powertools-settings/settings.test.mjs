@@ -353,7 +353,7 @@ test("Features switches share choices across layouts and keep the interval throu
     segmented: (_t, id, choices, value, click) => controls.set(id, { choices, value, click }),
   });
   const keys = ["machine_stats", "spotify_mini", "agent_usage", "container_discovery", "agent_tasks", "issues", "holiday_goodies"];
-  mod.available = Object.fromEntries(keys.map(k => [k, true]));
+  mod.available = { ...Object.fromEntries(keys.map(k => [k, true])), music_player: true };
   mod.platform = "macos";
   mod.features({});
   const refresh = controls.get("stats-refresh");
@@ -373,6 +373,13 @@ test("Features switches share choices across layouts and keep the interval throu
   app.click("apple_music");
   mod.features({});
   assert.equal(controls.get("music-player").value, "apple_music");
+  // An older Spotify Mini has no choice of the app.
+  controls.clear();
+  mod.available.music_player = false;
+  mod.features({});
+  assert.deepEqual([controls.has("feature-spotify_mini"), controls.has("music-player")], [true, false]);
+  mod.available.music_player = true;
+  mod.features({});
   for (const k of keys) {
     const control = controls.get("feature-" + k);
     assert.ok(control.on);

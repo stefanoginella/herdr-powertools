@@ -266,16 +266,17 @@ export default class PowerToolsSettings extends View {
   findUsage(cx) {
     const present = (file, mod = "agent-usage") => readTextFile(`${appHome()}/mods/${mod}/${file}`).then(text => text != null, () => false);
     cx.spawn(async cx => {
-      const [installed, claude, pi, spotify, stats, spaces, simple, forecast, database, list, issues, goodies, mistral] = await Promise.all([
+      const [installed, claude, pi, spotify, stats, spaces, simple, forecast, database, list, issues, goodies, players, mistral] = await Promise.all([
         present("mod.json"), present("claude-statusline.mjs"), present("pi-quotas.js"),
         present("mod.json", "spotify-mini"), present("mod.json", "machine-stats"), present("mod.json", "spaces-sidebar"), present("compact.js"),
         present("forecast-schedule.js"), present("mod.json", "database-explorer"), present("mod.json", "mark-agents-unread"),
-        present("mod.json", "issues"), present("mod.json", "holiday-goodies"), supportsMistral(readTextFile, `${appHome()}/mods/agent-usage`),
+        present("mod.json", "issues"), present("mod.json", "holiday-goodies"), present("players.js", "spotify-mini"), supportsMistral(readTextFile, `${appHome()}/mods/agent-usage`),
       ]);
       // Agent tasks are drawn by the agents list, or by the spaces sidebar under its spaces.
       this.available = {
         agent_usage: installed,
         spotify_mini: spotify,
+        music_player: spotify && players, // an older Spotify Mini has no choice
         machine_stats: stats,
         container_discovery: spaces,
         space_git: spaces,
@@ -354,7 +355,7 @@ export default class PowerToolsSettings extends View {
           .child(button(t, "save-birthday", "Apply", cx => this.saveBirthday(cx)))));
     }
     const music = [];
-    if (this.platform === "macos" && this.available?.spotify_mini && prefs.spotify_mini !== false) {
+    if (this.platform === "macos" && this.available?.spotify_mini && this.available.music_player && prefs.spotify_mini !== false) {
       music.push(row(t, "Music app", "The app the status bar and the player control on this Mac.",
         segmented(t, "music-player", MUSIC_PLAYERS, musicPlayer(prefs),
           value => this.setMusicPlayer(value))));

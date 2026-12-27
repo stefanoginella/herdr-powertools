@@ -916,7 +916,7 @@ test("the player is over the status block, whatever follows the block in its row
 });
 
 const musicHelper = readFileSync(new URL("./music.jxa", import.meta.url), "utf8");
-function musicApp({ closed = false, gone = false, radio = false, stuck = false, skips = false } = {}) {
+function musicApp({ closed = false, gone = false, radio = false, stuck = false, skips = false, moves = 0 } = {}) {
   const fail = errorNumber => { throw Object.assign(new Error("Can't get object."), { errorNumber }); };
   const byBundle = [];
   let liked = false;
@@ -934,9 +934,11 @@ function musicApp({ closed = false, gone = false, radio = false, stuck = false, 
   });
   const app = { playerState: () => gone ? fail(-2700) : "playing", playerPosition: () => 12, soundVolume: () => 40,
     currentStreamTitle: () => radio ? "On air" : null, currentTrack: current,
-    userPlaylists: { name: () => ["Music", "Mine", "Top 25"], persistentID: () => ["A", "B", "C"].map(c => c.repeat(16)),
+    // With `moves` that many reads of the names come after Music took the first playlist away.
+    userPlaylists: { name: () => { if (moves-- > 0) lists.push(lists.shift()); return ["Music", "Mine", "Top 25"]; }, persistentID: () => lists.map(c => c.repeat(16)),
       specialKind: () => ["Music", "none", "none"], smart: () => [false, false, true] },
     subscriptionPlaylists: { name: () => ["Added"], persistentID: () => ["D".repeat(16)] } };
+  const lists = ["A", "B", "C"];
   let now = 0;
   const ctx = vm.createContext({ ObjC: { import() {}, unwrap: s => s }, Date: { now: () => now += 50 },
     $: { NSWorkspace: {}, NSDefaultRunLoopMode: "", NSDate: { dateWithTimeIntervalSinceNow() {} }, NSRunLoop: { currentRunLoop: { runModeBeforeDate() {} } },
@@ -980,6 +982,9 @@ test("the helper changes the favorite of the expected song only, and says when M
 
 test("the playlists are the person's own and the added ones, without Music's library and smart ones", () => {
   assert.deepEqual(musicApp().send("playlists").playlists.map(p => p.name), ["Added", "Mine"]);
+  // A name never goes with the ID of another playlist: the list is read again when it changed meanwhile, or refused.
+  assert.equal(musicApp({ moves: 1 }).send("playlists").playlists.find(p => p.name === "Mine").id, "C".repeat(16));
+  assert.match(musicApp({ moves: 9 }).send("playlists").error, /playlists changed/);
   assert.match(musicApp().send("play-playlist", "x").error, /Unknown playlist/);
 });
 

@@ -165,19 +165,27 @@ function like(expected, value) {
   return { ok: true };
 }
 
+// The playlists of one kind: `fields` of each, with its ID. Each field is a read of its own, for all of
+// them, and a playlist made, deleted or moved between two reads would get the name of another. So the IDs
+// are read before and after. (`properties()` reads all at once, but with the size of each playlist, which once took Music 23 seconds.)
+function records(kind, fields) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const ids = kind.persistentID(), columns = fields.map(field => kind[field]());
+    if (String(kind.persistentID()) === String(ids))
+      return ids.map((id, i) => Object.assign({ id }, ...fields.map((field, n) => ({ [field]: columns[n][i] }))));
+  }
+  throw new Error("The playlists changed while Music listed them.");
+}
+
 // The person's own playlists and the ones they added from Apple Music, without the smart ones Music makes.
 function playlists() {
   const target = process();
   if (!target) return { ok: true, playlists: [] };
   const app = Application(Number(target.processIdentifier));
-  const own = app.userPlaylists, added = app.subscriptionPlaylists;
-  const kinds = own.specialKind(), smart = own.smart(), ownIds = own.persistentID();
-  const list = own.name().map((name, i) => ({ id: ownIds[i], name, own: String(kinds[i]) === "none" && !smart[i] }))
-    .filter(p => p.own);
-  const addedIds = optional(() => added.persistentID()) || [];
-  for (const [i, name] of (optional(() => added.name()) || []).entries()) list.push({ id: addedIds[i], name });
+  const own = records(app.userPlaylists, ["name", "specialKind", "smart"]).filter(p => String(p.specialKind) === "none" && !p.smart);
+  const added = optional(() => app.subscriptionPlaylists.persistentID()) ? records(app.subscriptionPlaylists, ["name"]) : [];
   const seen = new Set();
-  return { ok: true, playlists: list.filter(p => ID.test(p.id) && !seen.has(p.id) && seen.add(p.id))
+  return { ok: true, playlists: [...own, ...added].filter(p => ID.test(p.id) && !seen.has(p.id) && seen.add(p.id))
     .map(({ id, name }) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)) };
 }
 
