@@ -455,3 +455,14 @@ test("a switch has the name of its row in both states", () => {
   mod.features({});
   assert.deepEqual(labels, [["Studio", true], ["Studio", false], ["Toolbar labels", false], ["Toolbar labels", true]]);
 });
+
+test("the first choice keeps what the layout's options show, and nothing else of them", () => {
+  const state = {}, options = { machine_stats: false, spotify_mini: true, stats_interval: "30", pane_gaps: "wide" };
+  const mod = view(new URL("./main.js", import.meta.url), { apps, shared: key => state[key], setShared: (key, value) => { state[key] = typeof value === "object" ? { ...value } : value; }, layoutOptions: () => options });
+  mod.setMusicPlayer("apple_music");
+  assert.deepEqual(state["powertools.features"], { machine_stats: false, spotify_mini: true, stats_interval: "30", music_player: "apple_music" });
+  // From then on the shared choices are the ones that count.
+  options.machine_stats = true;
+  mod.setFeature("issues", false);
+  assert.deepEqual(state["powertools.features"], { machine_stats: false, spotify_mini: true, stats_interval: "30", music_player: "apple_music", issues: false });
+});

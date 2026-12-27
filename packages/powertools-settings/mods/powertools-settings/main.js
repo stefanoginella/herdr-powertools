@@ -25,6 +25,11 @@ const BIRTHDAY = "holiday-goodies.birthday";
 const DEFAULT_DIR = "~/.config/herdr-app/data/quick-actions/scripts";
 const FEATURES = "powertools.features";
 const featurePrefs = () => shared(FEATURES) ?? layoutOptions();
+// The keys of the Features page. A layout's options can hold others, which are its own.
+const FEATURE_KEYS = ["spotify_mini", "music_player", "machine_stats", "stats_interval", "agent_usage", "database_explorer",
+  "container_discovery", "space_git", "agent_tasks", "issues", "holiday_goodies"];
+const MUSIC_GENERATION = "spotify-mini.generation";
+const musicPlayer = prefs => prefs?.music_player === "apple_music" ? "apple_music" : "spotify";
 const intervals = [["10", "10s"], ["30", "30s"], ["60", "60s"]];
 const sections = { apps: ["External apps", "layers"], features: ["Features", "settings"], quick: ["Quick Actions", "terminal"], usage: ["Agent Usage", "usage"] };
 const osNames = { macos: "macOS", linux: "Linux", windows: "Windows" };
@@ -287,8 +292,18 @@ export default class PowerToolsSettings extends View {
   }
 
   setFeature(key, value) {
-    // Merge with the current choices in case two settings dialogs are open.
-    setShared(FEATURES, { ...shared(FEATURES), [key]: value });
+    // Merge with the current choices in case two settings dialogs are open. The first choice also keeps
+    // those that show here from the layout's options: once there is a shared object, nothing reads them.
+    const prefs = shared(FEATURES) ?? Object.fromEntries(Object.entries(layoutOptions() ?? {}).filter(([name]) => FEATURE_KEYS.includes(name)));
+    setShared(FEATURES, { ...prefs, [key]: value });
+  }
+
+  // The player's commands wait in a queue, which this number ends. Without it, a choice that goes to
+  // another app and back before the player looks would leave them waiting.
+  setMusicPlayer(value) {
+    if (value === musicPlayer(featurePrefs())) return;
+    setShared(MUSIC_GENERATION, (Number(shared(MUSIC_GENERATION)) || 0) + 1);
+    this.setFeature("music_player", value);
   }
 
   saveBirthday(cx) {
@@ -341,8 +356,8 @@ export default class PowerToolsSettings extends View {
     const music = [];
     if (this.platform === "macos" && this.available?.spotify_mini && prefs.spotify_mini !== false) {
       music.push(row(t, "Music app", "The app the status bar and the player control on this Mac.",
-        segmented(t, "music-player", MUSIC_PLAYERS, prefs.music_player === "apple_music" ? "apple_music" : "spotify",
-          value => this.setFeature("music_player", value))));
+        segmented(t, "music-player", MUSIC_PLAYERS, musicPlayer(prefs),
+          value => this.setMusicPlayer(value))));
     }
     return v_flex().w_full().gap(22)
       .child(v_flex().w_full().child(heading(t, "Sidebar")).child(card(t, [

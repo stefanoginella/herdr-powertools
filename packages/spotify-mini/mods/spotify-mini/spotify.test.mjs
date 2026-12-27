@@ -258,9 +258,9 @@ function controlHarness(options = {}, shared = () => null) {
   const calls = [], warnings = [], tasks = [], overlays = [], closed = [], ran = [];
   const track = { id: "spotify:track:" + id };
   const state = { ok: true, running: true, playing: true, volume: 60, track };
-  const given = {};
+  const given = {}, files = {};
   const viewType = vm.runInNewContext(viewScript + "\nSpotifyMini", {
-    View: class {}, shared: k => k === "powertools.features" ? options : shared(k), layoutOptions: () => ({}), appHome: () => "/demo", statusWidth, coverAsset, chosenPlayer, playerPlace, statusEdge, PLAYER_SIZE: { width: 340, height: 364 }, checking: () => false, theme: () => ({}), props: () => given.props, platform: () => "darwin", readTextFile: async () => null, readPins, fs: { exists: async () => false },
+    View: class {}, shared: k => k === "powertools.features" ? options : shared(k), layoutOptions: () => ({}), appHome: () => "/demo", statusWidth, coverAsset, chosenPlayer, playerPlace, statusEdge, PLAYER_SIZE: { width: 340, height: 364 }, ScrollHandle: { new: () => ({}) }, checking: () => false, theme: () => ({}), props: () => given.props, platform: () => "darwin", readTextFile: async () => null, readPins, fs: { exists: async () => (files.checked?.(), false) },
     nextCommand: () => new Promise(() => {}), SliderState: { new: () => ({ on() {}, set_value() {} }) }, div: () => ({ size_0() {} }), window: () => ({}), settings: () => ({}), run: (name, args) => ran.push([name, args]),
     layout: () => ({}),
     openOverlay: overlay => overlays.push(overlay),
@@ -268,12 +268,13 @@ function controlHarness(options = {}, shared = () => null) {
     notify: n => warnings.push(n.body),
     exec: (bin, args) => new Promise(resolve => calls.push({ helper: args[2]?.split("/").at(-1),
       name: bin === "open" ? "open" : args[3], args: bin === "open" ? args : args.slice(4),
+      fail: () => resolve({ code: 1, stdout: "", stderr: "" }),
       reply: (result = { ok: true }) => resolve({ code: 0, stdout: JSON.stringify(result) }) })),
   });
   const v = Object.assign(new viewType(), { mac: true, block: "spotify-status", player: state, requests: [], generation: 0, revision: 0, observed: 0 });
   const cx = { notify() {}, async sleep() {}, spawn(fn) { tasks.push(fn(cx)); }, focus_handle: () => ({ focus() {} }) };
   const copy = props => { given.props = props; const own = new viewType(); own.init(null, cx); return own; };
-  return { v, cx, copy, calls, tasks, warnings, state, overlays, closed, ran };
+  return { v, cx, copy, calls, tasks, warnings, state, overlays, closed, ran, files };
 }
 
 test("the primary heart only offers to open the track, even on repeated presses", async () => {
@@ -705,8 +706,10 @@ test("Spotify is the player until Apple Music is chosen", () => {
   assert.equal(chosenPlayer({ music_player: "apple_music" }).helper, "music.jxa");
 });
 
-test("a Music cover is kept under the song's hash, and no other path comes out of its name", () => {
-  assert.equal(coverAsset("music:0123456789abcdef:D64C2B93FCA88552"), "data/spotify-mini/art/music-0123456789abcdef.jpg");
+test("a Music cover is kept under the song's hash and its ID, and no other path comes out of its name", () => {
+  assert.equal(coverAsset("music:0123456789abcdef:D64C2B93FCA88552"), "data/spotify-mini/art/music-0123456789abcdef-D64C2B93FCA88552.jpg");
+  // Two recordings can have one title, artist and album, and covers of their own.
+  assert.notEqual(coverAsset("music:0123456789abcdef:D64C2B93FCA88552"), coverAsset("music:0123456789abcdef:D64C2B93FCA88553"));
   for (const art of ["music:../secret:D64C2B93FCA88552", "music:0123456789abcdef:x", "music:0123456789abcdef"]) assert.equal(coverAsset(art), null);
 });
 
@@ -887,14 +890,33 @@ test("the player is over the status block, whatever follows the block in its row
   const block = (px, more) => ({ type: "block", size: { px }, ...more });
   const status = { content: { mod: "spotify-mini", props: { statusBlock: "spotify-status" } } };
   const tree = (...row) => ({ type: "row", children: [{ type: "column", children: [{ type: "row", children: row }] }] });
-  assert.equal(statusEdge(tree(block(9), block(32, status), block(58), block(34))), 92);
-  assert.equal(statusEdge(tree(block(32, status), block(58, { hidden: true }), block(34))), 34);
-  assert.equal(statusEdge(tree(block(58))), null);
-  assert.equal(statusEdge(tree(block(32, { ...status, hidden: true }), block(58))), null);
+  const edge = (tree, values) => {
+    const px = statusEdge(tree, values, "spotify-mini");
+    // Both read the same layout: there is a place exactly where the block shows.
+    assert.equal(px !== null, hasStatus(tree, values, "spotify-mini"));
+    return px;
+  };
+  assert.equal(edge(tree(block(9), block(32, status), block(58), block(34))), 92);
+  assert.equal(edge(tree(block(32, status), block(58, { hidden: true }), block(34))), 34);
+  assert.equal(edge(tree(block(58))), null);
+  assert.equal(edge(tree(block(32, { ...status, hidden: true }), block(58))), null);
+  // A row nobody sees has no place, whatever hides it.
+  const row = (id, px, more) => ({ id, type: "row", children: [block(32, status), block(px)], ...more });
+  assert.equal(edge({ type: "column", hidden: true, children: [row("a", 58)] }), null);
+  assert.equal(edge({ type: "column", children: [{ type: "column", hidden: true, children: [row("a", 58)] }, row("b", 34)] }), 34);
+  assert.equal(edge({ type: "stack", active: "b", children: [row("a", 58), row("b", 34)] }), 34);
+  assert.equal(edge({ type: "stack", active: "b", children: [{ id: "a", type: "column", children: [row("c", 58)] }, { id: "b", type: "block" }] }), null);
+  // An option hides or shows a node, or gives it another width.
+  const options = { slim: { set: { on: { a: { hidden: true } }, off: { a: { hidden: null } } } }, wide: { set: { on: { next: { size: { px: 80 } } } } } };
+  const optional = { type: "column", options, children: [row("a", 58, { hidden: true, children: [block(32, status), block(58, { id: "next" })] })] };
+  assert.equal(edge(optional, { slim: true }), null);
+  assert.equal(edge(optional, { slim: false }), 58);
+  assert.equal(edge(optional, { slim: false, wide: true }), 80);
+  assert.equal(edge(null), null);
 });
 
 const musicHelper = readFileSync(new URL("./music.jxa", import.meta.url), "utf8");
-function musicApp({ closed = false, gone = false, radio = false, stuck = false } = {}) {
+function musicApp({ closed = false, gone = false, radio = false, stuck = false, skips = false } = {}) {
   const fail = errorNumber => { throw Object.assign(new Error("Can't get object."), { errorNumber }); };
   const byBundle = [];
   let liked = false;
@@ -903,8 +925,15 @@ function musicApp({ closed = false, gone = false, radio = false, stuck = false }
     artist: () => radio ? fail(-1728) : "Band", album: () => radio ? fail(-1728) : "Album", duration: () => radio ? fail(-1728) : 180,
     get favorited() { return () => radio ? fail(-1728) : liked; }, set favorited(value) { if (!stuck) liked = value; },
   };
+  // `currentTrack` is what plays at each use, and its get() the song itself. With `skips` Music goes on right after that.
+  const others = [], other = { persistentID: () => "0".repeat(16), favorited: () => false };
+  let playing = track;
+  const current = new Proxy({}, {
+    get: (_, key) => key === "get" ? () => { const song = playing; if (skips) playing = other; return song; } : playing[key],
+    set: (_, key, value) => { if (playing === other) others.push(value); else playing[key] = value; return true; },
+  });
   const app = { playerState: () => gone ? fail(-2700) : "playing", playerPosition: () => 12, soundVolume: () => 40,
-    currentStreamTitle: () => radio ? "On air" : null, currentTrack: track,
+    currentStreamTitle: () => radio ? "On air" : null, currentTrack: current,
     userPlaylists: { name: () => ["Music", "Mine", "Top 25"], persistentID: () => ["A", "B", "C"].map(c => c.repeat(16)),
       specialKind: () => ["Music", "none", "none"], smart: () => [false, false, true] },
     subscriptionPlaylists: { name: () => ["Added"], persistentID: () => ["D".repeat(16)] } };
@@ -914,7 +943,7 @@ function musicApp({ closed = false, gone = false, radio = false, stuck = false }
       NSRunningApplication: { runningApplicationsWithBundleIdentifier: () => ({ count: closed ? "0" : "1", objectAtIndex: () => ({ processIdentifier: "42", isTerminated: false }) }) } },
     Application(target) { if (target !== 42) byBundle.push(target); return app; } });
   vm.runInContext(musicHelper, ctx);
-  return { send: (...args) => JSON.parse(ctx.run(args)), byBundle, liked: () => liked };
+  return { send: (...args) => JSON.parse(ctx.run(args)), byBundle, liked: () => liked, others };
 }
 
 test("reading Music goes through its process and never starts it", () => {
@@ -943,6 +972,10 @@ test("the helper changes the favorite of the expected song only, and says when M
   assert.equal(app.send("like", SONG.id, "true").ok, true);
   assert.equal(app.liked(), true);
   assert.match(musicApp({ stuck: true }).send("like", SONG.id, "true").error, /did not change/);
+  // Music goes on to the next song between the check and the change: the change is still the first one's.
+  const next = musicApp({ skips: true });
+  assert.equal(next.send("like", SONG.id, "true").ok, true);
+  assert.deepEqual([next.liked(), next.others], [true, []]);
 });
 
 test("the playlists are the person's own and the added ones, without Music's library and smart ones", () => {
@@ -971,4 +1004,142 @@ test("the volume takes the place of the time while it is used, and leaves by its
   assert.equal(v.volumeShown, true);
   v.toggleVolume(cx);
   assert.equal(v.volumeShown, false);
+});
+
+test("the playlists are read once while Music is open, again after a failure, and again when it reopens", async () => {
+  const { v, cx, calls, tasks } = music();
+  Object.assign(v, { block: undefined, volume: null, coverRequest: null });
+  const clock = ms => v.control.constructor("const now = Date.now; Date.now = () => now() + " + ms)();
+  const reads = () => calls.filter(c => c.name === "playlists");
+  const refresh = async state => {
+    const read = v.refresh(cx);
+    calls.at(-1).reply({ ok: true, observed: Date.now() + 1e9, ...state });
+    await read;
+  };
+  await refresh({ running: true });
+  await refresh({ running: true });
+  assert.equal(reads().length, 1);
+  reads()[0].reply({ ok: false, error: "Music is busy." });
+  await tick();
+  assert.equal(v.library.error, "Music is busy.");
+  // Not at each readback, and the error stays until there is something better.
+  await refresh({ running: true });
+  assert.equal(reads().length, 1);
+  clock(11000);
+  await refresh({ running: true });
+  assert.deepEqual([reads().length, v.library.error], [2, "Music is busy."]);
+  reads()[1].reply({ ok: true, playlists: [{ id: "A".repeat(16), name: "Mine" }] });
+  await tick();
+  assert.deepEqual([v.library.error, v.library.playlists.length], [undefined, 1]);
+  clock(60000);
+  await refresh({ running: true });
+  assert.equal(reads().length, 2);
+  await refresh({ running: false });
+  assert.equal(v.library.playlists.length, 1);
+  await refresh({ running: true });
+  assert.equal(reads().length, 3);
+  reads()[2].reply({ ok: true, playlists: [] });
+  await Promise.all(tasks);
+  await refresh({ running: false });
+  assert.equal(v.library, null);
+});
+
+test("the list of playlists always says something", () => {
+  const says = (player, more) => {
+    const p = painted();
+    Object.assign(p.v, { app: PLAYERS.apple_music, player, ...more });
+    p.draw("panel", DARK);
+    return Object.keys(p.texts);
+  };
+  for (const [player, more, text] of [
+    [{}, {}, "Loading playlists…"], [{ running: true }, {}, "Loading playlists…"], [{ running: true }, { library: { playlists: [] } }, "No playlists"],
+    [{ running: false }, {}, "Open Apple Music to see your playlists"], [{ error: "No." }, {}, "Your playlists show here once Apple Music answers"],
+    [{}, { mac: false }, "Requires macOS"], [{ running: true }, { library: { playlists: [], error: "Denied." } }, "Denied."],
+  ]) assert.ok(says(player, more).includes(text), text);
+});
+
+test("a playlist is a control of the keyboard in both players, and Tab brings it into sight", () => {
+  const acts = new Map(), scrolled = [], ups = [];
+  const element = () => {
+    const el = new Proxy({}, { get: (_, method) => (a, b) => {
+      if (method === "on_key_up") ups.push(a);
+      if (method === "when" && a) b(el);
+      return el;
+    } });
+    return el;
+  };
+  const { panel } = functionsFrom(new URL("./views.js", import.meta.url), { div: element, h_flex: element, v_flex: element, svg: element, image: element,
+    C: { message: element, hasKeyboard: () => false, control: (_t, id, action, o) => { acts.set(id, [action, o.name]); return element(); } },
+    keys: () => [], settings: () => ({}), scrollDistance, formatShortcut: () => "" }, ["panel"]);
+  const { v, cx, calls } = music();
+  const playlists = ["A", "B"].map(c => ({ id: c.repeat(16), name: c }));
+  Object.assign(v, { app: PLAYERS.apple_music, marquees: new Map(), library: { playlists }, playlistScroll: { scroll_to_item: at => scrolled.push(at) } });
+  panel(v, {});
+  const [play, name] = acts.get("playlist-" + playlists[1].id);
+  assert.equal(name, "Play B");
+  play(cx);
+  assert.deepEqual([calls[0].name, ...calls[0].args], ["play-playlist", playlists[1].id]);
+  ups[1]({ key: "tab" });
+  ups[1]({ key: "enter" });
+  assert.deepEqual(scrolled, [1]);
+  // The pins come after the message of an error.
+  Object.assign(v, { app: PLAYERS.spotify, pins: [{ id, name: "Pin" }], pinError: "Wrong." });
+  ups.length = scrolled.length = 0;
+  panel(v, {});
+  assert.equal(acts.get("pin-" + id)[1], "Open Pin in Spotify");
+  ups[0]({ key: "tab" });
+  assert.deepEqual(scrolled, [1]);
+});
+
+test("what was begun for one app asks and tells nothing once the other is chosen", async () => {
+  const track = "spotify:track:" + id, late = { ok: false, error: "Late." };
+  const begun = {
+    openApp: v => v.openApp(), openUri: (v, cx) => v.openUri("spotify:search", cx), playlists: (v, cx) => v.control("playlists", cx),
+    failed: (v, cx) => { v.likeMenu = { track, allowToggle: true }; v.toggleLikedSong(cx); },
+    sent: (v, cx) => { v.likeMenu = { track, allowToggle: true }; v.toggleLikedSong(cx); },
+  };
+  for (const [name, begin] of Object.entries(begun)) for (const other of [false, true]) {
+    const options = {};
+    const { v, cx, calls, warnings } = controlHarness(options);
+    v.app = PLAYERS.spotify;
+    begin(v, cx);
+    assert.equal(calls.length, 1, name);
+    if (other) options.music_player = "apple_music";
+    // `open` answers with a code, the helper with its JSON.
+    if (calls[0].name === "open") calls[0].fail();
+    else calls[0].reply(name === "sent" ? undefined : late);
+    await tick();
+    assert.equal(warnings.length, other ? 0 : 1, name);
+  }
+  // The choice changes while the cover's file is looked for.
+  for (const other of [false, true]) {
+    const options = {};
+    const { v, cx, calls, files } = controlHarness(options);
+    v.app = PLAYERS.spotify;
+    files.checked = () => { if (other) options.music_player = "apple_music"; };
+    v.loadCover(cx, "https://i.scdn.co/image/" + "a".repeat(40));
+    await tick();
+    assert.equal(calls.length, other ? 0 : 1);
+  }
+});
+
+test("a choice of the other app and back drops the queue too", async () => {
+  const options = {}, store = {};
+  const shared = key => key === "powertools.features" ? options : store[key];
+  const dialog = view(new URL("../../../powertools-settings/mods/powertools-settings/main.js", import.meta.url), {
+    layoutOptions: () => ({}), shared, setShared: (key, value) => { if (key === "powertools.features") Object.assign(options, value); else store[key] = value; },
+  });
+  const { v, cx, calls, state, tasks } = controlHarness(options, shared);
+  v.control("next", cx);
+  v.control("previous", cx);
+  dialog.setMusicPlayer("apple_music");
+  dialog.setMusicPlayer("spotify");
+  // The choice there is changes nothing.
+  dialog.setMusicPlayer("spotify");
+  assert.equal(store["spotify-mini.generation"], 2);
+  calls[0].reply();
+  await tick();
+  assert.deepEqual(calls.map(c => c.name), ["next", "state"]);
+  calls[1].reply(state);
+  await Promise.all(tasks);
 });

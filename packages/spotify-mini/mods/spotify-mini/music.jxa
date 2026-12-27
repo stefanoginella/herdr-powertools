@@ -40,7 +40,7 @@ function optional(get) {
 }
 
 // Music gives a streamed song an ID of its own, which may later belong to another song. The cover is
-// kept under what the song is called instead.
+// kept under what the song is called too.
 function hash(text) {
   let a = 0x811c9dc5, b = 0x1000193;
   for (let i = 0; i < text.length; i++) {
@@ -121,10 +121,13 @@ function cover(art, file) {
   const fm = $.NSFileManager.defaultManager;
   const dir = $(file).stringByDeletingLastPathComponent;
   fm.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(dir, true, $(), null);
-  // JavaScript for Automation can't read raw data. AppleScript can, and checks the song in the same go.
+  // JavaScript for Automation can't read raw data. AppleScript can, and checks the song it reads.
+  // `get` gives that song itself: `current track` is another one as soon as Music goes on.
+  // `song` is a word of Music's own, so the name is another one.
   const script = $.NSAppleScript.alloc.initWithSource('tell application id "' + BUNDLE + '"\n' +
-    'if persistent ID of current track is not "' + id + '" then error "The track changed."\n' +
-    "return raw data of artwork 1 of current track\nend tell");
+    "set theTrack to get current track\n" +
+    'if persistent ID of theTrack is not "' + id + '" then error "The track changed."\n' +
+    "return raw data of artwork 1 of theTrack\nend tell");
   const answer = script.executeAndReturnError(null);
   const raw = file + ".raw", small = file + ".part";
   if (!answer || answer.isNil() || !Number(answer.data.length) || !answer.data.writeToFileAtomically(raw, true))
@@ -136,7 +139,7 @@ function cover(art, file) {
       " && /bin/mv -f " + quoted(small) + " " + quoted(file));
   } finally { fm.removeItemAtPathError(raw, null); }
   const entries = ObjC.deepUnwrap(fm.contentsOfDirectoryAtPathError(dir, null)) || [];
-  const files = entries.filter(n => /^music-[0-9a-f]{16}\.jpg$/.test(n)).map(name => {
+  const files = entries.filter(n => /^music-[0-9a-f]{16}-[0-9A-F]{16}\.jpg$/.test(n)).map(name => {
     const path = dir.js + "/" + name;
     const attrs = fm.attributesOfItemAtPathError(path, null);
     return { path, time: Number(attrs.fileModificationDate.timeIntervalSince1970) };
@@ -145,15 +148,17 @@ function cover(art, file) {
   return { ok: true };
 }
 
-// The song can change between the press and here: only the one that was shown is changed.
+// The song can change between the press and here, and again at any moment: only the one that was shown is
+// changed. `get()` gives that song itself, where `currentTrack` is whatever plays when it is used.
 function like(expected, value) {
   const target = process();
   const app = target && Application(Number(target.processIdentifier));
-  if (!app || optional(() => app.currentTrack.persistentID()) !== expected) throw new Error("The track changed. Try again.");
+  const song = app && optional(() => app.currentTrack.get());
+  if (!song || optional(() => song.persistentID()) !== expected) throw new Error("The track changed. Try again.");
   const wanted = value === "true";
-  app.currentTrack.favorited = wanted;
+  song.favorited = wanted;
   const end = Date.now() + 2000;
-  while (optional(() => app.currentTrack.persistentID()) === expected && optional(() => app.currentTrack.favorited()) !== wanted) {
+  while (optional(() => song.favorited()) !== wanted) {
     if (Date.now() > end) throw new Error("Music did not change the favorite.");
     settle(0.1);
   }

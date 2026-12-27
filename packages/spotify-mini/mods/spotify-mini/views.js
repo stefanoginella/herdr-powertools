@@ -241,20 +241,30 @@ const PLAYLIST = 32;
 // The list is three playlists tall and scrolls.
 export const PLAYER_SIZE = { width: 340, height: 268 + 3 * PLAYLIST };
 
-function playlistRow(t, id, name, tip, action) {
-  return h_flex().id(id).h(PLAYLIST).flex_1().min_w(0).gap(9).px(6).items_center().rounded(8).cursor_pointer()
-    .role("button").accessibility_label(tip).tooltip(tip).hover(h => h.bg(t.hover)).on_click((_e, cx) => action(cx))
+function playlistRow(v, t, id, name, tip, action) {
+  return C.control(t, id, action, { name: tip, tip, press: toPlayer(v), hover: h => h.bg(t.hover) })
+    .h(PLAYLIST).flex_1().min_w(0).gap(9).px(5).justify_start().rounded(8)
     .child(icon("playlist", 14).text_color(t.accent)).child(label(name, 12.5, t.foreground));
 }
-const playlistList = () => v_flex().id("playlist-rows").w_full().flex_1().min_h(0).overflow_y_scrollbar();
+const playlistList = v => v_flex().id("playlist-rows").w_full().flex_1().min_h(0).track_scroll(v.playlistScroll).overflow_y_scrollbar();
+// Tab goes on to rows that are out of sight. The key comes up in the row it went to, which is the list's child `at`.
+const listed = (v, at) => h_flex().items_center().flex_none().gap(6).on_key_up(e => { if (e.key === "tab") v.playlistScroll.scroll_to_item(at); });
+
+// What the list says while it has no playlist to show. It is never blank.
+function noPlaylists(v) {
+  if (!v.mac) return "Requires macOS";
+  if (v.library) return "No playlists";
+  if (v.player.running === false) return "Open " + v.app.name + " to see your playlists";
+  return v.player.error ? "Your playlists show here once " + v.app.name + " answers" : "Loading playlists…";
+}
 
 // The playlists of the person's library, which the helper lists.
 function libraryList(v, t) {
-  const list = playlistList();
+  const list = playlistList(v);
   const { playlists = [], error } = v.library ?? {};
-  for (const p of playlists) list.child(h_flex().flex_none().child(playlistRow(t, "playlist-" + p.id, p.name, "Play " + p.name, cx => v.control("play-playlist", cx, p.id))));
+  for (const [i, p] of playlists.entries()) list.child(listed(v, i).child(playlistRow(v, t, "playlist-" + p.id, p.name, "Play " + p.name, cx => v.control("play-playlist", cx, p.id))));
   if (error) list.child(C.message(t, error, true));
-  else if (!playlists.length) list.child(C.message(t, v.player.running === false ? "Open " + v.app.name + " to see your playlists" : v.library ? "No playlists" : ""));
+  else if (!playlists.length) list.child(C.message(t, noPlaylists(v)));
   return list;
 }
 
@@ -268,11 +278,11 @@ function pinList(v, t, field) {
         .child(button(t, "cancel", "Cancel", cx => v.endEdit(cx), { text: "Cancel", disabled: v.saving }))
         .child(button(t, "save", "Save pinned playlist", cx => v.savePin(cx), { text: "Save pin", primary: true, press: toPlayer(v), disabled: v.saving })));
   }
-  const list = playlistList();
+  const list = playlistList(v);
   if (v.pinError) list.child(C.message(t, v.pinError, true));
-  for (const pin of v.pins) {
-    list.child(h_flex().items_center().flex_none().gap(6)
-      .child(playlistRow(t, "pin-" + pin.id, pin.name, "Open " + pin.name + " in Spotify", cx => v.openUri("spotify:playlist:" + pin.id, cx)))
+  for (const [i, pin] of v.pins.entries()) {
+    list.child(listed(v, v.pinError ? i + 1 : i)
+      .child(playlistRow(v, t, "pin-" + pin.id, pin.name, "Open " + pin.name + " in Spotify", cx => v.openUri("spotify:playlist:" + pin.id, cx)))
       .child(button(t, "remove-" + pin.id, "Unpin " + pin.name, cx => v.updatePins(cx, pins => pins.filter(p => p.id !== pin.id)),
         { text: "−", name: "Unpin " + pin.name, press: toPlayer(v), disabled: v.saving })));
   }
