@@ -1098,13 +1098,16 @@ test("what was begun for one app asks and tells nothing once the other is chosen
     failed: (v, cx) => { v.likeMenu = { track, allowToggle: true }; v.toggleLikedSong(cx); },
     sent: (v, cx) => { v.likeMenu = { track, allowToggle: true }; v.toggleLikedSong(cx); },
   };
-  for (const [name, begin] of Object.entries(begun)) for (const other of [false, true]) {
+  // The other app is chosen, or it was and the first one is back.
+  for (const [name, begin] of Object.entries(begun)) for (const other of [false, "chosen", "and back"]) {
     const options = {};
-    const { v, cx, calls, warnings } = controlHarness(options);
+    let generation = 0;
+    const { v, cx, calls, warnings } = controlHarness(options, () => generation);
     v.app = PLAYERS.spotify;
     begin(v, cx);
     assert.equal(calls.length, 1, name);
-    if (other) options.music_player = "apple_music";
+    if (other) generation++;
+    if (other === "chosen") options.music_player = "apple_music";
     // `open` answers with a code, the helper with its JSON.
     if (calls[0].name === "open") calls[0].fail();
     else calls[0].reply(name === "sent" ? undefined : late);

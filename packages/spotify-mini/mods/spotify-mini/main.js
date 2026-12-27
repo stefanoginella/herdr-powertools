@@ -13,8 +13,15 @@ const enabled = () => (shared("powertools.features") ?? layoutOptions()).spotify
 const chosen = () => chosenPlayer(shared("powertools.features"));
 const directory = () => appHome() + "/data/" + MOD;
 const pinFile = () => directory() + "/playlists.json";
-// Whether what was begun for an app may still go on, or tell how it ended. Ask again after each wait.
+// Goes up with each choice of an app, and when the player is switched off.
+const generation = () => shared("spotify-mini.generation") ?? 0;
+// Whether an app may be asked, and what it answers used. Ask again after each wait.
 const active = app => enabled() && chosen() === app;
+// For what tells how it ended: the answer is false for good after a switch, also once the same app is back.
+const sinceNow = () => {
+  const app = chosen(), begun = generation();
+  return () => active(app) && generation() === begun;
+};
 const message = e => String(e?.message ?? e);
 const transportKeys = ["toggle", "play", "pause", "previous", "next", "louder", "quieter", "like"];
 
@@ -80,7 +87,7 @@ export default class SpotifyMini extends View {
     }
     this.player = {};
     this.revision = 0;
-    this.generation = shared("spotify-mini.generation") ?? 0;
+    this.generation = generation();
     this.observed = 0;
     this.requests = [];
     this.pins = [];
@@ -166,9 +173,9 @@ export default class SpotifyMini extends View {
   // The status row records a disable even when Herdr skips the hidden block's draw.
   // Retire pending work before accepting new input or continuing the old queue.
   syncTransport() {
-    const generation = shared("spotify-mini.generation") ?? 0;
-    if (this.generation !== generation) {
-      this.generation = generation;
+    const now = generation();
+    if (this.generation !== now) {
+      this.generation = now;
       this.requests.length = 0;
       this.playIntent = null;
       this.revision++;
@@ -190,7 +197,7 @@ export default class SpotifyMini extends View {
       this.observed = 0;
       this.revision++;
     }
-    return generation;
+    return now;
   }
 
   async refresh(cx, command = "state") {
@@ -309,12 +316,13 @@ export default class SpotifyMini extends View {
     const menu = this.likeMenu, app = chosen();
     if (!enabled() || !this.mac || app.like !== "menu" || this.desktopAction || !menu?.allowToggle || !menu.track?.startsWith("spotify:track:")) return;
     this.desktopAction = "toggle-liked-song";
+    const current = sinceNow();
     cx.notify();
     cx.spawn(async () => {
       try {
         await ask(app, "toggle-liked-song", menu.track);
-        if (active(app)) notify({ title: "Spotify", body: "Sent like / unlike to Spotify.", timeout: 1800 });
-      } catch (e) { if (active(app)) notify({ title: "Spotify", body: message(e), level: "warning" }); }
+        if (current()) notify({ title: "Spotify", body: "Sent like / unlike to Spotify.", timeout: 1800 });
+      } catch (e) { if (current()) notify({ title: "Spotify", body: message(e), level: "warning" }); }
       finally { this.closePanel(); }
     });
   }
@@ -347,12 +355,12 @@ export default class SpotifyMini extends View {
         return;
       }
       this.desktopAction = command;
-      const app = this.app;
+      const app = this.app, current = sinceNow();
       cx.notify();
       cx.spawn(async cx => {
         try {
           await ask(app, command, ...args);
-        } catch (e) { if (active(app)) notify({ title: app.name, body: message(e), level: "warning" }); }
+        } catch (e) { if (current()) notify({ title: app.name, body: message(e), level: "warning" }); }
         finally { this.desktopAction = null; cx.notify(); }
       });
       return;
@@ -447,13 +455,13 @@ export default class SpotifyMini extends View {
   }
 
   openUri(uri, cx) {
-    const app = chosen();
-    if (!enabled() || !this.mac || app.id !== "spotify") return;
+    if (!enabled() || !this.mac || chosen().id !== "spotify") return;
+    const current = sinceNow();
     cx.spawn(async () => {
       try {
         const result = await exec("open", ["-b", "com.spotify.client", uri]);
         if (result.code !== 0) throw new Error("Couldn't open the Spotify desktop app.");
-      } catch (e) { if (active(app)) notify({ title: "Spotify", body: message(e), level: "warning" }); }
+      } catch (e) { if (current()) notify({ title: "Spotify", body: message(e), level: "warning" }); }
       finally { if (this.likeMenu) this.closePanel(); }
     });
   }
@@ -481,9 +489,9 @@ export default class SpotifyMini extends View {
 
   openApp() {
     if (!enabled() || !this.mac) return;
-    const app = this.app;
+    const app = this.app, current = sinceNow();
     exec("open", ["-b", app.bundle]).then(result => { if (result.code !== 0) throw new Error("Couldn't open " + app.name + "."); })
-      .catch(e => { if (active(app)) notify({ title: app.name, body: message(e), level: "warning" }); });
+      .catch(e => { if (current()) notify({ title: app.name, body: message(e), level: "warning" }); });
   }
 
   editPin(cx) {
