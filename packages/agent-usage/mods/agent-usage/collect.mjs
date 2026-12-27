@@ -76,6 +76,9 @@
 //             `acct` when the file names the account (accountDigest), and Claude Code's readings of
 //             the accounts it isn't on now (claudeSources())
 //   limits.claude.acct, limits.codex.acct, limits.codexOnline.acct: the same digest, when known
+//             A Claude reading that knows its organization has `plan` too (planDigest()), here and
+//             in `quotas`: two plans on one email have one `acct`. omp's have `plan` alone while it
+//             is signed in to both
 //   codexLogin  --limits only: the host Codex login's digest and from when a session reading is its
 //             ({ acct, since }, codexFrom()), for the widget, which reads the session file itself
 //   quotasAt  time of that directory scan, even when it found no readings
@@ -707,6 +710,12 @@ async function readOpenCode(file) {
 // this digest leaves the producer: never the raw id, email or name.
 const ACCT = /^[0-9a-f]{64}$/;
 const accountDigest = (provider, id) => createHash('sha256').update(`agent-usage-account:${provider}:${id}`).digest('hex');
+// One email can have a Team seat and a plan of its own: two limits under one Claude account ID,
+// told apart by the organization. `plan` names one of them, beside `acct`, also as a digest only
+// (claude-statusline.mjs has the same formula).
+const planDigest = (id, org) => accountDigest('claude', `${id}|org:${org}`);
+// What a Claude reading's history is kept under: its plan when it names one, else its account.
+const nameOf = (r) => r.plan ?? r.acct;
 
 // The account a Codex sign-in file (`doc`, a parsed auth.json) is of. The file holds the tokens too:
 // nothing of it but this digest is ever kept, printed or logged. → digest, or null (an API key)
@@ -1108,7 +1117,7 @@ function ompRun(cmd, args) {
 function ompKey(provider, id, org) {
   const key = `${provider}:${accountDigest(provider, id)}`;
   const o = provider === 'claude' && typeof org === 'string' ? org.trim().toLowerCase() : '';
-  return o ? `${key}:${accountDigest(provider, `${id}|org:${o}`)}` : key;
+  return o ? `${key}:${planDigest(id, o)}` : key;
 }
 const ompAccount = (key) => key.split(':').slice(0, 2).join(':');
 const ompName = (key) => `omp-${key.split(':').map((d, i) => (i ? d.slice(0, 12) : d)).join('-')}.json`;
@@ -1260,7 +1269,7 @@ function windowTrail(points, week, at) {
 function ompFile(key, r, trail) {
   const at = Math.max(...Object.values(r.windows).map(w => w.at));
   const [provider, acct, plan] = key.split(':');
-  const file = { v: 1, source: 'omp', provider, account: (plan ?? acct).slice(0, 12), acct, at };
+  const file = { v: 1, source: 'omp', provider, account: (plan ?? acct).slice(0, 12), acct, ...(plan && { plan }), at };
   for (const name of ['week', 'fiveHour']) {
     const w = r.windows[name];
     if (w && w.resets > at) file[name] = { pct: w.pct, resets: w.resets };
@@ -1370,7 +1379,8 @@ function ompPublish(dir, got, trails, clock, live) {
     else try { fs.rmSync(path.join(dir, name), { force: true }); } catch {}
   }
   // Two plans of one account: `acct` can't say which of them a row of that account is, so neither
-  // names it, and neither joins a row by itself. A plan omp names counts before it has a file.
+  // names it, and neither joins a row that names only the account by itself. `plan` stays: it joins
+  // the row of that very plan. A plan omp names counts before it has a file.
   const plans = new Map();
   for (const name of new Set([...signedIn, ...[...files.keys()].filter((n) => files.get(n))])) {
     const account = OMP_FILE.exec(name)[1];
@@ -3602,8 +3612,9 @@ function keepModels(stateDir, seen) {
 // ---------------------------------------------------------------- limits and history
 
 // Claude Code's limits as the statusline's cache holds them: the account it replied with last,
-// and in `others` those of the other accounts the bundled helper keeps (`accounts`, by digest),
-// each at its own time. The history step (claudeWeek()) takes both.
+// and in `others` those of the other accounts the bundled helper keeps (`accounts`, by the plan's
+// digest with its `acct`, or by the account's), each at its own time. The history step
+// (claudeWeek()) takes both.
 function claudeLimits(home) {
   const p = path.join(home, '.claude', 'statusline', '.usage-cache.json');
   let st;
@@ -3611,9 +3622,10 @@ function claudeLimits(home) {
   const c = readJson(p);
   if (!c || typeof c !== 'object') return null;
   const at = Math.round(st.mtimeMs);
-  const others = accountEntries(c.accounts).filter(([a, o]) => a !== c.acct && Number.isFinite(o.at) && o.at <= at)
-    .map(([a, o]) => claudeReading({ ...o, acct: a }, o.at));
-  return { ...claudeReading(c, at), others };
+  const top = claudeReading(c, at);
+  const others = accountEntries(c.accounts).filter(([a, o]) => a !== nameOf(top) && Number.isFinite(o.at) && o.at <= at)
+    .map(([a, o]) => claudeReading({ ...o, ...(ACCT.test(o.acct) ? { plan: a } : { acct: a }) }, o.at));
+  return { ...top, others };
 }
 
 function claudeReading(c, at) {
@@ -3635,9 +3647,11 @@ function claudeReading(c, at) {
     const r = claudeStep(null, obs);
     week = { pct: r.pct, resets, samples: r.samples, trail: [], restarts: [] };
   }
-  // `obs` is the history step's (claudeWeek) and is taken out before printing. `acct`: the
-  // account Claude Code is signed in to, as the bundled statusline helper found it.
-  return { at, fiveHour, week, weeks: [], obs, ...(typeof c.acct === 'string' && ACCT.test(c.acct) && { acct: c.acct }) };
+  // `obs` is the history step's (claudeWeek) and is taken out before printing. `acct` and `plan`:
+  // the account Claude Code is signed in to, as the bundled statusline helper found it. `plan` is
+  // null for a login that names no organization, and left out when the helper didn't look.
+  const is = (d) => typeof d === 'string' && ACCT.test(d);
+  return { at, fiveHour, week, weeks: [], obs, ...(is(c.acct) && { acct: c.acct, ...((is(c.plan) || c.plan === null) && { plan: c.plan }) }) };
 }
 
 // The other accounts' readings (claudeLimits()'s `others`) as subscription sources, like a local
@@ -3650,8 +3664,8 @@ function claudeSources(limits) {
     delete limits.others;
   }
   const live = (w) => w && Number.isFinite(w.resets);
-  return others.filter((o) => live(o.week) || live(o.fiveHour)).map(({ acct, at, week, fiveHour, weeks }) => ({
-    v: 1, source: 'code', provider: 'claude', at, account: acct.slice(0, 12), acct,
+  return others.filter((o) => live(o.week) || live(o.fiveHour)).map(({ acct, plan, at, week, fiveHour, weeks }) => ({
+    v: 1, source: 'code', provider: 'claude', at, account: (plan ?? acct).slice(0, 12), acct, ...(plan && { plan }),
     ...(live(week) && { week }), ...(live(fiveHour) && { fiveHour }), weeks,
   }));
 }
@@ -3838,33 +3852,47 @@ function codexLate(l, readings, now) {
 // (`l`), each in the history of its own account, so no week of one is shown for another, one with
 // the same reset time included. → { key: the reset of `limits`' week, changed }
 // `claudeAcct`, `claudeAt`, `claudeWeeks` and `claudeChecks` are the account Claude Code replied
-// with last, `claudeOthers` ({ digest: { at, weeks, checks } }) the others': a switch only moves
-// them. `at`: the time of the newest reading a history took. A reading of another account older
+// with last, `claudeOthers` ({ digest: { at, weeks, checks } }) the others', each under its plan's
+// digest when a reading named one (nameOf()): a switch only moves them.
+// `at`: the time of the newest reading a history took. A reading of another account older
 // than `claudeAt` was read before a newer one was kept (a full collection reads the file long
 // before it saves): it joins its own account's history and moves nothing. History kept before
 // accounts were recorded is the first account's, and a reading that names none joins the last's,
 // unless the cache holds that account's own beside it (signed out since): then it is kept nowhere.
+// History from before plans were recorded is its account's first plan's to be read, unless a
+// reading of the account still names no plan. That of a login that names no organization (`bare`,
+// `claudeBare` for the last account) is no plan's.
 function claudeWeek(l, limits) {
-  const state = () => JSON.stringify([l.claudeAcct, l.claudeAt, l.claudeWeeks, l.claudeChecks, l.claudeOthers]);
+  const state = () => JSON.stringify([l.claudeAcct, l.claudeAt, l.claudeBare, l.claudeWeeks, l.claudeChecks, l.claudeOthers]);
   const before = state();
-  const kept = new Map(accountEntries(l.claudeOthers).map(([a, e]) => [a, { at: e.at, weeks: plain(e.weeks), checks: plain(e.checks) }]));
+  const kept = new Map(accountEntries(l.claudeOthers).map(([a, e]) => [a, { at: e.at, bare: e.bare, weeks: plain(e.weeks), checks: plain(e.checks) }]));
   const history = (acct) => {
     if (!kept.has(acct)) kept.set(acct, { weeks: {}, checks: {} });
     return kept.get(acct);
   };
   let own = l.claudeAcct ?? '';
-  const last = { at: l.claudeAt, weeks: plain(l.claudeWeeks), checks: plain(l.claudeChecks) };
-  if (own === '' && limits.acct) own = limits.acct;
+  const last = { at: l.claudeAt, bare: l.claudeBare, weeks: plain(l.claudeWeeks), checks: plain(l.claudeChecks) };
+  const { others = [] } = limits, all = [limits, ...others];
+  if (own === '' && limits.acct) own = nameOf(limits);
+  for (const { acct, plan } of all) {
+    if (!plan || own === plan || kept.has(plan) || all.some((r) => r.acct === acct && !r.plan)) continue;
+    if ((own === acct ? last : kept.get(acct))?.bare) continue;
+    if (own === acct) own = plan;
+    else if (kept.has(acct)) {
+      kept.set(plan, kept.get(acct));
+      kept.delete(acct);
+    }
+  }
   kept.set(own, last);
-  const acct = limits.acct ?? own;
-  if (!(Number.isFinite(last.at) && limits.at < last.at)) own = acct;
-  const { others = [] } = limits;
-  const nobody = !limits.acct && others.some((o) => o.acct === acct);
-  const key = claudeHistory(nobody ? { weeks: {}, checks: {} } : history(acct), limits);
-  for (const o of others) claudeHistory(history(o.acct), o);
+  const name = nameOf(limits) ?? own;
+  if (!(Number.isFinite(last.at) && limits.at < last.at)) own = name;
+  const nobody = !limits.acct && others.some((o) => nameOf(o) === name);
+  const key = claudeHistory(nobody ? { weeks: {}, checks: {} } : history(name), limits);
+  for (const o of others) claudeHistory(history(nameOf(o)), o);
+  for (const r of all) if (r.acct && r.plan === null) history(r.acct).bare = true;
   const now = history(own);
   kept.delete(own);
-  Object.assign(l, { claudeAcct: own || undefined, claudeAt: now.at, claudeWeeks: now.weeks, claudeChecks: now.checks, claudeOthers: newestAccounts(kept) });
+  Object.assign(l, { claudeAcct: own || undefined, claudeAt: now.at, claudeBare: now.bare, claudeWeeks: now.weeks, claudeChecks: now.checks, claudeOthers: newestAccounts(kept) });
   return { key, changed: state() !== before };
 }
 
@@ -3920,6 +3948,7 @@ function quotaObservation(q, now) {
   if (q.account) reading.account = q.account;
   // A malformed account digest is the producer's bug: the reading stays, as one of no known account.
   if (typeof q.acct === 'string' && ACCT.test(q.acct)) reading.acct = q.acct;
+  if (typeof q.plan === 'string' && ACCT.test(q.plan)) reading.plan = q.plan;
   for (const [name, hours] of [['week', 168], ['fiveHour', 5]]) {
     const w = q[name];
     if (w === undefined) continue;
@@ -4102,7 +4131,7 @@ function extraWeeks(l, agy, quotas, now) {
 }
 
 const limitsState = (l) => ({
-  v: STATE_V, claudeAcct: l.claudeAcct, claudeAt: l.claudeAt, claudeWeeks: l.claudeWeeks ?? {}, claudeChecks: l.claudeChecks ?? {}, claudeOthers: l.claudeOthers,
+  v: STATE_V, claudeAcct: l.claudeAcct, claudeAt: l.claudeAt, claudeBare: l.claudeBare, claudeWeeks: l.claudeWeeks ?? {}, claudeChecks: l.claudeChecks ?? {}, claudeOthers: l.claudeOthers,
   codexAcct: l.codexAcct, codexSince: l.codexSince, codexWeeks: l.codexWeeks ?? {}, codexOthers: l.codexOthers, codexPast: l.codexPast,
   agyWeeks: l.agyWeeks, agySamples: l.agySamples, agyBuckets: l.agyBuckets, quotaHistory: l.quotaHistory,
 });

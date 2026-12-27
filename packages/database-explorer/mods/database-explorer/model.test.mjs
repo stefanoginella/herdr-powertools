@@ -137,6 +137,8 @@ test("an edit uses a new entry only when a password is typed", () => {
     ["shop", "app", "x", ""],
   ])
     assert.throws(() => connection(saved, bad, mint), /Enter database, user and port/);
+  // The form marks the fields that are wrong.
+  assert.throws(() => connection(saved, ["", "app", "x", ""], mint), { fields: [0, 2] });
 });
 
 test("only the selected SQL runs", () => {

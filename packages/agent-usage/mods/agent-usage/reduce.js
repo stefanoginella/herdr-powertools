@@ -63,10 +63,10 @@ export const SCRATCH_KEY = "scratch";
 export const EVAL_BOX = "\u0000evals";
 
 export const RANGES = [
-  { id: "day", label: "24 hours", title: "Last 24 hours", before: "the day before", empty: "Nothing ran in the last 24 hours." },
-  { id: "week", label: "7 days", title: "Last 7 days", before: "the 7 days before", empty: "Nothing ran in the last 7 days." },
-  { id: "month", label: "30 days", title: "Last 30 days", before: "the 30 days before", empty: "Nothing ran in the last 30 days." },
-  { id: "all", label: "All", title: "Everything on record", before: null, empty: "Nothing on record yet." },
+  { id: "day", label: "24 hours", title: "Last 24 hours", before: "the day before", empty: "Nothing ran in the last 24 hours" },
+  { id: "week", label: "7 days", title: "Last 7 days", before: "the 7 days before", empty: "Nothing ran in the last 7 days" },
+  { id: "month", label: "30 days", title: "Last 30 days", before: "the 30 days before", empty: "Nothing ran in the last 30 days" },
+  { id: "all", label: "All", title: "Everything on record", before: null, empty: "Nothing on record yet" },
 ];
 
 export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];

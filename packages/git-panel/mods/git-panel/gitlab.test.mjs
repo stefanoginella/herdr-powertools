@@ -261,7 +261,7 @@ test("the menu names and links each service its own way", () => {
   let asked;
   const { rows } = functionsFrom(at("./menu.js"), { forgeOf: (forge) => (forge === "gitlab" ? lab : hub), ops: { request: (r) => { asked = r; } } }, ["rows"]);
   const webs = (forge, url, m) => rows({ root: "/r", on: null, remotes: ["origin"], hub: url, forge, ...m })
-    .filter((r) => /GitHub|GitLab|Request|Run|Pipeline/.test(r.label ?? "")).map((r) => { r.act(); return [r.label, asked.url]; });
+    .filter((r) => /GitHub|GitLab|request|run|pipeline/.test(r.label ?? "")).map((r) => { r.act(); return [r.label, asked.url]; });
   const all = (forge, url, run) => [
     ...webs(forge, url, { kind: "commit", sha: "abc1234", branches: [], run: { state: "pass", name: run, url: `${url}/run` } }),
     ...webs(forge, url, { kind: "branch", name: "b", sha: "abc1234", branch: "b", pr: { number: 4, url: `${url}/4` } }),
@@ -270,11 +270,11 @@ test("the menu names and links each service its own way", () => {
     ...webs(forge, url, { kind: "repo" }),
   ];
   const g = "https://github.com/o/r";
-  same(all(null, g, "CI"), [["Open Commit on GitHub", `${g}/commit/abc1234`], ["Open Workflow Run (CI)", `${g}/run`], ["Open Pull Request #4", `${g}/4`],
-    ["Open Branch on GitHub", `${g}/tree/a/b%23c`], ["Open Release on GitHub", `${g}/releases/tag/v%2F1`], ["Open on GitHub", g]]);
-  same(all("gitlab", URL_, "Pipeline #7"), [["Open Commit on GitLab", `${URL_}/-/commit/abc1234`], ["Open Pipeline #7", `${URL_}/run`], ["Open Merge Request !4", `${URL_}/4`],
-    ["Open Branch on GitLab", `${URL_}/-/tree/a/b%23c`], ["Open Release on GitLab", `${URL_}/-/releases/v%2F1`], ["Open on GitLab", URL_]]);
+  same(all(null, g, "CI"), [["Open commit on GitHub", `${g}/commit/abc1234`], ["Open workflow run (CI)", `${g}/run`], ["Open pull request #4", `${g}/4`],
+    ["Open branch on GitHub", `${g}/tree/a/b%23c`], ["Open release on GitHub", `${g}/releases/tag/v%2F1`], ["Open on GitHub", g]]);
+  same(all("gitlab", URL_, "Pipeline #7"), [["Open commit on GitLab", `${URL_}/-/commit/abc1234`], ["Open pipeline #7", `${URL_}/run`], ["Open merge request !4", `${URL_}/4`],
+    ["Open branch on GitLab", `${URL_}/-/tree/a/b%23c`], ["Open release on GitLab", `${URL_}/-/releases/v%2F1`], ["Open on GitLab", URL_]]);
   // Marks from the project a fork came from: the fork's branch still opens in the fork.
   same(webs("gitlab", URL_, { kind: "remote", name: "origin/a", remote: "origin", short: "a", sha: "abc1234", hubOrigin: "https://git.example.com/me/app" }),
-    [["Open Branch on GitLab", "https://git.example.com/me/app/-/tree/a"]]);
+    [["Open branch on GitLab", "https://git.example.com/me/app/-/tree/a"]]);
 });

@@ -1,0 +1,16 @@
+[
+  {"rule": "icon", "file": "file-editor/main.js", "text": "+", "kind": "deliberate", "why": "The − and + around the zoom value are a stepper, where the guide keeps them as text."},
+  {"rule": "size", "file": "git-panel/main.js", "text": "8.5", "kind": "deliberate", "why": "The author's initials in the graph. The owner keeps the size of this mark."},
+  {"rule": "icon", "file": "issues/main.js", "text": "+ Create “${typed}”", "kind": "open", "why": "The chip that creates a label starts with a character in place of the plus icon. Nobody has decided whether it changes."},
+  {"rule": "icon", "file": "mark-agents-unread/task-data.js", "text": "✓", "kind": "open", "why": "The mark of a finished task in a tooltip. A tooltip holds only text, so no drawing can stand there. Nobody has decided what does."},
+  {"rule": "size", "file": "powertools-settings/main.js", "text": "14", "kind": "deliberate", "why": "The name of Power Tools Settings when Herdr's window is narrower than 700 px. The guide gives this size to it alone."},
+  {"rule": "size", "file": "side-names/spaces.js", "text": "14", "kind": "deliberate", "why": "It is the size of an emoji that stands for an icon, and that has the size of its slot."},
+  {"rule": "icon", "file": "side-names/spaces.js", "text": "+", "kind": "open", "why": "The button on a machine header that makes a new space. The original has the character too, and the layout does not show this part of the clone. Nobody has decided whether it changes."},
+  {"rule": "icon", "file": "side-names/spaces.js", "text": "●", "kind": "open", "why": "The mark of a space that needs you or is done is a character. The guide wants a drawing. Nobody has decided which one. The original has it too."},
+  {"rule": "size", "file": "spaces-sidebar/main.js", "text": "14", "kind": "deliberate", "why": "It is the size of an emoji that stands for an icon, and that has the size of its slot."},
+  {"rule": "size", "file": "spaces-sidebar/main.js", "text": "8.5", "kind": "deliberate", "why": "The agent count badge on a space. The owner keeps the size of this mark."},
+  {"rule": "icon", "file": "spaces-sidebar/task-data.js", "text": "✓", "kind": "open", "why": "The mark of a finished task in a tooltip. A tooltip holds only text, so no drawing can stand there. Nobody has decided what does."},
+  {"rule": "icon", "file": "spotify-mini/views.js", "text": "+ Pin", "kind": "open", "why": "The button that pins a playlist starts with a character in place of the plus icon. Nobody has decided whether it changes."},
+  {"rule": "icon", "file": "tabs-names/main.js", "text": "${hidden.length} ›", "kind": "open", "why": "The button that lists the tabs hidden at the right. The original has the character too. Nobody has decided whether it changes."},
+  {"rule": "icon", "file": "tabs-names/main.js", "text": "‹ ${hidden.length}", "kind": "open", "why": "The button that lists the tabs hidden at the left. The original has the character too. Nobody has decided whether it changes."}
+]

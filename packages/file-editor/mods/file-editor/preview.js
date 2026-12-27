@@ -79,7 +79,7 @@ export async function stamp(path, on, run = exec) {
     : await run("sh", ["-c", STAT, "preview-stat", path], { on, timeout: 5000 });
   if (r.code === 2) return null;
   const key = r.stdout.trim(), size = Number(key.split(" ")[0]);
-  if (r.code !== 0 || !key || !Number.isSafeInteger(size) || size < 0) throw new Error("Could not read file information");
+  if (r.code !== 0 || !key || !Number.isSafeInteger(size) || size < 0) throw new Error("Couldn't read file information");
   return { key, size };
 }
 
@@ -96,7 +96,7 @@ for path do
   fi
 done`;
   const keys = (await checked("sh", ["-c", script, "markdown-image-stamps", folder, ...paths], { on, timeout: 5000 })).split("\n");
-  if (keys.length !== paths.length) throw new Error("Could not check Markdown images");
+  if (keys.length !== paths.length) throw new Error("Couldn't check Markdown images");
   return keys;
 }
 

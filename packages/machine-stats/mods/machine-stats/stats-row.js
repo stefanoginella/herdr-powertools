@@ -28,13 +28,15 @@ export function currentStats(value, machine, now = Date.now()) {
   return s && typeof s.at === "number" && now - s.at < STALE_MS ? s : null;
 }
 
-// The machine header's type size.
+// The machine header's type size, and the size of the figures over the bars, which the usage bars have
+// too. The compact form has one size for both.
 const SIZE = 11;
+const FIGURE = 12;
 const SIZE_COMPACT = 10;
 // With four columns the row is two pairs, CPU with GPU and RAM with the disk, and the second
 // goes under the first once both no longer fit side by side: a pair is never narrower than
-// this, room for two columns of two digits. In the Spaces sidebar that is under about 218 px (seen: one line at 222, two at 214).
-const PAIR_W = 88;
+// this, room for two columns of two digits. In the Spaces sidebar that is under about 226 px.
+const PAIR_W = 92;
 const PAIR_W_COMPACT = 80;
 const GAP = 8;
 
@@ -73,14 +75,19 @@ function bar(v, fill, t, h) {
     .when(n > 0, el => el.child(div().h_full().w(`${n}%`).rounded(h / 2).bg(fill)));
 }
 
-// One column of the row: the icon and its figure, over the bar. The icon's name is its tooltip.
-function col(name, tip, v, kind, t, { id, mod, failed, size }) {
+// Keep the bar in place through a reversal. Herdr animates both the bar and its gap.
+const FOLD = { duration: 150, easing: "ease-out" };
+function col(name, tip, v, kind, t, { id, mod, failed, size, hideBars }) {
   const ink = inks(v, t, kind, failed);
-  return v_flex().id(`stats-${id}-${name}`).flex_1().min_w(0).gap(3).tooltip(tip)
+  const track = bar(v, ink.fill, t, 2);
+  return v_flex().id(`stats-${id}-${name}`).flex_1().min_w(0).gap(hideBars === undefined ? 3 : 0).tooltip(tip)
     .child(h_flex().gap(4).items_center()
       .child(icon(mod, name).size(size + 1).text_color(failed ? t.dim : t.muted))
       .child(div().min_w(0).truncate().font_semibold().text_color(ink.text).child(pct(v))))
-    .child(bar(v, ink.fill, t, 2));
+    .child(hideBars === undefined ? track : v_flex().id(`stats-bar-${id}-${name}`).flex_none().overflow_hidden().justify_end()
+      .h(hideBars ? 0 : 5).opacity(hideBars ? 0 : 1)
+      .transition("height", FOLD).transition("opacity", FOLD)
+      .child(track));
 }
 
 // The detail card, in the sidebar's own face, with every figure and path in the mono one.
@@ -230,7 +237,7 @@ function deviceList(m, t, failed, mod) {
       .child(div().flex_1().min_w(0).child(g ? bar(usage, mem.fill, t, 5) : span("VRAM", t.muted)))
       .child(cell(g ? memText(g) : "Used / GiB", 102, g ? mem.text : t.muted))
       .child(cell(g ? reading(g.gpuTemp, "°") : "°C", 34, sensor))
-      .child(cell(g ? reading(g.gpuW, "W") : "Power", 48, sensor));
+      .child(cell(g ? reading(g.gpuW, " W") : "Power", 48, sensor));
     return g && mixed ? v_flex().flex_none().child(words(g.gpuName ?? "GPU", t.muted)).child(row) : row;
   };
   // A different model on each line takes twice the height.
@@ -325,7 +332,7 @@ function card(s, t, { title, local, mod, namesHidden }) {
   const power = s.watts != null && heading(mod, "power", "Power", t, { detail: words([s.wattsFrom, ...split].filter(Boolean).join(" · "), t.muted), value: `${int(s.watts)} W`, ink });
   const temp = s.temp != null && heading(mod, "temp", "Temperature", t, { detail: s.tempFrom && words(s.tempFrom, t.muted), value: `${int(s.temp)}°C`, ink });
   const vitals = (power || temp) && section(power, temp);
-  const err = failed && h_flex().gap(6).items_center().child(span("!", t.ansi5)).child(words(namesHidden ? "last read failed" : `last read failed: ${s.error}`, t.dim));
+  const err = failed && h_flex().gap(6).items_center().child(span("!", t.ansi1)).child(words(namesHidden ? "last read failed" : `last read failed: ${s.error}`, t.ansi1));
 
   // Sections apart, each under a hairline: the space between two is wider than inside one.
   const parts = [cpu, gpu, ram, disk, vitals, err].filter(Boolean).flatMap((part) => [rule(), part]);
@@ -339,16 +346,17 @@ const diskLabel = (s) => (s.more?.diskKind === "HDD" ? "HDD" : "SSD");
 
 /**
  * A machine's power and temperature, for the right end of its header line: "⚡18W 🌡35°", or
- * null when the machine tells neither. `t` is theme(); `mod` is the folder the icons are in.
+ * null when the machine tells neither. With `wrap` the two values line up with
+ * the pair of columns below them in a narrow sidebar.
  */
-export function statsSide(s, t, { mod = "machine-stats", compact = false } = {}) {
+export function statsSide(s, t, { mod = "machine-stats", compact = false, wrap = false } = {}) {
   if (!s || (s.watts == null && s.temp == null)) return null;
   const size = compact ? SIZE_COMPACT : SIZE;
   const ink = s.error ? t.dim : t.muted;
-  const item = (name, text) => h_flex().flex_none().gap(2).items_center()
+  const item = (name, text) => h_flex().flex_none().when(wrap, el => el.flex_1()).gap(2).items_center()
     .child(icon(mod, name).size(size).text_color(t.dim))
     .child(div().text_color(ink).child(text));
-  return h_flex().flex_none().gap(6).items_center().text_size(size)
+  return h_flex().flex_none().when(wrap, el => el.w_full()).gap(wrap ? GAP : 6).items_center().text_size(size)
     .when(s.watts != null, (el) => el.child(item("power", `${int(s.watts)}W`)))
     .when(s.temp != null, (el) => el.child(item("temp", `${int(s.temp)}°`)));
 }
@@ -357,24 +365,24 @@ export function statsSide(s, t, { mod = "machine-stats", compact = false } = {})
  * One machine's row. `s` is what the collector published for it; `t` is theme().
  * Options: `id` (unique per row), `compact` (smaller type), `px` (side padding),
  * `namesHidden` (hide names is on), `machine` (its name, null for this computer),
- * `mod` (the folder the icons are in).
+ * `mod` (the folder the icons are in), `hideBars` (fold the bars while scrolling).
  */
-export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHidden = false, machine = null, mod = "machine-stats" } = {}) {
+export function statsRow(s, t, { id = "local", compact = false, px = 8, namesHidden = false, machine = null, mod = "machine-stats", hideBars } = {}) {
   const size = compact ? SIZE_COMPACT : SIZE;
   // Any figure is worth a row: a cut read can bring the disk alone ("–" for the rest).
   if (!s || (s.cpu == null && s.ram == null && s.disk == null && s.gpu == null && !s.more?.gpus?.length && !s.more?.gpuName)) {
-    return h_flex().id(`stats-${id}`).flex_none().px(px).pb(5).text_size(size).text_color(t.dim)
+    return h_flex().id(`stats-${id}`).flex_none().px(px).pb(5).text_size(size).text_color(s?.error ? t.ansi1 : t.dim)
       .when(Boolean(s?.error), (el) => el.tooltip(namesHidden ? "couldn't read this machine" : s.error))
       .child(s?.error ? "stats unavailable" : "reading stats…");
   }
-  const o = { id, mod, failed: Boolean(s.error), size };
+  const o = { id, mod, failed: Boolean(s.error), size, hideBars };
   const cpu = col("cpu", "CPU", s.cpu, "load", t, o);
   const ram = col("ram", "RAM", s.ram, "load", t, o);
   const disk = col("disk", diskLabel(s), s.disk, "disk", t, o);
   const pair = (a, b) => h_flex().flex_1().min_w(compact ? PAIR_W_COMPACT : PAIR_W).gap(GAP).items_start().child(a).child(b);
   const multi = s.more?.gpus?.length > 1;
-  const row = h_flex().id(`stats-${id}`).flex_none().px(px).pt(3).pb(5).mb(2).gap_x(GAP).gap_y(6).items_start().text_size(size)
-    .rounded(6).cursor_pointer().hover((st) => st.bg(t.hover))
+  const row = h_flex().id(`stats-${id}`).flex_none().px(px).pt(3).pb(5).mb(2).gap_x(GAP).gap_y(6).items_start().text_size(compact ? SIZE_COMPACT : FIGURE)
+    .rounded(7).cursor_pointer().hover((st) => st.bg(t.hover))
     // Four columns: two pairs, which wrap into two lines on a very narrow sidebar.
     .when(multi || s.gpu != null, (el) => el.flex_wrap().child(pair(cpu, col("gpu", multi ? "Average GPU utilization" : "GPU", s.gpu, "load", t, o))).child(pair(ram, disk)))
     // No GPU reading (no NVIDIA GPU on Linux or Windows): no GPU column, and three columns fit

@@ -23,7 +23,7 @@ export function sides(source, file, group, range, step) {
   }
   const spec = (rev, path) => (rev === "" ? ":0:" : rev + ":") + path;
   const result = [];
-  if (file.mark !== "A" && file.mark !== "U" && before != null)
+  if (file.mark !== "A" && before != null)
     result.push({ label: "Before", spec: spec(before, file.from ?? file.path) });
   if (file.mark !== "D") result.push({ label: "After", spec: after === null ? null : spec(after, file.path) });
   return result;
@@ -61,7 +61,7 @@ export async function discard(images) {
 
 async function checked(command, args) {
   const r = await exec(command, args, { timeout: 10000 });
-  if (r.code) throw new Error("Could not decode this image");
+  if (r.code) throw new Error("Couldn't decode this image");
   return r.stdout;
 }
 
@@ -82,7 +82,7 @@ async function thumbnail(file, png, format) {
   const frame = format + ":" + file + "[0]";
   const limits = ["-limit", "memory", "256MiB", "-limit", "map", "256MiB", "-limit", "disk", "0"];
   const info = await checked("magick", ["identify", ...limits, "-ping", "-format", "%w %h", frame]).catch(() => {
-    throw new Error("Could not read the image. This format needs ImageMagick 7.");
+    throw new Error("Couldn't read the image. This format needs ImageMagick 7.");
   });
   const [width, height] = info.trim().split(/\s+/).map(Number);
   if (!width || !height || width * height > 40000000) throw new Error("Invalid dimensions or image exceeds 40 megapixels");

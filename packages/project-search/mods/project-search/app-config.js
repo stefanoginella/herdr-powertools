@@ -1,6 +1,6 @@
 // External app presets and validation, shared by the settings dialog and the three menus.
 const DEFAULT = "default", REVEAL = "reveal";
-export const labels = { macos: "Reveal in Finder", windows: "Show in File Explorer", linux: "Show in File Manager" };
+export const labels = { macos: "Reveal in Finder", windows: "Show in File Explorer", linux: "Show in file manager" };
 const code = { command: "code", args: ["{repo}", "{path}"], at: ["{repo}", "--goto", "{path}:{line}:{column}"] };
 export const presets = {
   vscode: { id: "vscode", label: "VS Code", targets: ["file", "folder"], launch: {

@@ -4,12 +4,14 @@
 // The history is kept in localStorage, so it survives restarts, layout switches and reloads.
 
 import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
-import { checking, closeOverlay, focused, layout, nextCommand, openOverlay, panes, props, run, shared, spaces, theme } from "herdr";
+import { h_flex, v_flex, ScrollHandle } from "gpui-base";
+import { checking, closeOverlay, focused, keys, layout, nextCommand, openOverlay, panes, props, run, shared, spaces, theme, window } from "herdr";
 import * as alias from "./alias.js";
+import * as C from "./controls.js";
 import * as H from "./history.js";
+import { formatShortcut } from "./shortcut.js";
 
-const ROW_HEIGHT = 28;
+const ROW_HEIGHT = 31;
 const STORE = "history";
 // The tab bar puts back each space's own panel on the render after a space switch; the
 // step's panel has to land after that, or the tab bar's restore replaces it.
@@ -31,11 +33,26 @@ function panelNow() {
   return panel.hidden ? null : body.active ?? null;
 }
 
+// Tab does nothing in the popup. Herdr's own Tab goes through the stops of the whole window, so the
+// keyboard would leave while the popup stays open, and a binding runs before on_key_down.
+let boundKeys = null;
+function bindMenuKeys(cx) {
+  const version = JSON.stringify(keys());
+  if (version === boundKeys) return;
+  cx.bind_keys(["tab", "shift-tab"].map((keystroke) => ({ keystroke, action: "back-and-forward.stay", context: "RecentSpaces" })));
+  boundKeys = version;
+}
+
 export default class BackForward extends View {
   init(_p, cx) {
     const p = props();
     if (p?.overlay && Array.isArray(p.recent)) {
       this.menu = p;
+      this.at = null; // the space of the row the keyboard is on, once a key has moved it
+      this.scroll = ScrollHandle.new();
+      this.handle = cx.focus_handle();
+      this.handle.focus();
+      if (!checking()) bindMenuKeys(cx);
       return;
     }
     this.history = checking() ? H.create() : H.load(localStorage.getItem(STORE));
@@ -87,41 +104,70 @@ export default class BackForward extends View {
     const byId = new Map(available.map((space) => [space.id, space]));
     const recent = this.menu.recent.map((id) => byId.get(id)).filter(Boolean);
     const hidden = shared("names.hidden");
+    // The keyboard starts on the first space that is not the one shown, and is there again when the space of its row closes.
+    const start = Math.max(0, recent.findIndex((space) => !space.active));
+    const at = recent.findIndex((space) => space.id === this.at);
+    const place = at < 0 ? start : at;
+    const current = recent[place];
+    // By a key, or because a space closed: the row the keyboard is on stays in sight.
+    if (place !== this.place) {
+      this.place = place;
+      this.scroll.scroll_to_item(place);
+    }
+    const pick = (space) => {
+      closeOverlay(this.menu.overlay);
+      if (spaces().some((s) => s.id === space.id && !s.active)) run("space.select", { id: space.id });
+    };
+    const move = (by, cx) => {
+      this.at = recent[(place + by + recent.length) % recent.length].id;
+      cx.notify();
+    };
     const row = (space) => {
       const name = hidden ? alias.project(space.name) : space.name;
       const machine = hidden ? alias.machine(space.machine) : space.machine;
-      return h_flex().id(`recent-${space.id}`).h(ROW_HEIGHT).flex_none().items_center().gap(7).px(7).rounded(5)
-        .cursor_pointer().hover((s) => s.bg(t.hover))
+      return h_flex().id(`recent-${space.id}`).h(ROW_HEIGHT).flex_none().items_center().gap(9).px(8).rounded(7)
+        .when(space === current, (el) => el.bg(t.selected)).cursor_pointer().hover((s) => s.bg(t.hover))
         .tooltip(machine ? `${name} · ${machine}` : name)
-        .on_click(() => {
-          closeOverlay(this.menu.overlay);
-          if (spaces().some((s) => s.id === space.id && !s.active)) run("space.select", { id: space.id });
-        })
-        .child(div().size(14).flex_none().when(space.active, (el) =>
-          el.child(svg("mods/workspace-chrome/check.svg").size(14).text_color(t.accent))))
+        .on_click(() => pick(space))
         .child(div().flex_1().min_w(0).truncate().child(name))
-        .when(Boolean(machine), (el) => el.child(div().max_w(100).truncate().text_size(11).text_color(t.muted).child(machine)));
+        .when(Boolean(machine), (el) => el.child(div().max_w(100).truncate().text_size(11).text_color(t.muted).child(machine)))
+        // The rows without the check keep its room: the names of the machines line up.
+        .child(div().size(12).flex_none().when(space.active, (el) =>
+          el.child(svg("mods/workspace-chrome/check.svg").size(12).text_color(t.accent))));
     };
-    return v_flex().w_full().min_h(0).p(5).bg(t.popover).text_size(13).text_color(t.foreground)
-      .child(div().px(7).py(4).flex_none().text_size(11).font_semibold().text_color(t.muted).child("Recent workspaces"))
+    return v_flex().id("recent-menu").track_focus(this.handle).key_context("RecentSpaces").on_action("back-and-forward.stay", () => {}).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8).text_color(t.foreground)
+      .on_key_down((e, cx) => {
+        if (e.keystroke === "escape") closeOverlay(this.menu.overlay);
+        else if (!current) return;
+        else if (e.keystroke === "down") move(1, cx);
+        else if (e.keystroke === "up") move(-1, cx);
+        else if (e.keystroke === "enter" && !e.is_held) this.enter = current.id;
+      })
+      // Enter acts when it is let go: a held one would go on in the terminal of that space.
+      .on_key_up((e) => {
+        if (e.key !== "enter") return;
+        const id = this.enter;
+        this.enter = null;
+        if (current && id === current.id) pick(current);
+      })
+      .child(div().px(8).pt(3).pb(4).flex_none().text_size(11).text_color(t.dim).child("Recent spaces"))
       .child(recent.length
-        ? v_flex().id("recent-list").min_h(0).h(ROW_HEIGHT * Math.min(10, recent.length)).overflow_y_scrollbar().children(recent.map(row))
-        : div().px(7).py(6).text_color(t.muted).child("No recent workspaces"));
+        ? v_flex().id("recent-list").min_h(0).h(ROW_HEIGHT * Math.min(10, recent.length)).overflow_y_scrollbar().track_scroll(this.scroll).children(recent.map(row))
+        : C.message(t, "No recent spaces"));
   }
 
-  button(t, id, icon, direction, label, available) {
+  // `id` is also the name of its command: the tooltip says the key bound to that.
+  button(t, id, icon, direction, label, available, bindings) {
     const enabled = H.nextIndex(this.history, direction, available) !== null;
-    return div().id(id).size(28).flex_none().flex().items_center().justify_center().rounded(7)
-      .text_color(enabled ? t.foreground : t.dim).opacity(enabled ? 1 : 0.45)
-      .when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
-      .tooltip(`${label} · Right-click for recent workspaces`)
+    const name = `${label} · Right-click for recent spaces`;
+    const bound = bindings.find((b) => b.section === "global" && b.action === `back-and-forward.${id}`)?.keys;
+    const tip = bound ? `${name} (${formatShortcut(bound, window()?.platform === "macos")})` : name;
+    // Disabled, it still opens the menu on a right-click.
+    return C.icon(t, id, C.chrome(icon), tip, (cx) => this.go(direction, cx), { place: "status", off: !enabled, name })
       .on_mouse_down("right", (e, cx) => {
         cx.stop_propagation();
         openOverlay({ mod: "back-and-forward", kind: "popup", at: e.position, width: 260, props: { recent: this.history.recent } });
-      })
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => this.go(direction, cx))
-      .child(svg(`mods/workspace-chrome/${icon}.svg`).size(18));
+      });
   }
 
   render() {
@@ -132,11 +178,12 @@ export default class BackForward extends View {
     // Outside the status block, capture the press before the editor or diff gets it.
     // Inside, the same gesture goes through the block's own button handlers.
     const press = (e, cx) => this.mouseHistory(e, cx);
+    const bindings = keys();
     return h_flex().size_full().bg(t.chrome).px(6).gap(2).items_center()
       .on_mouse_down_out(press)
       .on_mouse_down("back", press)
       .on_mouse_down("forward", press)
-      .child(this.button(t, "back", "chevron-left", -1, "Back", available))
-      .child(this.button(t, "forward", "chevron-right", 1, "Forward", available));
+      .child(this.button(t, "back", "chevron-left", -1, "Back", available, bindings))
+      .child(this.button(t, "forward", "chevron-right", 1, "Forward", available, bindings));
   }
 }

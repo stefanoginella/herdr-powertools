@@ -7,10 +7,10 @@ See which subscription will run out first and where your tokens went. The sideba
 ## What you see
 
 - Above Spaces, start at 62 px for up to two rows. Grow to 84 px for three, then add 20 px per row through six. Scroll extra rows and respect a custom height. In the collapsed sidebar, keep the icons and percentages.
-- Open a 1280 px dashboard at 93% of the window height. The header shows the working-agent count, Settings, Hide names, refresh time and close button. Use the theme’s text colors and Geist Mono for figures.
-- Give weekly and monthly forecasts a left border in the risk color. Give each limit a ruler with an even-pace marker and hatched projection. Include shorter limits such as five hours. Show Copilot Free Chat and Completions separately.
+- Open a 1280 px dashboard at 93% of the window height. The header shows the working-agent count, Settings…, Hide names, the refresh time, a refresh icon and a close button. Name the keys of Hide names, refresh and the ranges in their tooltips. Use the theme’s text colors and Geist Mono for figures.
+- Give weekly and monthly forecasts a left border in the risk color. Say “tight” in the forecast when it is headed for 85% or more. Give each limit a ruler with an even-pace marker and hatched projection. Write where the projection ends only on a ruler without a forecast above it. Include shorter limits such as five hours. Show Copilot Free Chat and Completions separately.
 - Fit two charts side by side from 900 px and three from 1200 px. Otherwise stack forecasts and switch charts. Show project segments and **Burning now** where usage can be attributed. Keep imported, online and linked readings free of project estimates.
-- Below the limits, show range totals, projects, sessions, models, machines and a calendar of daily usage. When every available limit is hidden, show one **Manage subscriptions** link above the totals. Leave out empty forecasts and charts.
+- Below the limits, show range totals, projects, sessions, models, machines and a calendar of daily usage, which scrolls sideways from the newest week when the window is too narrow for it. When every available limit is hidden, show one **Manage subscriptions…** link above the totals. Leave out empty forecasts and charts.
 
 ## How it behaves
 
@@ -18,22 +18,22 @@ When `shared("powertools.features")?.agent_usage` is false, hide the widget, can
 
 In Collection, offer **Simple mode**, off by default. Keep the widget and open a compact, scrollable list of all live windows with percentages, forecasts and resets. Include Settings, refresh and close. Share the widget’s local checks or run them only while the list is open if there is no widget. Skip full scans and connected machines. Keep history and preferences. Close only the usage view when the mode changes.
 
-By default, click the widget or press Cmd+Shift+U to open the dashboard. Use 1 through 4 for 24 hours, 7 days, 30 days or all history. Click a project row to filter or its linked name to open the space. Press R to refresh and H to disguise names. Escape clears a filter before closing.
+By default, click the widget or press Cmd+Shift+U to open the dashboard. Use 1 through 4 for 24 hours, 7 days, 30 days or all history. Click a project row to filter or its linked name to open the space. Let Tab reach the rulers, the project rows, the busy rows of **Burning now** and everything that folds, where Enter and Space do what a click does. Press R to refresh and H to disguise names. Escape clears a filter before closing.
 
-Show the next forecast to run dry in the widget footer. Keep exhausted bars at 100%. Leave the forecast blank if all are dry. Hover a row to preview its reading and restore the summary on exit. When all readings are fresh, comfortable and without a surge, use “both will last” or “all will last”. Keep the working count and refresh button at the right. Only working agents increase the count and shorten the refresh interval.
+Show the next forecast to run dry in the widget footer. Keep exhausted bars at 100%. Leave the forecast blank if all are dry. Hover a row to preview its reading and restore the summary on exit. When all readings are fresh, comfortable and without a surge, use “both will last” or “all will last”. Keep the refresh button at the right. Only working agents increase the count in the dashboard’s header and shorten its refresh interval.
 
 Start all machines together and give each 120 seconds including remote setup. On first load, show local figures as soon as possible and add replies as they arrive. Mark totals **Partial** while waiting. On refresh, keep the previous compatible figures visible. Mark timed-out machines unreachable and offer **Try again** for a local failure. Ignore late replies. Save and publish only the final figures.
 
 While Herdr is active, refresh the dashboard every five minutes, or every two while an agent works. Publish results to the widget. Poll local Claude and Copilot caches and imported files every minute, Codex every five. The widget’s refresh button requests an immediate local poll. Treat 0% as a reading. Show **Awaiting reading** after the last known window expires.
 
-**Settings** opens Agent Usage inside Power Tools Settings. If the integrated section is unavailable, open the same tabs in a standalone dialog. Tab and Shift-Tab move focus. Enter or Space activates a control. Escape backs out of setup, day editing or confirmation before closing Settings.
+**Settings…** opens Agent Usage inside Power Tools Settings. If the integrated section is unavailable, open the same tabs in a standalone dialog. Tab and Shift-Tab move focus. Enter or Space activates a control. Escape backs out of setup, day editing or confirmation before closing Settings.
 
 - **Subscriptions** separates visibility from online permission. Show the machine, check progress, result, last success and retry guidance. Always list **Additional sources**, with refresh instructions when empty. Offer separate setup paths for a new Claude statusline and an existing display. Show both Pi paths, profile guidance and reload steps.
 - **Same account, one row.** A reading that names its account (a SHA-256 digest, never the ID) joins the row of the same account by itself: the built-in Claude or Codex row first, known also by the sources linked into it, else the other sources of that account. Show such a source as merged automatically, with **Keep separate** (a self-link) and its reverse. Different accounts, hidden sources and readings without an account never merge by themselves.
 - **Link…** opens a confirmation page. Require explicit verification of the account. Warn before linking to a hidden destination and offer **Same account · link and show**. List included sources under the destination. Its **Show** switch governs the combined reading. Allow unlinking even when a source is missing.
 - **Collection** controls agents and devcontainers. Link a Docker warning directly to that switch.
 - **Models** offers Auto, Other and the original agent, named and wildcard rules, and USD prices per million tokens. Blank cached input uses the input rate. An unpriced third-party model opens its price editor. Keep unsaved prices under **Resume draft** until the dialog closes.
-- **Forecast** sets one local schedule for all agents. Offer multiple active periods per day, days off, copying to selected weekdays and restoring 08:00 to midnight daily. Shade breaks in charts. Pause the weekly and monthly pace and projection then, while counting every reading. Use an average active day for the budget and the first-day minimum. Keep short limits and recent surges on real time.
+- **Forecast** sets one local schedule for all agents. Offer multiple active periods per day, days off, copying to selected weekdays and, after a question, restoring 08:00 to midnight daily. Shade breaks in charts. Pause the weekly and monthly pace and projection then, while counting every reading. Use an average active day for the budget and the first-day minimum. Keep short limits and recent surges on real time.
 
 ## Built from
 

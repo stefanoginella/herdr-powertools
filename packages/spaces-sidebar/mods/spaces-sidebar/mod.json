@@ -7,19 +7,19 @@
   },
   "palette": [
     {
-      "title": "New Folder",
+      "title": "New folder",
       "command": "spaces-sidebar.new-folder",
       "group": "Spaces",
       "words": "folder group"
     },
     {
-      "title": "Fold All Folders",
+      "title": "Fold all folders",
       "command": "spaces-sidebar.fold-all",
       "group": "Spaces",
       "words": "collapse folders"
     },
     {
-      "title": "Unfold All Folders",
+      "title": "Unfold all folders",
       "command": "spaces-sidebar.unfold-all",
       "group": "Spaces",
       "words": "expand folders"

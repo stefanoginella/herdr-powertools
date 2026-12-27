@@ -355,7 +355,7 @@ test("the history of the file shown, and the way back to what was shown before",
   // A file git doesn't have yet has no history to open.
   write("fresh.txt", "new\n");
   await open({ root, on: null, source: { kind: "work" }, path: "fresh.txt" });
-  assert.equal(pane.file().mark, "U");
+  assert.deepEqual([pane.file().mark, pane.file().untracked, pane.doc.stage], ["A", true, undefined]);
   assert.equal(pane.historyOf(pane.file()), null);
   assert.equal(pane.historyOf({ path: "x", mark: "A", group: "staged" }), null);
   assert.equal(pane.historyOf({ path: "x", mark: "A", group: "unstaged" }), null);

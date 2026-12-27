@@ -78,10 +78,12 @@ export function unclaimed(notes, savedOf) {
 
 // The connection the form describes, from `base` and its fields. A typed password goes to a
 // new entry so a discarded edit cannot overwrite the saved password. An empty field keeps what is there.
+// The error has the places of the wrong fields in `fields`.
 export function connection(base, [Database, User, port, password], mint) {
   const Port = Number(port);
-  if (!Database || !User || !Number.isInteger(Port) || Port < 1 || Port > 65535)
-    throw Error("Enter database, user and port");
+  const bad = [!Database, !User, !Number.isInteger(Port) || Port < 1 || Port > 65535];
+  const fields = [0, 1, 2].filter((i) => bad[i]);
+  if (fields.length) throw Object.assign(Error("Enter database, user and port"), { fields });
   return { ...base, Database, User, Port, Secret: password ? mint() : base.Secret || "" };
 }
 

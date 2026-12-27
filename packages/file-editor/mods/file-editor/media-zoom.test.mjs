@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { events, view } from "../../../../docs/tests/mod-view.mjs";
+import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 import * as mediaZoom from "./media-zoom.mjs";
 import * as edit from "./edit.js";
 import { formatShortcut } from "./shortcut.js";
@@ -165,16 +165,23 @@ function editorView(host = {}) {
     text: "", value() { return this.text; }, set_value(text) { this.text = text; },
     on() {}, focus() {}, set_selected_range() {}, release() {},
   }) };
+  // The real buttons, links and fields, drawn with the same stand-ins, as in a pane: each is a box,
+  // whose first child is what a screen reader hears.
+  const controls = functionsFrom(new URL("./controls.js", import.meta.url), {
+    div: element, h_flex: element, v_flex: element, svg: element, Button: { new: id => element().id(id) }, Input: { new: element }, props: () => null,
+    checking: () => true, window: () => host.app?.() ?? null,
+  }, ["button", "chevron", "chrome", "control", "field", "icon", "link", "message", "spoken", "tabbed", "tool", "untabbed", "viewHasKeyboard"]);
   const editor = view(new URL("./main.js", import.meta.url), {
     mediaZoom, edit, div: element, h_flex: element, v_flex: element, image: element,
-    Editor: { new: element }, Input: { new: element }, TextView: { markdown: element },
+    C: controls,
+    Editor: { new: element }, TextView: { markdown: element }, Scrollbar: { vertical: element }, v_virtual_list: element,
     InputState: state, ScrollHandle: state, fieldKeys: { watch() {} }, shared: () => null, panes: () => [],
     keys: () => [], app: () => null, theme: () => ({ selected: "selected" }), settings: () => ({ zoom: appZoom }),
     localStorage: { setItem: (_k, v) => { stored = JSON.parse(v); } },
     previews: { binary: kind => kind === "image" || kind === "pdf", discard() {} }, ...host,
   });
   let focuses = 0;
-  Object.assign(editor, { docs: [], editor: "editor-copy", handle: { focus() { focuses++; } }, look() {}, head() {}, seen: {}, closing: null });
+  Object.assign(editor, { docs: [], editor: "editor-copy", handle: { focus() { focuses++; }, is_focused: () => false }, look() {}, head() {}, seen: {}, closing: null });
   editor.cur = editor.newSide();
   editor.sides = [editor.cur];
   function open(kind, media, side = editor.cur) {
@@ -209,7 +216,7 @@ for (const [kind, media] of [["image", { width: 200, height: 100 }], ["svg", { w
     const { open, draw, fire, nodes } = editorView();
     const d = open(kind, media);
     draw();
-    assert.equal(nodes.get("fe-zoom-percent-1").items[0], "100%");
+    assert.equal(texts(nodes.get("fe-zoom-percent-1"))[0], "100%");
     assert.equal(nodes.get("fe-zoom-fit-1").props.bg, "selected");
     assert.equal(nodes.get("fe-zoom-actual-1").props.bg, undefined);
 
@@ -221,7 +228,7 @@ for (const [kind, media] of [["image", { width: 200, height: 100 }], ["svg", { w
 
     fire(frame, "on_size_change", windowSize(media.width / 2, 600));
     draw();
-    assert.equal(nodes.get("fe-zoom-percent-1").items[0], "100%");
+    assert.equal(texts(nodes.get("fe-zoom-percent-1"))[0], "100%");
     assert.equal(nodes.get(frame).items[0].props.w, media.width);
     fire(frame, "on_scroll_wheel", { delta: { x: 12, y: 0 } });
     assert.deepEqual({ ...d.mediaView }, { ...actual, panX: 6 });
@@ -358,7 +365,7 @@ test("a double-click takes focus, wheel and window drag pan a zoomed preview, an
   assert.deepEqual(fire(frame, "on_scroll_wheel", { delta: { x: 20, y: 0 } }), { stopped: 1, draws: 0 });
   fire(frame, "press-left", press(2));
   draw();
-  assert.equal(nodes.get("fe-zoom-percent-1").items[0], "14%");
+  assert.equal(texts(nodes.get("fe-zoom-percent-1"))[0], "14%");
   assert.equal(nodes.get("fe-zoom-fit-1").props.bg, "selected");
   assert.equal(nodes.get("fe-zoom-actual-1").props.bg, undefined);
   near(nodes.get(frame).items[0].props.left, 12);
@@ -441,6 +448,123 @@ for (const [kind, media] of [["image", diagram], ["pdf", page]]) {
     assert.equal(key("="), 0);
   });
 }
+
+test("a press on a button brings its side and the pane into use, and the keyboard unless that side has it", () => {
+  const ran = [], me = { pane: "p", mod: "file-editor", tab: "t", focused: false };
+  const { editor, open, draw, fire } = editorView({ panes: () => [me], run: (name, args) => ran.push([name, args.pane]) });
+  const first = open("text", null), other = editor.addSide("right"), second = open("text", null, other);
+  const taken = [];
+  for (const d of [first, second]) { Object.assign(d.state, { focus: () => taken.push(d.n), selected_range: () => ({ start: 0, end: 0 }) }); }
+  Object.assign(editor, { tab: "t", told: first.id });
+  draw();
+  assert.equal(fire("fe-find-2", "press-left").stopped, 1);
+  assert.equal(editor.cur, other);
+  assert.deepEqual([taken, ran], [[2], [["pane.focus", "p"]]]);
+  // In the focused pane it stays in the text of this side when that has it.
+  me.focused = second.typing = true;
+  fire("fe-find-2", "press-left");
+  second.typing = false;
+  assert.deepEqual([taken, ran.length], [[2], 1]);
+  // It is in a side panel, such as Files after a click on a file there: it comes here.
+  fire("fe-find-2", "press-left");
+  assert.deepEqual([taken, ran.length], [[2, 2], 1]);
+  // What a button does brings its side into use by itself too, without the press.
+  fire("fe-find-1", "on_click");
+  assert.equal(editor.cur, first.side);
+  assert.equal(first.side.find.open, true);
+});
+
+test("a press on the find bar leaves the keyboard in its field, also the first one after another app was in front", () => {
+  let active = true;
+  const input = () => { const heard = { focus: [], blur: [] }; return { heard, value: () => "", on(name, fn) { heard[name]?.push(fn); }, focus() {} }; };
+  const { cx, open, draw, fire } = editorView({ formatShortcut, app: () => ({ active }), InputState: { new: input } });
+  const d = open("text", null), taken = [];
+  d.state.focus = () => taken.push(d.n);
+  d.side.find.open = true;
+  draw();
+  const hears = name => d.side.query.heard[name].forEach(fn => fn({}, cx));
+  const press = () => { fire("fe-find-cs-1", "press-left"); return taken.length; };
+  hears("focus");
+  assert.equal(press(), 0);
+  // The other app takes the keyboard, and Herdr says a little later that it is not active. On the way
+  // back it is the same: the press and the field's focus can be heard before Herdr is active.
+  hears("blur");
+  active = false;
+  assert.equal(press(), 0);
+  hears("focus");
+  assert.equal(press(), 0);
+  active = true;
+  assert.equal(press(), 0);
+  // It went elsewhere in Herdr: the press brings it to the text.
+  hears("blur");
+  assert.equal(press(), 1);
+});
+
+test("folding the replace row hands its field's keyboard to the search field", () => {
+  const { open, draw, fire, nodes } = editorView({ formatShortcut });
+  const d = open("text", null), f = d.side.find;
+  let searching = 0;
+  d.side.query.focus = () => { searching++; };
+  f.open = f.replacing = true;
+  draw();
+  assert.equal(nodes.get("fe-find-more-1").items[0].props.accessibility_label, "Replace, open");
+  assert.equal(nodes.get("fe-find-one-1").items[0].props.disabled, true);
+  f.focused = "to";
+  fire("fe-find-more-1", "on_click");
+  assert.deepEqual([f.replacing, searching], [false, 1]);
+  fire("fe-find-more-1", "on_click");
+  assert.deepEqual([f.replacing, searching], [true, 1]);
+});
+
+test("a search that finds nothing is no error, and a pattern that is wrong is one", () => {
+  const { open, draw, nodes } = editorView({ formatShortcut, theme: () => ({ dim: "dim", input: "input", ansi1: "red", blocked: "blocked" }) });
+  const d = open("text", null), f = d.side.find;
+  f.open = true;
+  d.side.query.set_value("[");
+  const shows = () => {
+    draw();
+    const [, field, count] = nodes.get("fe-find-bar-1").items[0].items;
+    return [...texts(count), count.props.text_color, field.props.border_color];
+  };
+  assert.deepEqual(shows(), ["No results", "dim", "input"]);
+  f.error = true;
+  assert.deepEqual(shows(), ["Not a pattern", "red", "blocked"]);
+});
+
+test("a bar with buttons or a field is 32 px tall, and so is each row of the find bar", () => {
+  const { editor, open, draw, nodes } = editorView({
+    formatShortcut, previews: { binary: () => false, discard() {}, CSV_COLS: 24, CSV_ROWS: 50 },
+  });
+  const height = id => nodes.get(id).props.h;
+  const d = open("text", null), f = d.side.find;
+  d.text = "one two";
+  f.open = true;
+  // The line under the bar takes 1 px of the last row.
+  const rows = () => { draw(); return nodes.get("fe-find-bar-1").items.map(row => row.props.h); };
+  assert.deepEqual(rows(), [31]);
+  Object.assign(f, { matches: [{ start: 4, end: 7 }], at: 0 });
+  assert.deepEqual(rows(), [32, 31]);
+  f.replacing = true;
+  assert.deepEqual(rows(), [32, 32, 31]);
+
+  // The question about a change on disk may wrap. The buttons of a narrow side have a row of their own.
+  d.notice = "changed";
+  open("text", null, editor.addSide("right"));
+  editor.size = { width: 800, height: 600 };
+  draw();
+  assert.equal(nodes.get("fe-notice-1").props.min_h, 32);
+  assert.deepEqual(editor.sides.map(side => [height(`fe-strip-${side.k}`), height(`fe-acts-${side.k}`)]), [[36, 32], [36, 32]]);
+
+  // A table: its pages of rows, those of columns, and the line under it, which has buttons during an edit.
+  const csv = open("csv", null);
+  Object.assign(csv, { preview: true, csv: { rows: [{ cells: [] }], rowCount: 1, columns: 30, page: 0, columnPage: 0 } });
+  draw();
+  assert.deepEqual(nodes.get("fe-csv-3").items.map(part => part.props.h).filter(Boolean), [32, 32, 32]);
+
+  open("svg", {}).sourceLinks = ["https://example.org"];
+  draw();
+  assert.equal(height("fe-source-links-4"), 32);
+});
 
 test("PDF page navigation keeps the old view until the next page arrives, then opens its top at the same zoom", async () => {
   let started, finish;
@@ -590,17 +714,17 @@ test("a custom 5% zoom returns after the wider frame clamps the drawing to 10% a
   // Two small pinches take Fit (3%) to 4%, then 5%.
   for (const factor of [4 / 3, 5 / 4]) fire(frame, "on_pinch", { touch_phase: "moved", delta: Math.log(factor) });
   draw();
-  assert.equal(nodes.get("fe-zoom-percent-1").items[0], "5%");
+  assert.equal(texts(nodes.get("fe-zoom-percent-1"))[0], "5%");
   fire(frame, "on_size_change", windowSize(360, 600));
   editor.command("refresh-preview", cx);
   await settle();
   assert.notEqual(d.media, widePage);
   draw();
-  assert.equal(nodes.get("fe-zoom-percent-1").items[0], "10%");
+  assert.equal(texts(nodes.get("fe-zoom-percent-1"))[0], "10%");
   near(nodes.get(frame).items[0].props.w, 240);
   fire(frame, "on_size_change", windowSize(96, 600));
   draw();
-  assert.equal(nodes.get("fe-zoom-percent-1").items[0], "5%");
+  assert.equal(texts(nodes.get("fe-zoom-percent-1"))[0], "5%");
   near(nodes.get(frame).items[0].props.w, 120);
 });
 
@@ -682,7 +806,7 @@ test("an unsized SVG keeps its source links and steps relative to fit; HTML keep
   editor.command("zoom-actual", cx);
   fire("fe-zoom-in-1", "on_click");
   draw();
-  assert.equal(nodes.get("fe-zoom-percent-1").items[0], "125%");
+  assert.equal(texts(nodes.get("fe-zoom-percent-1"))[0], "125%");
   const html = open("html", { width: 1080, height: 720 });
   draw();
   assert.ok(nodes.has("fe-refresh-2"));
@@ -704,7 +828,7 @@ test("an HTML snapshot says where it stops only when the page goes on", () => {
   assert.equal(nodes.has("fe-cut-1"), false);
   d.media = { width: 1080, height: 8000, cut: true };
   draw();
-  assert.match(texts(nodes.get("fe-cut-1")).join(""), /stops at 8.?000 px\. Use Open in Browser/);
+  assert.match(texts(nodes.get("fe-cut-1")).join(""), /stops at 8.?000 px\. Use Open in browser/);
   assert.equal(nodes.get("fe-media-frame-1").items[0].props.h, 334 * 8000 / 1080);
 });
 

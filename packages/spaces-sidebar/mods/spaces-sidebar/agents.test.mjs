@@ -110,6 +110,7 @@ test("a nested helper error outranks unread marks through a folded subfolder, ev
   }
   const panel = view(source("./main.js"), {
     ...functionsFrom(source("./marks.js"), { svg: element }, ["EMOJI", "folderMark"]),
+    ...functionsFrom(source("./agent-row.js"), { h_flex: element, div: element, svg: element }, ["status"]),
     model: {}, RANK: rows.RANK, h_flex: element, v_flex: element, div: element, svg: element,
     names: { space: s => s }, shared: () => ({}), lettersOn: () => false, markFill: () => "blue",
   });
@@ -127,11 +128,11 @@ test("a nested helper error outranks unread marks through a folded subfolder, ev
     for (const rail of [false, true]) {
       warnings.length = 0;
       panel.section([parent], theme, rail);
-      assert.deepEqual(warnings, [folder ? "!" : rail ? "●" : "1"]);
+      assert.deepEqual(warnings, [folder || rail ? "!" : "1"]);
       panel.showAgents = false;
       warnings.length = 0;
       panel.section([parent], theme, rail);
-      assert.deepEqual(warnings, [folder || rail ? "●" : "1"]);
+      assert.deepEqual(warnings, [folder || rail ? "!" : "1"]);
       panel.showAgents = true;
     }
     if (folder) folder.f.folded = false;
@@ -149,7 +150,7 @@ test("a helper must still be live and reachable to warn its parent's space", () 
   assert.deepEqual({ ...agentSnapshot(agents, all, {}).activity.get("a") }, { count: 2, status: "idle" });
 });
 
-function sidebarForRows(letters = false) {
+function sidebarForRows(letters = false, host = {}) {
   function element() {
     const el = new Proxy({ children: [], props: {} }, { get: (target, key) => {
       if (key in target) return target[key];
@@ -166,9 +167,36 @@ function sidebarForRows(letters = false) {
   return view(source("./main.js"), {
     ...elements, ...functionsFrom(source("./marks.js"), elements, ["EMOJI", "folderMark", "spaceTile", "letterMark"]),
     model: {}, RANK: rows.RANK, names: { space: s => s }, shared: () => ({}),
-    lettersOn: () => letters, markFill: () => "#336699",
+    lettersOn: () => letters, markFill: () => "#336699", ...host,
   });
 }
+
+test("the tooltip of the agent count says what its color says", () => {
+  const panel = sidebarForRows();
+  const says = (n, status) => panel.sessionBadge(n, status, false, {}).props.tooltip;
+  assert.equal(says(3, "blocked"), "3 agents · Needs you");
+  assert.equal(says(1, "working"), "1 agent · Working");
+  assert.equal(says(2, "done"), "2 agents · Done");
+  assert.equal(says(2, "idle"), "2 agents");
+});
+
+test("two container buttons stand 4 px apart, and the last one stays in its place", () => {
+  const panel = sidebarForRows(false, { stacks: { overall: () => "stopped" }, names: { space: s => s, stack: s => s.id } });
+  Object.assign(panel, { activity: new Map(), acting: {} });
+  const w = { id: "s", name: "App", status: "idle" };
+  const buttons = (...own) => {
+    panel.stackMap = { s: own.map((dev, i) => ({ id: "c" + i, dev, kind: "compose", state: "stopped" })) };
+    const content = panel.row({ w }, {}, {}).children.at(-1);
+    return { gap: content.props.gap, own: content.children.slice(-own.length).map(b => b.props) };
+  };
+  const { gap, own: [first, second] } = buttons(false, true);
+  assert.equal(first.mr + gap + second.ml, 4);
+  for (const dev of [false, true]) {
+    const [alone] = buttons(dev).own;
+    assert.equal(alone.ml, first.ml);
+    assert.equal(alone.mr, second.mr);
+  }
+});
 
 test("folders, dots, letters and custom icons share a center and label column at each depth", () => {
   for (const letters of [false, true]) {
@@ -269,4 +297,45 @@ test("the sidebar reads tasks only while the agents are under their spaces", () 
   started.length = 0;
   new UnderSpaces().start({});
   assert.deepEqual(started, [under]);
+});
+
+test("the rail ends with the expand row only while the agents are under their spaces", () => {
+  let width = 76, unified = true;
+  const found = [], ran = [];
+  const state = { layout: "copy", '["sidebar.width","main"]': 300 };
+  const element = () => {
+    const props = {};
+    const el = new Proxy({}, { get: (_, key) => (a, b) => {
+      if (key === "when" && a) b(el);
+      props[key] = a;
+      if (key === "tooltip" && a === "Expand sidebar") found.push(props);
+      return el;
+    } });
+    return el;
+  };
+  const idle = { enabled: () => false, waiting: () => false };
+  const panel = view(source("./main.js"), {
+    h_flex: element, v_flex: element, div: element, svg: element, C: { icon: element, chrome: (name) => name },
+    model: {}, stacks: idle, opening: idle, checking: () => true, theme: () => ({}),
+    layout: () => ({ cloned_from: { name: "main" }, children: [{ id: "sidebar", size: { px: width } }] }),
+    shared: (key) => state[key], run: (...args) => ran.push(args),
+    spaces: () => [], agents: () => [], terminals: () => [], marks: () => ({}),
+    agentSnapshot, agentOrder, setAgentOrder() {}, under: () => unified,
+  });
+  panel.assignColors = () => {};
+  panel.grouped = () => ({ list: [], at: -1, position: -1 });
+  panel.statsScroll = { groups: [] };
+  panel.agentsUnder = { tasks: new TaskReader(), prepare() {}, groups: new Map() };
+  const rows = () => { found.length = 0; panel.render({}); return found.length; };
+  assert.equal(rows(), 1);
+  // A click brings back the width kept for the layout, here the one it was cloned from.
+  assert.equal(found[0].child, "»");
+  found[0].on_click();
+  assert.equal(JSON.stringify(ran), JSON.stringify([["layout.resize", { id: "sidebar", px: 300 }]]));
+  // The separate agents list draws its own row on the rail, and the open sidebar needs none.
+  unified = false;
+  assert.equal(rows(), 0);
+  unified = true;
+  width = 268;
+  assert.equal(rows(), 0);
 });

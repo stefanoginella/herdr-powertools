@@ -94,7 +94,7 @@ test("both unwrapped code cells and the bottom scrollbar share a handle, includi
   Object.assign(pane, {
     mode: "split", size: { width: 800 }, groups: [], splitScroll: horizontal, scroll: vertical, file: () => ({}),
     doc: { split: [pair("x".repeat(150)), pair("short")], widest: 150, styles: new Map() },
-    wrapPlan: () => null,
+    wrapPlan: () => null, linesHandle: { is_focused: () => false }, line: { rows: [], i: 0 },
   });
   pane.table({}, {});
   assert.equal(tracked.filter(handle => handle === horizontal).length, 5);

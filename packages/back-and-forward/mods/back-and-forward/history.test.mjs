@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as H from "./history.js";
+import { formatShortcut } from "./shortcut.js";
 import { view } from "../../../../docs/tests/mod-view.mjs";
 
 const spaceList = (layout) => Object.entries(layout).map(([id, tabs]) => ({ id, tabs: tabs.map((tab) => ({ id: tab })) }));
@@ -174,4 +175,132 @@ test("the history is kept and a new copy reads it back", () => {
   t.m.keep();
   const again = mod({ focus: () => where, store: t.store });
   assert.deepEqual(again.m.history.steps, [{ ...where, panel: "files" }]);
+});
+
+// What a view draws, as far as these tests look: the last value each method of an element with an id got.
+function drawing() {
+  const seen = new Map();
+  const element = () => {
+    const own = {};
+    const el = new Proxy({}, { get: (_, method) => (...args) => {
+      if (method === "id") seen.set(args[0], own);
+      if (method === "when") { if (args[0]) args[1](el); } else own[method] = args[0];
+      return el;
+    } });
+    return el;
+  };
+  return { seen, element };
+}
+
+// The popup with the recent spaces: `press()` and `lift()` are a key going down and up, `at()` the row with the keyboard.
+function recentMenu(names, shown, recent = names) {
+  const { seen, element } = drawing(), commands = [], scrolled = [];
+  const state = { closed: 0, focused: false, bindings: [], keys: [], list: names.map((id) => ({ id, name: id, active: id === shown })) };
+  const m = view(new URL("./main.js", import.meta.url), {
+    H, alias: {}, C: { message: element }, div: element, svg: element, h_flex: element, v_flex: element,
+    ScrollHandle: { new: () => ({ scroll_to_item: (i) => scrolled.push(i) }) },
+    props: () => ({ overlay: "o1", recent }), spaces: () => state.list, shared: () => null, theme: () => ({ selected: "selected", popover: "popover" }),
+    closeOverlay: () => { state.closed++; }, run: (command, args) => commands.push([command, args.id]),
+    checking: () => false, keys: () => state.keys,
+  });
+  const cx = { notify() {}, bind_keys: (list) => state.bindings.push(...list), focus_handle: () => ({ focus() { state.focused = true; } }) };
+  m.init(null, cx);
+  const draw = () => { seen.clear(); m.render(); };
+  const at = () => { draw(); return [...seen].filter(([id, el]) => el.bg === "selected").map(([id]) => id).join(); };
+  const root = () => { draw(); return seen.get("recent-menu"); };
+  const press = (keystroke, more) => { root().on_key_down({ key: keystroke.split("-").at(-1), keystroke, ...more }, cx); return at(); };
+  const lift = (key) => root().on_key_up({ key, keystroke: key }, cx);
+  return { state, commands, scrolled, at, press, lift, root, open: () => m.init(null, cx) };
+}
+
+test("the keyboard starts on the first recent space that is not shown, goes around with Up and Down, and Enter goes there", () => {
+  const t = recentMenu(["a", "b", "c"], "a");
+  assert.equal(t.state.focused, true);
+  assert.equal(t.at(), "recent-b");
+  assert.deepEqual(["down", "down", "up", "up"].map(t.press), ["recent-c", "recent-a", "recent-c", "recent-b"]);
+  assert.deepEqual(t.scrolled, [1, 2, 0, 2, 1]);
+  assert.equal(t.press("cmd-down"), "recent-b");
+  t.press("enter");
+  t.lift("enter");
+  assert.deepEqual([t.state.closed, t.commands], [1, [["space.select", "b"]]]);
+});
+
+test("Enter goes to a recent space when it is let go, and only on the row where it was pressed", () => {
+  const t = recentMenu(["a", "b", "c"], "a");
+  t.press("enter", { is_held: true }); // held since before the menu came
+  t.lift("enter");
+  t.press("enter");
+  t.press("enter", { is_held: true });
+  t.press("down");
+  t.lift("enter");
+  assert.deepEqual([t.state.closed, t.commands], [0, []]);
+  t.press("enter");
+  t.press("enter", { is_held: true });
+  assert.equal(t.state.closed, 0);
+  t.lift("enter");
+  assert.deepEqual([t.state.closed, t.commands], [1, [["space.select", "c"]]]);
+});
+
+test("a long list scrolls to the row the keyboard is on, also when a space closes", () => {
+  const t = recentMenu([..."abcdefghijklmn"], "a");
+  assert.equal(t.press("up"), "recent-a");
+  assert.equal(t.press("up"), "recent-n");
+  t.press("up");
+  t.scrolled.length = 0;
+  const close = (id) => { t.state.list = t.state.list.filter((s) => s.id !== id); return t.at(); };
+  assert.equal(close("c"), "recent-m"); // a row above it: every row under that one moves up
+  assert.equal(close("n"), "recent-m"); // a row below it moves nothing
+  assert.equal(close("m"), "recent-b");
+  assert.deepEqual(t.scrolled, [11, 1]);
+});
+
+test("Tab and Shift+Tab are bound to nothing in the popup, again only when the keys changed", () => {
+  const t = recentMenu(["a", "b"], "a");
+  const root = t.root(), bound = () => t.state.bindings.map((b) => b.keystroke).join(" ");
+  for (const b of t.state.bindings) assert.deepEqual([b.context, b.action], [root.key_context, root.on_action]);
+  t.open();
+  assert.equal(bound(), "tab shift-tab");
+  t.state.keys = [{ section: "global", keys: "cmd-t", action: "tab.new" }];
+  t.open();
+  assert.equal(bound(), "tab shift-tab tab shift-tab");
+});
+
+test("the keyboard leaves a recent space that closes, and Enter on the space that is shown only closes the menu", () => {
+  const t = recentMenu(["a", "b", "c"], "a");
+  assert.equal(t.press("down"), "recent-c");
+  t.state.list = t.state.list.filter((s) => s.id !== "c");
+  assert.equal(t.at(), "recent-b");
+  assert.equal(t.press("up"), "recent-a");
+  t.press("enter");
+  t.lift("enter");
+  assert.deepEqual([t.state.closed, t.commands], [1, []]);
+  // Another space can be the first one: the menu is as old as the right-click that opened it.
+  assert.equal(recentMenu(["a", "b"], "b").at(), "recent-a");
+});
+
+test("with no recent space the keys do nothing, and Escape closes the menu", () => {
+  const t = recentMenu(["a"], "a", ["gone"]);
+  for (const key of ["down", "up", "enter"]) t.press(key);
+  t.lift("enter");
+  assert.deepEqual([t.state.closed, t.commands], [0, []]);
+  t.press("escape");
+  assert.equal(t.state.closed, 1);
+});
+
+test("the tooltip of an arrow has the key that is bound now, and its label has none", () => {
+  const icons = new Map();
+  const { element } = drawing();
+  let bindings = [{ section: "global", keys: "cmd-shift-left", action: "back-and-forward.back" }];
+  const m = view(new URL("./main.js", import.meta.url), {
+    H, formatShortcut, h_flex: element, theme: () => ({}), spaces: () => ALL, focused: () => at("a", "a1"), layout: () => null, checking: () => true,
+    props: () => null, keys: () => bindings, window: () => ({ platform: "macos" }),
+    C: { chrome: (name) => name, icon: (_t, id, _icon, tip, _action, o) => { icons.set(id, [tip, o.name]); return element(); } },
+  });
+  m.init(null, {});
+  m.render();
+  assert.deepEqual(icons.get("back"), ["Back · Right-click for recent spaces (⇧⌘Left)", "Back · Right-click for recent spaces"]);
+  assert.deepEqual(icons.get("forward"), ["Forward · Right-click for recent spaces", "Forward · Right-click for recent spaces"]);
+  bindings = [];
+  m.render();
+  assert.equal(icons.get("back")[0], "Back · Right-click for recent spaces");
 });

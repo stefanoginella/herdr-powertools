@@ -12,7 +12,7 @@ const TIMEOUT = 20000;
 const DAY = 86400000;
 
 // What the panel, its menu and the failure window call things, and where they are on the web.
-export const WORDS = { name: "GitLab", pull: "Merge Request", sign: "!", run: "Pipeline", step: "Failed Job" };
+export const WORDS = { name: "GitLab", pull: "merge request", sign: "!", run: "pipeline", step: "failed job" };
 export const links = {
   commit: (url, sha) => `${url}/-/commit/${sha}`,
   branch: (url, path) => `${url}/-/tree/${path}`,

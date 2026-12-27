@@ -6,7 +6,7 @@ Open a project file by typing a few letters of its name. Append a line and colum
 
 ## What you see
 
-Open a 640 px wide popup at the top of the window with a query field, a ranked list of filenames, their folders and a status line. Emphasize matching letters. With an empty query, put recently opened files first.
+Open a 640 px wide popup at the top of the window with a query field, a ranked list of filenames and their folders in rows of 32 px, and a last line with what was found at its left and the keys at its right. For a project on another machine the title row says "machine: folder". Emphasize matching letters. With an empty query, put recently opened files first.
 
 ## How it behaves
 

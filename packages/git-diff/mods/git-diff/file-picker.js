@@ -2,11 +2,12 @@
 // for its commits: `title`, `placeholder` and `none` say so, and a row's `words` are what it is
 // found by, where a file is found by its path.
 import { div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
+import { v_flex, h_flex, InputState, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { closeOverlay, theme, setShared, nextCommand, keys } from "herdr";
+import * as C from "./controls.js";
 
 export const FILE_PICK = "git-diff.file-pick";
-const ROW = 30;
+const ROW = 32;
 let bound;
 
 function bind(cx) {
@@ -57,17 +58,19 @@ export default class FilePicker {
   render(cx) {
     if (bound !== JSON.stringify(keys())) cx.spawn(async (cx) => { await cx.sleep(0); bind(cx); });
     const t = theme(), rows = this.rows, at = this.at;
-    return v_flex().id("git-diff-file-picker").key_context("GitDiffFilePicker").size_full().min_h(0).items_stretch().p(14).gap(8).bg(t.popover).text_color(t.foreground)
-      .child(div().font_semibold().child(this.target.title ?? "Changed files"))
-      .child(Input.new(this.input).w_full().h(32).px(8).rounded(6).border_1().border_color(t.input).bg(t.background))
+    return v_flex().id("git-diff-file-picker").key_context("GitDiffFilePicker").size_full().min_h(0).items_stretch().p(18).gap(10).bg(t.popover).text_size(12.8).text_color(t.foreground)
+      .child(h_flex().flex_none().gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(this.target.title ?? "Changed files"))
+        .child(C.esc(t, () => closeOverlay(this.overlay))))
+      .child(C.picker(t, this.input))
       .child(div().flex_1().min_h(0).relative()
         .child(div().absolute().inset_0().child(rows.length
           ? v_virtual_list("gd-file-matches", rows.length, ROW, (i) => String(i), (range) => rows.slice(range.start, range.end).map((f, i) =>
-            h_flex().w_full().h(ROW).px(8).gap(8).items_center().rounded(6).cursor_pointer().bg(range.start + i === at ? t.selected : t.popover)
+            h_flex().w_full().h(ROW).px(8).gap(8).items_center().rounded(6).cursor_pointer().bg(range.start + i === at ? t.selected : t.popover).hover((s) => s.bg(t.hover))
               .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(f.path))
               .child(div().flex_none().text_size(11).text_color(t.dim).child(f.label))))
             .track_scroll(this.scroll).size_full().on_item_click((key) => this.pick(rows[Number(key)]))
-          : div().p(6).text_color(t.dim).child(this.target.none ?? "No matching files")))
+          : C.message(t, this.target.none ?? "No matching files")))
         .when(rows.length > 0, (e) => e.child(Scrollbar.vertical("gd-file-matches").viewport_from_layout().absolute().inset_0())));
   }
 }

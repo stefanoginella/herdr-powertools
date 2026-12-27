@@ -1,6 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
-import { Input, InputState, ScrollHandle, h_flex, v_flex } from "gpui-base";
+import { InputState, ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { agents, checking, closeOverlay, hc, nextCommand, panes, props, run, shared, spaces, terminals, theme, window } from "herdr";
+import * as C from "./controls.js";
 import * as fieldKeys from "./fieldkeys.js";
 import { age, rows, selectedIndex } from "./rows.js";
 import { Preview } from "./preview.js";
@@ -14,7 +15,6 @@ async function screen(address) {
 }
 
 function icon(program, t) {
-  if (!program?.icon) return div().w(17).text_color(t.muted).child("›");
   return program.tint ? svg(program.icon).size(17).text_color(t.foreground) : image(program.icon).w(17).h(17);
 }
 
@@ -78,18 +78,18 @@ export default class GoTo extends View {
       .when(selected, el => el.bg(t.selected))
       .when(r.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(11).text_color(tint)))
       .when(r.status === "blocked" || r.status === "done", el => el.child(div().size(7).rounded(4).bg(tint)))
-      .when(r.fold, el => el.child(div().text_size(12).text_color(t.muted).child(this.expanded ? "▾" : "▸")))
+      .when(r.fold, el => el.child(C.chevron(t, this.expanded)))
       .child(div().text_size(11.5).font_semibold().text_color(r.status === "idle" ? t.muted : tint).child(r.title))
-      .child(div().px(5).rounded(5).bg(t.hover).text_size(10.5).text_color(t.muted).child(String(r.count)));
+      .child(div().text_size(11.5).text_color(t.dim).child(String(r.count)));
   }
 
   row(t, r, selected, now) {
     if (r.header) return this.header(t, r, selected);
     return h_flex().id(r.id).h(height(r)).flex_none().rounded(7).items_center().gap(10).px(10)
       .cursor_pointer().when(selected, el => el.bg(t.selected))
-      .hover(s => s.bg(selected ? t.selected : t.hover))
+      .hover(s => s.bg(t.hover))
       .on_click((_e, cx) => this.pick(r, cx))
-      .child(h_flex().w(20).flex_none().justify_center().child(icon(r.program, t)))
+      .child(h_flex().w(20).flex_none().justify_center().when(Boolean(r.program?.icon), el => el.child(icon(r.program, t))))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(div().truncate().font_semibold().text_size(13).text_color(t.foreground).child(r.title))
         .child(div().truncate().text_size(11.5).text_color(t.muted).child(r.detail)))
@@ -113,7 +113,8 @@ export default class GoTo extends View {
     const show = agent && !hidden && !checking() && window()?.active && window()?.visible;
     this.preview.update(show ? agent : null, cx, screen);
     const total = list.reduce((sum, row) => sum + height(row), 0);
-    return v_flex().id(MOD).track_focus(this.handle).w_full().min_h(0).bg(t.popover).p(14).gap(8)
+    const verb = !current?.fold ? "Go to" : this.expanded ? "Collapse" : "Expand";
+    return v_flex().id(MOD).track_focus(this.handle).w_full().min_h(0).bg(t.popover).p(18).gap(10)
       .on_key_down((e, cx) => {
         if (!this.handle.is_focused()) return;
         if (e.key === "up" || e.key === "down") this.move(e.key === "up" ? -1 : 1, cx);
@@ -121,23 +122,17 @@ export default class GoTo extends View {
         else return;
         cx.stop_propagation();
       })
-      .child(h_flex().h(38).flex_none().items_center().rounded(9).gap(9).px(11)
-        .bg(t.background).border_1().border_color(t.accent)
-        .child(svg("mods/workspace-chrome/search.svg").size(16).flex_none().text_color(t.muted))
-        .child(Input.new(this.input).flex_1().min_w(0).h_full().text_size(13.5).text_color(t.foreground))
-        .child(div().id("exit").cursor_pointer().text_color(t.muted).text_size(11)
-          .hover(s => s.text_color(t.foreground)).on_click(() => closeOverlay(this.overlay)).child("Esc")))
-      .when(!list.length, el => el.child(div().p(16).text_size(13).text_color(t.muted)
-        .child(this.input.value().trim() ? "No matches" : "No open tabs")))
+      .child(C.picker(t, this.input).child(C.esc(t, () => closeOverlay(this.overlay))))
+      .when(!list.length, el => el.child(C.message(t, this.input.value().trim() ? "No matches" : "No open tabs")))
       .when(list.length > 0, el => el.child(v_flex().id("destinations").min_h(0).h(Math.min(total, 450))
         .overflow_y_scrollbar().track_scroll(this.scroll)
         .children(list.map((r, i) => this.row(t, r, i === index, now)))))
-      .when(Boolean(show), el => el.child(v_flex().h(71).flex_none().px(11).py(7).rounded(7).bg(t.background).gap(3)
-        .child(div().text_size(11).font_semibold().text_color(t.muted).child("Preview · " + (agent.program?.name || "Agent")))
-        .child(div().h(36).overflow_hidden().text_size(12.5).line_height("17px").text_color(this.preview.text ? t.foreground : t.muted)
-          .child(this.preview.text || (this.preview.loading ? "Reading…" : "No message available")))))
-      .child(h_flex().flex_none().px(5).items_center().text_color(t.muted).text_size(11).gap(16)
-        .child("↑ ↓  Navigate")
-        .child(current?.fold ? (this.expanded ? "Enter  Collapse" : "Enter  Expand") : "Enter  Go to"));
+      // The box is there for every row, so the popup keeps its height from row to row.
+      .when(!hidden, el => el.child(v_flex().h(71).flex_none().px(11).py(7).rounded(7).bg(t.background).gap(3)
+        .when(!show, box => box.child(div().text_size(12).text_color(t.dim).child("No preview")))
+        .when(Boolean(show), box => box.child(div().text_size(11).font_semibold().text_color(t.muted).child("Preview · " + (agent.program?.name || "Agent")))
+          .child(div().h(36).overflow_hidden().text_size(this.preview.text ? 12.5 : 12).line_height("17px").text_color(this.preview.text ? t.foreground : t.dim)
+            .child(this.preview.text || (this.preview.loading ? "Reading…" : "No message available"))))))
+      .child(div().flex_none().px(5).text_size(11).text_color(t.dim).child(`↑ ↓ Navigate · Enter ${verb} · Esc Close`));
   }
 }

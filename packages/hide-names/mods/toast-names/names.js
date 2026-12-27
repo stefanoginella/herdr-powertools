@@ -19,6 +19,10 @@ const escape = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 const lead = (tab, panes) => (panes.find((p) => p.tab === tab.id && p.program?.agent) ?? panes.find((p) => p.tab === tab.id))?.program?.name;
 const tabName = (tab, panes) => alias.label(tab.name, lead(tab, panes));
 
+// The names that the mods of this repository give their own pane. They say nothing private, so they
+// stay. The same name on any other pane is someone's.
+const PANE_NAMES = { "database-explorer": "Databases", "file-editor": "File Editor", "git-diff": "Git Diff" };
+
 // Every real name the window draws, by its lower case, with its made-up one. The first kind to
 // claim a name keeps it: spaces, then machines, branches, tabs, panes and terminals. Names that
 // stay as they are (`~`, a number, `main`, a program's) and one-letter ones are left out.
@@ -35,7 +39,7 @@ export function known(world) {
   for (const s of spaces) if (s.machine) add(s.machine, alias.machine(s.machine));
   for (const b of [...spaces, ...panes].map((x) => x.branch)) if (b) add(b, alias.branch(b));
   for (const s of spaces) for (const c of s.tabs ?? []) add(c.name, tabName(c, panes));
-  for (const p of panes) if (p.name) add(p.name, alias.label(p.name, p.program?.name));
+  for (const p of panes) if (p.name && p.name !== PANE_NAMES[p.mod]) add(p.name, alias.label(p.name, p.program?.name));
   for (const t of world.terminals ?? []) if (t.name) add(t.name, alias.label(t.name, t.program?.name));
   return map;
 }

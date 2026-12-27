@@ -1,9 +1,10 @@
 {
   "place": "none",
   "title": "Git Panel",
+  "focusable": true,
   "palette": [
     {
-      "title": "Git: Switch Branch",
+      "title": "Git: Switch branch",
       "command": "git-panel.branches",
       "group": "Git",
       "words": "checkout refs find"
@@ -33,7 +34,7 @@
       "words": "reload"
     },
     {
-      "title": "Git: Write Commit Message",
+      "title": "Git: Write commit message",
       "command": "git-panel.write",
       "group": "Git",
       "words": "generate ai commit message"

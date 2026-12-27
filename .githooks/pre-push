@@ -1,12 +1,15 @@
 #!/bin/sh
 # Before a push: the Herdr home, which Herdr runs, holds what the checkout does (so what was tried
-# is what is pushed), the tests of every package the push changes pass, and the gallery files are up to
-# date. It checks the files as they are in the checkout. `git push --no-verify` skips it.
+# is what is pushed), the mods follow the rules of the design guide that a script can test, the tests
+# of every package the push changes pass, and the gallery files are up to date. It checks the files as
+# they are in the checkout. `git push --no-verify` skips it.
 # Turned on per clone with `git config core.hooksPath .githooks` (see the README).
 cd "$(git rev-parse --show-toplevel)" || exit 1
 fail() { echo "error: pre-push: $1" >&2; exit 1; }
 
 python3 docs/check-shared.py || fail "shared mod helpers differ"
+out=$(python3 docs/tests/check-ui.test.py 2>&1) || { printf '%s\n' "$out" | tail -n 40 >&2; fail "the tests of docs/check-ui.py fail"; }
+python3 docs/check-ui.py || fail "a mod does not follow docs/agents/design.md, or an exception is not needed any more"
 # The home holds the main checkout's copies, so a linked worktree (git worktree add) is not
 # compared with it, unless POWERTOOLS_SYNC=1.
 if [ "$(git rev-parse --path-format=absolute --git-dir)" = "$(git rev-parse --path-format=absolute --git-common-dir)" ] ||

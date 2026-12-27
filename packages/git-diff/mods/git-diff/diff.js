@@ -163,6 +163,34 @@ export function split(d, expanded) {
   return rows;
 }
 
+// Where `row`, one of the rows above made earlier for the same file, is among `rows`: after the
+// layout changed, a gap was opened or the file was read again. -1 when nothing there is like it.
+export function place(rows, row) {
+  const at = (test) => rows.findIndex(test);
+  // A hunk by the line it starts at before the change, and a gap by the line it ends at: a hunk that
+  // is new above it changes its number. When that line is gone, as after the hunk was staged, the one
+  // that has its number now.
+  if (row.kind === "hunk") {
+    const i = at((r) => r.kind === "hunk" && r.old === row.old);
+    return i < 0 ? at((r) => r.kind === "hunk" && r.hunk === row.hunk) : i;
+  }
+  if (row.kind === "gap") {
+    const gap = (test) => {
+      // "Show" is gone when the whole gap is open, and "Hide" when it is closed.
+      const i = at((r) => r.kind === "gap" && test(r) && r.action === row.action);
+      return i < 0 ? at((r) => r.kind === "gap" && test(r)) : i;
+    };
+    const i = gap((r) => r.old + r.count === row.old + row.count), n = i < 0 ? gap((r) => r.hunk === row.hunk) : i;
+    return n < 0 ? at((r) => r.kind === "hunk" && r.hunk === row.hunk) : n;
+  }
+  // A gap and a hunk have line numbers too, but they are no line.
+  const old = (r) => ("left" in r ? r.left?.n : r.kind === "gap" || r.kind === "hunk" ? null : r.old);
+  const next = (r) => ("left" in r ? r.right?.n : r.kind === "gap" || r.kind === "hunk" ? null : r.next);
+  // By the number before the change first: while a file is edited, those stay as they are.
+  const was = old(row), is = next(row), i = was == null ? -1 : at((r) => old(r) === was);
+  return i >= 0 || is == null ? i : at((r) => next(r) === is);
+}
+
 // The longest displayed line, in monospace cells.
 export function widest(d) {
   let n = 0;

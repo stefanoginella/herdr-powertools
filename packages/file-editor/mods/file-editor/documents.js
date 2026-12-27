@@ -1,4 +1,4 @@
-// All conversions run on a private staged copy. Only a deliberate Open externally
+// All conversions run on a private staged copy. Only a deliberate Open with default app
 // hands the source file to the desktop. No package installation or cloud services.
 import { appHome, exec, window as app } from "herdr";
 import { mkdir, writeFile, readdir, readFile } from "fs/promises";

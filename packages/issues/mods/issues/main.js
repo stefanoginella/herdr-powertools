@@ -6,7 +6,7 @@
 //   due()       on a timer: reads again when the folder changed, every few minutes while shown,
 //               and soon after a commit, merge, pull or push moves the repository's branches
 //   listKey()   the keys of the list, while the panel has the keyboard
-//   render()    the header, Group by and the search field, a one-line summary, and the grouped list
+//   draw()      the header, Group by and the search field, a one-line summary, and the grouped list
 //
 // Switching projects is instant for a folder seen before: which repository a folder belongs to is
 // remembered (the refresh button looks it up again), and the last few repositories' issues are kept
@@ -19,12 +19,13 @@
 // right-click on an issue opens a menu, which is this mod again as a popup (menu.js).
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Popover, Scrollbar, ScrollHandle, TextView, InputState, Input, TextareaState, Textarea } from "gpui-base";
+import { v_flex, h_flex, Popover, Scrollbar, ScrollHandle, TextView, InputState, TextareaState } from "gpui-base";
 import { spaces, panes, focused, exec, theme, props, window, layout, layoutOptions, shared, nextCommand, openOverlay, run, checking, keys, knownAgents, notify } from "herdr";
 import { repoOf, fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, age, setPriority, editIssue, isPriority, isBlocked, isWaiting, classify, areaOf, typeOf,
   priorityLabel, priorityLevels, listLabels, createLabel, addLabel, addListed, addPriority, removeLabel, tidyBody, branchFor, startArgs, START_TEXT,
   inProgress, PULL_WORDS, UNIX, COPY_TEXT, CUT_UNREAD } from "./data.js";
 import Menu, { token, waiting, take } from "./menu.js";
+import * as C from "./controls.js";
 
 const MOD = "issues";
 const EVERY = 5 * 60 * 1000;
@@ -38,6 +39,13 @@ const KEEP_BYTES = 900 << 10;  // most UTF-8 bytes the kept issues may take (the
 const CAPTION = 46;            // width of "Priority" and "Labels" in a card, so that what follows them lines up
 const AGE = 24;                // width of a row's age ("13h", "3mo"), so that every title ends at the same place
 const INSET = 8;               // where an issue starts: at its group heading's fold mark, not set in under the title
+const NO_FILL = "#00000000";
+const NO_TITLE = "The title can't be empty.";
+// When a menu that M opened last went without giving the keyboard back, and how long after it one
+// `focus` from Herdr is not answered (takeKeys()). For every copy of this mod: the menu is another
+// copy than the panel, and copies share what a module holds.
+let passedAt = 0;
+const PASS_FOR = 500;
 
 function load(name, fallback) {
   try { return JSON.parse(localStorage.getItem(name) ?? "null") ?? fallback; } catch { return fallback; }
@@ -101,7 +109,7 @@ function bindSave(cx) {
 }
 
 // The letter keys of the list, as a Korean keyboard types them.
-const HANGUL = { "ㅊ": "c", "ㅐ": "o", "ㅎ": "g", "ㄱ": "r", "ㄴ": "s" };
+const HANGUL = { "ㅊ": "c", "ㅐ": "o", "ㅎ": "g", "ㄱ": "r", "ㄴ": "s", "ㅡ": "m" };
 
 // Is a block showing this mod on screen: nothing hidden around it, and every stack around it on its
 // child? Null when the layout has no block of this mod, so it was opened some other way (a pane, a window).
@@ -134,7 +142,7 @@ function inSheet(node, inside = false) {
 export default class Issues extends View {
   init(_props, cx) {
     // Opened by itself as a popup: an issue's right-click menu (menu.js). It reads nothing and keeps nothing.
-    if (props()?.menu) { this.other = new Menu(); this.other.init(cx); return; }
+    if (props()?.menu) { this.other = new Menu(); this.other.init(cx); this.refocus = props().refocus === true; return; }
     // This panel's name for what its menu asks of it (`act`).
     this.panelId = token();
     // Repository → the view chosen for it. `view` is the shown repository's (null: none chosen), and
@@ -145,12 +153,13 @@ export default class Issues extends View {
     this.issues = []; this.repo = null; this.root = null; this.on = null; this.key = null;
     // The last repository shown and its machine: what is typed and unfolded is theirs (`show`).
     this.last = { repo: null, on: null };
-    this.loading = false; this.error = null; this.fetched = 0; this.flash = null; this.copied = null;
+    // `error`: what failed. `none`: why there is no repository when nothing did ("No folder").
+    this.loading = false; this.error = null; this.none = null; this.fetched = 0; this.flash = null; this.copied = null;
     this.expanded = new Set();
     // Writes to GitHub: an issue being saved (`id()` → "priority" | "labels" | "edit"), kept
     // across repositories so coming back can't start a second one; the last failure per issue of
     // the shown repository; and the issues whose title and
-    // body are being edited (number → { number, title, body, base, focused }), each with a draft of its own.
+    // body are being edited (number → { number, title, body, base }), each with a draft of its own.
     this.saving = new Map(); this.failed = new Map(); this.drafts = new Map();
     // A label that isn't in the repository yet is only made after a yes: the question a card shows,
     // { number, name, why, yes(cx) }.
@@ -185,11 +194,9 @@ export default class Issues extends View {
     this.menu = null; this.menuFocus = cx.focus_handle();
     // The search field. While it has text every group starts unfolded, and the ones folded
     // meanwhile are kept apart from the saved ones.
-    this.query = InputState.new({ placeholder: "Search" }); this.querying = false; this.foldedInSearch = new Set();
+    this.query = InputState.new({ placeholder: "Search" }); this.foldedInSearch = new Set();
     this.query.on("change", (_e, cx) => this.searched(cx));
     this.query.on("submit", (_e, cx) => this.toList(cx));
-    this.query.on("focus", (_e, cx) => { this.querying = true; cx.notify(); });
-    this.query.on("blur", (_e, cx) => { this.querying = false; cx.notify(); });
     if (checking()) return;
     bindSave(cx);
     this.due(cx);
@@ -198,10 +205,32 @@ export default class Issues extends View {
       for (;;) {
         const command = await nextCommand();
         if (command === "refresh") this.refresh(cx, true);
-        if (command === "focus") { this.handle.focus(); cx.notify(); }
+        if (command === "focus") this.takeKeys(cx);
         if (command === "save") this.saveTyped(cx);
       }
     });
+  }
+
+  // A menu goes. One that M opened gives the keyboard back to the list, but not after a click beside
+  // it, when the keyboard is for what was clicked, or after a choice the panel does, which says where
+  // it goes (`back`, menu.js, and `act`).
+  async close() {
+    if (!this.refocus) return;
+    if (!this.other.back) { passedAt = Date.now(); return; }
+    passedAt = 0;
+    // With the panel off the screen no copy hears the command, and Herdr shows an error.
+    if (shownInLayout(layout()) || panes().some(p => p.mod === MOD && p.tab === focused()?.tab)) run(`${MOD}.focus`);
+  }
+
+  // The command `focus`. Herdr sends it too: when `pane.go` comes to the panel, and from then on each
+  // time a popup or a dialog closes. The one it sends as a menu goes that did not give the keyboard
+  // back is not answered: it could come after a field or a dialog took the keyboard.
+  takeKeys(cx) {
+    const passed = Date.now() - passedAt < PASS_FOR;
+    passedAt = 0;
+    if (passed) return;
+    this.handle.focus();
+    cx.notify();
   }
 
   // Turned on, on screen, and Herdr the active app.
@@ -266,7 +295,7 @@ export default class Issues extends View {
     const moved = key !== this.key;
     if (this.loading && !moved && !force) return;
     this.key = key;
-    if (!cwd) { this.show(null, null, on); this.error = "No folder is open"; this.ticket = null; this.loading = false; cx.notify(); return; }
+    if (!cwd) { this.show(null, null, on); this.none = "No folder"; this.ticket = null; this.loading = false; cx.notify(); return; }
     // A folder seen before: show its repository's kept issues now, and skip the lookups.
     const place = force ? null : this.places[key];
     if (moved) this.show(place?.repo ?? null, place?.root ?? null, on);
@@ -285,7 +314,7 @@ export default class Issues extends View {
           const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
           if (this.ticket !== ticket) return;
           root = top.code === 0 ? top.stdout.trim() : null;
-          if (!root) { this.forget(key); this.show(null, null, on); this.error = "Not a git repository"; return; }
+          if (!root) { this.forget(key); this.show(null, null, on); this.none = "Not a Git repository"; return; }
           // Several folders share a git root: ask `gh` only for a root not seen yet (or on ↻).
           repo = force ? null : Object.values(this.places).find(p => p.root === root && p.on === on)?.repo;
           if (!repo) {
@@ -304,7 +333,7 @@ export default class Issues extends View {
             if (!found.repo) {
               if (was && isDenied(found.error ?? "")) this.drop(source(was, on), turn);
               this.forget(key); this.show(null, root, on);
-              this.error = /no git remotes/i.test(found.error ?? "") ? "This git repository has no remote. Add one with `git remote add origin <url>`, then refresh." : `Couldn't find the GitHub repository${found.error ? `: ${found.error}` : ""}`;
+              this.error = /no git remotes/i.test(found.error ?? "") ? "This Git repository has no remote. Add one with `git remote add origin <url>`, then refresh." : `Couldn't find the GitHub repository${found.error ? `: ${found.error}` : ""}`;
               return;
             }
             repo = found.repo;
@@ -358,7 +387,7 @@ export default class Issues extends View {
     const kept = repo ? this.kept(repo, on) : null;
     this.view = this.views[repo] ?? null;
     if (kept) this.startOn(kept.ranked, kept.issues);
-    this.repo = repo; this.root = root; this.on = on; this.error = null;
+    this.repo = repo; this.root = root; this.on = on; this.error = null; this.none = null;
     this.issues = kept?.issues ?? []; this.fetched = kept?.fetched ?? 0;
     this.total = kept?.total ?? 0; this.ranked = Boolean(kept?.ranked);
   }
@@ -470,17 +499,10 @@ export default class Issues extends View {
   }
 
   searchField(t) {
-    return h_flex().id("issues-search").flex_1().min_w(0).h(24).px(7).gap(5).items_center().rounded(6).border_1()
-      .border_color(this.querying ? t.accent : t.input).bg(t.background).cursor_text()
+    return div().id("issues-search").flex_1().min_w(0)
       .tooltip("Search titles, numbers, labels and assignees (#12 for a number, @name for an assignee)")
-      .on_click(() => this.query.focus())
       .on_key_down((e, cx) => { if (this.searchKey(e.key, cx)) cx.stop_propagation(); })
-      .child(svg("mods/workspace-chrome/search.svg").flex_none().size(11).text_color(t.dim))
-      .child(div().flex_1().min_w(0).child(Input.new(this.query).w_full().text_size(11.5).text_color(t.foreground)))
-      .when(Boolean(this.query.value()), el => el.child(div().id("issues-search-clear").flex_none().size(16).flex().items_center().justify_center()
-        .rounded(4).cursor_pointer().hover(s => s.bg(t.hover)).tooltip("Clear the search")
-        .on_click((_e, cx) => { cx.stop_propagation(); this.clearSearch(); this.searched(cx); this.query.focus(); })
-        .child(svg("mods/workspace-chrome/x.svg").size(10).text_color(t.muted))));
+      .child(C.filter(t, this.query, { clear: cx => { this.clearSearch(); this.searched(cx); this.query.focus(); } }));
   }
 
   // What the list shows, top to bottom: { g } for a group's header and { g, i } for an issue. Their
@@ -494,13 +516,15 @@ export default class Issues extends View {
     return out;
   }
 
-  // A row in its frame. The frame of the row the keys act on holds the keyboard, and has a border only
+  // A row in its frame. The frame of the row the keys act on holds the keyboard, and has a background only
   // while it does (the app draws that by itself: the panel isn't drawn again when the keyboard leaves).
   // The frame, not the row: Enter and Space on the element that holds the keyboard also count as a
-  // click on it, which folded again what the key had just unfolded.
-  framed(id, row, active, t) {
-    const frame = div().id(`row-${id}`).flex_none().rounded(7).border_1().border_color("#00000000").child(row);
-    return active ? frame.track_focus(this.handle).focus(s => s.border_color(t.accent)) : frame;
+  // click on it, which folded again what the key had just unfolded. The color of an unfolded card
+  // (`open`) is behind the frame: `t.selected` is see-through, and on the card it can still be seen.
+  framed(id, row, active, t, open = false) {
+    const frame = div().id(`row-${id}`).flex_none().rounded(6).child(row);
+    if (active) frame.track_focus(this.handle).focus(s => s.bg(t.selected));
+    return open ? div().flex_none().rounded(6).bg(t.raised).child(frame) : frame;
   }
 
   // A click on a row: the keys go on from it.
@@ -570,6 +594,7 @@ export default class Issues extends View {
     else if (key === "s" && i) { if (!open) this.expand(i.number, cx); this.begin(i, cx); }   // its questions show in the card
     else if (key === "c" && i) this.copyForAgent(i, cx);
     else if (key === "o" && i) this.open(i.url, cx);
+    else if (key === "m" && i) { this.moveTo(rows, at); this.issueMenu(g, i, true); }
     else if (!moving) return;
     cx.stop_propagation();
     cx.notify();
@@ -591,20 +616,12 @@ export default class Issues extends View {
 
   // "Group by <view>", and the menu of views it opens.
   groupBy(views, view, t) {
-    const button = h_flex().id("group-by").flex_none().h(24).px(8).gap(5).items_center().rounded(6).text_size(11.5).cursor_pointer()
-      .role("button").accessibility_label(`Group by ${views.find(v => v.id === view).label}`)
-      .bg(this.menu ? t.selected : t.raised).hover(s => s.bg(t.hover))
-      .child(div().text_color(t.muted).child("Group by"))
-      .child(div().font_medium().child(views.find(v => v.id === view).label))
-      .child(svg("mods/workspace-chrome/chevron-down.svg").size(11).text_color(t.dim));
-    const list = v_flex().id("group-by-menu").role("menu").track_focus(this.menuFocus).w(150).mt(4).p(4).rounded(8)
-      .bg(t.popover).border_1().border_color(t.border).shadow_lg().text_color(t.foreground).text_size(12)
-      .on_key_down((e, cx) => { if (this.menuKey(e.key, views, cx)) cx.stop_propagation(); })
-      .children(views.map(v => h_flex().id(`view-${v.id}`).role("menu_item").h(26).px(7).gap(7).items_center().rounded(5).cursor_pointer()
-        .when(this.menu?.at === v.id, el => el.bg(t.selected))
-        .hover(s => s.bg(t.hover)).on_click((_e, cx) => this.setView(v.id, cx))
-        .child(div().flex_1().child(v.label))
-        .when(v.id === view, el => el.child(svg("mods/workspace-chrome/check.svg").size(12).text_color(t.accent)))));
+    const { label } = views.find(v => v.id === view);
+    const words = h_flex().gap(5).items_center().child(div().text_color(t.muted).child("Group by")).child(div().font_medium().child(label));
+    const button = C.dropdown(t, "group-by", words, null, { open: Boolean(this.menu), name: `Group by ${label}` });
+    const list = C.choices(t, "group-by-menu", views.map(v => [v.id, v.label]), view, (id, cx) => this.setView(id, cx), { at: this.menu?.at })
+      .track_focus(this.menuFocus).w(150).mt(4)
+      .on_key_down((e, cx) => { if (this.menuKey(e.key, views, cx)) cx.stop_propagation(); });
     return Popover.new("group-by-popover").anchor("top_left").open(Boolean(this.menu)).track_focus(this.menuFocus)
       .on_open_change((open, cx) => { if (!open) return this.closeMenu(cx); this.menu = { at: view }; cx.notify(); })
       .trigger(button).content(list);
@@ -716,10 +733,8 @@ export default class Issues extends View {
   startPicking(i, cx) {
     this.stopPicking();
     const filter = InputState.new({ placeholder: "Filter, or a new label name" });
-    const picking = this.picking = { number: i.number, filter, text: "", focused: false };
+    const picking = this.picking = { number: i.number, filter, text: "" };
     filter.on("change", (_e, cx) => { picking.text = filter.value(); this.stopAsking(picking.number); cx.notify(); });
-    filter.on("focus", (_e, cx) => { picking.focused = true; cx.notify(); });
-    filter.on("blur", (_e, cx) => { picking.focused = false; cx.notify(); });
     filter.on("submit", (_e, cx) => {
       const issue = this.issues.find(x => x.number === picking.number);
       const [first] = this.choices(picking), typed = picking.text.trim();
@@ -825,11 +840,7 @@ export default class Issues extends View {
     const title = InputState.new({ value: i.title, placeholder: "Title" });
     const body = TextareaState.new({ value: i.body, placeholder: "Description (Markdown)" });
     body.set_auto_grow(6, 24);
-    const draft = { number: i.number, title, body, base: { title: i.title, body: i.body }, focused: null };
-    for (const [state, name] of [[title, "title"], [body, "body"]]) {
-      state.on("focus", (_e, cx) => { for (const d of this.drafts.values()) d.focused = null; draft.focused = name; cx.notify(); });
-      state.on("blur", (_e, cx) => { if (draft.focused === name) { draft.focused = null; cx.notify(); } });
-    }
+    const draft = { number: i.number, title, body, base: { title: i.title, body: i.body } };
     title.on("submit", (_e, cx) => this.save(i.number, cx));
     this.drafts.set(i.number, draft);
     this.failed.delete(i.number);
@@ -844,9 +855,17 @@ export default class Issues extends View {
     this.drafts.delete(number);
   }
 
+  // Saved or canceled. When one of the fields has the keyboard, the list takes it: with the field gone,
+  // Herdr would give it to a terminal. For a button that goes away with it, `C.tabbed()` does the same.
+  closeEditing(number) {
+    const draft = this.drafts.get(number);
+    if (draft && (C.hasKeyboard(draft.title) || C.hasKeyboard(draft.body))) this.handle.focus();
+    this.stopEditing(number);
+  }
+
   // Cmd+Enter in a description: the issue whose description has the keyboard.
   saveTyped(cx) {
-    const draft = [...this.drafts.values()].find(d => d.focused === "body");
+    const draft = [...this.drafts.values()].find(d => C.hasKeyboard(d.body));
     if (draft) this.save(draft.number, cx);
   }
 
@@ -854,18 +873,18 @@ export default class Issues extends View {
     const e = this.drafts.get(number);
     if (!e || !this.repo || this.saving.has(this.id(e.number))) return;
     const typed = e.title.value(), title = typed.trim(), body = e.body.value();
-    if (!title) { this.failed.set(e.number, "The title can't be empty."); cx.notify(); return; }
+    if (!title) { this.failed.set(e.number, NO_TITLE); cx.notify(); return; }
     // Only what changed is written: a description left alone stays as GitHub has it.
     const change = {};
     if (title !== e.base.title.trim()) change.title = title;
     if (tidyBody(body) !== e.base.body) change.body = body;
-    if (!Object.keys(change).length) { this.stopEditing(number); cx.notify(); return; }
+    if (!Object.keys(change).length) { this.closeEditing(number); cx.notify(); return; }
     this.write(e.number, "edit", cx, (repo, root, on) => editIssue(repo, e.number, change, e.base, root, on), (_done, repo, on) => {
       const saved = { title: change.title ?? e.base.title, body: "body" in change ? tidyBody(change.body) : e.base.body };
       this.patch(repo, on, e.number, () => saved);
       if (this.drafts.get(number) !== e) return;
       // Typed on while it was saving: the fields stay, and the next Save starts from what was saved.
-      if (e.title.value() === typed && e.body.value() === body) this.stopEditing(number); else e.base = saved;
+      if (e.title.value() === typed && e.body.value() === body) this.closeEditing(number); else e.base = saved;
     });
   }
 
@@ -887,26 +906,31 @@ export default class Issues extends View {
       return;
     }
     cx.write_to_clipboard(text ?? forAgent(this.repo, i));
-    if (this.handle.is_focused()) this.leave();
+    if (C.viewHasKeyboard(this)) this.leave();
     const mark = this.copied = { number: i.number };   // its button says so for a moment
     cx.timer.after(1500, cx => { if (this.copied === mark) { this.copied = null; cx.notify(); } });
     cx.notify();
   }
 
   // An issue's right-click menu: this mod again, as a popup (menu.js). The keys' row goes to the
-  // issue. What the menu can't do by itself comes back as a request (`act`).
-  issueMenu(g, i) {
+  // issue. What the menu can't do by itself comes back as a request (`act`). `refocus`: M opened it, so
+  // the list takes the keyboard back after it (`close`). It opens at the pointer then too: Herdr tells
+  // a mod where a row is only with an event of the mouse.
+  issueMenu(g, i, refocus = false) {
     if (!this.repo) return;
     this.cursor = { group: g.id, number: i.number };
     // A popup is as tall as its rows: `height` is only the most.
     openOverlay({ mod: MOD, kind: "popup", width: 236, height: 330, props: { menu: {
       panel: this.panelId, source: source(this.repo, this.on), number: i.number, title: i.title, url: i.url,
       start: this.startWith ? this.startWith.name ?? this.startWith.agent : null,
-    } } });
+    }, refocus } });
   }
 
   // Do what the menu asked for, if the panel still shows that repository and the issue is still open.
   act(q, cx) {
+    // M opened the menu: the list has the keyboard, until what was chosen gives it to a field, a pane or
+    // a dialog.
+    if (q.refocus) this.handle.focus();
     const i = q.source === source(this.repo, this.on) ? this.issues.find(x => x.number === q.number) : null;
     if (!i) return;
     if (q.op === "copy") return this.copyForAgent(i, cx);
@@ -954,7 +978,7 @@ export default class Issues extends View {
   }
 
   // The button and the key: start with what was chosen last, or choose first. An issue an outsider
-  // wrote (or one read before the panel knew its author) asks first, and only a click there says
+  // wrote (or one read before the panel knew its author) asks first, and only its button there says
   // yes. The question shows the text the agent would get, as plain text, and a yes sends that text:
   // what is read and what is sent must be the same.
   begin(i, cx) {
@@ -1046,18 +1070,18 @@ export default class Issues extends View {
       .child(div().flex_none().w(CAPTION).text_size(10.5).text_color(t.dim).child(label)).children(items);
     const place = (id, text) => pick(`in-${id}`, text, c.place === id, cx => { c.place = id; cx.notify(); });
     return v_flex().id(`start-${i.number}`).p(8).gap(7).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(11.5)
-      .child(c.error ? div().text_color(t.ansi1).whitespace_normal().child(`Couldn't list the agents: ${c.error}`)
-        : !list ? div().text_color(t.dim).child("Looking for agents…")
-        : !list.length ? div().text_color(t.dim).whitespace_normal().child("No agent is installed on this machine.")
+      .child(c.error ? this.note(t, `Couldn't list the agents: ${c.error}`, true)
+        : !list ? this.note(t, "Looking for agents…")
+        : !list.length ? this.note(t, "No agent is installed on this machine")
         : line("Agent", list.map(a => pick(`agent-${a.key}`, a.name, a.key === c.agent, cx => { c.agent = a.key; cx.notify(); }))))
       .child(line("In", [place("tab", "New tab"), place("worktree", "New worktree")]))
       .child(div().text_size(10.5).text_color(t.dim).whitespace_normal().child("Kept for every issue. The arrow beside Start changes it."))
       .child(h_flex().gap(6)
-        .child(this.chip(`start-yes-${i.number}`, "Start", t.accent, t, { strong: true, click: list?.some(a => a.key === c.agent) ? cx => this.chosen(i, cx) : null }))
-        .child(this.chip(`start-no-${i.number}`, "Cancel", t.muted, t, { click: cx => { this.choosing = null; cx.notify(); } })));
+        .child(this.button(t, `start-yes-${i.number}`, "Start", cx => this.chosen(i, cx), { kind: "primary", off: !list?.some(a => a.key === c.agent) }))
+        .child(this.button(t, `start-no-${i.number}`, "Cancel", () => { this.choosing = null; })));
   }
 
-  // Before an agent gets what an outsider wrote. Only a click answers it, as with a new label.
+  // Before an agent gets what an outsider wrote. Only its buttons answer it, as with a new label.
   // The text is shown as the agent would get it, line by line and not as Markdown: a Markdown view
   // hides some of what is written, and what is read here is what is sent.
   warning(i, t) {
@@ -1070,8 +1094,8 @@ export default class Issues extends View {
       .child(v_flex().id(`wary-text-${i.number}`).max_h(220).overflow_y_scroll().p(6).rounded(5).border_1().border_color(t.border).text_size(11).text_color(t.muted)
         .children(text.split("\n").map(line => div().flex_none().whitespace_normal().child(line || " "))))
       .child(h_flex().gap(6)
-        .child(this.chip(`wary-yes-${i.number}`, copy ? "Copy anyway" : "Start anyway", t.blocked, t, { strong: true, click: cx => this.anyway(i, cx) }))
-        .child(this.chip(`wary-no-${i.number}`, "Cancel", t.muted, t, { click: cx => { this.wary = null; cx.notify(); } })));
+        .child(this.button(t, `wary-yes-${i.number}`, copy ? "Copy anyway" : "Start anyway", cx => this.anyway(i, cx), { kind: "primary" }))
+        .child(this.button(t, `wary-no-${i.number}`, "Cancel", () => { this.wary = null; })));
   }
 
   // Scroll to an issue in this view and light it for a moment; one not in the list opens on GitHub.
@@ -1093,19 +1117,35 @@ export default class Issues extends View {
     cx.notify();
   }
 
-  // A small button. A strong one is filled with its color; a plain one has only a border, which
-  // shows on the list and on an unfolded card alike.
-  chip(id, text, color, t, { tip, click, strong } = {}) {
+  // One of several values: a priority, an agent, a place, a label to make. The chosen one is filled
+  // with its color. `still`: a click on it does nothing, `off`: disabled (both as in controls.js).
+  chip(id, text, color, t, { tip, click, strong, still, off } = {}) {
     const c = color ?? t.muted;
-    return div().id(id).px(7).h(20).flex().items_center().rounded(5).border_1().text_size(11)
-      .text_color(c).bg(strong ? c + "22" : "#00000000").border_color(strong ? c + "55" : t.input)
-      .when(Boolean(tip), el => el.tooltip(tip))
-      .when(Boolean(click), el => el.cursor_pointer().hover(s => s.bg(strong ? c + "38" : t.hover)).on_click((_e, cx) => { cx.stop_propagation(); click(cx); }))
+    return C.control(t, id, click, { tip, name: text, still, off, press: this.mark, hover: s => s.bg(strong ? c + "38" : t.hover) })
+      .flex_shrink(1).px(7).h(20).rounded(5).text_size(11).text_color(c).bg(strong ? c + "22" : NO_FILL).border_color(strong ? c + "55" : t.input)
       .child(text);
   }
 
+  // A button of an unfolded card. A secondary one has a border and no fill: the card is `t.raised`,
+  // the color it would be filled with.
+  button(t, id, label, action, o = {}) {
+    const el = C.button(t, id, label, action, { ...o, place: "panel", press: this.mark });
+    return o.kind ? el : el.bg(NO_FILL);
+  }
+
+  // Something is read, missing or failed, in a card: the card has the space around it.
+  note(t, text, error) {
+    return C.message(t, text, error).p(0);
+  }
+
+  // A field of a card. A press in it stops there: the row would take the keyboard from it.
+  field(id, el) {
+    const mark = this.mark;
+    return div().id(id).w_full().on_mouse_down("left", (_e, cx) => { mark(cx); cx.stop_propagation(); }).child(el);
+  }
+
   priorityColors(t) {
-    return [t.ansi1, t.ansi3, t.ansi4, t.dim];
+    return [t.ansi1, t.ansi3, t.ansi4, t.muted];
   }
 
   // The columns every row of the list shares, so that numbers and titles line up: the width of the
@@ -1116,19 +1156,17 @@ export default class Issues extends View {
     return { number, priority, lead: number + 7 + (priority ? priority + 7 : 0) };
   }
 
-  // The number of an issue another one names: a click goes to it (`jump`). A pull request's
-  // opens on GitHub: the list has no pull requests to go to.
-  link(id, d, color, t, tip, click = cx => this.jump(d, cx)) {
-    return div().id(id).flex_none().h(16).px(3).flex().items_center().rounded(4).text_color(color).cursor_pointer()
-      .hover(s => s.bg(t.hover)).tooltip(tip)
-      .on_click((_e, cx) => { cx.stop_propagation(); click(cx); })
-      .child(`${d.elsewhere ?? ""}#${d.number}`);
+  // The number of an issue another one names: a click goes to it, or opens it on GitHub when it is
+  // not in the list (`jump`). A pull request's (`pull`) always opens there: the list has none to go to.
+  link(id, d, t, tip, pull = false) {
+    const leaves = pull || d.elsewhere || !this.listed.has(d.number);
+    return C.link(t, id, `${d.elsewhere ?? ""}#${d.number}${leaves ? " ↗" : ""}`, cx => (pull ? this.open(d.url, cx) : this.jump(d, cx)), { tip }).min_w(20).px(3);
   }
 
   // The color of what a pull request needs (data.js, `pullState`): red for what stops it, yellow
   // for what it waits for, green for what is done.
   pullColor(state, t) {
-    return { failing: t.ansi1, changes: t.ansi3, running: t.ansi3, approved: t.ansi2, passing: t.ansi2, draft: t.dim }[state] ?? t.muted;
+    return { failing: t.ansi1, changes: t.ansi3, running: t.ansi3, approved: t.ansi2, passing: t.ansi2 }[state] ?? t.muted;
   }
 
   // A pull request that closes an issue, in the issue's card: its number, its title and what it
@@ -1139,7 +1177,7 @@ export default class Issues extends View {
       .hover(s => s.bg(t.hover)).tooltip("Open the pull request on GitHub")
       .on_click((_e, cx) => { cx.stop_propagation(); this.open(p.url, cx); })
       .child(div().flex_none().w(CAPTION).text_size(10.5).text_color(t.dim).child("PR"))
-      .child(div().flex_none().text_color(t.accent).child(name))
+      .child(this.link(`pull-${i.number}-${name}-number`, p, t, "Open the pull request on GitHub", true))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(p.title))
       .child(div().flex_none().text_size(10.5).text_color(this.pullColor(p.state, t)).child(PULL_WORDS[p.state] ?? p.state));
   }
@@ -1167,19 +1205,19 @@ export default class Issues extends View {
   // its title. The labels keep their names: as colors alone they said too little.
   marks(i, t, open) {
     const out = [], name = d => `${d.elsewhere ?? ""}#${d.number}`;
-    const related = (key, word, list, color, numbers, tip) => h_flex().flex_none().items_center()
+    const related = (key, word, list, color, tip) => h_flex().flex_none().items_center()
       .child(div().mr(1).text_color(color).child(word))
-      .children(list.map(d => this.link(`${key}-${i.number}-${name(d)}`, d, numbers, t, tip(d))));
-    if (i.blockedBy.length) out.push(related("by", "waits on", i.blockedBy, t.blocked, t.blocked, d => `Can start once ${name(d)} ${d.title} is done`));
-    if (i.blocking.length) out.push(related("blk", "blocks", i.blocking, t.muted, t.accent, d => `${name(d)} ${d.title} waits on this one`));
-    if (i.parent) out.push(related("up", "parent", [i.parent], t.muted, t.accent, d => d.title));
+      .children(list.map(d => this.link(`${key}-${i.number}-${name(d)}`, d, t, tip(d))));
+    if (i.blockedBy.length) out.push(related("by", "waits on", i.blockedBy, t.blocked, d => `Can start once ${name(d)} ${d.title} is done`));
+    if (i.blocking.length) out.push(related("blk", "blocks", i.blocking, t.muted, d => `${name(d)} ${d.title} waits on this one`));
+    if (i.parent) out.push(related("up", "parent", [i.parent], t.muted, d => d.title));
     if (i.sub) out.push(div().id(`sub-${i.number}`).flex_none().text_color(i.sub.completed === i.sub.total ? t.done : t.muted)
       .tooltip("Sub-issues done/total").child(`sub ${i.sub.completed}/${i.sub.total}`));
     // The open pull requests that close it: the number opens it on GitHub, then what it needs most.
     // An unfolded card lists them with their titles (`pull`), so not here too.
     for (const p of open ? [] : i.pulls ?? []) out.push(h_flex().flex_none().items_center()
       .child(div().mr(1).text_color(t.muted).child("PR"))
-      .child(this.link(`pr-${i.number}-${name(p)}`, p, t.accent, t, `Open the pull request on GitHub: ${p.title}`, cx => this.open(p.url, cx)))
+      .child(this.link(`pr-${i.number}-${name(p)}`, p, t, `Open the pull request on GitHub: ${p.title}`, true))
       .child(div().ml(1).text_color(this.pullColor(p.state, t)).child(PULL_WORDS[p.state] ?? p.state)));
     for (const a of i.assignees) out.push(div().flex_none().text_color(t.muted).child(`@${a}`));
     // A GitHub issue type is plain text: it has no color here.
@@ -1193,10 +1231,12 @@ export default class Issues extends View {
   row(g, i, t, cols) {
     const PRIORITY = this.priorityColors(t);
     const open = this.expanded.has(i.number), marks = this.marks(i, t, open);
+    // A press on a button or a field of the card (`button()`, `chip()`, `field()`) stops there, so it
+    // marks the row by itself: Tab goes on in this card, and the list is here once a field closes.
+    this.mark = (cx) => { this.cursor = { group: g.id, number: i.number }; cx.notify(); };
     const title = (open ? div().whitespace_normal().font_medium() : div().id(`title-${i.number}`).truncate().tooltip(i.title))
       .flex_1().min_w(0).text_color(isBlocked(i) ? t.muted : t.foreground).child(i.title);
     return v_flex().id(`issue-${i.number}`).w_full().pl(INSET).pr(8).py(4).gap(2).rounded(6).cursor_pointer()
-      .when(open, el => el.bg(t.raised))
       .when(this.flash === i.number, el => el.bg(t.selected))
       .when(!open, el => el.hover(s => s.bg(t.hover)))
       .on_click((_e, cx) => { this.clicked(g, i); this.expand(i.number, cx); })
@@ -1204,11 +1244,11 @@ export default class Issues extends View {
       // From the top, each a little lower than the title to stand on its first line: by their
       // baselines, they stood on the last line of a title that takes two.
       .child(h_flex().w_full().gap(7).items_start()
-        .child(div().flex_none().w(cols.number).mt(1).text_size(11.5).text_color(t.dim).child(`#${i.number}`))
+        .child(div().flex_none().w(cols.number).mt(1).text_size(11.5).text_color(t.muted).child(`#${i.number}`))
         .when(Boolean(cols.priority), el => el.child(div().flex_none().w(cols.priority).mt(2).text_size(10).font_semibold()
           .when(i.priority !== null, el => el.text_color(PRIORITY[i.priority]).child(`P${i.priority}`))))
         .child(title)
-        .child(div().flex_none().w(AGE).mt(1).text_right().text_size(11).text_color(t.dim).child(age(i.updated))))
+        .child(div().flex_none().w(AGE).mt(1).text_right().text_size(11).text_color(t.muted).child(age(i.updated))))
       .when(marks.length > 0, el => el.child(h_flex().w_full().pl(cols.lead).flex_wrap().gap_x(9).gap_y(1).items_center().text_size(10.5).children(marks)))
       .when(open, el => el.child(this.body(i, t)));
   }
@@ -1224,31 +1264,24 @@ export default class Issues extends View {
     const known = this.labels(), labels = Array.isArray(known) ? known : [];
     const levels = Array.isArray(known) ? priorityLevels(known) : [0, 1, 2, 3];
     if (i.priority !== null && !levels.includes(i.priority)) levels.push(i.priority);
-    const choices = [...levels.sort(), null].map(p => {
+    const choices = () => [...levels.sort(), null].map(p => {
       const on = p === i.priority, color = p === null ? t.muted : PRIORITY[p];
       return this.chip(`set-${i.number}-${p ?? "none"}`, p === null ? "None" : `P${p}`, on ? color : t.muted, t, {
-        strong: on,
+        strong: on, still: on, off: Boolean(saving),
         tip: p === null ? "Remove the priority" : `Set priority to P${p} (label ${priorityLabel(p, labels)?.name ?? `priority:P${p}`})`,
-        click: saving || on ? null : cx => this.setPriority(i, p, cx),
+        click: cx => this.setPriority(i, p, cx),
       });
     });
-    const field = (name, el) => div().id(`field-${name}-${i.number}`).w_full().px(8).py(5).rounded(6).border_1()
-      .border_color(editing.focused === name ? t.accent : t.input).bg(t.background).cursor_text()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(el.w_full().text_size(12).text_color(t.foreground));
     // When it was opened and by whom, when it last changed, and how much was said about it.
     const facts = [i.created ? `Opened ${ago(i.created)}${i.author ? ` by @${i.author}` : ""}` : null, `updated ${ago(i.updated)}`,
       i.comments ? `${i.comments} comment${i.comments === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ");
     // Start: with the agent chosen last, or the chooser first. The arrow opens the chooser again.
     const with_ = this.startWith, where = with_?.place === "worktree" ? "worktree" : "tab";
-    const start = h_flex().flex_none().gap(2)
-      .child(this.chip(`start-agent-${i.number}`, this.started?.number === i.number ? "Started" : with_ ? `Start ${with_.name ?? with_.agent}` : "Start agent…", t.accent, t,
-        { strong: true, tip: with_ ? `Start ${with_.name ?? with_.agent} on this issue in a new ${where} (S)` : "Choose an agent, and start it on this issue (S)", click: cx => this.begin(i, cx) }))
-      .when(Boolean(with_), el => el.child(div().id(`start-how-${i.number}`).flex_none().size(20).flex().items_center().justify_center().rounded(5)
-        .border_1().border_color(t.input).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
-        .tooltip("Choose another agent, or where it starts")
-        .on_click((_e, cx) => { cx.stop_propagation(); if (this.choosing?.number === i.number) { this.choosing = null; cx.notify(); } else this.choose(i, cx); })
-        .child(svg("mods/workspace-chrome/chevron-down.svg").size(11))));
+    const start = () => h_flex().flex_none().gap(2)
+      .child(this.button(t, `start-agent-${i.number}`, this.started?.number === i.number ? "Started" : with_ ? `Start ${with_.name ?? with_.agent}` : "Start agent…", cx => this.begin(i, cx),
+        { kind: "primary", tip: with_ ? `Start ${with_.name ?? with_.agent} on this issue in a new ${where} (S)` : "Choose an agent, and start it on this issue (S)" }))
+      .when(Boolean(with_), el => el.child(C.icon(t, `start-how-${i.number}`, C.chrome("chevron-down"), "Choose another agent, or where it starts…",
+        cx => { if (this.choosing?.number === i.number) this.choosing = null; else this.choose(i, cx); }, { on: this.choosing?.number === i.number, press: this.mark })));
     return v_flex().id(`body-${i.number}`).mt(4).pt(8).pb(4).gap(8).border_t(1).border_color(t.border).cursor_default()
       .on_click((_e, cx) => cx.stop_propagation())
       // The menu is the row's, not the text's or a field's.
@@ -1257,43 +1290,43 @@ export default class Issues extends View {
       .when(Boolean(i.pulls?.length), el => el.child(v_flex().gap(1).children(i.pulls.map(p => this.pull(i, p, t)))))
       // Above the body, which can be long: in reach as soon as the card unfolds.
       .when(!editing, el => el.child(h_flex().flex_wrap().gap(6)
-        .child(start)
-        .child(this.chip(`copy-${i.number}`, this.copied?.number === i.number ? "Copied" : "Copy for agent", t.muted, t,
-          { tip: "Copy the title, description and URL, to paste into an agent's prompt (C)", click: cx => this.copyForAgent(i, cx) }))
-        .child(this.chip(`edit-${i.number}`, "Edit", t.muted, t, { tip: "Edit the title and body", click: cx => this.startEditing(i, cx) }))
-        .child(this.chip(`gh-${i.number}`, "Open on GitHub ↗", t.muted, t, { tip: "Open in the browser (O)", click: cx => this.open(i.url, cx) }))))
+        .child(start())
+        .child(this.button(t, `copy-${i.number}`, this.copied?.number === i.number ? "Copied" : "Copy for agent", cx => this.copyForAgent(i, cx),
+          { tip: "Copy the title, description and URL, to paste into an agent's prompt (C)" }))
+        .child(this.button(t, `edit-${i.number}`, "Edit…", cx => this.startEditing(i, cx), { tip: "Edit the title and description" }))
+        .child(this.button(t, `gh-${i.number}`, "Open on GitHub", cx => this.open(i.url, cx), { icon: `mods/${MOD}/open.svg`, tip: "Open in the browser (O)" }))))
       // Also while the issue is edited: the buttons are away then, but `S` and the menu still start.
       .when(this.choosing?.number === i.number, el => el.child(this.chooser(i, t)))
       .when(this.wary?.number === i.number, el => el.child(this.warning(i, t)))
       .child(h_flex().gap(4).items_center().flex_wrap()
         .child(div().flex_none().w(CAPTION).text_size(10.5).text_color(t.dim).child("Priority"))
-        .children(choices)
+        .children(choices())
         .when(saving === "priority", el => el.child(svg("mods/workspace-chrome/spinner.svg").ml(2).size(11).text_color(t.dim).spin(900))))
       .child(this.labelRow(i, t, saving))
       .when(this.asking?.number === i.number, el => el.child(this.question(this.asking, t)))
       .child(editing
         ? v_flex().gap(6)
-            .child(field("title", Input.new(editing.title)))
-            .child(field("body", Textarea.new(editing.body)).key_context("IssueDescription"))
+            .child(this.field(`field-title-${i.number}`, C.field(t, editing.title, { place: "panel", error: failed === NO_TITLE })))
+            .child(this.field(`field-body-${i.number}`, C.field(t, editing.body, { place: "panel" }).key_context("IssueDescription")))
         : i.body
           ? div().text_size(12).whitespace_normal().child(TextView.markdown(`md-${i.number}`, i.body).selectable(true)
               .on_link_click((url, cx) => this.open(url, cx)))
-          : div().text_size(11.5).text_color(t.dim).child("No description."))
-      .when(Boolean(failed), el => el.child(div().p(6).rounded(6).bg(t.ansi1 + "18").text_size(11).text_color(t.ansi1).whitespace_normal().child(failed)))
+          : this.note(t, "No description"))
+      .when(Boolean(failed), el => el.child(this.note(t, failed, true)))
       .when(Boolean(editing), el => el.child(h_flex().gap(6).items_center()
-        .child(this.chip(`save-${i.number}`, saving === "edit" ? "Saving…" : "Save", t.accent, t,
-          { strong: true, tip: `Save the title and body to GitHub (${mac() ? "⌘↩" : "Ctrl+Enter"})`, click: saving ? null : cx => this.save(i.number, cx) }))
-        .child(this.chip(`cancel-${i.number}`, "Cancel", t.muted, t,
-          { tip: "Drop the changes", click: saving ? null : cx => { this.stopEditing(i.number); this.failed.delete(i.number); cx.notify(); } }))));
+        .child(this.button(t, `save-${i.number}`, saving === "edit" ? "Saving…" : "Save", cx => this.save(i.number, cx),
+          { kind: "primary", tip: `Save the title and description to GitHub (${mac() ? "⌘↩" : "Ctrl+Enter"})`, still: saving === "edit", off: Boolean(saving) && saving !== "edit" }))
+        .child(this.button(t, `cancel-${i.number}`, "Cancel", () => { this.closeEditing(i.number); this.failed.delete(i.number); },
+          { tip: "Drop the changes", off: Boolean(saving) }))));
   }
 
-  // Only a click answers it: the Enter that asked, pressed twice, must not also say yes.
+  // Only its buttons answer it: the Enter that asked, pressed twice, must not also say yes.
   question(q, t) {
     return v_flex().id(`ask-${q.number}`).p(8).gap(6).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(11.5)
-      .child(div().whitespace_normal().child(`Create the label "${q.name}" in ${this.repo}?${q.why ? ` ${q.why}` : ""}`))
+      .child(div().whitespace_normal().child(`Create the label “${q.name}” in ${this.repo}?${q.why ? ` ${q.why}` : ""}`))
       .child(h_flex().gap(6)
-        .child(this.chip(`ask-yes-${q.number}`, "Create label", t.accent, t, { strong: true, click: cx => { this.asking = null; q.yes(cx); cx.notify(); } }))
-        .child(this.chip(`ask-no-${q.number}`, "Cancel", t.muted, t, { click: cx => { this.asking = null; cx.notify(); } })));
+        .child(this.button(t, `ask-yes-${q.number}`, "Create label", cx => { this.asking = null; q.yes(cx); }, { kind: "primary" }))
+        .child(this.button(t, `ask-no-${q.number}`, "Cancel", () => { this.asking = null; })));
   }
 
   // Labels: a button that opens the picker; the issue's labels already show on the card above.
@@ -1301,43 +1334,43 @@ export default class Issues extends View {
     const picking = this.picking?.number === i.number ? this.picking : null;
     const row = h_flex().gap(4).items_center()
       .child(div().flex_none().w(CAPTION).text_size(10.5).text_color(t.dim).child("Labels"))
-      .child(this.chip(`labels-${i.number}`, picking ? "Done" : "Edit labels", picking ? t.accent : t.muted, t, {
-        strong: Boolean(picking), tip: picking ? "Close the label list" : "Add or remove labels",
-        click: cx => { if (picking) this.stopPicking(); else this.startPicking(i, cx); cx.notify(); },
-      }))
+      .child(this.button(t, `labels-${i.number}`, picking ? "Done" : "Edit labels…", cx => {
+        if (!picking) return this.startPicking(i, cx);
+        if (C.hasKeyboard(picking.filter)) this.handle.focus();   // as in closeEditing()
+        this.stopPicking();
+      }, { tip: picking ? "Close the label list" : "Add or remove labels" }))
       .when(saving === "labels", el => el.child(svg("mods/workspace-chrome/spinner.svg").ml(2).size(11).text_color(t.dim).spin(900)));
     if (!picking) return row;
+    const filter = this.field(`filter-${i.number}`, C.field(t, picking.filter, { place: "panel" }));
     const known = this.labels();
     const typed = picking.text.trim();
     const choices = this.choices(picking);
     const chips = choices.map(({ label: l }) => {
       const on = i.names.includes(l.name);
-      return h_flex().id(`pick-${i.number}-${l.name}`).gap(4).h(20).px(6).items_center().rounded(5).text_size(10.5)
-        .text_color(on ? t.foreground : t.muted).bg(on ? l.color + "33" : t.background)
-        .border_1().border_color(on ? l.color : t.border)
-        .when(Boolean(l.description), el => el.tooltip(l.description))
-        .when(!saving, el => el.cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); this.toggleLabel(i, l, cx); }))
+      return C.control(t, `pick-${i.number}-${l.name}`, cx => this.toggleLabel(i, l, cx),
+        { name: `${l.name}, ${on ? "on" : "off"}`, tip: l.description, off: Boolean(saving), press: this.mark, hover: s => s.bg(t.hover) })
+        .flex_shrink(1).gap(4).h(20).px(6).rounded(5).text_size(10.5)
+        .text_color(on ? t.foreground : t.muted).bg(on ? l.color + "33" : t.background).border_color(on ? l.color : t.border)
         .child(div().size(8).rounded_full().bg(l.color).border_1().border_color(t.input))
         .child(l.name)
-        .when(on, el => el.child(div().text_color(t.dim).child("✓")));
+        .when(on, el => el.child(svg(C.chrome("check")).size(12).flex_none().text_color(t.accent)));
     });
     if (typed && Array.isArray(known) && !this.hasLabel(typed)) {
-      chips.push(this.chip(`new-${i.number}`, `+ Create "${typed}"`, t.accent, t,
-        { strong: true, tip: "Create this label in the repository and add it (asks first)", click: saving ? null : cx => this.askLabel(i, typed, cx) }));
+      chips.push(this.chip(`new-${i.number}`, `+ Create “${typed}”`, t.accent, t,
+        { strong: true, tip: "Create this label in the repository and add it (asks first)", off: Boolean(saving), click: cx => this.askLabel(i, typed, cx) }));
     }
     return v_flex().gap(6)
       .child(row)
-      .child(div().id(`filter-${i.number}`).w_full().h(26).px(8).flex().items_center().rounded(6).border_1()
-        .border_color(picking.focused ? t.accent : t.input).bg(t.background).cursor_text()
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .child(Input.new(picking.filter).w_full().text_size(12).text_color(t.foreground)))
+      .child(filter)
       .child(!Array.isArray(known)
-        ? div().text_size(11).text_color(t.dim).child("Reading labels…")
+        ? this.note(t, "Reading labels…")
         : chips.length ? h_flex().flex_wrap().gap(4).children(chips)
-        : div().text_size(11).text_color(t.dim).child(typed && this.hasLabel(typed) ? "A priority: set it above" : "No labels"));
+        : this.note(t, typed && this.hasLabel(typed) ? "A priority: set it above" : "No labels"));
   }
 
-  render(cx) {
+  render(cx) { return C.tabbed(this, cx, this.handle, () => this.draw(cx)); }
+
+  draw(cx) {
     if (this.other) return this.other.render(cx);
     // The menu left something to do. Taken in a task, after this draw: `cx.notify()` is refused in it.
     if (!checking() && waiting(this.panelId)) cx.spawn(async cx => { await cx.sleep(0); const q = take(this.panelId); if (q) this.act(q, cx); cx.notify(); });
@@ -1357,12 +1390,13 @@ export default class Issues extends View {
     const bar = this.drawn;
     if (!bar && !checking()) { this.drawn = true; cx.spawn(async cx => { await cx.sleep(0); cx.notify(); }); }
     const t = theme(), bare = props()?.bare === true || inSheet(layout()) === true;
-    if (!enabled()) return v_flex().id("issues").size_full().p(14).gap(8).text_size(12.5).text_color(t.dim)
+    if (!enabled()) return v_flex().id("issues").size_full().p(14).gap(8)
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
-      .child("Issues is turned off.")
-      .child(h_flex().child(this.chip("issues-settings", "Open Features", t.accent, t,
-        { strong: true, click: () => openOverlay({ mod: "powertools-settings", kind: "dialog", width: 880, props: { section: "features" } }) })));
+      .child(this.note(t, "Issues is turned off."))
+      .child(h_flex().child(C.button(t, "issues-settings", "Open Features…",
+        () => openOverlay({ mod: "powertools-settings", kind: "dialog", width: 880, props: { section: "features" } }), { place: "panel" })));
     const issues = this.issues;
+    this.listed = new Set(issues.map(i => i.number));
     // Area only for a repository whose open issues have areas; its view falls back to the starting one.
     const views = VIEWS.filter(v => v.id !== "area" || issues.some(i => i.areas.length));
     const view = this.shownView = views.some(v => v.id === this.view) ? this.view : this.start ?? "priority";
@@ -1377,48 +1411,49 @@ export default class Issues extends View {
     const all = Math.max(this.total, issues.length), open = all > issues.length ? `${issues.length} of ${all} open` : `${issues.length} open`;
     const summary = text ? `${found.length} of ${issues.length} ${all > issues.length ? `read match (${all} open)` : "open match"}` : [open, moving && `${moving} in progress`, blocked && `${blocked} blocked`, unranked && `${unranked} no priority`].filter(Boolean).join(" · ");
 
+    // Built before the rows: Tab takes the controls in the order they are built.
+    const refresh = C.icon(t, "issues-refresh", `mods/${MOD}/refresh.svg`, this.fetched ? `Refresh (last: ${ago(this.fetched)})` : "Refresh",
+      cx => this.refresh(cx, true), { name: "Refresh", spin: this.loading });
+    const group = this.groupBy(views, view, t), find = this.searchField(t);
     const items = [];
     for (const [k, { g, i }] of rows.entries()) {
-      if (i) { items.push(this.framed(`${g.id}-${i.number}`, this.row(g, i, t, cols), k === at, t)); continue; }
+      if (i) {
+        // Tab passes the headings and every row but the one the keyboard is on: the list's keys go to those.
+        const row = () => this.row(g, i, t, cols);
+        items.push(this.framed(`${g.id}-${i.number}`, k === at ? row() : C.untabbed(row), k === at, t, this.expanded.has(i.number)));
+        continue;
+      }
       // A group's heading, drawn as a section of the Git panel's Refs view: a line above every one
       // but the first, the fold mark, the title in capitals and its count. The issues start at the
       // fold mark (`INSET`): set in under the title, the margin left of their numbers was too wide.
       const closed = folded.has(`${view}:${g.id}`);
-      const heading = this.framed(g.id, h_flex().id(`group-${g.id}`).w_full().h(24).px(8).gap(6).items_center().rounded(6).cursor_pointer().text_size(11).text_color(t.muted)
-        .hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.clicked(g); this.toggle(g.id, cx); })
-        .child(svg(`mods/workspace-chrome/chevron-${closed ? "right" : "down"}.svg`).flex_none().size(11).text_color(t.dim))
-        .child(div().min_w(0).truncate().font_medium().child(g.title.toUpperCase()))
-        .child(div().flex_none().text_color(t.dim).child(String(g.issues.length)))
-        .child(div().flex_1()), k === at, t);
+      const heading = this.framed(g.id, C.untabbed(() => C.heading(t, `group-${g.id}`, g.title, g.issues.length,
+        { open: !closed, fold: cx => { this.clicked(g); this.toggle(g.id, cx); } })), k === at, t);
       items.push(v_flex().flex_none().when(items.length > 0, el => el.mt(6).pt(6).border_t(1).border_color(t.border)).child(heading));
     }
 
-    const empty = this.error ? null : this.loading && !issues.length ? "Loading issues…" : !issues.length && this.repo ? "No open issues" : issues.length && !found.length ? "No issues match" : null;
+    // What stands in the place of the list. With issues to show, an error is above them.
+    const empty = issues.length ? (found.length ? null : "No issues match") : this.error ?? this.none ?? (this.loading ? "Loading issues…" : this.repo ? "No open issues" : null);
 
     return v_flex().id("issues").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(12.5)
       .on_key_down((e, cx) => this.listKey(e, cx))
       .when(!rows.length, el => el.track_focus(this.handle))
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
-      // Header: the repository and a refresh button.
-      .child(h_flex().h(32).flex_none().px(14).gap(8).items_center()
-        .child(div().font_medium().child("Issues"))
-        .when(Boolean(this.repo), el => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(this.repo)))
-        .when(!this.repo, el => el.child(div().flex_1()))
-        .child(div().id("issues-refresh").size(24).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
-          .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
-          .tooltip(this.fetched ? `Refresh (last: ${ago(this.fetched)})` : "Refresh")
-          .on_click((_e, cx) => this.refresh(cx, true))
-          .child(this.loading ? svg("mods/workspace-chrome/spinner.svg").size(13).spin(900) : svg(`mods/${MOD}/refresh.svg`).size(13))))
+      // Header: the repository at the right end, and a refresh button.
+      .child(h_flex().h(32).flex_none().pl(14).pr(8).gap(2).items_center()
+        .child(div().flex_none().font_medium().child("Issues"))
+        .child(div().flex_1().min_w(0).truncate().text_right().px(6).text_color(t.dim).child(this.repo ?? ""))
+        .child(refresh))
       // How the list is grouped, the search, and what is in it.
-      .child(h_flex().flex_none().px(10).pb(6).gap(6).items_center()
-        .child(this.groupBy(views, view, t))
-        .child(this.searchField(t)))
+      .child(h_flex().flex_none().px(12).pb(6).gap(6).items_center()
+        .child(group)
+        .child(find))
       .when(issues.length > 0, el => el.child(div().flex_none().px(14).pb(6).truncate().text_size(11).text_color(t.dim).child(summary)))
-      .when(Boolean(this.error), el => el.child(div().flex_none().mx(10).mb(6).p(8).rounded(6).bg(t.ansi1 + "18").text_size(11).text_color(t.ansi1).whitespace_normal().child(this.error)))
+      .when(Boolean(this.error) && issues.length > 0, el => el.child(C.message(t, this.error, true).flex_none().mx(6)))
       .child(div().flex_1().min_h(0).relative().border_t(1).border_color(t.border)
-        .child(v_flex().id("issues-list").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).p(6).gap(2)
+        .child(v_flex().id("issues-list").absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).p(6).gap(4)
           .children(items)
-          .when(Boolean(empty), el => el.child(div().p(8).text_color(t.dim).child(empty))))
+          .when(Boolean(empty), el => el.child(C.message(t, empty, empty === this.error))))
         .when(bar, el => el.child(Scrollbar.vertical("issues-list").absolute().inset_0())));
   }
 }

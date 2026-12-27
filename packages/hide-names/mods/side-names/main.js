@@ -1,8 +1,9 @@
 // Modified from Herdr's `sheet-side` mod (version 0.1.21, Apache-2.0): see NOTICE at the repository
 // root. The Power Tools layout shows only its `top` and `foot` parts; `spaces` and `agents` are left
 // as shipped. Changes, each marked "names:": while shared `names.hidden` is on, the footer and the
-// machine menu draw made-up machine names (alias.js); and the top has no "Search or run" field (it only
-// opened the palette). The popups it opens itself are `side-names`.
+// machine menu draw made-up machine names (alias.js); the top has no "Search or run" field (it only
+// opened the palette); Escape folds the space menu's colors before it closes the menu; and what opens a
+// dialog ends with "…". The popups it opens itself are `side-names`.
 
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
@@ -83,7 +84,8 @@ export default class SheetSide extends View {
     const openMachines = () => openOverlay({ mod: "side-names", kind: "popup", width: 220, height: 320,
       props: { menu: "machines" } });
     const { app, mode } = updates();
-    const settings = this.button(t, "sheet-settings", "settings", "Settings", () => run("app.settings"))
+    // names: "Settings…", as every button that opens a dialog.
+    const settings = this.button(t, "sheet-settings", "settings", "Settings…", () => run("app.settings"))
       .relative().when(Boolean(app.ready || (app.available && !(mode === "auto" && app.downloading))), el => el.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(t.accent)));
     if (narrow) return h_flex().size_full().items_center().justify_center()
       .child(this.button(t, "sheet-machines", machine ? "server" : "monitor", label, openMachines).w(22))

@@ -4,7 +4,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState } from "gpui-base";
 import { shared, setShared } from "herdr";
 import { DEFAULT_WEEK, SCHEDULE, readSchedule, validWeek } from "./forecast-schedule.js";
-import { button, caption, input, section } from "./settings-ui.js";
+import { button, caption, input, row, section } from "./settings-ui.js";
 
 const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const pad = n => String(n).padStart(2, "0");
@@ -17,13 +17,19 @@ function minutes(text) {
 }
 
 export default class ForecastSettings {
+  // The dialog's focus handle. A button that leaves the screen can't hold the keyboard, and Herdr
+  // would give the keyboard to the dialog's frame, where Escape closes the dialog.
+  constructor(handle) { this.handle = handle; }
+
   edit(day, cx) {
     this.day = day;
+    this.asking = false;
     this.targets = new Set([day]);
     this.periods = [];
     this.error = "";
     this.initial = current();
     for (const range of this.initial[day]) this.add(...range);
+    this.handle?.focus();
     cx.notify();
   }
 
@@ -67,18 +73,32 @@ export default class ForecastSettings {
     cx.notify();
   }
 
+  // Whether the question of "Restore defaults…" is open. Another dialog can restore the hours too.
+  asks() { return Boolean(this.asking) && current() !== DEFAULT_WEEK; }
+
+  // Its buttons leave with it, so the keyboard goes to the dialog's handle.
+  answer(cx) {
+    this.asking = false;
+    this.handle?.focus();
+    cx.notify();
+  }
+
   render(t) {
     if (this.day != null) return this.editor(t);
     const week = current();
     const list = v_flex().gap(6).w_full();
-    const reset = week === DEFAULT_WEEK ? null : button(t, "forecast-reset", "Restore defaults", () => setShared(SCHEDULE, null));
+    const reset = week === DEFAULT_WEEK ? null : button(t, "forecast-reset", "Restore defaults…", cx => { this.asking = true; cx.notify(); });
     list.child(section(t, "Active hours", "Weekly and monthly forecasts use these local hours for all agents. Usage during breaks still counts.", reset));
+    if (this.asks()) list.child(row(t, "Restore the default hours?", "This sets every day to 08:00–24:00 and removes your hours.",
+      h_flex().gap(8)
+        .child(button(t, "forecast-reset-cancel", "Cancel", cx => this.answer(cx)))
+        .child(button(t, "forecast-reset-confirm", "Restore", cx => { setShared(SCHEDULE, null); this.answer(cx); }, null, true))));
     for (const [i, day] of week.entries()) {
       const label = day.map(([a, b]) => clock(a) + "–" + clock(b)).join("   ·   ");
-      list.child(h_flex().w_full().flex_none().items_center().gap(10).px(14).py(7).rounded(8).bg(t.surface)
-        .child(div().w(92).flex_none().font_semibold().child(days[i]))
-        .child(caption(t, label || "Off", label ? t.foreground : t.muted).flex_1().min_w(0))
-        .child(button(t, "forecast-edit-" + i, "Edit", cx => this.edit(i, cx)).accessibility_label("Edit " + days[i])));
+      list.child(h_flex().w_full().flex_none().items_center().gap(12).px(16).py(12).rounded(11).border_1().border_color(t.border).bg(t.surface)
+        .child(div().w(92).flex_none().text_size(13.5).child(days[i]))
+        .child(div().flex_1().min_w(0).text_size(13.5).text_color(label ? t.foreground : t.muted).child(label || "Off"))
+        .child(button(t, "forecast-edit-" + i, "Edit…", cx => this.edit(i, cx)).accessibility_label(`Edit ${days[i]}…`)));
     }
     return list.child(caption(t, "Edit a day to add breaks or copy its hours to other days. Five-hour limits and recent surges use the clock.").pt(5));
   }
@@ -89,9 +109,13 @@ export default class ForecastSettings {
     if (!this.periods.length) el.child(caption(t, "Off all day"));
     this.periods.forEach(([start, end], i) => {
       const field = (label, state) => h_flex().items_center().gap(8).child(caption(t, label)).child(div().w(85).child(input(t, state)));
-      el.child(h_flex().flex_none().items_center().flex_wrap().gap(12).px(12).py(8).rounded(8).bg(t.surface)
+      el.child(h_flex().flex_none().items_center().flex_wrap().gap(12).px(16).py(12).rounded(11).border_1().border_color(t.border).bg(t.surface)
         .child(field("From", start)).child(field("To", end))
-        .child(button(t, "forecast-remove-" + i, "Remove period " + (i + 1), cx => { this.remove(i); cx.notify(); }, "x")));
+        .child(button(t, "forecast-remove-" + i, "Remove period " + (i + 1), cx => {
+          this.remove(i);
+          if (i === this.periods.length) this.handle?.focus(); // The last row took its button with it.
+          cx.notify();
+        }, "x")));
     });
     el.child(h_flex().child(button(t, "forecast-add", "Add period", cx => {
       this.add();
@@ -103,16 +127,17 @@ export default class ForecastSettings {
     days.forEach((name, i) => {
       if (i === this.day) return;
       const on = this.targets.has(i);
-      copy.child(button(t, "forecast-copy-" + i, name.slice(0, 3), cx => {
+      const pick = button(t, "forecast-copy-" + i, name.slice(0, 3), cx => {
         if (on) this.targets.delete(i);
         else this.targets.add(i);
         cx.notify();
-      }, null, on).accessibility_label("Also apply to " + name + (on ? ", selected" : "")));
+      }).accessibility_label("Also apply to " + name + (on ? ", selected" : ""));
+      copy.child(on ? pick.bg(t.selected).border_color("#00000000") : pick);
     });
-    el.child(div().pt(6).font_semibold().child("Also apply to")).child(copy);
-    if (this.error) el.child(caption(t, this.error, t.blocked));
-    return el.child(h_flex().pt(6).gap(8)
-      .child(button(t, "forecast-save", "Save", cx => this.save(cx), null, true))
-      .child(button(t, "forecast-cancel", "Cancel", cx => this.cancel(cx))));
+    el.child(div().px(2).pt(6).text_size(13).font_semibold().child("Also apply to")).child(copy);
+    if (this.error) el.child(caption(t, this.error, t.ansi1));
+    return el.child(h_flex().pt(6).gap(8).justify_end()
+      .child(button(t, "forecast-cancel", "Cancel", cx => this.cancel(cx)))
+      .child(button(t, "forecast-save", "Save", cx => this.save(cx), null, true)));
   }
 }

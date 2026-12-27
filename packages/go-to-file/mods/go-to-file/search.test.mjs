@@ -255,3 +255,28 @@ test("the last answer stays on screen while the next is awaited", async () => {
   assert.equal(says(), "Looking…");
   assert.deepEqual(calls[1].args[2], ["rea"]);
 });
+
+test("the last line says what was found at its left and the keys at its right, and the title names the machine", () => {
+  const texts = [], heights = [];
+  const element = new Proxy({}, { get: (_, method) => (...args) => {
+    if (method === "when" && args[0]) args[1](element);
+    if (method === "child" && typeof args[0] === "string") texts.push(args[0]);
+    if (method === "h") heights.push(args[0]);
+    return element;
+  } });
+  const { popup } = remotePopup({ root: "/work/web", rows: [{ path: "a.txt", dir: "", pieces: [], late: false }], total: 1, handle: {} });
+  const draw = more => {
+    Object.assign(popup, { ix: {}, cut: false }, more);
+    texts.length = heights.length = 0;
+    const { GoToFile } = functionsFrom(new URL("./main.js", import.meta.url), {
+      View: class {}, match, fieldKeys: { watch() {} }, theme: () => ({}), div: () => element, v_flex: () => element, h_flex: () => element,
+      C: { esc: () => element, picker: () => element, message: (_t, text) => { texts.push(text); return element; } },
+    }, ["GoToFile"]);
+    GoToFile.prototype.render.call(Object.assign(new GoToFile(), popup), {});
+  };
+  draw();
+  assert.deepEqual([texts.slice(-2), texts.includes("remote: web"), heights], [["1 file", "↑ ↓ Navigate · Enter Open · Esc Close"], true, [32, 32]]);
+  // With no rows the message stands in the place of the list.
+  draw({ rows: [], total: 0, on: null });
+  assert.deepEqual([texts.slice(-3), texts.includes("web")], [["No files", "", "↑ ↓ Navigate · Enter Open · Esc Close"], true]);
+});

@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import * as review from "./review.js";
 import { hunkPatch, parse, split, unified } from "./diff.js";
 import { colorPieces, language, spans } from "./syntax.js";
+import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 
 // Without Git's own variables. A hook in a linked worktree gets GIT_DIR, and with it these
 // commands would run against the checkout the tests are in, not the folder made for them.
@@ -163,4 +164,63 @@ test("syntax colors and word marks overlap without dropping text", () => {
   assert.equal(pieces.find((p) => p.marked).tone, "string");
   assert.equal(pieces.at(-1).tone, "comment");
   assert.equal(language("README.md"), null);
+});
+
+test("the button above a diff has a check mark and says Viewed only for a viewed file", () => {
+  const file = { path: "story", group: "unstaged", mark: "M" };
+  for (const [viewed, icon, label] of [[false, null, "Mark viewed"], [true, "mods/workspace-chrome/check.svg", "Viewed"]]) {
+    const element = () => {
+      const node = new Proxy({}, { get: (_, method) => (...args) => {
+        if (method === "when" && args[0]) args[1](node);
+        return node;
+      } });
+      return node;
+    };
+    const pane = view(new URL("./main.js", import.meta.url), { review, div: element, h_flex: element, svg: element }), buttons = new Map();
+    Object.assign(pane, { file: () => file, all: () => [file], isViewed: () => viewed, narrow: () => false, listShown: () => true, width: () => 800,
+      counts: element, historyOf: () => null, button: (_t, id, ...rest) => { buttons.set(id, rest); return element(); } });
+    pane.bar({});
+    const [drawn, , command, options] = buttons.get("gd-viewed");
+    assert.deepEqual([drawn, command, options.label, options.on], [icon, "viewed", label, viewed]);
+  }
+});
+
+test("a press on a button gives the pane the keyboard", () => {
+  const ran = [], me = { pane: "diff", mod: "git-diff", tab: "tab", focused: false };
+  const pane = view(new URL("./main.js", import.meta.url), { review, panes: () => [me], run: (name, args) => ran.push([name, args.pane]) });
+  let taken = 0;
+  Object.assign(pane, { tab: "tab", handle: { focus() { taken++; } } });
+  pane.press();
+  assert.deepEqual([ran, taken], [[["pane.focus", "diff"]], 0]);
+  me.focused = true;
+  pane.press();
+  assert.deepEqual([ran.length, taken], [1, 1]);
+});
+
+test("while Auto is on, a click on the layout it shows keeps that layout", () => {
+  const clicks = new Map();
+  const element = (id) => {
+    const node = new Proxy({}, { get: (_, method) => (...args) => {
+      if (method === "when" && args[0]) args[1](node);
+      if (method === "on_change") clicks.set(id, args[0]);
+      return node;
+    } });
+    return node;
+  };
+  const drawing = { div: element, svg: element, h_flex: element, v_flex: element };
+  const made = { new: element };
+  const C = functionsFrom(new URL("./controls.js", import.meta.url), { ...drawing, Button: made, Checkbox: made, Radio: made, props: () => null },
+    ["chrome", "icon", "segmented", "tool"]);
+  const pane = view(new URL("./main.js", import.meta.url), { ...drawing, C, review, settings: () => ({}) });
+  Object.assign(pane, { req: { root: "/fixture", source: { kind: "work" } }, groups: [{ id: "unstaged", files: [{ path: "story", mark: "M" }] }],
+    doc: { widest: 20 }, size: { width: 800 }, isViewed: () => false, pending: {}, mode: "auto" });
+  const click = (layout) => { clicks.clear(); pane.head({}); clicks.get("gd-layout-" + layout)(true, { notify() {} }); };
+  assert.equal(pane.layout(), "unified");
+  click("unified");
+  assert.deepEqual([pane.mode, pane.pending.mode], ["unified", "unified"]);
+  // In a pane with room for two columns it stays as chosen, until Auto is picked again.
+  pane.size = { width: 3000 };
+  assert.equal(pane.layout(), "unified");
+  click("auto");
+  assert.deepEqual([pane.mode, pane.layout()], ["auto", "split"]);
 });

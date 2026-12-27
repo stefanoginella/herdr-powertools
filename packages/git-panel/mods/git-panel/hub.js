@@ -13,7 +13,7 @@ const MOST = 60;
 
 // What the panel, its menu and the failure window call things, and where they are on the web.
 // gitlab.js has the same for GitLab.
-export const WORDS = { name: "GitHub", pull: "Pull Request", sign: "#", run: "Workflow Run", step: "Failed Step" };
+export const WORDS = { name: "GitHub", pull: "pull request", sign: "#", run: "workflow run", step: "failed step" };
 export const links = {
   commit: (url, sha) => `${url}/commit/${sha}`,
   branch: (url, path) => `${url}/tree/${path}`,
@@ -98,7 +98,7 @@ export const failedLog = (id, cwd, on, repo) =>
 export async function boundedLog(command, { cwd, on }, service, plain = (log) => log) {
   const result = await sh(["-c", LOG, "ci-log", ...command], { cwd, on, timeout: 60000 });
   const body = result.stdout || "", end = /\n(\d+)\n?$/.exec(body);
-  if (result.code !== 0 || !end) throw new Error(result.stderr?.trim() || "Could not read the job log.");
+  if (result.code !== 0 || !end) throw new Error(result.stderr?.trim() || "Couldn't read the job log.");
   const whole = body.startsWith("BEGIN_LOG\n");
   const raw = plain(body.slice(whole ? 10 : 0, end.index).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")).trimEnd();
   if (end[1] !== "0") throw new Error(raw.slice(-700).trim() || `${service} could not provide the job log.`);

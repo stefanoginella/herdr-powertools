@@ -6,11 +6,11 @@ Find an agent waiting for input, preview its question and go straight to the rig
 
 ## What you see
 
-Open a 660 px wide popup near the top of the window. Put a search field and Esc above a scrolling list. Use 27 px section headings with counts, 45 px rows with the program icon, title, project and program, and a time on the right. Show a short preview below the list for the selected agent and a footer with arrow and Enter hints.
+Open a 668 px wide popup near the top of the window. Put a search field, with Esc at its right end, above a scrolling list. Use 27 px section headings with counts, 45 px rows with the program icon, title, project and program, and a time on the right. Show a short preview below the list for the selected agent, in a box that keeps its place and says “No preview” for any other row, and a footer with arrow, Enter and Esc hints.
 
 ## How it behaves
 
-Cmd+P opens the popup on the longest waiting agent. Show Needs you first, then Finished & unread, Working, Tabs & terminals and collapsed Idle. Use the theme's blocked and done colors and a native spinner for Working. Show why an agent is waiting when known. Select Idle and press Enter to toggle it. Search words in any order across groups, including Idle. Arrows wrap, Enter or a click opens a row and Esc closes. Put the project first when there is no useful title.
+Cmd+P opens the popup on the longest waiting agent. Show Needs you first, then Done, Working, Tabs & terminals and collapsed Idle. Use the theme's blocked and done colors and a native spinner for Working. Show why an agent is waiting when known. Select Idle and press Enter to toggle it. Search words in any order across groups, including Idle. Arrows wrap, Enter or a click opens a row and Esc closes. Put the project first when there is no useful title.
 
 ## Built from
 

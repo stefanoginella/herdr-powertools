@@ -107,8 +107,9 @@ export class SidebarMenu {
           else run("space.new", { machine: name ?? "" });
         },
       })),
-      { label: "Add machine", icon: "plus", action: () => { close(); run("mod.open", { name: "machine-add" }); } },
-      { label: "Manage machines", icon: "settings", action: () => { close(); run("app.settings", { section: "machines" }); } },
+      // names: "…" on both, which open a dialog.
+      { label: "Add machine…", icon: "plus", action: () => { close(); run("mod.open", { name: "machine-add" }); } },
+      { label: "Manage machines…", icon: "settings", action: () => { close(); run("app.settings", { section: "machines" }); } },
     ];
   }
 
@@ -125,12 +126,13 @@ export class SidebarMenu {
         ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }),
         props: { space: id, action } });
     } });
+    // names: "…" on what opens a dialog: all of them but Color.
     return [
-      command("Rename", "square-pen", "space.rename"),
-      ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),
-      ...(this.git === "linked" ? [worktree("Remove worktree", "remove")] : []),
+      command("Rename…", "square-pen", "space.rename"),
+      ...(this.git ? [worktree("New worktree…", "new"), worktree("Open worktree…", "open")] : []),
+      ...(this.git === "linked" ? [worktree("Remove worktree…", "remove")] : []),
       { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },
-      { ...command("Close", "x", "space.close"), separated: true },
+      { ...command("Close…", "x", "space.close"), separated: true },
     ];
   }
 
@@ -145,6 +147,14 @@ export class SidebarMenu {
     const selected = shared("space.colors")?.[this.options.space] ?? DEFAULT_COLOR;
     return v_flex().id("sheet-side-menu").track_focus(this.focus).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
       .when(Boolean(this.scroll) && menu.length > 9, el => el.h(300).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll))
+      // names: Escape folds the colors first. Herdr binds it to overlay.close in every popup, and a
+      // binding runs before on_key_down: taking that command is what keeps the menu open.
+      .when(this.colors, el => el.on_action("overlay.close", (_e, cx) => {
+        this.colors = false;
+        this.colorAt = -1;
+        cx.stop_propagation();
+        cx.notify();
+      }))
       .on_key_down((e, cx) => {
         if (e.key === "escape") {
           if (this.colors) { this.colors = false; this.colorAt = -1; }

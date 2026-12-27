@@ -145,17 +145,26 @@
   "mod:file-explorer": {
     "cmd-alt-c": "file-explorer.copy-path",
     "cmd-alt-shift-c": "file-explorer.copy-relative-path",
-    "cmd-backspace": "file-explorer.delete"
+    "cmd-backspace": "file-explorer.delete",
+    "cmd-alt-n": "file-explorer.new-file",
+    "cmd-alt-shift-n": "file-explorer.new-folder",
+    "f2": "file-explorer.rename"
   },
   "mod:project-search": {
     "alt-up": "project-search.older",
-    "alt-down": "project-search.newer"
+    "alt-down": "project-search.newer",
+    "cmd-alt-enter": "project-search.replace-all"
   },
   "mod:project-search > Input": {
     "cmd-shift-f": "project-search.toggle",
     "down": "project-search.list",
     "tab": "project-search.tab",
-    "shift-tab": "project-search.back-tab"
+    "shift-tab": "project-search.back-tab",
+    "cmd-alt-enter": "project-search.replace-all"
+  },
+  "mod:quick-actions": {
+    "cmd-n": "quick-actions.new",
+    "cmd-e": "quick-actions.edit"
   },
   "mod:go-to > Input": {
     "up": "go-to.up",

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { register } from "node:module";
 
 // Every element records what it's given: .child, .children, a Popover's .trigger and .content,
-// and its colors (.text_color, .bg) in `inks`.
+// and its colors and text size (.text_color, .bg, .text_size) in `inks`.
 // .when(cond, fn) applies fn when cond holds; any other style call returns the element.
 // An icon reads as its name in brackets: svg("mods/x/stat-cpu.svg") is "[cpu]".
 const ELEMENT = `const el = () => {
@@ -19,7 +19,9 @@ const ELEMENT = `const el = () => {
       if (k === "child" || k === "trigger" || k === "content") kids.push(a[0]);
       else if (k === "children") kids.push(...a[0]);
       else if (k === "when" && a[0]) a[1](self);
-      else if (k === "text_color" || k === "bg") inks[k] = a[0];
+      else if (k === "text_color" || k === "bg" || k === "text_size") inks[k] = a[0];
+      else if (k === "h" || k === "opacity" || k === "id") inks[k] = a[0];
+      else if (k === "transition") (inks.transitions ??= {})[a[0]] = a[1];
       return self;
     };
   } });
@@ -48,7 +50,7 @@ const texts = (node) => (node == null || node === false ? [] : typeof node === "
 // The row itself: a Popover's trigger (its first child), not the card.
 const rowTexts = (s) => texts(statsRow(s, {}).kids[0]);
 // A theme whose colors are their own names, to read which one an element took.
-const THEME = Object.fromEntries(["foreground", "muted", "dim", "border", "hover", "popover", "ansi4", "ansi5", "ansi13"].map((k) => [k, k]));
+const THEME = Object.fromEntries(["foreground", "muted", "dim", "border", "hover", "popover", "ansi1", "ansi4", "ansi5", "ansi13"].map((k) => [k, k]));
 // A row's columns as drawn: each figure's color and its bar's fill ("" for an empty bar).
 const columns = (s) => statsRow(s, THEME).kids[0].kids.map((col) => {
   const [top, bar] = col.kids;
@@ -64,6 +66,12 @@ test("a cut read that kept the disk shows the disk, with dashes for CPU and RAM"
 test("no figures at all: reading stats…", () => {
   assert.deepEqual(texts(statsRow(parseSh("os=mac\n"), {})), ["reading stats…"]);
   assert.deepEqual(texts(statsRow(null, {})), ["reading stats…"]);
+});
+
+test("a failed read says so in the error color, and a first read that is still to come does not", () => {
+  const failed = statsRow({ error: "timed out" }, THEME);
+  assert.deepEqual([texts(failed), failed.inks.text_color], [["stats unavailable"], "ansi1"]);
+  assert.equal(statsRow(null, THEME).inks.text_color, "dim");
 });
 
 test("the row: an icon and a figure for CPU, RAM and the disk, and for the GPU when it is read", () => {
@@ -88,6 +96,30 @@ test("power and temperature are the header's, not the row's: nothing without a r
   assert.deepEqual(texts(statsSide({ ...s, watts: 104.6 }, {})), ["[power]", "105W"]);
   // The row itself has neither.
   assert.deepEqual(rowTexts({ ...s, watts: 17.6, temp: 35.2 }), ["[cpu]", "10%", "[ram]", "20%", "[disk]", "30%"]);
+});
+
+test("the figures over the bars are 12 px, power and temperature 11, and the compact form is 10", () => {
+  const s = { ...parseSh("os=linux\ncpu=10\nram=20\ndisk=30\n"), watts: 17, temp: 35 };
+  const sizes = (compact) => [statsRow(s, {}, { compact }).kids[0].inks.text_size, statsSide(s, {}, { compact }).inks.text_size];
+  assert.deepEqual(sizes(false), [12, 11]);
+  assert.deepEqual(sizes(true), [10, 10]);
+});
+
+test("folding animates the bars and gaps while keeping the icons, figures and detail card", () => {
+  const sample = { cpu: 3, gpu: 15, ram: 70, disk: 90 };
+  const draw = hideBars => statsRow(sample, THEME, { hideBars });
+  const full = draw(false), folded = draw(true);
+  assert.deepEqual(texts(folded), texts(full));
+  const bars = row => row.kids[0].kids.flatMap(pair => pair.kids.map(col => col.kids[1].inks));
+  const compact = bars(folded);
+  assert.equal(new Set(compact.map(b => b.id)).size, 4);
+  bars(full).forEach((b, i) => {
+    assert.equal(b.id, compact[i].id);
+    assert.deepEqual([b.h, b.opacity, compact[i].h, compact[i].opacity], [5, 1, 0, 0]);
+    assert.deepEqual(b.transitions, compact[i].transitions);
+    assert.ok(b.transitions.height.duration > 0);
+    assert.deepEqual(b.transitions.height, b.transitions.opacity);
+  });
 });
 
 test("a figure is plain ink until it is high; the bar has the color, and both turn together", () => {
@@ -273,7 +305,7 @@ test("a failed read dims per-GPU temperature and power without dimming their hea
       }
     }
     visit(statsRow({ ...sample, error }, THEME).kids[1]);
-    for (const text of ["41°", "21W", "72°", "204W"]) assert.equal(colors.get(text), error ? "dim" : "muted", text);
+    for (const text of ["41°", "21 W", "72°", "204 W"]) assert.equal(colors.get(text), error ? "dim" : "muted", text);
     assert.equal(colors.get("°C"), "muted");
   }
 });

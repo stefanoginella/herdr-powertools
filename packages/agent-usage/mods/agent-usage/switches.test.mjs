@@ -125,6 +125,7 @@ test("an open panel retires each Copilot Free balance at its own reset", () => {
   mod.snap = { at: now, weeks: { copilot: { at: now, none: true, free } } };
   assert.deepEqual(Array.from(mod.reading().rulers, r => r.name), ["Copilot Chat", "Copilot Completions"]);
   assert.equal(mod.reading().verdicts[0].at, free.chat.at);
+  assert.deepEqual(Array.from(mod.reading().rulers, r => r.headline), [true, false]); // Only Chat has a forecast.
   now = chatReset;
   assert.deepEqual(Array.from(mod.reading().rulers, r => r.name), ["Copilot Completions"]);
   assert.equal(mod.reading().verdicts.length, 0);

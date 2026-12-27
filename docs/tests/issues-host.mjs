@@ -16,6 +16,10 @@ const element = globalThis.issuesElement = () => {
   const el = new Proxy(function () {}, {
     get: (_t, k) => k === Symbol.toPrimitive ? () => "" : (...a) => {
       calls.add(k);
+      if (k === "id") calls.id = a[0];
+      if (k === "on_click") calls.click = a[0];
+      if (k === "on_mouse_down" && a[0] === "left") app.presses?.set(calls.id, a[1]);
+      if (k === "on_action") app.actions?.set(a[0], a[1]);
       if (k === "child" && typeof a[0] === "string") app.texts?.push(a[0]);
       if (k === "when" && a[0]) a[1](el);
       return el;
@@ -46,17 +50,20 @@ writeFileSync(join(dir, "kit.mjs"), `
 export class View {}
 const e = globalThis.issuesElement, a = globalThis.issuesApp;
 export const div = e, svg = e, v_flex = e, h_flex = e, Popover = e(), Scrollbar = { vertical: () => { a.bars++; return e(); } }, TextView = e(), Input = e(), Textarea = e();
+// A control: \`app.built\` maps its id to the calls made on it, in the order they are built. It needs \`app.drawn\`.
+const control = { new: id => { const el = e(); a.built?.set(id, a.drawn.at(-1)); return el; } };
+export const Button = control, Checkbox = control, Radio = control;
 export const ScrollHandle = { new: e };
 // A text field. What it is for is its placeholder, and focus() notes it in app.focus ("search" for the search field).
 // say() is an event of it, for the handlers it was given.
-const field = ({ value = "", placeholder = "", on = {} } = {}) => ({ value: () => value, set_value(v) { value = v; }, on(name, f) { (on[name] ??= []).push(f); }, set_auto_grow() {}, release() { this.released = true; },
+const field = ({ value = "", placeholder = "", on = {} } = {}) => ({ value: () => value, set_value(v) { value = v; }, on(name, f) { (on[name] ??= []).push(f); }, release() { this.released = true; },
   say(name, e) { for (const f of on[name] ?? []) f(e, a.cx); },
   focus() { a.focus = placeholder.startsWith("Search") ? "search" : placeholder; }, blur() { this.left = true; } });
-export const InputState = { new: field }, TextareaState = { new: field };
+export const InputState = { new: field }, TextareaState = { new: o => ({ ...field(o), set_auto_grow() {} }) };
 `);
-for (const name of ["data.js", "menu.js", "main.js"]) {
+for (const name of ["data.js", "controls.js", "menu.js", "main.js"]) {
   writeFileSync(join(dir, name.replace(".js", ".mjs")), readFileSync(new URL(name, mod), "utf8")
-    .replace('from "herdr"', 'from "./herdr.mjs"').replace(/from "gpui-(kit|base)"/g, 'from "./kit.mjs"').replace("./data.js", "./data.mjs").replace("./menu.js", "./menu.mjs"));
+    .replace('from "herdr"', 'from "./herdr.mjs"').replace(/from "gpui-(kit|base)"/g, 'from "./kit.mjs"').replace("./data.js", "./data.mjs").replace("./controls.js", "./controls.mjs").replace("./menu.js", "./menu.mjs"));
 }
 export const data = await import(pathToFileURL(join(dir, "data.mjs")));
 export const menu = await import(pathToFileURL(join(dir, "menu.mjs")));
@@ -85,7 +92,7 @@ export async function open({ kept = {}, ...state } = {}) {
   stored.data.clear();
   for (const [k, v] of Object.entries(kept)) stored.setItem(k, JSON.stringify(v));
   Object.assign(app, { folder: "/a", machine: null, host: "github.com", roots: {}, repos: {}, visible: true, active: true, layout: tree(), refs: "1", issues: [], labels: ["P1"], shared: {},
-    commands: [], calls: [], texts: null, total: null, more: false, bars: 0, panes: [], pane: null, copied: undefined, focus: null, programs: [], urls: [], sleeping: null, drawn: null, command: null, keymap: [], bound: [],
+    commands: [], calls: [], texts: null, total: null, more: false, bars: 0, panes: [], pane: null, copied: undefined, focus: null, programs: [], urls: [], sleeping: null, drawn: null, built: null, presses: null, actions: null, command: null, keymap: [], bound: [],
     agents: [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true }, { key: "agy", name: "Antigravity", run: ["agy"], installed: true }, { key: "codex", name: "Codex", run: ["codex"], installed: false }],
     asked: [], agentsError: null, props: null, platform: "macos", uname: "Linux" }, state);
   app.exec = async (cmd, args, { cwd, on } = {}) => {

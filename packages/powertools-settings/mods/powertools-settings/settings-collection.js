@@ -20,7 +20,7 @@ export function collectionSettings(t, setup, helpers) {
     }
     const on = agentOn(shared, a.id);
     const detail = hasQuota(a) ? `${a.files} · ${a.limit}` : `${a.files}. Usage only, no limit.`;
-    agents.child(row(t, a.long, detail, toggle(t, `agent-${a.id}`, on ? `Stop reading ${a.long}` : `Read ${a.long}`, on,
+    agents.child(row(t, a.long, detail, toggle(t, `agent-${a.id}`, a.long, on,
       () => setShared(agentKey(a.id), !agentOn(shared, a.id))), a.id));
   }
   const enabled = shared(COLLECT_DEVCONTAINERS) !== false;

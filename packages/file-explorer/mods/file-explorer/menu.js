@@ -5,13 +5,17 @@
 // file git has, the same way. `selection` ([{ path, dir }], two or more): the rows selected,
 // when the one right-clicked is one of them; the menu is then for all of them.
 // ↑/↓ move, Enter runs, Esc closes. Drawn like Herdr's own menu.
+// `refocus` beside `menu` in the props: Space or M opened it, and the tree takes the keyboard back when it
+// closes, or when the dialog it opened does, but not after a click beside it (main.js, close()).
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { appHome, props, closeOverlay, openOverlay, readTextFile, theme, setShared, run } from "herdr";
+import { appHome, props, closeOverlay, readTextFile, theme, shared, setShared, run, keys, window } from "herdr";
 import * as ops from "./ops.js";
 import * as external from "./external-apps.js";
 import { askToDelete } from "./confirm.js";
+import { askName } from "./naming.js";
+import { formatShortcut } from "./shortcut.js";
 
 const MOD = "file-explorer";
 const DIFF = "git-diff";
@@ -26,8 +30,18 @@ const ICON = {
   find: "mods/workspace-chrome/search.svg", history: "mods/workspace-chrome/clock.svg", add: "mods/workspace-chrome/files.svg", diff: "mods/workspace-chrome/git-compare.svg",
 };
 
+// The key bound to one of the panel's commands, for the end of its row. Only a key of a section
+// that counts while the tree has the keyboard.
+function shortcut(command, bound = keys()) {
+  const all = bound.filter((k) => k.action === `${MOD}.${command}` && !k.keys.includes(" "));
+  const key = [`mod:${MOD}`, `layout:${shared("layout")}`, "global"].map((section) => all.find((k) => k.section === section)).find(Boolean);
+  return key ? formatShortcut(key.keys, window()?.platform === "macos") : "";
+}
+
 // Rows: { label, icon, act(cx), rule? (a line above) } and { section, rule? } (a heading, not a choice).
-function rows(m, apps, diffInstalled, localCopy) {
+// `key`: the panel's command that does the same, whose key the row shows. `away`: the choice takes
+// the keyboard elsewhere, to a pane, another panel or a dialog. `keyboard`: Space or M opened the menu.
+function rows(m, apps, diffInstalled, localCopy, keyboard) {
   const out = [];
   const opening = (target) => external.choices(apps, target).map(({ id, label }) => ({
     label, icon: external.isReveal(id) ? "reveal" : "open",
@@ -37,34 +51,37 @@ function rows(m, apps, diffInstalled, localCopy) {
   const paste = (to, rule) => ({ label: `Paste in “${ops.base(to || m.root)}”`, icon: "paste", rule, act: () => ops.request({ op: "paste", root: m.root, on: m.on, to }) });
   // The same, for files picked in the system's file picker, which the panel opens: this copy is
   // gone before the person has picked anything.
-  const add = (to) => ({ label: "Add Files…", icon: "add", act: () => ops.request({ op: "pick", root: m.root, on: m.on, to }) });
-  const naming = (n) => openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 214, props: { naming: { root: m.root, on: m.on, ...n } } });
-  // `into`: the folder, under root, the new file or folder is made in ("": root itself).
+  const add = (to) => ({ label: "Add files…", icon: "add", act: () => ops.request({ op: "pick", root: m.root, on: m.on, to }) });
+  const naming = (n) => askName({ root: m.root, on: m.on, ...n }, props()?.refocus === true);
+  // `into`: the folder, under root, the new file or folder is made in ("": root itself). The keys go
+  // by the keyboard's row, so the menu of the folder shown has none.
   const create = (into, rule) => [
-    { label: "New File…", icon: "file", rule, act: () => naming({ into, make: "file" }) },
-    { label: "New Folder…", icon: "folder", act: () => naming({ into, make: "folder" }) },
+    { label: "New file…", icon: "file", rule, key: m.path ? "new-file" : null, away: true, act: () => naming({ into, make: "file" }) },
+    { label: "New folder…", icon: "folder", key: m.path ? "new-folder" : null, away: true, act: () => naming({ into, make: "folder" }) },
   ];
   // `folder`: the one, under root, the Search panel is asked to search ("": root itself).
-  const find = (folder) => ({ label: "Find in Folder…", icon: "find", act: () => {
+  const find = (folder) => ({ label: "Find in folder", icon: "find", away: true, act: () => {
     setShared(`${SEARCH}.ask`, { folder: folder ? ops.under(m.root, folder) : m.root, on: m.on ?? null, at: Date.now() });
     run(`${SEARCH}.open`);
   } });
   // The path as text, as Search's menu words and copies it: written here, with the click's `cx`,
   // on every system and for every machine. Its own group, apart from Copy (the file itself).
+  // The keys copy a row's path, so the folder shown (`path` "") has none.
   const copyPath = (path, relative, rule) => ({
-    label: relative ? "Copy Relative Path" : "Copy Path", icon: "copy", rule,
+    label: relative ? "Copy relative path" : "Copy path", icon: "copy", rule,
+    key: path ? (relative ? "copy-relative-path" : "copy-path") : null,
     act: (cx) => ops.copyPath(cx, m.root, path, relative),
   });
   const share = ops.canShare(m.on);
   // Away from the folder shown: to the Trash at once, where there is one, as Finder does (undo
   // brings it back); else for good, after a question (confirm.js).
   const remove = (items, rule) => ops.canTrash(m.on)
-    ? { label: `Move to ${ops.trashName()}`, icon: "trash", rule, act: () => ops.request(items.length === 1
+    ? { label: `Move to ${ops.trashName()}`, icon: "trash", rule, key: "delete", act: () => ops.request(items.length === 1
       ? { op: "trash", root: m.root, on: m.on, from: items[0].path }
       : { op: "trash", root: m.root, on: m.on, paths: items.map(i => i.path) }) }
-    : { label: "Delete Permanently…", icon: "trash", rule, act: () => askToDelete(m.root, m.on, items) };
+    : { label: "Delete permanently…", icon: "trash", rule, key: "delete", away: true, act: () => askToDelete(m.root, m.on, items) };
   // Several rows selected (`paths`, two or more, in the order drawn): what can be done to all of
-  // them at once. Nothing that takes one item (Rename, Open Diff, the apps). Their paths are
+  // them at once. Nothing that takes one item (Rename, Open diff, the apps). Their paths are
   // copied as text, all of them; what goes on the file clipboard or away is `selection`
   // ([{ path, dir }]), where a folder's own contents are left out: they go with it.
   if (m.paths?.length > 1) {
@@ -74,8 +91,8 @@ function rows(m, apps, diffInstalled, localCopy) {
       ? { op: "clip", root: m.root, on: m.on, from: outer[0].path }
       : { op: "clip", root: m.root, on: m.on, paths: outer.map(i => i.path) }) });
     out.push(
-      { label: "Copy Path", icon: "copy", rule: share, act: (cx) => ops.copyPaths(cx, m.root, paths, false) },
-      { label: "Copy Relative Path", icon: "copy", act: (cx) => ops.copyPaths(cx, m.root, paths, true) },
+      { label: "Copy path", icon: "copy", rule: share, key: "copy-path", act: (cx) => ops.copyPaths(cx, m.root, paths, false) },
+      { label: "Copy relative path", icon: "copy", key: "copy-relative-path", act: (cx) => ops.copyPaths(cx, m.root, paths, true) },
       remove(outer, true),
     );
     return out;
@@ -83,20 +100,20 @@ function rows(m, apps, diffInstalled, localCopy) {
   if (m.path) {
     const name = ops.base(m.path), abs = ops.under(m.root, m.path);
     const actions = opening({ path: abs, dir: m.dir });
-    // The commits that changed the file, in the diff pane: under Open Diff, when there is one.
+    // The commits that changed the file, in the diff pane: under Open diff, when there is one.
     if (!m.dir && m.tab && m.history && diffInstalled) actions.unshift({
-      label: "Open History", icon: "history",
+      label: "Open history", icon: "history", away: true,
       act: () => ops.openPane(DIFF, m.tab, { root: m.history.root, on: m.on ?? null, source: { kind: "history", path: m.history.path } }),
     });
     if (!m.dir && m.tab && m.diff && diffInstalled) actions.unshift({
-      label: "Open Diff", icon: "diff",
+      label: "Open diff", icon: "diff", away: true,
       act: () => ops.openPane(DIFF, m.tab, { ...m.diff, on: m.on ?? null, source: { kind: "work" } }),
     });
     out.push({ section: name }, ...actions);
     // In the folder clicked, or next to the file clicked.
     out.push(...create(m.dir ? m.path : ops.parent(m.path), actions.length > 0));
     if (m.dir) out.push(find(m.path));
-    out.push({ label: "Rename…", icon: "rename", rule: true, act: () => naming({ path: m.path }) });
+    out.push({ label: "Rename…", icon: "rename", rule: true, key: "rename", away: true, act: () => naming({ path: m.path }) });
     out.push({ label: "Duplicate", icon: "duplicate", act: () => ops.request({ op: "copy", root: m.root, on: m.on, from: m.path, dir: m.dir }) });
     if (share) {
       out.push({ label: "Copy", icon: "copy", rule: true, act: () => ops.request({ op: "clip", root: m.root, on: m.on, from: m.path }) });
@@ -109,12 +126,14 @@ function rows(m, apps, diffInstalled, localCopy) {
       const open = app => ops.request({ op: "open", app, path: abs, dir: false, on: null, localCopy: true });
       out.push(
         { section: "Local copy on this Mac", rule: true },
-        { label: "Open with Default App", icon: "open", act: () => open("default") },
+        { label: "Open with default app", icon: "open", act: () => open("default") },
         { label: "Reveal in Finder", icon: "reveal", act: () => open("reveal") },
       );
     }
   }
-  const project = m.project ? opening({ path: m.project, dir: true }) : [];
+  // The project: in the menu of nothing clicked. A row's menu has it only when the keyboard opened
+  // it, since no key opens the other one.
+  const project = m.project && (!m.path || keyboard) ? opening({ path: m.project, dir: true }) : [];
   if (project.length) out.push({ section: `Project · ${ops.base(m.project)}`, rule: Boolean(m.path) }, ...project);
   // Nothing clicked (the header, the room under the list): the folder shown takes what is new,
   // and the paste. Its path can be copied; a relative one would be empty.
@@ -123,7 +142,7 @@ function rows(m, apps, diffInstalled, localCopy) {
     if (share) out.push(paste(""), add(""));
     out.push(copyPath("", false, true));
   }
-  if (apps?.settingsInstalled) out.push({ label: "Configure external apps…", icon: "settings", rule: true,
+  if (apps?.settingsInstalled) out.push({ label: "Configure external apps…", icon: "settings", rule: true, away: true,
     act: () => run("mod.open", { name: "powertools-settings" }) });
   return out;
 }
@@ -134,6 +153,7 @@ export const any = (m) => rows(m).some((r) => r.act);
 export default class Menu {
   init(cx) {
     this.at = 0;
+    this.back = true; // whether the tree takes the keyboard back when this closes
     this.scroll = ScrollHandle.new();
     this.handle = cx.focus_handle();
     this.handle.focus();
@@ -161,10 +181,12 @@ export default class Menu {
   render() {
     const t = theme();
     const p = props() ?? {};
-    const list = rows(p.menu ?? {}, this.apps, this.diffInstalled, this.localCopy);
+    const list = rows(p.menu ?? {}, this.apps, this.diffInstalled, this.localCopy, p.refocus === true);
     const choices = list.filter((r) => r.act);
+    const bound = keys(); // once for all rows: it is slow
     // `cx`: the click's or the key's, for what is done at once (the clipboard's text).
     const choose = (r, cx) => {
+      this.back = !r.away;
       closeOverlay(p.overlay);
       r.act(cx);
     };
@@ -186,7 +208,8 @@ export default class Menu {
             .hover((s) => s.bg(t.hover))
             .on_click((_e, cx) => choose(r, cx))
             .child(svg(ICON[r.icon]).size(14).flex_none().text_color(t.muted))
-            .child(div().flex_1().min_w(0).truncate().child(r.label)));
+            .child(div().flex_1().min_w(0).truncate().child(r.label))
+            .children([r.key && shortcut(r.key, bound)].filter(Boolean).map((key) => div().flex_none().text_size(11).text_color(t.dim).child(key))));
     const long = list.reduce((h, r) => h + (r.rule ? 9 : 0) + (r.section ? 24 : ROW), 10) > 620;
     const items = list.map(draw);
     return v_flex()
@@ -197,6 +220,14 @@ export default class Menu {
       .p(5)
       .bg(t.popover)
       .text_size(12.8)
+      // A click beside the menu, which then closes: the keyboard is for what was clicked. Escape and
+      // Cmd+W close it too, and Herdr tells the menu of neither. A press that closes the menu does so
+      // at once. When the menu is still there a step later, the press was for something above it, such
+      // as a notification.
+      .on_mouse_down_out((_e, cx) => {
+        this.back = false;
+        cx.timer.after(0, () => { this.back = true; });
+      })
       .on_key_down((e, cx) => {
         if (e.key === "down") this.at = (this.at + 1) % choices.length;
         else if (e.key === "up") this.at = (this.at + choices.length - 1) % choices.length;

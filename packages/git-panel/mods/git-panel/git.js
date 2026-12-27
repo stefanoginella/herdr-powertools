@@ -92,8 +92,8 @@ export function parseMerged(text) {
 export const statusArgs =["status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all"];
 
 // { branch (null: detached), oid (null: no commit yet), upstream, ahead, behind, staged,
-// unstaged }. A file: { path, mark }, where the mark is M, A or D, U for one git doesn't have
-// yet, and ! for a conflict (those are in `unstaged` only).
+// unstaged }. A file: { path, mark, untracked? }, where the mark is M, A or D, and ! for a conflict.
+// One git doesn't have yet has A and `untracked: true`. Those and conflicts are in `unstaged` only.
 export function parseStatus(text) {
   const out = { branch: null, oid: null, upstream: null, ahead: 0, behind: 0, staged: [], unstaged: [] };
   for (const entry of text.split("\0")) {
@@ -107,7 +107,7 @@ export function parseStatus(text) {
       continue;
     }
     const kind = entry[0];
-    if (kind === "?") out.unstaged.push({ path: entry.slice(2), mark: "U" });
+    if (kind === "?") out.unstaged.push({ path: entry.slice(2), mark: "A", untracked: true });
     else if (kind === "u") out.unstaged.push({ path: entry.split(" ").slice(10).join(" "), mark: "!" });
     else if (kind === "1") {
       const xy = entry.slice(2, 4), path = entry.split(" ").slice(8).join(" ");
@@ -198,6 +198,6 @@ export function nameError(name) {
   if (/[\x00-\x1f\x7f~^:?*[\\]/.test(name)) return "A name can't contain ~ ^ : ? * [ or \\";
   if (name.startsWith("-")) return "A name can't start with a dash";
   if (name.startsWith("/") || name.endsWith("/") || name.includes("//")) return "A slash can't be first, last or doubled";
-  if (name.includes("..") || name.endsWith(".") || name.endsWith(".lock") || name.includes("@{")) return "git doesn't allow that name";
+  if (name.includes("..") || name.endsWith(".") || name.endsWith(".lock") || name.includes("@{")) return "Git doesn't allow that name";
   return null;
 }

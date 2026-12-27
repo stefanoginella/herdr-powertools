@@ -1,5 +1,6 @@
 {
   "place": "none",
+  "focusable": true,
   "overlay": {
     "kind": "popup",
     "frame": "none",

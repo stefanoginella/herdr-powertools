@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { view } from "../../../../docs/tests/mod-view.mjs";
 import { writeModule } from "../../../../docs/tests/writers.mjs";
+import { Rows } from "./rows.js";
 
 const source = name => new URL(`./${name}.js`, import.meta.url);
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -40,23 +41,25 @@ function setup(installed, saved = null, failure = null, { lists = null, ask = as
   write.prompt = () => "project data";
   write.write = async who => { calls.push(who.id); return failure ? { error: failure } : { message: "Generated" }; };
   const make = () => {
-    let id;
     const el = new Proxy({}, { get: (_, method) => (...args) => {
-      if (method === "id") id = args[0];
       if (method === "when" && args[0]) args[1](el);
-      if (method === "on_click" && id === "git-write") click = args[0];
       if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
       return el;
     } });
     return el;
+  };
+  // The sparkle, which takes no click while it is off or waits.
+  const tool = (_t, id, _label, action, o) => {
+    if (id === "git-write") click = o.off || o.still ? () => {} : (e, cx) => action(cx, e);
+    return make();
   };
   const state = { new: () => ({ value: () => field, set_value: text => { field = text; }, set_auto_grow() {}, on() {} }) };
   const panel = view(source("main"), {
     write, nextCommand: () => new Promise(resolve => { command = resolve; }),
     localStorage: { getItem: key => key === "writer" ? saved : key === "writerModels" ? lists : null },
     props: () => ({}), checking: () => false, keys: () => [], app: () => null, git: { parseStatus: () => ({}) },
-    TextareaState: state, InputState: state, VirtualListScrollHandle: { new() {} },
-    div: make, h_flex: make, svg: make,
+    TextareaState: state, InputState: state, Rows, ScrollHandle: { new() {} }, VirtualListScrollHandle: { new() {} },
+    div: make, h_flex: make, svg: make, C: { tool, icon: make },
   });
   const cx = { spawn: fn => fn(cx), timer: { every() {} }, focus_handle() {}, stop_propagation() {}, notify() {}, bind_keys() {} };
   panel.init({}, cx);

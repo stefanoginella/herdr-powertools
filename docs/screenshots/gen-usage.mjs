@@ -491,6 +491,18 @@ for (let dm = H_FROM; dm < T_FROM; dm = shift(dm, 1)) {
     sessRows.push({ d: ds, agent: 'codex', where: 'host', box: null, project, n: Math.max(1, Math.round(n / 50)) });
   }
 }
+// These agents have usage but no quota reading in the demo. Keep their daily totals
+// outside the eight days the collector rebuilds from transcripts. The shots use 30 days.
+for (const [daysAgo, agent, project, model, input, out, cr, cost] of [
+  [10, 'mistral', 'atlas-api', 'devstral-2', 620000, 83000, 11400000, null],
+  [14, 'opencode', 'quarry', 'gpt-6.2-sol', 940000, 152000, 18100000, 27.5],
+  [18, 'agy', 'fieldnotes', 'gemini-4-neon-high', 470000, 56000, 8300000, null],
+]) {
+  const day = { d: dayStr(shift(TODAY, -daysAgo)), agent, where: 'host', box: null, project: P(project) };
+  rows.push({ ...day, h: null, model, sub: false, n: 120, in: input, out, cr, cw: 0, cost });
+  sessRows.push({ ...day, n: 3 });
+}
+
 const activity = [], modelTokens = [];
 for (let dm = S_FROM; dm < H_FROM; dm = shift(dm, 1)) {
   const ic = intensity(dm, 'claude');

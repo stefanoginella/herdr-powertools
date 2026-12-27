@@ -1,4 +1,4 @@
-import { usageView as view } from "../../../../docs/tests/usage-host.mjs";
+import { controls as shared, usageView as view } from "../../../../docs/tests/usage-host.mjs";
 import * as mode from "./usage-mode.js";
 import { prepareRemote } from "./remote-run.js";
 import test from "node:test";
@@ -196,7 +196,7 @@ function panel(state, more = {}) {
   const mod = view(source, { ...mode, prepareRemote, layoutOptions: () => ({}), ...registry, ...subscriptions, ...limits, ...reduce, ...rules, seenList: rules.seen,
     HOUR_MS, WEEK_MS, AGENT_LIST: AGENTS, shared: key => state[key], appHome: () => "/fixture",
     setShared: (key, value) => { state[key] = value; }, machines: () => [], publishLimits() {}, ...more });
-  Object.assign(mod, { version: 1, pending: new Set(), shapes: new Map(), save: async () => {} });
+  Object.assign(mod, { version: 1, pending: new Set(), shapes: new Map(), stops: new Map(), save: async () => {} });
   return mod;
 }
 
@@ -258,7 +258,7 @@ test("Agy distinguishes an older snapshot without a shared list from an idle hou
   const { mod } = agyPanel({ div: el, h_flex: el, v_flex: el });
   await mod.collect(events().cx);
   mod.side({}, "agy", 1);
-  assert.ok(words.includes("Nothing in the last hour."));
+  assert.ok(words.includes("Nothing in the last hour"));
   words.length = 0;
   mod.snap.recent = { "agy:gemini": { rows: [] }, "agy:3p": { rows: [] } };
   mod.side({}, "agy", 1);
@@ -467,7 +467,7 @@ test("setup shows and copies each path, protects private roots, and keeps the fi
     const actions = new Map(), shown = [], prefs = {}, viewState = {};
     let copied;
     const { subscriptionSettings } = functionsFrom(new URL("settings-subscriptions.js", import.meta.url), {
-      ...mode, ...subscriptions, ...registry, h_flex: el, v_flex: el, toggle: el, section: el,
+      ...mode, ...subscriptions, ...registry, C: shared(el), h_flex: el, v_flex: el, toggle: el, section: el,
       caption: (_t, text) => { shown.push(text); return node; },
       app: () => ({ platform }), appHome: () => root, home: () => user,
       shared: key => prefs[key],
@@ -545,6 +545,7 @@ test("linked Codex keeps the plan and all native limits of other durations", () 
     const { rulers } = mod.reading();
     assert.equal(rulers[0].plan, "Plus");
     assert.deepEqual(Array.from(rulers, r => r.block.pct), [42, 10, 100]);
+    assert.deepEqual(Array.from(rulers, r => Boolean(r.headline)), [true, false, false]);
     const [widget] = limits.widgetRows(null, { at: codex.at, shorts: [short, codex.secondary]
       .map(x => ({ ...x, windowMs: x.windowMinutes * 60000 })) }, now, null, null, [q], { links });
     assert.equal(widget.pct, 100);
@@ -684,7 +685,7 @@ test("status distinguishes permissions and failed, pending and completed checks 
   const { checkStatus } = functionsFrom(new URL("settings-subscriptions.js", import.meta.url),
     { ...subscriptions, shared }, ["checkStatus"]);
   const status = (masked = false, at = now) => checkStatus(provider, true, masked, at);
-  assert.match(status(), /checks off/);
+  assert.equal(status(), ""); // The switch beside it says that they are off.
   set(provider.key, true);
   assert.match(status(), /first check/);
   const check = () => subscriptions.beginCheck(shared, set, "copilot", "private-host");
@@ -703,6 +704,9 @@ test("status distinguishes permissions and failed, pending and completed checks 
   assert.match(status(), /This computer · Checking/);
   assert.match(status(false, now + 240_000), /interrupted/);
   assert.match(status(), /private-host · No quota returned/);
+  const failed = [];
+  checkStatus(provider, true, false, now, failed);
+  assert.deepEqual(failed.map(line => line.split(" · ")[0]), ["private-host"]); // Not the one that still runs.
   set(provider.key, false);
   assert.doesNotMatch(status(), /success|received|Checking/);
 });
@@ -726,10 +730,13 @@ test("linking shows the destination, warns about hidden rows and rechecks the ca
     online: [{ at: now, machine: null, pct: 12, resets }] };
   const state = { "agent-usage.limits": data, [COPILOT_QUOTA_NETWORK]: true, [HIDDEN_QUOTAS]: { [target]: true } };
   const actions = new Map(), labels = new Map(), rows = new Map(), page = {}, words = [];
-  const node = new Proxy({}, { get: () => () => node });
+  const node = new Proxy({}, { get: (_, method) => a => {
+    if (method === "child" && typeof a === "string") words.push(a);
+    return node;
+  } });
   const el = () => node;
   const { subscriptionSettings } = functionsFrom(new URL("settings-subscriptions.js", import.meta.url),
-    { ...mode, ...subscriptions, ...registry, h_flex: el, v_flex: el, pathRow: el, toggle: el,
+    { ...mode, ...subscriptions, ...registry, C: shared(el), h_flex: el, v_flex: el, pathRow: el, toggle: el,
       section: (_t, title, detail) => { words.push(title, detail); return node; },
       caption: (_t, text) => { words.push(text); return node; },
       row: (_t, name, detail) => { rows.set(name, detail); return node; },
@@ -787,9 +794,9 @@ test("no charts or forecast space with hidden or short-only limits, and one way 
   assert.equal(mod.fit().chart, 0);
   assert.equal(mod.fit().headlineH, 0);
   mod.rulers({});
-  assert.deepEqual(words, ["Limits hidden", "Manage subscriptions"]);
+  assert.deepEqual(words, ["Limits hidden", "Manage subscriptions…"]);
   mod.openSettings = tab => { state.tab = tab; };
-  actions["manage-subscriptions"]();
+  actions["manage-subscriptions"]({}, events().cx);
   assert.equal(state.tab, "subscriptions");
   state[HIDDEN_QUOTAS] = {};
   assert.ok(mod.fit().chart > 0);
@@ -856,8 +863,8 @@ test("narrow chart controls expose focus, names, and wrap in both directions", (
     mod.switcher({});
     const props = controls.get("usage-chart-" + n);
     assert.equal(props.tab_index, 0);
-    assert.equal(props.role, "button");
     assert.equal(props.accessibility_label, label);
+    assert.equal(props.tooltip, label);
     assert.equal(typeof props.focus, "function");
     props.on_click({}, events().cx);
     assert.equal(mod.focus, expected);
@@ -1287,6 +1294,48 @@ test("a pre-grouping Agy snapshot never becomes a group, as the old or the new r
 
 // Account digests are made up: any 64 lowercase hex characters.
 const acct = n => String(n).repeat(64);
+
+test("two Claude plans on one account ID: each reading joins its own plan's row, and one that names no plan joins only when there is no choice", () => {
+  const { sourceGroups } = subscriptions;
+  const team = { ...pi, source: "omp", account: "team", acct: acct(1), plan: acct(2), week: { pct: 80, resets } };
+  const own = { ...team, account: "own", plan: acct(3), week: { pct: 10, resets } };
+  const untold = { ...pi, source: "app", account: "untold", acct: acct(1) };
+  const how = (native, quotas, prefs) => quotas.map(q => { const g = sourceGroups({ claude: native }, quotas, prefs).get(quotaId(q)); return [g.id, g.how]; });
+  const native = plan => ({ ...claude, acct: acct(1), ...(plan && { plan }) });
+  const alone = q => [quotaId(q), null];
+  // Claude Code on the Team seat: omp's Team source joins, the other plan is a row of its own.
+  assert.deepEqual(how(native(acct(2)), [team, own]), [["claude", "auto"], alone(own)]);
+  assert.deepEqual(how(native(acct(3)), [team, own]), [alone(team), ["claude", "auto"]]);
+  // One plan in omp and the other in Claude Code: two rows.
+  assert.deepEqual(how(native(acct(3)), [team]), [alone(team)]);
+  const rows = subscriptionReadings({ claude: native(acct(3)) }, [team], {}, now);
+  assert.deepEqual(rows.map(r => r.id), ["claude", quotaId(team)]);
+  // A reading that names no plan is the account's one known plan, and nobody's with two.
+  assert.deepEqual(how(native(), [team]), [["claude", "auto"]]);
+  assert.deepEqual(how(native(), [team, own]), [alone(team), alone(own)]);
+  assert.deepEqual(how(native(acct(2)), [untold]), [["claude", "auto"]]);
+  assert.deepEqual(how(native(acct(2)), [untold, own]), [alone(untold), alone(own)]);
+  // omp signed in to both leaves the account out (one may have no reading yet): the plan is enough
+  // for a row that names it, and a row that doesn't takes neither.
+  const both = [team, own].map(({ acct: _, ...q }) => q);
+  assert.deepEqual(how(native(acct(3)), both), [alone(team), ["claude", "auto"]]);
+  assert.deepEqual(how(native(acct(3)), [both[0]]), [alone(team)]);
+  assert.deepEqual(how(native(), [both[1]]), [alone(own)]);
+  assert.deepEqual(how(null, [both[1]]), [alone(own)]);
+  // The owner's word still wins.
+  assert.deepEqual(how(native(acct(3)), [team], { links: { [quotaId(team)]: "claude" } }), [["claude", "link"]]);
+  // No Claude Code reading: two plans never share the built-in row, two sources of one plan do.
+  assert.deepEqual(how(null, [team, own]), [alone(team), alone(own)]);
+  assert.deepEqual(how(null, [team, { ...team, source: "app" }]), [["claude", "auto"], ["claude", "auto"]]);
+});
+
+test("Settings takes the sidebar's Claude plan: another plan of the account replaces the collected row", () => {
+  const collected = { at: now - 1000, pct: 38, resets, acct: acct(1), plan: acct(2) };
+  const from = poll => subscriptions.settingsSources(key => ({ "agent-usage.limits": { at: now - 500, claude: collected }, [POLL]: poll })[key]).claude;
+  const POLL = subscriptions.POLL_SOURCES;
+  assert.equal(from({ acctAt: now, claudeAcct: acct(1), claudePlan: acct(2) }), collected);
+  assert.deepEqual(from({ acctAt: now, claudeAcct: acct(1), claudePlan: acct(3) }), { acct: acct(1), plan: acct(3) });
+});
 
 test("a source of the built-in row's account joins it exactly as a link does; other accounts stay apart", () => {
   const own = { ...claude, acct: acct(1) }, same = { ...pi, acct: acct(1) };

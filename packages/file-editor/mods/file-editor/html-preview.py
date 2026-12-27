@@ -366,7 +366,7 @@ def browser(path, machine):
     ) as process:
         url = process.stdout.readline().strip()
         if not url:
-            raise RuntimeError("Could not start the HTML preview server.")
+            raise RuntimeError("Couldn't start the HTML preview server.")
         print(url, flush=True)
         # Leave the helper alive for the browser. Popen's context manager would wait for it.
         os._exit(0)

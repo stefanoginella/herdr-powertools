@@ -107,14 +107,31 @@ export function linkTargets(q, quotas, links) {
 // sources of a provider sharing an account form a group under the smallest id. A hidden source
 // takes no part in the automatic merge, as a source or as a destination. Different accounts never
 // merge by themselves. A member of a group that itself joined another goes with it.
+// Two Claude plans on one email share an account ID: a reading that knows its plan (`plan`, a
+// digest of the account and its organization) is of that plan, whether or not it names the
+// account. One that names only the account is of the one plan known of it, and with two known it
+// could be of either, so it joins nothing by itself.
 const OWN_ROWS = ["claude", "codex"];
 const hasAcct = q => typeof q?.acct === "string" && q.acct !== "";
 const hasReading = r => r?.week?.pct != null || r?.fiveHour?.pct != null || r?.pct != null;
 export function sourceGroups(native, quotas, prefs = {}) {
   const { links = {}, hidden = {} } = prefs;
   const groups = new Map(), heads = new Map(), pooled = [], known = new Map();
-  const know = (id, q) => { if (hasAcct(q)) known.set(q.provider + ":" + q.acct, [...(known.get(q.provider + ":" + q.acct) ?? []), id]); };
-  for (const p of OWN_ROWS) if (hasAcct(native?.[p])) know(p, { provider: p, acct: native[p].acct });
+  const own = OWN_ROWS.filter(p => hasAcct(native?.[p])).map(p => ({ provider: p, acct: native[p].acct, plan: native[p].plan }));
+  const plans = new Map();
+  for (const q of [...own, ...quotas]) if (hasAcct(q) && q.plan) {
+    const account = q.provider + ":" + q.acct;
+    plans.set(account, (plans.get(account) ?? new Set()).add(q.plan));
+  }
+  // What a reading is of, as a key: null when it names neither, or an account with two plans.
+  const subject = q => {
+    if (q.plan) return q.provider + ":" + q.plan;
+    if (!hasAcct(q)) return null;
+    const account = q.provider + ":" + q.acct, all = plans.get(account);
+    return !all ? account : all.size === 1 ? q.provider + ":" + [...all][0] : null;
+  };
+  const know = (id, q) => { const s = subject(q); if (s) known.set(s, [...(known.get(s) ?? []), id]); };
+  for (const q of own) know(q.provider, q);
   const rest = [];
   for (const q of quotas) {
     const key = quotaId(q), dest = links[key];
@@ -132,22 +149,22 @@ export function sourceGroups(native, quotas, prefs = {}) {
   for (const p of OWN_ROWS) {
     const own = native?.[p];
     if (hasReading(own) || hasAcct(own) || [...groups.values()].some(g => g.id === p)) continue;
-    const accts = new Set(rest.filter(q => q.provider === p && hasAcct(q) && hidden[quotaId(q)] !== true).map(q => q.acct));
-    if (accts.size === 1) know(p, { provider: p, acct: [...accts][0] });
+    const named = rest.filter(q => q.provider === p && hasAcct(q) && hidden[quotaId(q)] !== true);
+    if (new Set(named.map(subject)).size === 1) know(p, named[0]);
   }
   // A built-in row before a file destination; among those, the smallest id.
   const rank = id => [OWN_ROWS.includes(id) ? 0 : 1, id];
   const first = ids => [...ids].sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0); })[0];
   for (const q of rest) {
     const key = quotaId(q);
-    const holder = hasAcct(q) ? (known.get(q.provider + ":" + q.acct) ?? []).filter(id => hidden[id] !== true) : [];
-    if (!hasAcct(q) || hidden[key] === true) groups.set(key, { id: key, how: null });
+    const account = subject(q);
+    const holder = account ? (known.get(account) ?? []).filter(id => hidden[id] !== true) : [];
+    if (!account || hidden[key] === true) groups.set(key, { id: key, how: null });
     else if (holder.length) {
       const id = first(holder);
       groups.set(key, { id, how: id === key ? null : "auto" });
     }
     else {
-      const account = q.provider + ":" + q.acct;
       if (!heads.has(account) || key < heads.get(account)) heads.set(account, key);
       pooled.push([key, account]);
     }
@@ -417,7 +434,7 @@ const codexShorts = codex => codex?.shorts ?? (codex?.short ? [codex.short] : []
 
 // The built-in readings keyed by id, as both views group them (sourceGroups()).
 export function pollNative(claude, codex, now, copilot, agy) {
-  const weekly = (r) => r && { at: r.at, shortAt: r.shortAt, week: r.resets ? r : null, fiveHour: r.fiveHour, acct: r.acct };
+  const weekly = (r) => r && { at: r.at, shortAt: r.shortAt, week: r.resets ? r : null, fiveHour: r.fiveHour, acct: r.acct, plan: r.plan };
   const five = codexFiveHour(codexShorts(codex), now);
   return {
     claude: weekly(claude), copilot, agy,
@@ -493,9 +510,9 @@ export function settingsSources(shared) {
   // the account, so Settings groups sources as the sidebar does. The collected reading of another
   // account is never given this one: the stand-in replaces it.
   if (poll.acctAt > (limits.at ?? 0)) {
-    const acct = poll.claudeAcct ?? undefined;
-    if (!acct) limits.claude = limits.claude && { ...limits.claude, acct };
-    else if (limits.claude?.acct !== acct) limits.claude = { acct };
+    const acct = poll.claudeAcct ?? undefined, plan = poll.claudePlan ?? undefined;
+    if (!acct) limits.claude = limits.claude && { ...limits.claude, acct, plan };
+    else if (limits.claude?.acct !== acct || (limits.claude.plan ?? undefined) !== plan) limits.claude = { acct, ...(plan && { plan }) };
   }
   const scanAt = limits.scanAt ?? limits.at ?? 0;
   if (poll.cacheAt > (limits.cacheAt ?? scanAt)) {

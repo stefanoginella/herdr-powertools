@@ -4,7 +4,7 @@ Open **Agent Usage** from the command palette, click the widget above Spaces or 
 
 [Setup by agent](#what-works-out-of-the-box) · [Settings](#settings) · [Forecasts](#will-it-last) · [Sidebar](#the-sidebar-widget) · [Keys](#keys) · [Data sources](#where-the-figures-come-from)
 
-![The Usage dialog: a forecast and ruler for each agent, two weekly charts and the Copilot monthly chart, then projects, models, sessions and a year calendar](images/usage-whole.webp)
+![The dashboard shows Claude and Codex weekly forecasts, a Copilot monthly forecast, 30 days of usage by project and session, and a year of activity. Models shows the logos and totals for Claude Code, Codex, GitHub Copilot CLI, Mistral Vibe, OpenCode and Antigravity CLI.](images/usage-whole.webp)
 
 *The Usage dialog. Every project, session and figure in the picture is made up.*
 
@@ -31,7 +31,7 @@ Using another app? It can [write a local quota file](#add-a-local-quota-source) 
 
 To stop Agent Usage checks in every layout, turn off **Agent Usage** in **[Power Tools Settings](powertools-settings.md) → Features**. The widget disappears and the dashboard closes. Shortcuts and the command palette cannot restart collection. This includes local quota files, online checks and remote scans. A command already running can finish. Your history and preferences stay saved. Helpers you configured separately in Claude Code or Pi still run there.
 
-Click **Settings** in Agent Usage or open [Power Tools Settings](powertools-settings.md) → **Agent Usage** from the command palette. If Power Tools Settings is absent or lacks the new panel, Agent Usage opens the same four tabs in a standalone dialog. The steps below work in either dialog.
+Click **Settings…** in Agent Usage or open [Power Tools Settings](powertools-settings.md) → **Agent Usage** from the command palette. If Power Tools Settings is absent or lacks the new panel, Agent Usage opens the same four tabs in a standalone dialog. The steps below work in either dialog.
 
 **Upgrading?** Update both packages if you have both installed. Your agent switches, devcontainer preference, model rules, custom prices and history carry over. Keep a working Claude statusline. Agent Usage includes local Mistral Vibe and Antigravity sessions by default when present. Claude, Codex, Copilot, Mistral Vibe and Antigravity online checks stay off unless you enable them separately. An older Copilot link without a recorded cache and machine needs [confirmation](#online-quota-checks) before the readings combine.
 
@@ -46,7 +46,7 @@ Click **Settings** in Agent Usage or open [Power Tools Settings](powertools-sett
 
 ![Power Tools Settings showing the Claude, Codex, Copilot, Mistral Vibe and Antigravity CLI limits with online checks off, and the omp section below](images/providers.webp)
 
-- **Show** controls the sidebar and both views of Agent Usage. Hidden readings still update. If you hide every available limit, **Manage subscriptions** takes you back here. In the full dashboard, usage totals stay visible.
+- **Show** controls the sidebar and both views of Agent Usage. Hidden readings still update. If you hide every available limit, **Manage subscriptions…** takes you back here. In the full dashboard, usage totals stay visible.
 - **Check online** allows an enabled CLI to contact its provider [here and on connected machines](#online-quota-checks). Hiding a limit leaves this permission unchanged. The **Check online** switch in the **omp** section is different: with it on, [omp contacts every service it has a login for](#omp), from this computer only.
 - **Additional sources** lists quota files and readings from Codex CLI and Copilot CLI found by the dashboard or sidebar. If a source is missing, press `r` in Agent Usage. For Pi, send a message first. Some replies contain no limits.
 
@@ -56,10 +56,11 @@ A subscription can be read by several apps: Claude Code and omp both report your
 
 - **What names an account.** The [Claude statusline helper](#set-up-claude-code) and the Codex reader (from Codex CLI’s sign-in), the [Codex online check](#online-quota-checks), [omp](#omp) and any [quota file](#add-a-local-quota-source) with an `acct` field. Agent Usage keeps a one-way digest of the account ID, never the ID, an email or a name.
 - **Where it joins.** The built-in Claude or Codex row of the same account first. A row is also known by the readings you [linked](#link-two-readings) into it. A built-in row with nothing of its own (Codex used only through Codex CLI or omp, with no session files) takes the account when all of that provider’s readings name the same one, so it still shows as **Codex**. Otherwise readings of one account form one row of their own.
-- **What stays apart.** Different accounts, readings that name no account (Pi, an older statusline helper), [two Claude plans on one email](#omp) in omp and hidden sources. A source of a hidden subscription's account stays on its own too. A merged source works exactly like a linked one: the chart, forecast and history are the same.
+- **What stays apart.** Different accounts, readings that name no account (Pi, an older statusline helper), two Claude plans on one email and hidden sources. A source of a hidden subscription's account stays on its own too. A merged source works exactly like a linked one: the chart, forecast and history are the same.
 - **Your word wins.** A link you made stays as it is. **Keep separate** beside a merged source shows it on its own, and **Merge automatically** undoes that.
 - **Switching Claude Code between accounts.** The built-in Claude row is the account Claude Code replied with last. After a switch it stays the old account’s until a reply from the new one (in a session started after the switch, its second reply), then shows the new account’s: a reading is never shown for an account it isn’t from. Another app’s reading, omp’s included, of each account moves in or out of the row with it.
 - **Your other Claude accounts keep their place.** Each account has its own reading, chart and past weeks, and picks them up again when you switch back. While one of its limits still runs, an account you’re not on now shows as a source of its own, **Claude · Code** with the start of its digest, at the time of its last reading. You can hide it under **Additional sources**. Two Claude Code profiles signed in to different accounts at once both show: the one that replied last is the built-in **Claude** row, so the two can trade places. Up to eight accounts are kept. This needs the [bundled statusline helper](#set-up-claude-code), and works for Claude Code on this computer.
+- **Two Claude plans on one email.** A Team seat and a personal plan can have the same email and the same account ID. Agent Usage tells them apart by their organization, so each counts as an account of its own: its own reading, chart and past weeks. omp’s reading joins the Claude row only when it is of the plan Claude Code uses. After updating Agent Usage, the plan is known from Claude Code’s next reply, and the limits and history saved for the account until then go to that plan.
 - **Switching Codex between accounts.** The Codex row shows the account Codex CLI is signed in to. Past weeks are kept for each account and come back when you switch back to it. Replies from just before a switch are saved for their own account at the next full refresh. If you switch away and back while Herdr isn’t active, Agent Usage can miss the switch.
 
 #### Link two readings
@@ -85,7 +86,7 @@ A reading that isn’t linked to a built-in row has no project shares or **Burni
 
 **If Claude limits already appear, keep your current setup.** Claude Code session history works without a statusline. The offline quota reader needs a compatible cache. You can use the included helper without writing a script.
 
-Open **Subscriptions → Set up Claude**. The dashboard also offers **Set up Claude** when it detects Claude Code projects without a reading. Check the settings file shown, normally `~/.claude/settings.json`, for an existing `statusLine` entry before choosing a path below.
+Open **Subscriptions → Set up Claude**. The dashboard also offers **Set up Claude…** when it detects Claude Code projects without a reading. Check the settings file shown, normally `~/.claude/settings.json`, for an existing `statusLine` entry before choosing a path below.
 
 - **No statusline yet?** Choose **Copy JSON**. Merge just the `statusLine` entry into your settings, keeping your other entries. Leave the helper at the installed path shown. It displays the weekly percentage, or the five-hour percentage when only that window is available.
 - **Already have a custom display?** If it writes the [compatible cache](#limits-from-a-statusline-of-your-own), leave it in place. Otherwise save your existing command and choose **Custom statusline → Copy example**. Replace `node /path/to/previous.mjs` with your executable and arguments. Keep the helper path and the ` -- ` separator in the copied command, then update the existing `statusLine` entry.
@@ -100,7 +101,7 @@ When wrapping a command, the helper saves the quota fields and passes the origin
 
 **Verify either setup.** Restart Claude Code, send a message, then press `r` in Agent Usage. The helper writes `~/.claude/statusline/.usage-cache.json` only when [Claude Code’s statusline input](https://code.claude.com/docs/en/statusline) supplies a valid limit. If neither window is present, it leaves the previous cache alone.
 
-The helper also records a digest of the signed-in account, read from `~/.claude.json` (or `.claude.json` in `CLAUDE_CONFIG_DIR`) only when that file changed. Other apps’ readings of the same account then [join the Claude row](#same-account-one-row) by themselves. After updating Agent Usage, the digest appears with Claude Code’s next reply.
+The helper also records a digest of the signed-in account, and one of the account with its organization, read from `~/.claude.json` (or `.claude.json` in `CLAUDE_CONFIG_DIR`) only when that file changed. Other apps’ readings of the same account then [join the Claude row](#same-account-one-row) by themselves. After updating Agent Usage, the digest appears with Claude Code’s next reply.
 
 ![Custom statusline instructions and cache format in Power Tools Settings](images/claude-statusline.webp)
 
@@ -128,8 +129,8 @@ The extension only observes quota fields already present in responses. It makes 
 - **Recorded limits** are on by default. They read the hourly snapshots omp already keeps (`omp usage --history`), so a reading can be up to an hour old. omp contacts no service for this. The exception is an omp that uses its own login server (an auth broker): it reads the snapshots from that server. The snapshots also give the week’s chart its history from the window’s start, not just from the first reading.
 - **Online limits** are off by default. They ask omp for fresh limits (`omp usage`). omp then contacts every service it has a login for, not only Anthropic and OpenAI. Examples are GitHub Copilot and Cursor. For some services it also uses an API key from its environment. omp has no option to contact fewer services. Each online check also loads your omp extensions, because they can add services. Agent Usage uses only the Claude and ChatGPT limits from the answer. If the online check fails, or omp is signed in to an account without a usable limit, the recorded limits are used. The widget asks online only while Herdr is active.
 - Recorded and online limits are each read at most once every five minutes, with a 15-second limit per run of omp. Turn either switch off in **Subscriptions → omp**. With **Recorded limits** off, omp’s sources go at the next refresh. After you sign an account out of omp, its source goes at the next successful online run. With recorded limits only it can stay for up to eight days, because omp’s record still names the account. You can hide it with **Show** until then. Connected machines are not asked.
-- **Two Claude plans on one email.** A Team seat and a personal plan can have the same email and the same account ID. omp tells them apart by their organization. When both are signed in to omp, each is a source of its own, with its own history. Their names end in different codes, such as **Claude · Omp · 1a2b3c4d5e6f**. Neither joins the Claude row by itself, because Agent Usage doesn’t know which of the two Claude Code uses. Compare the percentages and reset times, then [link](#link-two-readings) the one that matches. The link stays when the other plan goes. After you sign one of them out of omp, the other joins the Claude row again. With recorded limits only, this can take up to eight days.
-- **One plan in omp, the other in Claude Code.** Agent Usage can’t tell these apart yet, so they still share the Claude row. Choose **Keep separate** beside the omp source.
+- **Two Claude plans on one email.** A Team seat and a personal plan can have the same email and the same account ID. omp tells them apart by their organization. When both are signed in to omp, each is a source of its own, with its own history. Their names end in different codes, such as **Claude · Omp · 1a2b3c4d5e6f**. The one Claude Code uses [joins the Claude row](#same-account-one-row) by itself, and the other stays a row of its own. This needs the [bundled statusline helper](#set-up-claude-code). Without it neither joins: compare the percentages and reset times, then [link](#link-two-readings) the one that matches.
+- **One plan in omp, the other in Claude Code.** They show as two rows. An omp sign-in from before omp recorded organizations is the exception: it still joins the Claude row. Sign in to omp again, or choose **Keep separate** beside the omp source.
 
 omp loads Pi extensions too. With the [Pi extension](#set-up-pi) installed for omp, its readings show as a separate **Pi** source that names no account. You don’t need both.
 
@@ -221,7 +222,7 @@ Agent Usage skips full session, project, cost and devcontainer scans on all mach
 
 Under **Agents**, choose which apps Agent Usage reads on this computer and connected machines. All six agents are on by default. Turning off an agent skips its files and online checks and preserves its history. Imported subscriptions still work. The dashboard refreshes immediately. The sidebar also checks again when you change an agent with a quota.
 
-**Collect devcontainer usage** is on by default for Claude Code and Codex. If you only run agents on the host, turn it off to skip Docker on every machine at the next refresh. Turning it back on restores saved container usage. A Docker warning’s **Open settings** link takes you straight to this switch.
+**Collect devcontainer usage** is on by default for Claude Code and Codex. If you only run agents on the host, turn it off to skip Docker on every machine at the next refresh. Turning it back on restores saved container usage. A Docker warning’s **Open settings…** link takes you straight to this switch.
 
 ### Models
 
@@ -229,7 +230,7 @@ The **Other models** list includes third-party models found through Claude Code 
 
 Choose **Set price…** beside an unpriced third-party model on the dashboard, or **Price…** in **Models**. Enter input and output prices in USD per million tokens. If you leave cached input blank, it uses the input price. Press Enter or **Save**. Switching to another price keeps your unfinished entries under **Resume draft** until you close Settings. **Cancel** discards the current draft. Estimates are marked ≈. A saved price applies only while a model counts as Other.
 
-**Patterns** apply a choice, a price or both to multiple names. Use `*` for any characters, as in `qwen*`. Choose **Other**, **Claude or Codex** or **Price…**. Matching ignores case. An exact name wins over a pattern, then the pattern with the most non-wildcard characters wins. The × removes a pattern and its price. Changes refresh the open dashboard.
+**Patterns** apply a choice, a price or both to multiple names. Use `*` for any characters, as in `qwen*`. Choose **Other**, **Claude or Codex** or **Price…**. Matching ignores case. An exact name wins over a pattern, then the pattern with the most non-wildcard characters wins. The X removes a pattern and its price. Changes refresh the open dashboard.
 
 ### Forecast
 
@@ -237,16 +238,16 @@ One weekly schedule applies to all agents in the dashboard, sidebar and Simple m
 
 ![Forecast settings with a weekday lunch break, a shorter Saturday and Sunday off](images/usage-forecast.webp)
 
-1. Choose **Edit** beside a day. Enter start and end times in 24-hour format. Use `24:00` for the end of the day.
+1. Choose **Edit…** beside a day. Enter start and end times in 24-hour format. Use `24:00` for the end of the day.
 2. Choose **Add period** for each stretch after a break. For example, enter `09:00–12:30` and `13:30–18:00` for a one-hour lunch. Split overnight shifts at midnight across two days.
 3. Remove every period for a day off. Keep at least one active period in the week.
-4. Under **Also apply to**, select any other days that should use the same hours. **Save** replaces the hours for those days too. **Restore defaults** resets the whole week.
+4. Under **Also apply to**, select any other days that should use the same hours. **Save** replaces the hours for those days too. **Restore defaults…** asks first, then resets the whole week.
 
 Saving recalculates the current weekly and monthly forecasts, including the time already elapsed. When the clocks change, skipped minutes add no time and repeated minutes count each time they fall within your hours. Actual usage still counts during breaks. If your agents often work through lunch or overnight, include those hours for a better estimate. Five-hour limits, recent surges and terminal statuslines are independent of this schedule.
 
 ## Will it last
 
-**Forecasts** show expected usage at reset, when you may hit the limit or when an exhausted limit resets. Each weekly or monthly forecast has a colored risk indicator. The second line shows the daily budget or a recent surge. The ruler, chart and sidebar round the projected run-out time to the same half hour.
+**Forecasts** show expected usage at reset, when you may hit the limit or when an exhausted limit resets. Each weekly or monthly forecast has a colored risk indicator. From 85% on, it also says “tight”. The second line shows the daily budget or a recent surge. The ruler, chart and sidebar round the projected run-out time to the same half hour.
 
 **Why can I be over pace but still have enough left?** The pace line shows how much you’d have used by now if you spread usage evenly. The projection counts at least one average active day. The daily budget uses that same average, calculated from scheduled hours per week divided by days with active hours. With the default schedule, early on day one, 8% used projects to 56% for the week even if you’ve already passed the pace line.
 
@@ -261,10 +262,11 @@ Saving recalculates the current weekly and monthly forecasts, including the time
 - The **Projects** list shows tokens, cost and share alongside a sparkline. Click a row to filter the dashboard, or an open project’s name to visit its space. The same color identifies a project throughout. Parent folders or machine names distinguish projects with the same name.
 - **Bars and biggest sessions.** The bars stack usage by project for each hour, day or week. The sessions list includes sessions at or above the range’s average.
 - **Models and machines.** Compare tokens and costs by agent, model and machine. Expand a machine to see devcontainers and plugin evals. Copilot’s group includes its Claude and GPT calls. **Other models** includes third-party models used through Claude Code or Codex and Copilot calls on your own key, marked **Copilot (BYOK)**.
+- **Keyboard.** Tab also reaches the rulers, the projects, the rows of **Burning now** with an agent at work, and the groups and machines that fold. Enter or Space does what a click does.
 
 ## The year
 
-The calendar shows the last twelve months, busiest day, active days and longest streak. Separate bars show peak usage in up to six earlier weeks and up to twelve earlier Copilot months. A week without a record, for example because you didn’t use the agent, keeps an empty place with a thin line, so the rows of all agents show the same weeks. Bars turn amber at 85% and red at 100%.
+The calendar shows the last twelve months, busiest day, active days and longest streak. Separate bars show peak usage in up to six earlier weeks and up to twelve earlier Copilot months. A week without a record, for example because you didn’t use the agent, keeps an empty place with a thin line, so the rows of all agents show the same weeks. Bars turn amber at 85% and red at 100%. In a narrow window the calendar scrolls sideways and starts at the newest week.
 
 If Codex briefly reports a later reset and then returns to the original window, the temporary window is omitted. A dashed outline marks a week that ended early. Hover to see how long it lasted and how early it reset.
 
@@ -281,7 +283,7 @@ Each subscription gets a row for its most urgent limit. Click the readings to op
 
 - **Simple mode** — `r` refreshes local limits, `h` toggles Hide Names and Escape closes the list.
 - **Dashboard** — `1` to `4` select the range, `r` refreshes, and `h` [hides names](hide-names.md). Escape clears a project filter first, then closes the dashboard.
-- **Settings** — Tab and Shift-Tab move between controls. Enter or Space activates a focused button or switch. Escape goes back from setup or link confirmation before closing Settings. The × closes Settings directly.
+- **Settings** — Tab and Shift-Tab move between controls. Enter or Space activates a focused button or switch. Escape goes back from setup or link confirmation before closing Settings. The X closes Settings directly.
 
 The default `keys.json` binds `cmd-shift-u` to `mod.open:agent-usage` in `global`. You can also bind `agent-usage.refresh`, `agent-usage.day`, `agent-usage.week`, `agent-usage.month`, `agent-usage.all`, `agent-usage.names`, `agent-usage.claude`, `agent-usage.codex`, `agent-usage.copilot`, `agent-usage.mistral`, `agent-usage.agy` and `agent-usage.settings` (also available as `agent-usage.providers`).
 
@@ -310,7 +312,7 @@ On the first scan, the dashboard shows local figures as soon as they are ready a
 
 If the local collector fails, hover over the error beside **Try again** for details. **Hide Names** conceals error details that could include personal paths.
 
-On refresh, the previous complete figures stay visible until the scan finishes. If those figures no longer match your agent selection, the dashboard shows partial results as on the first scan. The dashboard keeps your project filter while waiting for replies, with its **×** to clear it, and clears it if the finished scan no longer includes that project. The full dashboard refreshes every five minutes while open and Herdr is active, or every two minutes while an agent is working.
+On refresh, the previous complete figures stay visible until the scan finishes. If those figures no longer match your agent selection, the dashboard shows partial results as on the first scan. The dashboard keeps your project filter while waiting for replies, with its X to clear it, and clears it if the finished scan no longer includes that project. The full dashboard refreshes every five minutes while open and Herdr is active, or every two minutes while an agent is working.
 
 ### How automatic model classification works
 

@@ -12,12 +12,14 @@
   },
   "mod:project-search": {
     "alt-up": "project-search.older",
-    "alt-down": "project-search.newer"
+    "alt-down": "project-search.newer",
+    "cmd-alt-enter": "project-search.replace-all"
   },
   "mod:project-search > Input": {
     "cmd-shift-f": "project-search.toggle",
     "down": "project-search.list",
     "tab": "project-search.tab",
-    "shift-tab": "project-search.back-tab"
+    "shift-tab": "project-search.back-tab",
+    "cmd-alt-enter": "project-search.replace-all"
   }
 }

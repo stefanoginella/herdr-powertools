@@ -227,7 +227,7 @@ for (const [name, replies, expected] of [
 for (const [name, replies, wsl, expected] of [
   ["a failed run", { exec: () => ({ code: 1, stdout: "", stderr: "Not logged in" }) }, false, "Codex · GPT-6 Luna did not answer: Not logged in"],
   ["a timeout", { exec: () => { throw new Error("Program timed out"); } }, false, "Program timed out"],
-  ["a path WSL can't convert", { wslpath: { code: 1, stdout: "", stderr: "" } }, true, "Could not convert the model list's path for WSL"],
+  ["a path WSL can't convert", { wslpath: { code: 1, stdout: "", stderr: "" } }, true, "Couldn't convert the model list's path for WSL"],
 ]) {
   test(`Codex keeps the draft: ${name}`, async () => {
     const codex = codexPanel(replies, { wsl });

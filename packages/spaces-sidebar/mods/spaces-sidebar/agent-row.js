@@ -13,6 +13,7 @@ import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { run, shared, setShared, layoutOptions } from "herdr";
 import { toggle as toggleUnread } from "./unread.js";
+import * as C from "./controls.js";
 import * as pins from "./agent-pins.js";
 import * as alias from "./alias.js";
 
@@ -189,41 +190,17 @@ export function agentRow(t, a, o) {
   const pic = icon(a.program, 15, t.foreground);
   const idle = a.status === "idle" && !a.focused;
   const isPinned = a.pinned;
-  const pin = div()
-    .id(`pin-${a.address}`)
-    .flex_none()
-    .p(2)
-    .rounded(4)
-    .text_color(t.dim)
-    .cursor_pointer()
-    .hover((s) => s.bg(t.hover).text_color(t.foreground))
-    .tooltip(isPinned ? "Unpin" : "Pin to the top")
-    .on_click((_e, cx) => {
-      cx.stop_propagation();
-      pins.toggle(a);
-      // The row moves away from under the pointer, and no hover-out comes.
-      setHovered(null);
-      cx.notify();
-    })
-    .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
+  // A box of 20 px in the room of 17 that core's pin takes, so nothing beside it moves.
+  const tool = (id, path, tip, act) => C.control(t, `${id}-${a.address}`, () => {
+    act();
+    // The row moves away from under the pointer, and no hover-out comes.
+    setHovered(null);
+  }, { tip, hover: (s) => s.bg(t.hover).text_color(t.foreground) })
+    .size(20).mx(-1.5).rounded(4).text_color(t.dim).child(svg(path).size(13));
+  const pin = () => tool("pin", `mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`, isPinned ? "Unpin" : "Pin to the top", () => pins.toggle(a));
   // Closing the pane ends the terminal. Offer it only for unpinned agents shown as idle.
   const closable = !isPinned && a.status === "idle" && Boolean(a.pane);
-  const close = div()
-    .id(`close-${a.address}`)
-    .flex_none()
-    .p(2)
-    .rounded(4)
-    .text_color(t.dim)
-    .cursor_pointer()
-    .hover((s) => s.bg(t.hover).text_color(t.foreground))
-    .tooltip("Close")
-    .on_click((_e, cx) => {
-      cx.stop_propagation();
-      run("pane.close", { pane: a.pane });
-      setHovered(null);
-      cx.notify();
-    })
-    .child(svg("mods/pane/close.svg").size(13));
+  const close = () => tool("close", "mods/pane/close.svg", "Close", () => run("pane.close", { pane: a.pane }));
   // The ring of an idle agent marks it unread; the dot of a marked one, read again.
   // A wider target than the dot, in the same room: the mark's 14 px slot.
   const dot = status(t, a, compactMark);
@@ -257,7 +234,8 @@ export function agentRow(t, a, o) {
     .when(a.focused, (el) => el.bg(t.selected))
     .hover((s) => s.bg(t.hover))
     .cursor_pointer()
-    .tooltip(tip)
+    // Herdr draws an empty box for an empty tooltip.
+    .when(Boolean(tip), (el) => el.tooltip(tip))
     .on_hover((on, cx) => {
       if (on) setHovered(a.address);
       else if (hovered) setHovered(null);
@@ -275,8 +253,8 @@ export function agentRow(t, a, o) {
     .when(Boolean(machine), (el) => el.child(div().text_size(10).text_color(t.dim).child(machine)))
     .when(Boolean(chip), (el) => el.child(chip))
     .when(subs.length > 0, (el) => el.child(fold(t, a, subs, helpers, listed)))
-    .when(hovered, (el) => el.child(pin))
-    .when(hovered && closable, (el) => el.child(close))
+    .when(hovered, (el) => el.child(pin()))
+    .when(hovered && closable, (el) => el.child(close()))
     .when(!hovered && Boolean(when), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration(now - when))))
     .child(mark);
 }

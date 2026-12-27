@@ -205,7 +205,7 @@ export async function addLabel(repo, number, name, root, on) {
 // so it is asked first: the list may be older than a label's removal, and none is made without a yes.
 export async function addListed(repo, number, name, root, on) {
   try { await api(repo, [`${parts(repo).base}/labels/${encodeURIComponent(name)}`, "--jq", ".name"], root, on); }
-  catch (e) { throw /HTTP 404/.test(e.message) ? new Error(`The label "${name}" is no longer in this repository.`) : e; }
+  catch (e) { throw /HTTP 404/.test(e.message) ? new Error(`The label “${name}” is no longer in this repository.`) : e; }
   await addLabel(repo, number, name, root, on);
 }
 
@@ -241,7 +241,7 @@ export async function setPriority(repo, number, priority, create, root, on) {
     const all = await listLabels(repo, root, on);
     want = priorityLabel(priority, all);
     if (!want && all.some(l => isPriority(l.name))) {
-      throw new Error(`This repository has no label for P${priority}. Make one (for example "priority:P${priority}") with Edit labels, then set it again.`);
+      throw new Error(`This repository has no label for P${priority}. Make one (for example “priority:P${priority}”) with Edit labels, then set it again.`);
     }
     if (!want && !create) return { missing: PRIORITY_LABELS[priority].name };
     want ??= await createLabel(repo, PRIORITY_LABELS[priority], root, on);

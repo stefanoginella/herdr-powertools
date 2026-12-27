@@ -11,6 +11,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { closeOverlay, layout, notify, openOverlay, run, setShared, shared, theme } from "herdr";
+import * as C from "./controls.js";
 import { panelPath, secretOf } from "./model.js";
 import { CHROME, ICON } from "./ui.js";
 
@@ -58,9 +59,12 @@ export class Menu {
     if (shared("names.hidden")) return hiddenOverlay(this.handle, this.p.overlay, t);
     const { menu, overlay } = this.p;
     const list = rows(menu);
+    // First what was chosen, then the menu goes. The other way round no dialog is open when it
+    // goes, and Herdr tells a panel or a pane that `pane.go` came to to take the keyboard: it
+    // would do so after the question has it.
     const choose = (r) => {
-      closeOverlay(overlay);
       r.act();
+      closeOverlay(overlay);
     };
     return v_flex()
       .id("menu")
@@ -73,8 +77,10 @@ export class Menu {
       .on_key_down((e, cx) => {
         if (e.key === "down") this.at = (this.at + 1) % list.length;
         else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
-        else if (e.key === "enter") choose(list[this.at]);
-        else if (e.key === "escape") closeOverlay(overlay);
+        else if (e.key === "enter") {
+          // Not the Enter that opened the menu, on its button in the row, still held down.
+          if (!e.is_held) choose(list[this.at]);
+        } else if (e.key === "escape") closeOverlay(overlay);
         else return;
         cx.notify();
       })
@@ -133,6 +139,12 @@ export class Confirm {
     this.p = p;
     this.handle = cx.focus_handle();
     this.handle.focus();
+    // The menu closes right after (choose()), before this is drawn. Herdr then gives the keyboard to
+    // the dialog's frame, where Enter would do nothing.
+    cx.spawn(async (cx) => {
+      await cx.sleep(0);
+      this.handle.focus();
+    });
   }
 
   render() {
@@ -143,21 +155,7 @@ export class Confirm {
       closeOverlay(overlay);
       ask("forget", c);
     };
-    const button = (id, label, bg, fg, border, act) =>
-      h_flex()
-        .id(id)
-        .h(32)
-        .px(14)
-        .items_center()
-        .rounded(8)
-        .border_1()
-        .border_color(border)
-        .bg(bg)
-        .text_color(fg)
-        .cursor_pointer()
-        .hover((s) => s.opacity(0.88))
-        .on_click(act)
-        .child(label);
+    const no = () => closeOverlay(overlay);
     return v_flex()
       .id("confirm")
       .track_focus(this.handle)
@@ -165,7 +163,7 @@ export class Confirm {
         // Not the Enter that chose this in the menu, still held down.
         if (e.key === "enter") {
           if (!e.is_held) yes();
-        } else if (e.key === "escape") closeOverlay(overlay);
+        } else if (e.key === "escape") no();
         else return;
         cx.stop_propagation();
       })
@@ -190,7 +188,7 @@ export class Confirm {
               .text_color(t.foreground)
               .child("Forget “" + c.label + "”?"),
           )
-          .child(div().flex_none().text_size(11).text_color(t.dim).child("Esc")),
+          .child(C.esc(t, no)),
       )
       .child(
         div()
@@ -207,9 +205,8 @@ export class Confirm {
         h_flex()
           .justify_end()
           .gap(8)
-          .text_size(12)
-          .child(button("no", "Cancel", t.raised, t.foreground, t.input, () => closeOverlay(overlay)))
-          .child(button("yes", "Forget", t.solid, t.solid_foreground, t.solid, yes)),
+          .child(C.button(t, "no", "Cancel", no))
+          .child(C.button(t, "yes", "Forget", yes, { kind: "primary" })),
       );
   }
 }

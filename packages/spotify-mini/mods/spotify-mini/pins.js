@@ -17,11 +17,12 @@ export function readPins(text) {
   return list;
 }
 
+// `field` of an error: which field of the form is wrong.
 export function pinPlaylist(pins, name, link) {
   const id = playlistId(link);
-  if (!id) throw new Error("Paste a Spotify playlist link or spotify:playlist: URI.");
+  if (!id) throw Object.assign(new Error("Paste a Spotify playlist link or spotify:playlist: URI."), { field: "link" });
   name = String(name ?? "").trim();
-  if (!name) throw new Error("Give the playlist a name.");
+  if (!name) throw Object.assign(new Error("Give the playlist a name."), { field: "name" });
   if (pins.some(p => p.id === id)) return pins.map(p => p.id === id ? { id, name } : p);
   return [...pins, { id, name }];
 }

@@ -8,10 +8,10 @@ The package folder and mod ID are still `mark-agents-unread`. Existing layouts, 
 
 ## Find an agent
 
-Use the sort button beside **Agents** to switch between **Priority** and **Grouped by space**. Priority groups agents under **Needs you**, **Done**, **Working** and **Idle**. Pinned agents come first in either view. Click a group heading to fold or expand it.
+Use the sort button beside **Agents** to switch between **Priority** and **Grouped by space**. In its menu, use Up and Down to move, Enter to choose and Escape to close. Priority groups agents under **Needs you**, **Done**, **Working** and **Idle**. Pinned agents come first in either view. Click a group heading to fold or expand it.
 
 - **Jump to an agent.** Click its row. Cmd+Alt+1 through Cmd+Alt+9 select the first nine agents in list order. The Windows shortcuts are Alt+Shift+1 through Alt+Shift+9.
-- **Jump to the next agent needing attention.** Cmd+Alt+P (Windows Alt+Shift+P) runs `mark-agents-unread.next-attention`. It steps through waiting agents, then finished and manually unread replies, in the same order as [Go To](go-to.md). Returning from another pane clears the unread mark and keeps your place for the next jump. If the only unread agent is already focused, selecting it again leaves the mark in place. This works with either sidebar arrangement. The command palette calls it **Go to Next Agent Needing Attention**.
+- **Jump to the next agent needing attention.** Cmd+Alt+P (Windows Alt+Shift+P) runs `mark-agents-unread.next-attention`. It steps through waiting agents, then finished and manually unread replies, in the same order as [Go To](go-to.md). Returning from another pane clears the unread mark and keeps your place for the next jump. If the only unread agent is already focused, selecting it again leaves the mark in place. This works with either sidebar arrangement. The command palette calls it **Go to next agent needing attention**.
 - **Show helpers.** Click the agent's icon or the arrow on its row to fold or expand its helpers. A helper that needs you always shows. Click a helper to open its pane or peek at its terminal.
 - **Pin or unpin.** Click the pin that appears when you hover over a row, or right-click the row and choose **Pin to the top** or **Unpin**. The row moves at once. If the pin can't be saved, the row moves back.
 - **Close an agent.** Hover over the row or right-click it and choose **Close**. This ends its terminal. Close is available for idle agents with a pane, no pin and no unread mark.
@@ -30,7 +30,7 @@ Marks stay with their kept terminals across a restart while the agent reopens. H
 
 The Spaces Sidebar counts a marked agent as done on its space and any folded folder above it. Herdr still treats it as idle for the tab bar and sounds.
 
-For the focused agent, use **Mark Agent Unread / Read** in the command palette or bind `mark-agents-unread.toggle` in `keys.json`.
+For the focused agent, use **Mark agent unread / read** in the command palette or bind `mark-agents-unread.toggle` in `keys.json`.
 
 ## Agent tasks
 

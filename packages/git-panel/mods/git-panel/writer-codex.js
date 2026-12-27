@@ -59,7 +59,7 @@ async function codexWithoutTools(who) {
   if (app()?.platform === "windows" && settings()?.wsl) {
     const linux = await exec("wslpath", ["-u", file], { timeout: 10000 });
     path = linux.stdout.trim();
-    if (linux.code !== 0 || !path.startsWith("/")) return { error: "Could not convert the model list's path for WSL" };
+    if (linux.code !== 0 || !path.startsWith("/")) return { error: "Couldn't convert the model list's path for WSL" };
   }
 
   const args = [
