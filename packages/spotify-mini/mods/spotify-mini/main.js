@@ -59,6 +59,13 @@ export default class SpotifyMini extends View {
     // draws nothing, and opens the player in its place or closes the one there is.
     if (this.overlay && !p.player && !p.likeMenu && !checking()) {
       this.handOver = true;
+      // Not in render(): Herdr draws nothing while its window is covered.
+      cx.spawn(async cx => {
+        await cx.sleep(0);
+        closeOverlay(this.overlay);
+        if (opened) closeOverlay(opened);
+        else this.openPanel();
+      });
       return;
     }
     this.likeMenu = p.likeMenu;
@@ -520,17 +527,7 @@ export default class SpotifyMini extends View {
   }
 
   render(cx) {
-    if (this.handOver) {
-      cx.spawn(async cx => {
-        await cx.sleep(0);
-        if (!this.handOver) return;
-        this.handOver = false;
-        closeOverlay(this.overlay);
-        if (opened) closeOverlay(opened);
-        else this.openPanel();
-      });
-      return div().size_0();
-    }
+    if (this.handOver) return div().size_0();
     if (!enabled() || this.disabled) {
       this.closeSoon(cx);
       return div().size_0();

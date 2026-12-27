@@ -826,7 +826,7 @@ test("both players open right above the song, at any zoom, and close at once", (
 
 test("the shortcut opens the player, and closes the one there is", async () => {
   const { cx, copy, overlays, closed } = music();
-  const shortcut = async overlay => { copy({ overlay }).render(cx); await tick(); };
+  const shortcut = async overlay => { copy({ overlay }); await tick(); };
   await shortcut("s1");
   assert.deepEqual([overlays.length, closed], [1, ["s1"]]);
   const player = copy({ overlay: "p1", player: true });
