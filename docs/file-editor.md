@@ -18,7 +18,7 @@ A file editor and viewer beside the terminals. Press **Cmd+Shift+E** or click **
 - **Same word:** Cmd+D selects the word under the cursor, then jumps to the next place it is found. It moves one selection: it does not add cursors.
 - **Markdown:** Cmd+B bold, Cmd+I italic, Cmd+E code, Cmd+Shift+X strikethrough, Cmd+K link, Cmd+Shift+8 bullets, Cmd+Shift+7 numbers, Cmd+Shift+9 tasks (again ticks them). Enter in a list goes on with it, and ends it on an empty item; in a numbered list the items under the new one are counted on. The same as buttons above the text.
 - **Edit and preview.** Cmd+Shift+V, Ctrl+Shift+V or the Preview button switches Markdown, CSV, SVG and HTML between source and a rendered view of the current draft. The button is highlighted while the preview shows. Markdown find results are highlighted in preview. Select something there and switch back to find it in the source. For CSV, SVG and HTML, Find opens the source.
-- **Pictures in Markdown.** On macOS and Linux, put a relative raster image in its own paragraph, for example `![Editor](images/editor.png)`. The editor reads the image on the same machine as the document, including in SSH workspaces. Large pictures shrink to fit the pane and small ones keep their size. Code examples, linked images and pictures in sentences, lists or tables keep the native Markdown presentation.
+- **Pictures in Markdown.** Put a relative raster image in its own paragraph, for example `![Editor](images/editor.png)`. The editor reads the image on the same machine as the document, including in SSH workspaces. On Windows, this needs Git for Windows and ImageMagick 7. Large pictures shrink to fit the pane and small ones keep their size. Code examples, linked images and pictures in sentences, lists or tables keep the native Markdown presentation.
 - The preview shows up to 32 standalone pictures per document. Repeated paths share the same image. Each file must resolve inside the document’s Git working tree, or inside its directory outside Git, and be smaller than 8 MiB and at most 40 megapixels.
 - When a local picture changes on disk, the preview updates while Herdr is active. **Editor: Refresh preview** reloads pictures on demand, including over SSH. In a split, you can run it from the source or the preview.
 - Documents with footnotes or multiline link definitions use a single native Markdown view to preserve references. Herdr 0.1.20 leaves the images in those documents blank.
@@ -78,7 +78,7 @@ PDFs, Office files and images have a 50 MiB input limit. Text extraction shows u
 
 ## Other file requirements
 
-On macOS common images use the built-in `sips` tool. On Linux the image preview needs ImageMagick 7. An image opened on its own can have up to 64 megapixels. The file extension must match the image format.
+On macOS common images use the built-in `sips` tool. On Linux and Windows the image preview needs ImageMagick 7. Markdown relative images on Windows also need Git for Windows. An image opened on its own can have up to 64 megapixels. The file extension must match the image format.
 
 The HTML tools need Python 3.9+ and the snapshot uses a local Chrome or Chromium browser. SSH machines use their standard shell tools, including `realpath`. Paths starting with `/` start at the Git project root, or at the page's folder outside Git. The server allows HTML, CSS, images and fonts. In the browser it also allows JavaScript, JSON, web manifests, WebAssembly, audio, video and captions. External URLs work in the browser.
 
