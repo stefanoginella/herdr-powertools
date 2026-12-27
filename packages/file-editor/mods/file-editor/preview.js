@@ -214,6 +214,8 @@ export async function readMedia(path, on, kind, info, previous, page) {
   }
 }
 
+let shReady = false;
+
 export async function readMarkdownImage(folder, path, on, current, deadline) {
   if (format(path) !== "image") throw new Error("Only raster files can be previewed inline");
   const extension = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
@@ -222,9 +224,15 @@ export async function readMarkdownImage(folder, path, on, current, deadline) {
     if (!current() || remaining < 1) throw new Error("Image preview ended");
     return exec(command, args, { ...options, timeout: Math.min(remaining, options.timeout) });
   };
-  const runSh = (args, options) => {
-    const remaining = Math.ceil(deadline - performance.now());
+  const runSh = async (args, options) => {
+    let remaining = Math.ceil(deadline - performance.now());
     if (!current() || remaining < 1) throw new Error("Image preview ended");
+    if (windows() && !shReady) {
+      const probe = await sh(["-c", "exit 0"], { timeout: Math.min(remaining, 10000) });
+      if (probe.code === 0) shReady = true;
+      remaining = Math.ceil(deadline - performance.now());
+      if (!current() || remaining < 1) throw new Error("Image preview ended");
+    }
     return sh(args, { ...options, timeout: Math.min(remaining, options.timeout) });
   };
   const dir = await directory(run);

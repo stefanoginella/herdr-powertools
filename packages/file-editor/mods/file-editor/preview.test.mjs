@@ -314,7 +314,7 @@ test("markdownImageStamps and readMarkdownImage run through sh() and keep images
   const runFile = promisify(execFile);
   const realExec = async (cmd, args, opts = {}) => {
     try {
-      const r = await runFile(cmd, args, { timeout: opts.timeout ?? 5000, windowsHide: true });
+      const r = await runFile(cmd, args, { env, timeout: opts.timeout ?? 5000, windowsHide: true });
       return { code: 0, stdout: r.stdout, stderr: r.stderr };
     } catch (e) {
       return { code: e.code === "ENOENT" ? -1 : (e.code ?? 1), stdout: e.stdout ?? "", stderr: e.stderr ?? e.message };
@@ -393,4 +393,43 @@ test("markdownImageStamps and readMarkdownImage run through sh() and keep images
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("readMarkdownImage rechecks deadline and cancellation after the initial Windows shell lookup", async () => {
+  const make = (step, activeAfterProbe) => {
+    let now = 0, active = true;
+    const calls = [];
+    const preview = functionsFrom(new URL("./preview.js", import.meta.url), {
+      app: () => ({ platform: "windows" }),
+      appHome: () => "C:/home",
+      home: () => "C:/home",
+      performance: { now: () => now },
+      mkdir: async () => {},
+      unlink: async () => {},
+      sh: async (args, opts) => {
+        calls.push({ args, timeout: opts.timeout });
+        if (calls.length === 1) {
+          now += step;
+          active = activeAfterProbe;
+          return { code: 0, stdout: "", stderr: "" };
+        }
+        return { code: 1, stdout: "", stderr: "stop" };
+      },
+      exec: async () => ({ code: 0, stdout: "", stderr: "" }),
+    }, ["readMarkdownImage"]);
+    return { calls, run: () => preview.readMarkdownImage("C:/repo", "C:/repo/pic.png", null, () => active, 3000) };
+  };
+
+  const slowed = make(1200, true);
+  await assert.rejects(slowed.run(), /missing, unreadable, or outside/);
+  assert.equal(slowed.calls.length, 2);
+  assert.equal(slowed.calls[1].timeout, 1800);
+
+  const cancelled = make(200, false);
+  await assert.rejects(cancelled.run(), /Image preview ended/);
+  assert.equal(cancelled.calls.length, 1);
+
+  const expired = make(3500, true);
+  await assert.rejects(expired.run(), /Image preview ended/);
+  assert.equal(expired.calls.length, 1);
 });
