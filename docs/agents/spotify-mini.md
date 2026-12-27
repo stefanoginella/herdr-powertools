@@ -43,7 +43,7 @@ Only the chosen app is asked and commanded. `syncTransport()` notices another ch
 
 ## Where it opens
 
-`openPanel()` opens the player as a popup right above the status row, its right end over the status block's: `statusEdge()` adds the fixed widths after the block in its row, and `playerPlace()` turns that into a corner. An overlay's place is in the window's pixels and its size in those of zoom 1. It opens and closes at once, as every popup here. Herdr opens the overlay of `mod.json` for the shortcut and the palette, at the pointer: that copy draws nothing, closes itself, and opens the player or closes the open one (`handOver`). The copies share the module, so `opened` is the overlay of the open player, and `last` what any copy read last, for the player to open with the song in it. A state older than 25 seconds is not used.
+`openPanel()` opens the player as a popup right above the status row, its right end over the status block's: `statusEdge()` adds the fixed widths after the block in its row, and `playerPlace()` turns that into a corner. An overlay's place is in the window's pixels and its size in those of zoom 1. It opens and closes at once, as every popup here. Herdr opens the overlay of `mod.json` for the shortcut and the palette, at the pointer: that copy draws nothing, closes itself, and opens the player or closes the open one (`handOver`). The copies share the module, so `opened` is the overlay of the open player, and `last` what any copy read last, for the player to open with the song in it. A state older than 25 seconds is not used. A click on the song toggles it too: Herdr closes a popup as the mouse goes down beside it, so `pressSong()` notes that it was open, and the click does not open it again.
 
 ## Apple Music
 

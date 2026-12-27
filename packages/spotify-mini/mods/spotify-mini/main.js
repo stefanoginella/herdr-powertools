@@ -32,7 +32,7 @@ async function ask(app, command, ...args) {
 let boundKeys = null;
 // The copies of a mod share its module, and so the overlay of the open player and what any copy last
 // read, for a player to open with the song in it. Memory only.
-let opened = null, last = {};
+let opened = null, closedAt = 0, last = {};
 // The status row's copy reads at least this often. An older state may be of another song.
 const FRESH_MS = 25000;
 function bindMenuKeys(cx) {
@@ -267,7 +267,22 @@ export default class SpotifyMini extends View {
 
   closePanel() { if (this.overlay) closeOverlay(this.overlay); }
 
-  async close() { if (this.overlay && opened === this.overlay) opened = null; }
+  async close() {
+    if (!this.overlay || opened !== this.overlay) return;
+    opened = null;
+    closedAt = Date.now();
+  }
+
+  // A click on the song opens the player, and closes the one there is. Herdr closes a popup as the
+  // mouse goes down beside it, so the click that follows has to know that it was open then.
+  pressSong() { this.wasOpen = Boolean(opened) || Date.now() - closedAt < 150; }
+
+  clickSong() {
+    const wasOpen = this.wasOpen ?? Boolean(opened);
+    this.wasOpen = undefined;
+    if (opened) closeOverlay(opened);
+    else if (!wasOpen) this.openPanel();
+  }
 
   openLikeMenu(track, at, allowToggle = false) {
     if (!enabled() || !this.mac || chosen().heart !== "menu" || !track?.startsWith("spotify:track:")) return;

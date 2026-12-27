@@ -8,7 +8,7 @@ The preview shows the 5:34 version from *Stray Feathers*. [Listen to Stargazer o
 
 ## Playback and Like
 
-The status bar keeps the track, artist, Previous, Play/Pause, Next and Like visible while playing **and while paused**. The equalizer at the left animates during playback and stays still on pause. Long text scrolls slowly beside the controls. It eases into motion, slows to a stop and rests for two seconds at each end. Click the equalizer or track to open the player right above it. When Spotify closes or has no track, the resting equalizer opens the player. Hide Names changes the status text and tooltip to “Spotify.”
+The status bar keeps the track, artist, Previous, Play/Pause, Next and Like visible while playing **and while paused**. The equalizer at the left animates during playback and stays still on pause. Long text scrolls slowly beside the controls. It eases into motion, slows to a stop and rests for two seconds at each end. Click the equalizer or track to open the player right above it, and again to close it. When Spotify closes or has no track, the resting equalizer opens the player. Hide Names changes the status text and tooltip to “Spotify.”
 
 Turn off **Music player** in **[Power Tools Settings](powertools-settings.md) → Features** to remove the status item, close the player and stop listening for playback changes. The current helper can finish. The shortcut and palette entry tell you where to turn it back on. Spotify itself keeps playing and your pins stay saved. On other platforms the panel says **Requires macOS**. Without the package, the status bar leaves the space free.
 

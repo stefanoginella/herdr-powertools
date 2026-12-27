@@ -194,7 +194,7 @@ export function statusBar(v, t, hidden, cx) {
   if (!v.mac) return bar;
   const open = h_flex().id("open-spotify-mini").h_full().min_w(0).flex_1().items_center().gap(6).px(3).rounded(4)
     .cursor_pointer().role("button").accessibility_label("Open " + title + "…")
-    .hover(h => h.bg(t.hover)).on_click(() => v.openPanel()).child(playingMark(s.playing, t.muted, isDark(t.chrome) ? bright : darker));
+    .hover(h => h.bg(t.hover)).on_mouse_down("left", () => v.pressSong()).on_click(() => v.clickSong()).child(playingMark(s.playing, t.muted, isDark(t.chrome) ? bright : darker));
   if (s.running && s.track) {
     const song = hidden ? name : [s.track.title, s.track.artist].filter(Boolean).join(" · ") || name;
     open.tooltip(song + " — Open player…").child(div().flex_1().min_w(0)

@@ -837,6 +837,28 @@ test("the shortcut opens the player, and closes the one there is", async () => {
   assert.equal(overlays.length, 2);
 });
 
+test("a click on the song opens the player, and the next one closes it", async () => {
+  const { v, copy, overlays, closed } = music();
+  const click = async (down = () => {}) => { v.pressSong(); await down(); v.clickSong(); };
+  await click();
+  assert.equal(overlays.length, 1);
+  // Herdr closes the popup on the press, before or after the song hears of it.
+  const first = copy({ overlay: "p1", player: true });
+  await click(() => first.close());
+  assert.equal(overlays.length, 1);
+  await copy({ overlay: "p2", player: true }).close();
+  await click();
+  assert.equal(overlays.length, 1);
+  // Or it leaves the popup open.
+  const third = copy({ overlay: "p3", player: true });
+  await click();
+  assert.deepEqual([overlays.length, closed], [1, ["p3"]]);
+  await third.close();
+  v.control.constructor("const now = Date.now; Date.now = () => now() + 1000")();
+  await click();
+  assert.equal(overlays.length, 2);
+});
+
 test("the player opens with what was read last, unless that is old", async () => {
   const { v, cx, copy, calls, state } = controlHarness();
   Object.assign(v, { app: PLAYERS.spotify, block: undefined, coverRequest: null });
