@@ -180,7 +180,7 @@ class CheckUi(unittest.TestCase):
         guide = (DOCS / "agents/design.md").read_text(encoding="utf-8")
         part = lambda title: re.search(rf"^## {title}\n(.*?)(?=^## )", guide, re.S | re.M)[1]
         sizes = {float(n) for n in re.findall(r"^\| ([\d.]+) \|", part("Text sizes"), re.M)}
-        self.assertEqual(sizes - set(ui.SCALE), {8.5, 14, 20, 22})
+        self.assertEqual(sizes - set(ui.SCALE), {8.5, 14, 20})
         self.assertLessEqual({size for some in ui.FILE_SIZES.values() for size in some}, sizes)
         self.assertEqual(set(ui.SCALE) - sizes, set())
         files = {f"{mod}/{file}" for mod, names in re.findall(r"`([\w-]+)`: ((?:`\w[\w-]*\.js`(?:, )?)+)", part("Colors"))

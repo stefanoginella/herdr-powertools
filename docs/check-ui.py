@@ -28,7 +28,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 KINDS = ("deliberate", "baseline", "open")
 
-# "Text sizes" of the guide. A size it gives to a few texts only (8.5, 14, 20, 22, the headline's 17 to
+# "Text sizes" of the guide. A size it gives to a few texts only (8.5, 14, 20, the headline's 17 to
 # 22) is not here: it is in FILE_SIZES, or the place that has it is an exception.
 SCALE = (10, 10.5, 11, 11.5, 11.8, 12, 12.5, 12.8, 13, 13.5, 15, 16)
 # The sizes that it gives to the texts of one file.

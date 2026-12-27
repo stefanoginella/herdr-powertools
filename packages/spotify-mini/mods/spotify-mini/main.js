@@ -1,18 +1,16 @@
 import { View, div } from "gpui-kit";
 import { InputState, SliderState } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, keys, layout, layoutOptions, nextCommand, notify, openOverlay, props, readTextFile, run, setShared, settings, shared, theme, window, writeTextFile } from "herdr";
+import { appHome, checking, closeOverlay, exec, keys, layout, layoutOptions, nextCommand, notify, openOverlay, props, readTextFile, run, settings, shared, theme, window, writeTextFile } from "herdr";
 import * as fs from "fs/promises";
 import { platform } from "os";
 import { pinPlaylist, readPins } from "./pins.js";
-import { RIM, clearArea, coverAsset, hasStatus, statusEdge, statusWidth } from "./display.js";
+import { coverAsset, hasStatus, playerPlace, statusEdge, statusWidth } from "./display.js";
 import { chosenPlayer } from "./players.js";
-import { likedSongMenu, panel, risingPanel, statusBar } from "./views.js";
+import { PLAYER_SIZE, likedSongMenu, panel, statusBar } from "./views.js";
 
 const MOD = "spotify-mini";
 const enabled = () => (shared("powertools.features") ?? layoutOptions()).spotify_mini !== false;
 const chosen = () => chosenPlayer(shared("powertools.features"));
-// Counts the players that rose from the status row: only the newest stays open.
-const RISEN = "spotify-mini.risen";
 const directory = () => appHome() + "/data/" + MOD;
 const pinFile = () => directory() + "/playlists.json";
 const message = e => String(e?.message ?? e);
@@ -32,8 +30,11 @@ async function ask(app, command, ...args) {
 // Tab does nothing in the heart's menu. Herdr's own Tab goes through the stops of the whole window, so the
 // keyboard would go to the player's buttons under the menu, and a binding runs before on_key_down.
 let boundKeys = null;
-// What the copies of this mod last read, so that a player opens with the song in it. Memory only.
-let last = {};
+// The copies of a mod share its module, and so the overlay of the open player and what any copy last
+// read, for a player to open with the song in it. Memory only.
+let opened = null, last = {};
+// The status row's copy reads at least this often. An older state may be of another song.
+const FRESH_MS = 25000;
 function bindMenuKeys(cx) {
   const version = JSON.stringify(keys());
   if (version === boundKeys) return;
@@ -54,10 +55,9 @@ export default class SpotifyMini extends View {
     const localOS = platform();
     this.mac = localOS === "darwin" || localOS === "macos";
     this.app = chosen();
-    // Apple Music's player rises from the status row. Herdr opens the dialog of mod.json for the
-    // shortcut and the palette, and that copy only hands over to one that rises.
-    this.risen = p.risen;
-    if (this.app.library && this.overlay && !this.risen && !p.likeMenu && !checking()) {
+    // Herdr opens the overlay of mod.json for the shortcut and the palette, at the pointer. That copy
+    // draws nothing, and opens the player in its place or closes the one there is.
+    if (this.overlay && !p.player && !p.likeMenu && !checking()) {
       this.handOver = true;
       return;
     }
@@ -83,13 +83,14 @@ export default class SpotifyMini extends View {
       this.volume.on("release", (v, cx) => { this.dragVolume = null; this.control("volume", cx, Number(v)); });
     }
     if (checking() || !enabled()) return;
-    if (this.risen) {
-      if (last.app === this.app) Object.assign(this, { player: last.player ?? {}, library: last.library ?? null });
+    if (!this.block) {
+      opened = this.overlay;
+      if (last.app === this.app) {
+        if (Date.now() - last.at < FRESH_MS) this.player = last.player;
+        this.library = last.library ?? null;
+      }
       this.loadCover(cx, this.player.track?.art);
       this.volume.set_value(this.player.volume ?? 0);
-      this.rise(cx);
-    }
-    if (!this.block) {
       this.focus.focus();
       cx.spawn(async cx => {
         try {
@@ -166,6 +167,9 @@ export default class SpotifyMini extends View {
     this.app ??= app;
     if (this.app !== app) {
       this.app = app;
+      // A command the old app hasn't answered holds up nothing of the new one.
+      this.sending = null;
+      this.pressed = null;
       this.requests.length = 0;
       this.playIntent = null;
       this.player = {};
@@ -196,7 +200,7 @@ export default class SpotifyMini extends View {
     if (intent && (!state.running || state.error || (state.track && state.track.id !== intent.track)))
       this.playIntent = null;
     this.player = this.playIntent ? { ...state, playing: this.playIntent.playing } : state;
-    last = { ...(last.app === app ? last : null), app, player: this.player };
+    last = { ...(last.app === app ? last : null), app, player: this.player, at: Date.now() };
     if (this.volume && this.dragVolume == null) this.volume.set_value(state.volume ?? 0);
     if (this.block) {
       const width = statusWidth(state);
@@ -206,7 +210,7 @@ export default class SpotifyMini extends View {
       }
     } else {
       this.loadCover(cx, state.track?.art);
-      if (app.library && state.running && !this.libraryRead) this.loadLibrary(cx);
+      if (app.playlists === "library" && state.running && !this.libraryRead) this.loadLibrary(cx);
     }
     cx.notify();
     return state;
@@ -250,46 +254,16 @@ export default class SpotifyMini extends View {
 
   openPanel() {
     if (!enabled()) return;
-    if (chosen().library) this.openRisen();
-    else run("mod.open", { name: MOD });
+    const at = playerPlace(globalThis.window?.viewport_size?.(), settings()?.zoom, statusEdge(layout()), PLAYER_SIZE);
+    openOverlay({ mod: MOD, kind: "popup", at, ...PLAYER_SIZE, props: { player: true } });
   }
 
-  area() { return clearArea(globalThis.window?.viewport_size?.(), settings()?.zoom); }
+  closePanel() { if (this.overlay) closeOverlay(this.overlay); }
 
-  // The overlay is the whole window but for its rim, and draws nothing beside the player, so that
-  // the player can spring past its size and a click anywhere else lets it sink.
-  openRisen() {
-    const risen = (Number(shared(RISEN)) || 0) + 1;
-    setShared(RISEN, risen);
-    openOverlay({ mod: MOD, kind: "popup", frame: "none", at: { x: RIM, y: RIM }, ...this.area(), props: { risen } });
-  }
-
-  // A spring runs when its target changes, so the player is drawn small once first.
-  rise(cx) {
-    this.up = false;
-    cx.spawn(async cx => {
-      await cx.sleep(16);
-      if (this.sinking) return;
-      this.up = true;
-      cx.notify();
-    });
-  }
-
-  closePanel(cx) {
-    if (!this.overlay) return;
-    if (!this.risen || !cx) { closeOverlay(this.overlay); return; }
-    if (this.sinking) return;
-    this.sinking = true;
-    this.up = false;
-    cx.notify();
-    cx.spawn(async cx => {
-      await cx.sleep(260);
-      closeOverlay(this.overlay);
-    });
-  }
+  async close() { if (this.overlay && opened === this.overlay) opened = null; }
 
   openLikeMenu(track, at, allowToggle = false) {
-    if (!enabled() || !this.mac || !track?.startsWith("spotify:track:")) return;
+    if (!enabled() || !this.mac || chosen().heart !== "menu" || !track?.startsWith("spotify:track:")) return;
     openOverlay({
       mod: MOD, kind: "popup", at, width: 242, height: allowToggle ? 74 : 43,
       props: { likeMenu: { track, allowToggle, inPlayer: !this.block } },
@@ -298,7 +272,7 @@ export default class SpotifyMini extends View {
 
   toggleLikedSong(cx) {
     const menu = this.likeMenu;
-    if (!enabled() || !this.mac || this.desktopAction || !menu?.allowToggle || !menu.track?.startsWith("spotify:track:")) return;
+    if (!enabled() || !this.mac || chosen().heart !== "menu" || this.desktopAction || !menu?.allowToggle || !menu.track?.startsWith("spotify:track:")) return;
     this.desktopAction = "toggle-liked-song";
     cx.notify();
     cx.spawn(async () => {
@@ -314,7 +288,7 @@ export default class SpotifyMini extends View {
     if (!enabled() || !this.mac) return;
     this.syncTransport();
     const s = this.player;
-    if (command === "like" && !this.app.library) {
+    if (command === "like" && this.app.heart === "menu") {
       this.openLikeMenu(value ?? s.track?.id);
       return;
     }
@@ -338,11 +312,12 @@ export default class SpotifyMini extends View {
         return;
       }
       this.desktopAction = command;
+      const app = this.app;
       cx.notify();
       cx.spawn(async cx => {
         try {
-          await ask(this.app, command, ...args);
-        } catch (e) { if (enabled()) notify({ title: this.app.name, body: message(e), level: "warning" }); }
+          await ask(app, command, ...args);
+        } catch (e) { if (enabled() && chosen() === app) notify({ title: app.name, body: message(e), level: "warning" }); }
         finally { this.desktopAction = null; cx.notify(); }
       });
       return;
@@ -360,7 +335,7 @@ export default class SpotifyMini extends View {
     } else if (command === "volume") {
       this.player = { ...s, volume: value };
       this.volume?.set_value(value);
-      if (this.risen) this.showVolume(cx);
+      if (!this.block) this.showVolume(cx);
     } else if (command !== "like") {
       this.playIntent = null;
     }
@@ -375,7 +350,8 @@ export default class SpotifyMini extends View {
 
   drain(cx) {
     if (this.sending) return;
-    this.sending = true;
+    // Choosing another app takes this away, and with it what the old one still answers.
+    const turn = this.sending = {};
     cx.spawn(async cx => {
       while (this.requests.length && enabled()) {
         const generation = this.generation;
@@ -386,14 +362,17 @@ export default class SpotifyMini extends View {
           await ask(request.app, request.command, ...request.args);
         } catch (e) {
           if (!enabled()) break;
-          if (generation !== this.syncTransport()) continue;
+          const now = this.syncTransport();
+          if (this.sending !== turn) return;
+          if (generation !== now) continue;
           if (request.intent && this.playIntent === request.intent) this.playIntent = null;
           notify({ title: request.app.name, body: message(e), level: "warning" });
         }
         this.syncTransport();
+        if (this.sending !== turn) return;
       }
       this.pressed = null;
-      this.sending = false;
+      this.sending = null;
       if (!enabled()) {
         this.requests.length = 0;
         this.playIntent = null;
@@ -433,7 +412,7 @@ export default class SpotifyMini extends View {
   }
 
   openUri(uri, cx) {
-    if (!enabled() || !this.mac) return;
+    if (!enabled() || !this.mac || chosen().id !== "spotify") return;
     cx.spawn(async () => {
       try {
         const result = await exec("open", ["-b", "com.spotify.client", uri]);
@@ -443,7 +422,7 @@ export default class SpotifyMini extends View {
     });
   }
 
-  // Apple Music's player shows the volume in the place of the elapsed time, for as long as it is used.
+  // The player shows the volume in the place of the elapsed time, for as long as it is used.
   showVolume(cx) {
     this.volumeUntil = Date.now() + 3000;
     cx.notify();
@@ -518,7 +497,7 @@ export default class SpotifyMini extends View {
     const key = e.keystroke;
     if (key === "escape") {
       if (this.editing) this.endEdit(cx);
-      else this.closePanel(cx);
+      else this.closePanel();
     } else if (this.editing) return;
     else if (key === "up" || key === "down") {
       this.control(key === "up" ? "louder" : "quieter", cx);
@@ -530,6 +509,16 @@ export default class SpotifyMini extends View {
     cx.stop_propagation();
   }
 
+  closeSoon(cx) {
+    if (!this.overlay || this.closing || checking()) return;
+    this.closing = true;
+    cx.spawn(async cx => {
+      await cx.sleep(0);
+      this.closePanel();
+      if (this.disabled) notify({ title: "Music player is off", body: "Turn it on in Power Tools Settings → Features." });
+    });
+  }
+
   render(cx) {
     if (this.handOver) {
       cx.spawn(async cx => {
@@ -537,19 +526,13 @@ export default class SpotifyMini extends View {
         if (!this.handOver) return;
         this.handOver = false;
         closeOverlay(this.overlay);
-        if (enabled()) this.openRisen();
+        if (opened) closeOverlay(opened);
+        else this.openPanel();
       });
       return div().size_0();
     }
     if (!enabled() || this.disabled) {
-      if (this.overlay && !this.closing && !checking()) {
-        this.closing = true;
-        cx.spawn(async cx => {
-          await cx.sleep(0);
-          this.closePanel();
-          if (this.disabled) notify({ title: "Music player is off", body: "Turn it on in Power Tools Settings → Features." });
-        });
-      }
+      this.closeSoon(cx);
       return div().size_0();
     }
     if (!this.likeMenu) this.syncTransport();
@@ -558,13 +541,10 @@ export default class SpotifyMini extends View {
       this.start(cx);
     });
     const t = theme();
-    if (this.likeMenu) return likedSongMenu(this, t);
-    if (this.block) return statusBar(this, t, shared("names.hidden") === true, cx);
-    if (!this.risen) return panel(this, t);
-    if (!this.sinking && (shared(RISEN) !== this.risen || !this.app.library)) cx.spawn(async cx => {
-      await cx.sleep(0);
-      this.closePanel(cx);
-    });
-    return risingPanel(this, this.area(), statusEdge(layout()));
+    if (this.likeMenu) {
+      if (chosen().heart !== "menu") this.closeSoon(cx);
+      return likedSongMenu(this, t);
+    }
+    return this.block ? statusBar(this, t, shared("names.hidden") === true, cx) : panel(this, t);
   }
 }

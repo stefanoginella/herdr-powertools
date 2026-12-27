@@ -56,10 +56,13 @@ export function statusEdge(tree) {
   return edge;
 }
 
-// Herdr keeps a popup this far from the edges of the window. A popup's width and height are px, and
-// its mod has to be given the height too: the frame is only as tall as what the mod draws.
-export const RIM = 8;
-export const clearArea = (viewport, zoom) => ({
-  width: Math.max(400, (viewport?.width ?? 1280) / (zoom || 1) - 2 * RIM),
-  height: Math.max(300, (viewport?.height ?? 800) / (zoom || 1) - 2 * RIM),
-});
+// The top left corner of a player of `size` right above the status row, its right end over the status
+// block's. An overlay's place is in the window's own pixels, and its size in those of zoom 1.
+export function playerPlace(viewport, zoom, edge, size) {
+  const z = zoom || 1;
+  return {
+    x: Math.max(0, (viewport?.width ?? 1280) - ((edge ?? 12) + size.width) * z),
+    y: Math.max(0, (viewport?.height ?? 800) - (STATUS_ROW + 6 + size.height) * z),
+  };
+}
+const STATUS_ROW = 28;

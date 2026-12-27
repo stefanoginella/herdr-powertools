@@ -3,17 +3,19 @@ import { h_flex, v_flex, Slider, SliderTrack, SliderIndicator, SliderThumb } fro
 
 import { keys, settings, window } from "herdr";
 import * as C from "./controls.js";
-import { RIM, scrollDistance } from "./display.js";
+import { scrollDistance } from "./display.js";
 import { formatShortcut } from "./shortcut.js";
 
 const GREEN = "#1ed760";
 // The green of the playing mark on a light status row, where GREEN has a contrast of 1.7 to 1.
 const DARKER_GREEN = "#169c46";
-// The player's own colors, by the names a theme gives them. The whole dialog has them, under every theme.
-const PLAYER = {
+// The player's own colors, by the names a theme gives them. The whole player has them, under every theme:
+// one set for each app of players.js. `mark`: the playing mark on a dark status row, and on a light one.
+const SPOTIFY = {
   foreground: "#f5fff6", muted: "#b6c8bf", dim: "#b6c8bf", accent: GREEN, ansi1: "#ff9b9b", blocked: "#ff9b9b",
   popover: "#1b3328", background: "#101b17", hover: "#2f4237", selected: "#3b4b43", border: "#3b4b43", input: "#435b4b",
   ink: "#082412", // on the accent
+  mark: [GREEN, DARKER_GREEN],
 };
 // Apple Music's player: a dark one with Music's red.
 const RED = "#ff5a73", DARKER_RED = "#d42c4b";
@@ -21,18 +23,21 @@ const MUSIC = {
   foreground: "#fbf4f6", muted: "#c3b3b9", dim: "#c3b3b9", accent: RED, ansi1: "#ffb09b", blocked: "#ffb09b",
   popover: "#241c21", background: "#241c21", hover: "#3a2d34", selected: "#47373f", border: "#47373f", input: "#594650",
   ink: "#2a0a12",
+  mark: [RED, DARKER_RED],
 };
+const COLORS = { spotify: SPOTIFY, apple_music: MUSIC };
+const colorsOf = app => COLORS[app?.id] ?? SPOTIFY;
 // Whether a color of the theme is a dark one. settings().dark says what the system or the person asks for,
 // and one theme can be set for light and dark alike.
 const isDark = color => [299, 587, 114].reduce((sum, weight, i) => sum + weight * parseInt(color?.slice(1 + 2 * i, 3 + 2 * i), 16), 0) < 128000;
 // A text field keeps the theme's colors for its cursor, its placeholder and what is selected in it, and a
 // mod can't change them. Under a light theme they need a light field with dark text.
-const fieldColors = t => isDark(t.foreground) ? { ...PLAYER, foreground: PLAYER.background, background: PLAYER.foreground } : PLAYER;
+const fieldColors = (t, own) => isDark(t.foreground) ? { ...own, foreground: own.background, background: own.foreground } : own;
 const STATUS_SCROLL_PAUSE_MS = 2000;
 const file = name => "mods/spotify-mini/" + name + ".svg";
 const icon = (name, size) => svg(file(name)).size(size).flex_none();
 const label = (text, size, color) => div().min_w(0).truncate().text_size(size).text_color(color).child(text);
-const canLike = (v, s) => v.app?.library ? typeof s.track?.liked === "boolean" : Boolean(s.track?.id?.startsWith("spotify:track:"));
+const canLike = (v, s) => v.app?.heart === "favorite" ? typeof s.track?.liked === "boolean" : Boolean(s.track?.id?.startsWith("spotify:track:"));
 const likeTip = "Save song in Spotify · Right-click for like / unlike";
 // A key as Herdr's own labels write it ("ctrl-cmd-p": "⌃⌘P"). `mac` is the view's: the local OS.
 function globalChord(command, bindings, mac) {
@@ -120,16 +125,16 @@ function button(t, id, title, action, { glyph, size = 24, primary = false, disab
 
 function controls(v, t, small) {
   const s = v.player;
-  const library = v.app?.library, liked = Boolean(library && s.track?.liked);
+  const favorite = v.app?.heart === "favorite", liked = Boolean(favorite && s.track?.liked);
   const group = h_flex().items_center().gap(small ? 1 : 6).flex_none();
   const items = [
     ["previous", "previous", "Previous track", "left", !s.running],
     ["toggle", s.playing ? "pause" : "play", s.playing ? "Pause" : "Play", "space", false],
     ["next", "next", "Next track", "right", !s.running],
-    ["like", liked ? "like-filled" : "like", !library ? likeTip : liked ? "Remove from favorites" : "Add to favorites", "l", !canLike(v, s)],
+    ["like", liked ? "like-filled" : "like", !favorite ? likeTip : liked ? "Remove from favorites" : "Add to favorites", "l", !canLike(v, s)],
   ];
   // It evens the heart out on the other side, so Play is in the middle.
-  if (library && !small) group.child(button(t, "volume", v.volumeShown ? "Hide volume" : "Volume (" + ["up", "down"].map(k => formatShortcut(k, v.mac)).join(" / ") + ")", cx => v.toggleVolume(cx),
+  if (!small) group.child(button(t, "volume", v.volumeShown ? "Hide volume" : "Volume (" + ["up", "down"].map(k => formatShortcut(k, v.mac)).join(" / ") + ")", cx => v.toggleVolume(cx),
     { glyph: "volume", size: 36, pressed: v.volumeShown, press: toPlayer(v), name: "Volume", disabled: !v.mac || !s.running }));
   const bindings = keys();
   for (const [cmd, glyph, tip, localKey, disabled] of items) {
@@ -142,16 +147,16 @@ function controls(v, t, small) {
       cx => v.control(action, cx, cmd === "like" ? s.track.id : undefined), {
       glyph, disabled: !v.mac || disabled, pressed: v.pressed === cmd || v.desktopAction === cmd,
       status: small, press: toPlayer(v), name: tip, size: cmd === "toggle" ? 46 : 36, primary: !small && cmd === "toggle",
-      onRightClick: cmd === "like" && !library ? at => v.openLikeMenu(s.track.id, at, true) : undefined,
+      onRightClick: cmd === "like" && !favorite ? at => v.openLikeMenu(s.track.id, at, true) : undefined,
     });
-    if (cmd === "like" && liked) el.text_color(small && !isDark(t.chrome) ? DARKER_RED : RED);
+    if (cmd === "like" && liked) el.text_color(colorsOf(v.app).mark[small && !isDark(t.chrome) ? 1 : 0]);
     group.child(el);
   }
   return group;
 }
 
 export function likedSongMenu(v, theme) {
-  const t = v.likeMenu.inPlayer ? PLAYER : theme;
+  const t = v.likeMenu.inPlayer ? SPOTIFY : theme;
   const rows = [["open-track", "Open song in Spotify to save", cx => v.openUri(v.likeMenu.track, cx)]];
   if (v.likeMenu.allowToggle)
     rows.push(["toggle-liked-song", v.desktopAction ? "Sending shortcut…" : "Toggle like / unlike", cx => v.toggleLikedSong(cx)]);
@@ -183,8 +188,8 @@ export function likedSongMenu(v, theme) {
 
 export function statusBar(v, t, hidden, cx) {
   const s = v.player;
-  const { name, title, library } = v.app ?? { name: "Spotify", title: "Spotify Mini" };
-  const [bright, darker] = library ? [RED, DARKER_RED] : [GREEN, DARKER_GREEN];
+  const { name, title } = v.app ?? { name: "Spotify", title: "Spotify Mini" };
+  const [bright, darker] = colorsOf(v.app).mark;
   const bar = h_flex().size_full().min_w(0).px(3).items_center().bg(t.chrome);
   if (!v.mac) return bar;
   const open = h_flex().id("open-spotify-mini").h_full().min_w(0).flex_1().items_center().gap(6).px(3).rounded(4)
@@ -216,160 +221,108 @@ function volume(v, t) {
     .child(div().w(36).text_right().text_size(11).text_color(t.muted).child(level + "%"));
 }
 
-function pinList(v, t, field) {
-  const area = v_flex().flex_1().min_h(0).gap(6);
-  if (v.editing) {
-    area.child(C.field(field, v.nameField, { error: v.pinWrong === "name" })).child(C.field(field, v.linkField, { error: v.pinWrong === "link" }))
-      .child(h_flex().gap(4).justify_end()
-        .child(button(t, "cancel", "Cancel", cx => v.endEdit(cx), { text: "Cancel", disabled: v.saving }))
-        .child(button(t, "save", "Save pinned playlist", cx => v.savePin(cx), { text: "Save pin", primary: true, press: toPlayer(v), disabled: v.saving })));
-  } else {
-    const list = v_flex().id("pins").w_full().flex_1().min_h(0).overflow_y_scrollbar();
-    const hues = ["#2b594b", "#61455b", "#635035", "#355269", "#564a70"];
-    for (const pin of v.pins) {
-      const color = hues[parseInt(pin.id.slice(-4), 36) % hues.length];
-      list.child(h_flex().items_center().h(39).flex_none().gap(6)
-        .child(h_flex().id("pin-" + pin.id).h_full().flex_1().min_w(0).gap(10).px(3).items_center()
-          .rounded(5).cursor_pointer().hover(h => h.bg(t.hover)).tooltip("Open " + pin.name + " in Spotify")
-          .on_click((_e, cx) => v.openUri("spotify:playlist:" + pin.id, cx))
-          .child(h_flex().size(29).flex_none().rounded(4).bg(color).text_color("#ffffff").items_center().justify_center().child(icon("playlist", 16)))
-          .child(label(pin.name, 13, t.foreground).font_medium()))
-        .child(button(t, "remove-" + pin.id, "Unpin " + pin.name, cx => v.updatePins(cx, pins => pins.filter(p => p.id !== pin.id)),
-          { text: "−", name: "Unpin " + pin.name, press: toPlayer(v), disabled: v.saving })));
-    }
-    if (!v.pins.length) list.child(C.message(t, "Pin a playlist with its Spotify share link"));
-    area.child(list);
-  }
-  if (v.pinError) area.child(div().text_size(12).text_color(t.ansi1).child(v.pinError));
-  return area;
-}
-
 function clock(seconds) {
   const whole = Math.max(0, Math.floor(seconds || 0));
   return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0");
 }
 
-function playingMark(playing, restingColor = PLAYER.muted, green = GREEN) {
+function playingMark(playing, restingColor, color) {
   const bars = h_flex().flex_none().gap(2).h(13).items_end();
   for (const [i, height] of [7, 12, 9].entries()) {
-    bars.child(div().id("beat-" + i).w(2).h(height).rounded(1).bg(playing ? green : restingColor)
+    bars.child(div().id("beat-" + i).w(2).h(height).rounded(1).bg(playing ? color : restingColor)
       .when(playing, el => el.loop("height", { from: 3, to: height, period: 700 + i * 190 })));
   }
   return bars;
 }
 
-export function panel(v, t) {
-  const s = v.player, track = s.track;
-  const status = !v.mac ? "Requires macOS" : s.error ? "Unavailable" : s.playing ? "Now playing" :
-    track ? "Paused" : s.running ? "Idle" : s.running === false ? "Spotify closed" : "Connecting";
-  const title = track?.title || "Spotify Mini";
-  const subtitle = track?.artist || s.error || (s.running === false ? "Press Play to resume in Spotify" : "");
-  const root = v_flex().id("spotify-panel").size_full().min_h(0).bg(PLAYER.popover).text_color(PLAYER.foreground)
+// ---- the player
+
+const PLAYLIST = 32;
+// The list is three playlists tall and scrolls.
+export const PLAYER_SIZE = { width: 340, height: 268 + 3 * PLAYLIST };
+
+function playlistRow(t, id, name, tip, action) {
+  return h_flex().id(id).h(PLAYLIST).flex_1().min_w(0).gap(9).px(6).items_center().rounded(8).cursor_pointer()
+    .role("button").accessibility_label(tip).tooltip(tip).hover(h => h.bg(t.hover)).on_click((_e, cx) => action(cx))
+    .child(icon("playlist", 14).text_color(t.accent)).child(label(name, 12.5, t.foreground));
+}
+const playlistList = () => v_flex().id("playlist-rows").w_full().flex_1().min_h(0).overflow_y_scrollbar();
+
+// The playlists of the person's library, which the helper lists.
+function libraryList(v, t) {
+  const list = playlistList();
+  const { playlists = [], error } = v.library ?? {};
+  for (const p of playlists) list.child(h_flex().flex_none().child(playlistRow(t, "playlist-" + p.id, p.name, "Play " + p.name, cx => v.control("play-playlist", cx, p.id))));
+  if (error) list.child(C.message(t, error, true));
+  else if (!playlists.length) list.child(C.message(t, v.player.running === false ? "Open " + v.app.name + " to see your playlists" : v.library ? "No playlists" : ""));
+  return list;
+}
+
+// The playlists a person pinned by their links, for an app that doesn't list its own.
+function pinList(v, t, field) {
+  if (v.editing) {
+    return v_flex().flex_1().min_h(0).gap(6)
+      .child(C.field(field, v.nameField, { error: v.pinWrong === "name" })).child(C.field(field, v.linkField, { error: v.pinWrong === "link" }))
+      .child(h_flex().gap(6).items_center()
+        .child(label(v.pinError || "", 11, t.ansi1).flex_1().when(Boolean(v.pinError), el => el.tooltip(v.pinError)))
+        .child(button(t, "cancel", "Cancel", cx => v.endEdit(cx), { text: "Cancel", disabled: v.saving }))
+        .child(button(t, "save", "Save pinned playlist", cx => v.savePin(cx), { text: "Save pin", primary: true, press: toPlayer(v), disabled: v.saving })));
+  }
+  const list = playlistList();
+  if (v.pinError) list.child(C.message(t, v.pinError, true));
+  for (const pin of v.pins) {
+    list.child(h_flex().items_center().flex_none().gap(6)
+      .child(playlistRow(t, "pin-" + pin.id, pin.name, "Open " + pin.name + " in Spotify", cx => v.openUri("spotify:playlist:" + pin.id, cx)))
+      .child(button(t, "remove-" + pin.id, "Unpin " + pin.name, cx => v.updatePins(cx, pins => pins.filter(p => p.id !== pin.id)),
+        { text: "−", name: "Unpin " + pin.name, press: toPlayer(v), disabled: v.saving })));
+  }
+  if (!v.pins.length && !v.pinError) list.child(C.message(t, "Pin a playlist with its Spotify share link"));
+  return list;
+}
+
+function elapsed(v, t) {
+  // The row keeps its place without a length, which a radio station doesn't have.
+  const track = v.player.track, timed = track?.duration > 0;
+  const fraction = timed ? Math.min(1, Math.max(0, (track.position || 0) / track.duration)) : 0;
+  return h_flex().flex_none().gap(8).items_center().h(24)
+    .child(label(timed ? clock(track.position) : "–:––", 10, t.muted))
+    .child(div().flex_1().min_w(0).h(3).rounded(2).bg(t.input).child(div().w((fraction * 100) + "%").h_full().rounded(2).bg(t.accent)))
+    .child(label(timed ? clock(track.duration) : "–:––", 10, t.muted));
+}
+
+// The player of every app. `theme` is only for what Herdr draws in the fields of the pin form.
+export function panel(v, theme) {
+  const app = v.app, t = colorsOf(app), s = v.player, track = s.track, pins = app.playlists === "pins";
+  const title = track?.title || app.title;
+  const subtitle = !v.mac ? "Requires macOS" : s.error || track?.artist ||
+    (track ? "" : s.running === false ? "Press Play to open " + app.name : s.running ? "Nothing playing" : "Connecting…");
+  const info = v_flex().flex_1().min_w(0).gap(4).child(marquee(v, "player-title", title, 16, t.foreground, { bold: true }));
+  if (track && !s.error) info.child(marquee(v, "player-artist", subtitle, 12.5, t.muted));
+  else info.child(div().text_size(12).text_color(s.error ? t.ansi1 : t.muted).child(subtitle));
+  if (track?.album && track.album !== title) info.child(label(track.album, 11, t.dim).tooltip(track.album));
+  const sleeve = v.cover ? image(v.cover) : image("mods/spotify-mini/record.svg");
+  const foot = h_flex().h(28).flex_none().items_center().justify_end().gap(4);
+  if (app.logo) foot.child(image(app.logo).w(70).h(19).flex_none()).child(div().flex_1());
+  for (const { id, tip, text, uri, command } of app.links) {
+    foot.child(button(t, id, tip, cx => uri ? v.openUri(uri, cx) : command ? v.control(command, cx) : v.openApp(),
+      { glyph: "open", text, press: toPlayer(v), disabled: !v.mac }));
+  }
+  return v_flex().id("music-player").w(PLAYER_SIZE.width).h(PLAYER_SIZE.height).px(18).pt(16).pb(8).gap(10).rounded(9).bg(t.popover).text_color(t.foreground)
     .track_focus(v.focus).on_key_down((e, cx) => v.key(e, cx))
-    // Herdr binds Escape to overlay.close in every dialog, and a binding runs before
+    // Herdr binds Escape to overlay.close in every overlay, and a binding runs before
     // on_key_down: taking that command is what ends the edit and keeps the player open.
     .when(Boolean(v.editing), el => el.on_action("overlay.close", (_e, cx) => {
       cx.stop_propagation();
       v.endEdit(cx);
-    }));
-  const head = h_flex().h(46).flex_none().px(17).gap(10).items_center().bg("#101512")
-    .child(image("mods/spotify-mini/spotify-logo.svg").w(84).h(23).flex_none())
-    .child(div().flex_1()).child(playingMark(s.playing)).child(label(status, 11, s.error ? PLAYER.ansi1 : PLAYER.muted))
-    .child(C.esc(PLAYER, cx => v.editing ? v.endEdit(cx) : v.closePanel()));
-  const info = v_flex().flex_1().min_w(0).gap(5)
-    .child(marquee(v, "player-title", title, 22, PLAYER.foreground, { bold: true }));
-  if (subtitle) info.child(track ? marquee(v, "player-artist", subtitle, 14, "#cee6d6") :
-    div().text_size(12).text_color(s.error ? PLAYER.ansi1 : PLAYER.muted).child(subtitle));
-  if (track?.album && track.album !== title) info.child(label(track.album, 11, "#a8c0af").tooltip(track.album));
-  const sleeve = v.cover ? image(v.cover) : image("mods/spotify-mini/record.svg");
-  const hero = v_flex().flex_none().px(18).py(12).gap(10).bg(PLAYER.popover)
-    .child(h_flex().gap(17).items_center().child(sleeve.size(88).flex_none().rounded(4)).child(info));
-  if (track?.duration > 0) {
-    const fraction = Math.min(1, Math.max(0, (track.position || 0) / track.duration));
-    hero.child(h_flex().gap(8).items_center().h(13)
-      .child(label(clock(track.position), 10, "#cee6d6"))
-      .child(div().flex_1().min_w(0).h(3).rounded(2).bg("#435b4b")
-        .child(div().w((fraction * 100) + "%").h_full().rounded(2).bg("#b8e7c6")))
-      .child(label(clock(track.duration), 10, "#cee6d6")));
-  }
-  const deck = h_flex().h(62).flex_none().px(18).gap(16).items_center().bg(PLAYER.background)
-    .child(controls(v, PLAYER, false));
-  if (s.running) deck.child(div().flex_1().min_w(0).child(volume(v, PLAYER)));
-  return root.child(head).child(hero).child(deck)
-    .child(v_flex().flex_1().min_h(0).px(18).pt(10).pb(5).gap(6)
-      .child(h_flex().h(28).items_center().justify_between().child(label("Pinned playlists", 14, PLAYER.foreground).font_semibold())
-        .when(!v.editing, el => el.child(button(PLAYER, "new-pin", "Pin a playlist", cx => v.editPin(cx), { text: "+ Pin", press: toPlayer(v) }))))
-      .child(pinList(v, PLAYER, fieldColors(t))))
-    .child(h_flex().h(38).px(10).items_center().justify_between().border_t(1).border_color(PLAYER.border)
-      .child(button(PLAYER, "search", "Open search in Spotify", cx => v.openUri("spotify:search", cx), { glyph: "open", text: "Spotify search", press: toPlayer(v), disabled: !v.mac }))
-      .child(button(PLAYER, "playlists", "Open playlists in Spotify", cx => v.control("playlists", cx), { glyph: "open", text: "My playlists", press: toPlayer(v), disabled: !v.mac })));
-}
-
-// ---- Apple Music's player, which rises from the status row
-
-const WIDE = 340, START = 150;
-// The list is three playlists tall and scrolls. The rest of the player is 244 px.
-const PLAYLIST = 32, TALL = 244 + 3 * PLAYLIST;
-// The springs of a drop let go: it goes a little past its size and comes back. On the way down it hardly does.
-const RISE = { response: 360, damping: 0.65 }, SINK = { response: 320, damping: 0.82 };
-const DROPS = [[14, 8], [34, 14], [58, 18]];
-
-function playlistRows(v, t) {
-  const list = v_flex().id("playlists").w_full().flex_1().min_h(0).overflow_y_scrollbar();
-  const { playlists = [], error } = v.library ?? {};
-  for (const p of playlists) {
-    list.child(h_flex().id("playlist-" + p.id).h(PLAYLIST).flex_none().gap(9).px(6).items_center().rounded(8).cursor_pointer()
-      .role("button").accessibility_label("Play " + p.name).hover(h => h.bg(t.hover))
-      .on_click((_e, cx) => v.control("play-playlist", cx, p.id))
-      .child(icon("playlist", 14).text_color(t.accent)).child(label(p.name, 12.5, t.foreground)));
-  }
-  if (error) list.child(C.message(t, error, true));
-  else if (!playlists.length) list.child(C.message(t, v.player.running === false ? "Open Music to see your playlists" : v.library ? "No playlists" : ""));
-  return list;
-}
-
-function musicPlayer(v) {
-  const t = MUSIC, s = v.player, track = s.track;
-  const title = track?.title || "Apple Music";
-  const subtitle = !v.mac ? "Requires macOS" : track?.artist || s.error || (s.running === false ? "Press Play to open Music" : s.running ? "Nothing playing" : "Connecting…");
-  const info = v_flex().flex_1().min_w(0).gap(4).child(marquee(v, "player-title", title, 16, t.foreground, { bold: true }))
-    .child(track ? marquee(v, "player-artist", subtitle, 12.5, t.muted) : div().text_size(12).text_color(s.error ? t.ansi1 : t.muted).child(subtitle));
-  if (track?.album && track.album !== title) info.child(label(track.album, 11, t.dim).tooltip(track.album));
-  const sleeve = v.cover ? image(v.cover) : image("mods/spotify-mini/record.svg");
-  const body = v_flex().w(WIDE).h(TALL).flex_none().px(18).pt(18).pb(14).gap(12)
-    .child(h_flex().flex_none().gap(14).items_center().child(sleeve.size(76).flex_none().rounded(10)).child(info)
-      .child(playingMark(s.playing, t.muted, RED)));
-  // The row keeps its place without a length, which a radio station doesn't have.
-  const timed = track?.duration > 0, fraction = timed ? Math.min(1, Math.max(0, (track.position || 0) / track.duration)) : 0;
-  body.child(v.volumeShown && s.running ? volume(v, t).flex_none() : h_flex().flex_none().gap(8).items_center().h(24)
-    .child(label(timed ? clock(track.position) : "–:––", 10, t.muted))
-    .child(div().flex_1().min_w(0).h(3).rounded(2).bg(t.input).child(div().w((fraction * 100) + "%").h_full().rounded(2).bg(t.accent)))
-    .child(label(timed ? clock(track.duration) : "–:––", 10, t.muted)));
-  body.child(h_flex().flex_none().justify_center().child(controls(v, t, false)));
-  return body.child(v_flex().flex_1().min_h(0).gap(4)
-    .child(h_flex().h(26).flex_none().items_center().justify_between().child(label("Playlists", 12.5, t.muted).font_semibold())
-      .child(button(t, "open-music", "Open Music", () => v.openApp(), { glyph: "open", text: "Open Music", press: toPlayer(v), disabled: !v.mac })))
-    .child(playlistRows(v, t)));
-}
-
-export function risingPanel(v, area, edge) {
-  const up = v.up === true, motion = v.sinking ? SINK : RISE;
-  const player = div().id("music-shell").flex_none().overflow_hidden().rounded(22).bg(MUSIC.popover).shadow_xl()
-    .w(up ? WIDE : START).spring("width", motion).h(up ? TALL : 0).spring("height", motion)
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .child(h_flex().w_full().justify_center().child(div().id("music-body").flex_none()
-      .opacity(up ? 1 : 0).transition("opacity", { duration: up ? 180 : 110, delay: up ? 70 : 0, easing: "ease-out" }).child(musicPlayer(v))));
-  // The middle of the upper edge leads the corners by a few px on the way, as a drop does, and is
-  // level with them at rest: narrower drops behind the player, as tall, each a little faster.
-  const drops = DROPS.map(([inset, faster]) => div().id("music-drop-" + inset).flex_none().rounded(40).bg(MUSIC.popover)
-    .w((up ? WIDE : START) - 2 * inset).spring("width", motion).h(up ? TALL : 0)
-    .spring("height", { ...motion, response: motion.response - faster }));
-  const place = el => div().absolute().bottom(34 - RIM).right((edge ?? 12) - RIM).w(WIDE).h(TALL + 60)
-    .child(h_flex().size_full().items_end().justify_center().child(el));
-  return div().id("music-window").w(area.width).h(area.height).relative().text_color(MUSIC.foreground).track_focus(v.focus)
-    .on_key_down((e, cx) => v.key(e, cx))
-    // Herdr's Escape would take the player away at once.
-    .on_action("overlay.close", (_e, cx) => { cx.stop_propagation(); v.closePanel(cx); })
-    .on_mouse_down("left", (_e, cx) => v.closePanel(cx))
-    .children([...drops, player].map(place));
+    }))
+    .child(h_flex().flex_none().gap(14).items_center().child(sleeve.size(76).flex_none().rounded(8)).child(info)
+      .child(playingMark(s.playing, t.muted, t.mark[0])))
+    .child(v.volumeShown && s.running ? volume(v, t).flex_none() : elapsed(v, t))
+    .child(h_flex().flex_none().justify_center().child(controls(v, t, false)))
+    .child(v_flex().flex_1().min_h(0).gap(4)
+      .child(h_flex().h(26).flex_none().items_center().justify_between()
+        .child(label(pins ? "Pinned playlists" : "Playlists", 12.5, t.muted).font_semibold())
+        .when(pins && !v.editing, el => el.child(button(t, "new-pin", "Pin a playlist", cx => v.editPin(cx), { text: "+ Pin", press: toPlayer(v) }))))
+      .child(pins ? pinList(v, t, fieldColors(theme, t)) : libraryList(v, t)))
+    .child(foot);
 }

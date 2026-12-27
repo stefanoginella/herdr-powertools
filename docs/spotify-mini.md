@@ -8,7 +8,7 @@ The preview shows the 5:34 version from *Stray Feathers*. [Listen to Stargazer o
 
 ## Playback and Like
 
-The status bar keeps the track, artist, Previous, Play/Pause, Next and Like visible while playing **and while paused**. The equalizer at the left animates during playback and stays still on pause. Long text scrolls slowly beside the controls. It eases into motion, slows to a stop and rests for two seconds at each end. Click the equalizer or track to open the player. When Spotify closes or has no track, the resting equalizer opens the player. Hide Names changes the status text and tooltip to “Spotify.”
+The status bar keeps the track, artist, Previous, Play/Pause, Next and Like visible while playing **and while paused**. The equalizer at the left animates during playback and stays still on pause. Long text scrolls slowly beside the controls. It eases into motion, slows to a stop and rests for two seconds at each end. Click the equalizer or track to open the player right above it. When Spotify closes or has no track, the resting equalizer opens the player. Hide Names changes the status text and tooltip to “Spotify.”
 
 Turn off **Music player** in **[Power Tools Settings](powertools-settings.md) → Features** to remove the status item, close the player and stop listening for playback changes. The current helper can finish. The shortcut and palette entry tell you where to turn it back on. Spotify itself keeps playing and your pins stay saved. On other platforms the panel says **Requires macOS**. Without the package, the status bar leaves the space free.
 
@@ -22,7 +22,7 @@ The middle column works anywhere in the active Herdr window while Spotify Mini i
 
 | Action | Anywhere in Herdr | In the player |
 |---|---|---|
-| Open or close the player | Ctrl+Cmd+M | Escape closes |
+| Open or close the player | Ctrl+Cmd+M | Escape, or a click beside it, closes |
 | Play or pause | Ctrl+Cmd+P | Space |
 | Previous / next | Ctrl+Cmd+Left / Right | Left / Right |
 | Lower / raise volume by 10 points | Ctrl+Cmd+Down / Up | Down / Up |
@@ -30,7 +30,7 @@ The middle column works anywhere in the active Herdr window while Spotify Mini i
 
 Hover over a status button for its configured shortcut. The global bindings live in `keys.json`.
 
-The player shows album art, album name, elapsed time, track length and a volume slider. Long titles and artist names scroll independently. The sleeve shows a record while artwork is unavailable. The playback keys apply while browsing the player. Letters, spaces and arrow keys in the pin form edit your text. Escape closes the form first, then the player.
+The player shows album art, album name, elapsed time and track length. The speaker, or Up and Down, shows the volume slider in the place of the time. It goes away after three seconds without use. Long titles and artist names scroll independently. The sleeve shows a record while artwork is unavailable. The playback keys apply while browsing the player. Letters, spaces and arrow keys in the pin form edit your text. Escape closes the form first, then the player.
 
 ## Pinned playlists
 
@@ -38,7 +38,9 @@ The player shows album art, album name, elapsed time, track length and a volume 
 2. In the mini-player, select **+ Pin**, enter a name, paste the link and select **Save pin**. A Spotify playlist URI also works.
 3. Click the saved name to open that playlist in Spotify. Use **−** to unpin it. Pinning the same link with another name updates its existing entry.
 
-**Spotify search** opens search in the desktop app. **My playlists** takes you to Spotify's playlists view. Saved pins live in `data/spotify-mini/playlists.json` on this Mac. Git ignores that directory. The mod stores the display names and playlist IDs and discards sharing parameters.
+The list shows three pins and scrolls.
+
+**Search** opens search in the desktop app. **My playlists** takes you to Spotify's playlists view. Saved pins live in `data/spotify-mini/playlists.json` on this Mac. Git ignores that directory. The mod stores the display names and playlist IDs and discards sharing parameters.
 
 The Mac app’s scripting interface provides the current track and playback controls. It exposes no playlist collection, and the tested desktop app exposed no playlist links in its Playlists accessibility view.
 
@@ -48,8 +50,7 @@ Opening the player can download the current album cover from Spotify’s image C
 
 Choose **Apple Music** under **[Power Tools Settings](powertools-settings.md) → Features → Music app** to control Apple's Music app in the same place, with the same shortcuts. Spotify is the choice at first. The status bar changes at once, and nothing is sent to the other app.
 
-- The player rises from the status bar, just above the song, and sinks back with Escape or a click beside it.
-- The speaker, or Up and Down, shows the volume in the place of the elapsed time. It goes away after three seconds without use.
+- The player is the same one, in Music's red.
 - The heart shows whether the song is a favorite. Clicking it, Ctrl+Cmd+L or L in the player adds or removes the favorite. A radio station has none.
 - **Playlists** lists your own playlists and those you added from Apple Music. The list shows three and scrolls. Click one to play it. Music's own smart playlists are left out.
 - The cover comes from the Music app, not from the network. The eight newest stay in `data/spotify-mini/art/`.

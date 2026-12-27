@@ -4,8 +4,8 @@ import vm from "node:vm";
 import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 import { readFileSync } from "node:fs";
 import { pinPlaylist, playlistId, readPins } from "./pins.js";
-import { RIM, clearArea, coverAsset, hasStatus, scrollDistance, statusEdge, statusWidth } from "./display.js";
-import { chosenPlayer } from "./players.js";
+import { coverAsset, hasStatus, playerPlace, scrollDistance, statusEdge, statusWidth } from "./display.js";
+import { PLAYERS, chosenPlayer } from "./players.js";
 
 test("pausing keeps the transport visible while a closed or empty player folds to its launcher", () => {
   const state = { running: true, track: { id: "spotify:track:demo" } };
@@ -258,9 +258,11 @@ function controlHarness(options = {}, shared = () => null) {
   const calls = [], warnings = [], tasks = [], overlays = [], closed = [], ran = [];
   const track = { id: "spotify:track:" + id };
   const state = { ok: true, running: true, playing: true, volume: 60, track };
+  const given = {};
   const viewType = vm.runInNewContext(viewScript + "\nSpotifyMini", {
-    View: class {}, shared: k => k === "powertools.features" ? options : shared(k), layoutOptions: () => ({}), appHome: () => "/demo", statusWidth, coverAsset, chosenPlayer, RIM, clearArea, settings: () => ({}), run: (name, args) => ran.push([name, args]),
-    setShared: (key, value) => { options[key] = value; }, layout: () => ({}),
+    View: class {}, shared: k => k === "powertools.features" ? options : shared(k), layoutOptions: () => ({}), appHome: () => "/demo", statusWidth, coverAsset, chosenPlayer, playerPlace, statusEdge, PLAYER_SIZE: { width: 340, height: 364 }, checking: () => false, theme: () => ({}), props: () => given.props, platform: () => "darwin", readTextFile: async () => null, readPins, fs: { exists: async () => false },
+    nextCommand: () => new Promise(() => {}), SliderState: { new: () => ({ on() {}, set_value() {} }) }, div: () => ({ size_0() {} }), window: () => ({}), settings: () => ({}), run: (name, args) => ran.push([name, args]),
+    layout: () => ({}),
     openOverlay: overlay => overlays.push(overlay),
     closeOverlay: id => closed.push(id),
     notify: n => warnings.push(n.body),
@@ -269,8 +271,9 @@ function controlHarness(options = {}, shared = () => null) {
       reply: (result = { ok: true }) => resolve({ code: 0, stdout: JSON.stringify(result) }) })),
   });
   const v = Object.assign(new viewType(), { mac: true, block: "spotify-status", player: state, requests: [], generation: 0, revision: 0, observed: 0 });
-  const cx = { notify() {}, async sleep() {}, spawn(fn) { tasks.push(fn(cx)); } };
-  return { v, cx, calls, tasks, warnings, state, overlays, closed, ran };
+  const cx = { notify() {}, async sleep() {}, spawn(fn) { tasks.push(fn(cx)); }, focus_handle: () => ({ focus() {} }) };
+  const copy = props => { given.props = props; const own = new viewType(); own.init(null, cx); return own; };
+  return { v, cx, copy, calls, tasks, warnings, state, overlays, closed, ran };
 }
 
 test("the primary heart only offers to open the track, even on repeated presses", async () => {
@@ -468,8 +471,7 @@ test("the old queue expires even if no input follows re-enable", async () => {
 });
 
 test("Escape ends the edit of a pin before it closes the player, and a press on a button gives the player its keys", () => {
-  const actions = new Map(), presses = new Map();
-  let esc;
+  const actions = new Map(), presses = new Map(), acts = new Map();
   const element = () => {
     const el = new Proxy({}, { get: (_, method) => (a, b) => {
       if (method === "on_action") actions.set(a, b);
@@ -480,10 +482,10 @@ test("Escape ends the edit of a pin before it closes the player, and a press on 
   };
   const { panel } = functionsFrom(new URL("./views.js", import.meta.url), { div: element, h_flex: element, v_flex: element,
     svg: element, image: element, C: { field: element, message: element, hasKeyboard: () => keyboard === "field",
-      control: (_t, id, _action, o) => { presses.set(id, o.press); return element(); }, esc: (_t, action) => { esc = action; return element(); } }, keys: () => [], settings: () => ({}), scrollDistance, formatShortcut: () => "" }, ["panel"]);
+      control: (_t, id, action, o) => { presses.set(id, o.press); acts.set(id, action); return element(); } }, keys: () => [], settings: () => ({}), scrollDistance, formatShortcut: () => "" }, ["panel"]);
   const { v, cx, closed } = controlHarness();
   let keyboard;
-  Object.assign(v, { player: {}, marquees: new Map(), pins: [], focus: { focus() { keyboard = "player"; } } });
+  Object.assign(v, { app: PLAYERS.spotify, player: {}, marquees: new Map(), pins: [], focus: { focus() { keyboard = "player"; } } });
   const taken = () => { actions.clear(); panel(v, {}); return actions.get("overlay.close"); };
   assert.equal(taken(), undefined);
   v.editing = true;
@@ -493,7 +495,7 @@ test("Escape ends the edit of a pin before it closes the player, and a press on 
   keyboard = "elsewhere";
   presses.get("next")();
   assert.equal(keyboard, "player");
-  // In the pin form a field that has the keyboard keeps it, and "Esc" ends the form as the key does.
+  // In the pin form a field that has the keyboard keeps it, and "Cancel" ends the form as Escape does.
   v.editing = true;
   v.overlay = "o1";
   keyboard = "field";
@@ -503,11 +505,8 @@ test("Escape ends the edit of a pin before it closes the player, and a press on 
   keyboard = "elsewhere";
   presses.get("next")();
   assert.equal(keyboard, "player");
-  esc(cx);
+  acts.get("cancel")(cx);
   assert.deepEqual([v.editing, closed.length], [false, 0]);
-  taken();
-  esc(cx);
-  assert.deepEqual(closed, ["o1"]);
 });
 
 const LIGHT = { foreground: "#1b1b1e", chrome: "#f1f1ee" }, DARK = { foreground: "#eeeeef", chrome: "#101114" };
@@ -527,28 +526,28 @@ function painted() {
     return el;
   };
   const slider = { new: element };
-  const C = { hasKeyboard: () => false, esc: t => { seen.controls.set("esc", t); return element(); }, message: (t, text) => { seen.texts[text] = { ink: t.dim }; return element(); },
+  const C = { hasKeyboard: () => false, message: (t, text, error) => { seen.texts[text] = { ink: error ? t.ansi1 : t.dim }; return element(); },
     field: (t, _state, o) => { seen.fields.push({ ...t, error: o.error }); return element(); }, icon: element,
     control: (t, id, _action, o) => { seen.controls.set(id, t); o.hover(element()); return element(); } };
   const views = functionsFrom(new URL("./views.js", import.meta.url), { C, div: element, h_flex: element, v_flex: element, svg: element, image: element,
     Slider: slider, SliderTrack: slider, SliderIndicator: slider, SliderThumb: slider, keys: () => [], settings: () => ({}), window: () => ({}), scrollDistance, formatShortcut: () => "" },
   ["panel", "statusBar", "likedSongMenu"]);
   const { v, cx } = controlHarness();
-  Object.assign(v, { marquees: new Map(), focus: {}, pins: [{ id, name: "Quiet mornings" }] });
+  Object.assign(v, { app: PLAYERS.spotify, marquees: new Map(), focus: {}, pins: [{ id, name: "Quiet mornings" }] });
   return { ...seen, v, cx, draw: (name, ...args) => views[name](v, ...args), ink: text => seen.texts[text]?.ink };
 }
 
 test("the whole player has its own colors under every theme, in the pin form too", () => {
   const PLAYER_COLOR = /^#[0-9a-f]{6}$/;
-  for (const editing of [false, true]) {
+  for (const [app, accent, editing] of [["spotify", "#1ed760", false], ["spotify", "#1ed760", true], ["apple_music", "#ff5a73", false]]) {
     const p = painted();
-    Object.assign(p.v, { editing, pinError: "Paste a link." });
+    Object.assign(p.v, { app: PLAYERS[app], editing, pinError: "Paste a link." });
     // Every color of this theme would show, as "theme".
     p.draw("panel", new Proxy({}, { get: () => "theme" }));
     for (const color of p.colors) assert.match(color, PLAYER_COLOR);
     for (const [control, t] of p.controls) assert.match(t.accent, PLAYER_COLOR, control);
     // The border of the keyboard can be seen on the green buttons.
-    for (const [control, t] of p.controls) assert.equal(t.accent === "#1ed760", !["toggle", "save"].includes(control), control);
+    for (const [control, t] of p.controls) assert.equal(t.accent === accent, !["toggle", "save"].includes(control), control);
   }
 });
 
@@ -568,10 +567,10 @@ test("every error in the player is light red, and what is no error is not", () =
   const p = painted();
   Object.assign(p.v, { player: { error: "Spotify did not answer." }, pinError: "Paste a link." });
   p.draw("panel", LIGHT);
-  for (const text of ["Unavailable", "Spotify did not answer.", "Paste a link."]) assert.equal(p.ink(text), "#ff9b9b", text);
+  for (const text of ["Spotify did not answer.", "Paste a link."]) assert.equal(p.ink(text), "#ff9b9b", text);
   p.v.player = { running: false };
   p.draw("panel", LIGHT);
-  for (const text of ["Spotify closed", "Press Play to resume in Spotify"]) assert.equal(p.ink(text), "#b6c8bf", text);
+  assert.equal(p.ink("Press Play to open Spotify"), "#b6c8bf");
 });
 
 test("the playing mark is a darker green on a light status row, and the bright one in the player", () => {
@@ -766,47 +765,91 @@ test("choosing the other app drops the queue and the old app's answer, and liste
   assert.equal(v.listening, false);
 });
 
-test("queued presses go to the app they were made for only", async () => {
+test("choosing the other app drops the queue, and an old command that never answers holds up nothing", async () => {
   const options = {};
-  const { v, cx, calls, tasks } = controlHarness(options);
+  const { v, cx, calls, warnings, tasks } = controlHarness(options);
   v.control("next", cx);
   v.control("next", cx);
   options.music_player = "apple_music";
-  calls[0].reply();
+  v.syncTransport();
+  v.player = { running: true, playing: true, track: SONG, volume: 50 };
+  v.control("next", cx);
+  assert.deepEqual(calls.map(c => [c.helper, c.name]), [["macos.jxa", "next"], ["music.jxa", "next"]]);
+  // Spotify's late failure is not told, and does not end the new app's turn.
+  calls[0].reply({ ok: false, error: "Spotify is late." });
   await tick();
-  assert.deepEqual(calls.map(c => [c.helper, c.name]), [["macos.jxa", "next"], ["music.jxa", "state"]]);
-  calls[1].reply({ ok: true, running: false });
+  assert.deepEqual([warnings.length, calls.length, Boolean(v.sending)], [0, 2, true]);
+  calls[1].reply();
+  await tick();
+  assert.deepEqual([calls[2].helper, calls[2].name], ["music.jxa", "state"]);
+  calls[2].reply({ ok: true, running: false });
   await Promise.all(tasks);
+  assert.equal(calls.length, 3);
 });
 
-test("Spotify opens the dialog and Apple Music a player that rises, which sinks before it closes", async () => {
-  const spotify = controlHarness();
-  spotify.v.openPanel();
-  assert.equal(spotify.ran[0][0], "mod.open");
-  assert.equal(spotify.overlays.length, 0);
-  const { v, cx, overlays, closed, ran } = music();
-  v.openPanel();
-  assert.equal(ran.length, 0);
-  assert.equal(overlays[0].kind, "popup");
-  assert.deepEqual(clearArea({ width: 1470, height: 922 }, 2), { width: 719, height: 445 });
-  assert.equal(overlays[0].props.risen, 1);
-  Object.assign(v, { overlay: "o1", risen: 1 });
-  const tasks = [], slow = [];
-  const own = { notify() {}, sleep: () => new Promise(resolve => slow.push(resolve)), spawn(fn) { tasks.push(fn(own)); } };
-  v.rise(own);
-  assert.equal(v.up, false);
-  slow.shift()();
-  await tasks[0];
-  assert.equal(v.up, true);
-  v.closePanel(own);
-  v.closePanel(own);
-  assert.deepEqual([v.up, closed.length, slow.length], [false, 0, 1]);
-  slow.shift()();
-  await Promise.all(tasks);
-  assert.deepEqual(closed, ["o1"]);
+test("nothing of Spotify's own is sent while Apple Music is chosen", () => {
+  const { v, cx, calls, overlays } = music();
+  v.openUri("spotify:search", cx);
+  v.openLikeMenu("spotify:track:" + id, undefined, true);
+  v.likeMenu = { track: "spotify:track:" + id, allowToggle: true };
+  v.toggleLikedSong(cx);
+  assert.deepEqual([calls.length, overlays.length], [0, 0]);
 });
 
-test("the player rises over the status block, whatever follows the block in its row", () => {
+test("switched off, neither app is asked or commanded", () => {
+  for (const music_player of ["spotify", "apple_music"]) {
+    const { v, cx, calls, overlays } = controlHarness({ spotify_mini: false, music_player });
+    Object.assign(v, { app: PLAYERS[music_player], marquees: new Map() });
+    v.listen(cx);
+    v.refresh(cx);
+    v.openPanel();
+    v.openApp();
+    v.openUri("spotify:search", cx);
+    for (const command of ["toggle", "play", "pause", "previous", "next", "louder", "like", "playlists", "play-playlist"]) v.control(command, cx);
+    assert.deepEqual([calls.length, overlays.length], [0, 0], music_player);
+  }
+});
+
+test("both players open right above the song, at any zoom, and close at once", () => {
+  const size = { width: 340, height: 364 };
+  assert.deepEqual(playerPlace({ width: 1470, height: 923 }, 1, 92, size), { x: 1038, y: 525 });
+  assert.deepEqual(playerPlace({ width: 1470, height: 923 }, 1.5, 92, size), { x: 822, y: 326 });
+  assert.deepEqual(playerPlace({ width: 300, height: 200 }, 1, null, size), { x: 0, y: 0 });
+  for (const h of [controlHarness(), music()]) {
+    h.v.openPanel();
+    assert.deepEqual([h.overlays[0].kind, h.overlays[0].width, h.overlays[0].props.player], ["popup", 340, true]);
+    h.v.overlay = "o1";
+    h.v.closePanel();
+    assert.deepEqual(h.closed, ["o1"]);
+  }
+});
+
+test("the shortcut opens the player, and closes the one there is", async () => {
+  const { cx, copy, overlays, closed } = music();
+  const shortcut = async overlay => { copy({ overlay }).render(cx); await tick(); };
+  await shortcut("s1");
+  assert.deepEqual([overlays.length, closed], [1, ["s1"]]);
+  const player = copy({ overlay: "p1", player: true });
+  await shortcut("s2");
+  assert.deepEqual([overlays.length, closed], [1, ["s1", "s2", "p1"]]);
+  await player.close();
+  await shortcut("s3");
+  assert.equal(overlays.length, 2);
+});
+
+test("the player opens with what was read last, unless that is old", async () => {
+  const { v, cx, copy, calls, state } = controlHarness();
+  Object.assign(v, { app: PLAYERS.spotify, block: undefined, coverRequest: null });
+  const read = v.refresh(cx);
+  calls[0].reply(state);
+  await read;
+  assert.equal(copy({ overlay: "p1", player: true }).player.track.id, state.track.id);
+  // The mod runs in a context of its own, which has its own clock.
+  v.control.constructor("const now = Date.now; Date.now = () => now() + 60000")();
+  assert.equal(copy({ overlay: "p2", player: true }).player.track, undefined);
+});
+
+test("the player is over the status block, whatever follows the block in its row", () => {
   const block = (px, more) => ({ type: "block", size: { px }, ...more });
   const status = { content: { mod: "spotify-mini", props: { statusBlock: "spotify-status" } } };
   const tree = (...row) => ({ type: "row", children: [{ type: "column", children: [{ type: "row", children: row }] }] });
