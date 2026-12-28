@@ -125,7 +125,7 @@ function button(t, id, title, action, { glyph, size = 24, primary = false, disab
 
 function controls(v, t, small) {
   const s = v.player;
-  const favorite = v.app?.like === "favorite", liked = Boolean(favorite && s.track?.liked);
+  const favorite = v.app?.like === "favorite", liked = Boolean(favorite && v.liked());
   const group = h_flex().items_center().gap(small ? 1 : 6).flex_none();
   const items = [
     ["previous", "previous", "Previous track", "left", !s.running],

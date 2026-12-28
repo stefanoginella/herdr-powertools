@@ -71,6 +71,8 @@ function sleep(seconds) {
   $.NSRunLoop.currentRunLoop.runModeBeforeDate($.NSDefaultRunLoopMode, $.NSDate.dateWithTimeIntervalSinceNow(seconds));
 }
 
+// Hears of a change or of the end of the time, and asks the app nothing: it may be switched off or no longer
+// the chosen one by then. main.js knows, and reads the state itself.
 function wait(seconds) {
   let woke = null;
   ObjC.registerSubclass({
@@ -97,7 +99,7 @@ function wait(seconds) {
   if (woke && woke.includes("Launch")) sleep(2);
   // A Spotify that is quitting still answers as running for a moment.
   if (woke && woke.includes("Terminate")) return { ok: true, running: false, observed: Date.now() };
-  return read();
+  return { ok: true };
 }
 
 

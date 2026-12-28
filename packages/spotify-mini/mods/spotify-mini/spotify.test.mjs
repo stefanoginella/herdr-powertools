@@ -258,9 +258,9 @@ function controlHarness(options = {}, shared = () => null) {
   const calls = [], warnings = [], tasks = [], overlays = [], closed = [], ran = [];
   const track = { id: "spotify:track:" + id };
   const state = { ok: true, running: true, playing: true, volume: 60, track };
-  const given = {}, files = {};
+  const given = {}, files = {}, store = {};
   const viewType = vm.runInNewContext(viewScript + "\nSpotifyMini", {
-    View: class {}, shared: k => k === "powertools.features" ? options : shared(k), layoutOptions: () => ({}), appHome: () => "/demo", statusWidth, coverAsset, chosenPlayer, playerPlace, statusEdge, PLAYER_SIZE: { width: 340, height: 364 }, ScrollHandle: { new: () => ({}) }, checking: () => false, theme: () => ({}), props: () => given.props, platform: () => "darwin", readTextFile: async () => null, readPins, fs: { exists: async () => (files.checked?.(), false) },
+    View: class {}, shared: k => k === "powertools.features" ? options : store[k] ?? shared(k), setShared: (k, value) => { store[k] = value; }, layoutOptions: () => ({}), appHome: () => "/demo", statusWidth, coverAsset, chosenPlayer, playerPlace, statusEdge, PLAYER_SIZE: { width: 340, height: 364 }, ScrollHandle: { new: () => ({}) }, checking: () => false, theme: () => ({}), props: () => given.props, platform: () => "darwin", readTextFile: async () => null, readPins, fs: { exists: async () => (files.checked?.(), false) },
     nextCommand: () => new Promise(() => {}), SliderState: { new: () => ({ on() {}, set_value() {} }) }, div: () => ({ size_0() {} }), window: () => ({}), settings: () => ({}), run: (name, args) => ran.push([name, args]),
     layout: () => ({}),
     openOverlay: overlay => overlays.push(overlay),
@@ -718,9 +718,10 @@ test("the star changes Music's favorite for the song it was drawn for, and follo
   v.control("like", cx, "0000000000000000");
   assert.equal(calls.length, 0);
   v.control("like", cx, SONG.id);
-  assert.equal(v.player.track.liked, true);
+  assert.equal(v.liked(), true);
   v.control("like", cx);
-  assert.equal(v.player.track.liked, false);
+  assert.equal(v.liked(), false);
+  await tick();
   assert.deepEqual([calls[0].helper, calls[0].name, ...calls[0].args], ["music.jxa", "like", SONG.id, "true"]);
   calls[0].reply();
   await tick();
@@ -731,12 +732,105 @@ test("the star changes Music's favorite for the song it was drawn for, and follo
   assert.equal(calls[2].name, "state");
   calls[2].reply({ ...v.player, track: { ...SONG, liked: true } });
   await Promise.all(tasks);
-  assert.equal(v.player.track.liked, true);
+  assert.equal(v.liked(), true);
   assert.equal(overlays.length, 0);
   // A radio station has no favorite.
   v.player = { ...v.player, track: { ...SONG, liked: null } };
   v.control("like", cx);
   assert.equal(calls.length, 3);
+});
+
+// The status row's copy and the open player, which each read the song for themselves.
+const twoCopies = (options = { music_player: "apple_music" }, shared) => {
+  const h = controlHarness(options, shared);
+  const player = { ok: true, running: true, playing: true, volume: 60, track: SONG, observed: Date.now() - 1000 };
+  const dialog = h.copy({ overlay: "p1", player: true });
+  h.calls.length = h.tasks.length = 0;
+  h.cx.sleep = tick;
+  Object.assign(h.v, { app: dialog.app, player });
+  Object.assign(dialog, { player, listening: false });
+  return { ...h, dialog, player };
+};
+const likes = calls => calls.filter(c => c.name === "like").map(c => c.args[1]);
+
+test("the shortcut and then L in the player add the favorite and take it away, in that order", async () => {
+  const { v, dialog, cx, calls, player } = twoCopies();
+  v.control("like", cx);
+  // The player shows it before it has read the song again.
+  assert.deepEqual([dialog.player.track.liked, dialog.liked()], [false, true]);
+  dialog.control("like", cx);
+  assert.deepEqual([v.liked(), dialog.liked()], [false, false]);
+  await tick();
+  // The second helper starts when the first one is done.
+  assert.deepEqual(likes(calls), ["true"]);
+  calls.find(c => c.name === "like").reply();
+  await tick();
+  await tick();
+  assert.deepEqual(likes(calls), ["true", "false"]);
+  calls.filter(c => c.name === "like")[1].reply();
+  await tick();
+  assert.deepEqual([v.liked(), dialog.liked()], [false, false]);
+  // A newer reading counts again: the favorite may have been changed in Music.
+  dialog.player = { ...player, track: { ...SONG, liked: true }, observed: Date.now() + 1000 };
+  assert.equal(dialog.liked(), true);
+});
+
+test("a favorite Music refused, one of another song and one from before a switch show nowhere", async () => {
+  let generation = 0;
+  const { v, dialog, cx, calls } = twoCopies(undefined, key => key === "spotify-mini.generation" ? generation : null);
+  v.control("like", cx);
+  await tick();
+  dialog.player = { ...dialog.player, track: { ...SONG, id: "0".repeat(16) } };
+  assert.equal(dialog.liked(), false);
+  dialog.player = { ...dialog.player, track: SONG };
+  assert.equal(dialog.liked(), true);
+  calls[0].reply({ ok: false, error: "Music did not change the favorite." });
+  await tick();
+  assert.equal(dialog.liked(), false);
+  v.sending = null;
+  v.control("like", cx);
+  assert.equal(dialog.liked(), true);
+  generation++;
+  assert.equal(dialog.liked(), false);
+});
+
+test("a favorite that waits for its turn is not sent once the other app is chosen", async () => {
+  const options = { music_player: "apple_music" };
+  const { v, dialog, cx, calls } = twoCopies(options);
+  v.control("like", cx);
+  dialog.control("like", cx);
+  await tick();
+  options.music_player = "spotify";
+  calls[0].reply();
+  await tick();
+  assert.deepEqual(likes(calls), ["true"]);
+});
+
+test("a player that closes with its favorite under way holds up the next one only for a moment", async () => {
+  const { v, dialog, cx, calls } = twoCopies();
+  dialog.control("like", cx);
+  await tick();
+  // Herdr ends the tasks of a closed copy, so the answer never comes.
+  await dialog.close();
+  v.control("like", cx);
+  assert.equal(v.liked(), false);
+  await tick();
+  await tick();
+  assert.deepEqual(likes(calls), ["true"]);
+  v.control.constructor("const now = Date.now; Date.now = () => now() + 3500")();
+  await tick();
+  await tick();
+  assert.deepEqual(likes(calls), ["true", "false"]);
+});
+
+test("a favorite still in the queue of a player that closes is not shown any more", async () => {
+  const { v, dialog, cx, calls } = twoCopies();
+  dialog.control("next", cx);
+  dialog.control("like", cx);
+  assert.equal(v.liked(), true);
+  await dialog.close();
+  assert.equal(v.liked(), false);
+  assert.deepEqual(likes(calls), []);
 });
 
 test("Music's favorite is a star, filled when it is one, and Spotify keeps its heart", () => {
@@ -778,6 +872,62 @@ test("choosing the other app drops the queue and the old app's answer, and liste
   calls[3].reply(state);
   await Promise.all(tasks);
   assert.equal(v.listening, false);
+});
+
+test("after its wait an app is read only while it is the chosen one and switched on", async () => {
+  for (const [helper, other] of [["macos.jxa", "apple_music"], ["music.jxa", "spotify"]]) for (const change of ["none", "off", "other", "and back"]) {
+    const options = { music_player: other === "spotify" ? "apple_music" : "spotify" };
+    let generation = 0;
+    const { v, cx, calls, state } = controlHarness(options, () => generation);
+    v.marquees = new Map();
+    v.listen(cx);
+    calls[0].reply(state);
+    await tick();
+    assert.deepEqual([calls[1].helper, calls[1].name], [helper, "wait"]);
+    if (change === "off") options.spotify_mini = false;
+    if (change === "other") options.music_player = other;
+    if (change === "and back") generation += 2;
+    // Of a change and of its timeout the wait says the same.
+    calls[1].reply();
+    await tick();
+    const after = calls.slice(2).filter(c => c.helper === helper).map(c => c.name);
+    assert.deepEqual(after, { none: ["state"], off: [], other: [], "and back": ["wait"] }[change], helper + " " + change);
+    if (change !== "none") continue;
+    calls[2].reply(state);
+    await tick();
+    assert.equal(calls[3].name, "wait");
+    // An app that closed is not asked.
+    calls[3].reply({ ok: true, running: false });
+    await tick();
+    assert.deepEqual([v.player.running, calls[4].name], [false, "wait"]);
+  }
+});
+
+test("a helper's wait asks the app nothing, whatever ends it", () => {
+  for (const [file, note] of [["macos.jxa", "spotify:"], ["music.jxa", "music:"]]) for (const end of ["note", "timeout", "launch", "quit"]) {
+    let now = 0, methods, asked = 0;
+    const bundle = file === "macos.jxa" ? "com.spotify.client" : "com.apple.Music";
+    const app = name => methods["app:"].implementation({ name, userInfo: { objectForKey: () => ({ bundleIdentifier: bundle }) } });
+    const center = { addObserverSelectorNameObject() {} };
+    const names = { NSWorkspaceDidLaunchApplicationNotification: "DidLaunch", NSWorkspaceDidTerminateApplicationNotification: "DidTerminate" };
+    const waiter = { alloc: { init: {} } };
+    const ctx = vm.createContext({ Date: { now: () => now }, Application() { asked++; return {}; },
+      ObjC: { import() {}, unwrap: s => s, registerSubclass(c) { methods = c.methods; } },
+      $: Object.assign(() => null, names, { SpotifyModWaiter: waiter, MusicModWaiter: waiter,
+        NSWorkspace: { sharedWorkspace: { notificationCenter: center } }, NSDistributedNotificationCenter: { defaultCenter: center },
+        NSRunningApplication: { runningApplicationsWithBundleIdentifier() { asked++; return { count: "0" }; } },
+        NSDate: { dateWithTimeIntervalSinceNow: s => s }, NSRunLoop: { currentRunLoop: { runModeBeforeDate(_mode, seconds) {
+          now += Math.max(1, seconds * 1000);
+          if (now < 3000) return;
+          if (end === "note") methods[note].implementation();
+          if (end === "launch") app("DidLaunch");
+          if (end === "quit") app("DidTerminate");
+        } } } }) });
+    vm.runInContext(readFileSync(new URL("./" + file, import.meta.url), "utf8"), ctx);
+    const answer = JSON.parse(ctx.run(["wait"]));
+    assert.deepEqual([answer.ok, answer.running, asked], [true, end === "quit" ? false : undefined, 0], file + " " + end);
+    assert.equal(now >= 20000, end === "timeout");
+  }
 });
 
 test("choosing the other app drops the queue, and an old command that never answers holds up nothing", async () => {
