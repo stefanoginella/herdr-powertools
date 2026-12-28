@@ -718,9 +718,9 @@ test("the star changes Music's favorite for the song it was drawn for, and follo
   v.control("like", cx, "0000000000000000");
   assert.equal(calls.length, 0);
   v.control("like", cx, SONG.id);
-  assert.equal(v.liked(), true);
+  assert.equal(v.latest("liked"), true);
   v.control("like", cx);
-  assert.equal(v.liked(), false);
+  assert.equal(v.latest("liked"), false);
   await tick();
   assert.deepEqual([calls[0].helper, calls[0].name, ...calls[0].args], ["music.jxa", "like", SONG.id, "true"]);
   calls[0].reply();
@@ -732,7 +732,7 @@ test("the star changes Music's favorite for the song it was drawn for, and follo
   assert.equal(calls[2].name, "state");
   calls[2].reply({ ...v.player, track: { ...SONG, liked: true } });
   await Promise.all(tasks);
-  assert.equal(v.liked(), true);
+  assert.equal(v.latest("liked"), true);
   assert.equal(overlays.length, 0);
   // A radio station has no favorite.
   v.player = { ...v.player, track: { ...SONG, liked: null } };
@@ -757,9 +757,9 @@ test("the shortcut and then L in the player add the favorite and take it away, i
   const { v, dialog, cx, calls, player } = twoCopies();
   v.control("like", cx);
   // The player shows it before it has read the song again.
-  assert.deepEqual([dialog.player.track.liked, dialog.liked()], [false, true]);
+  assert.deepEqual([dialog.player.track.liked, dialog.latest("liked")], [false, true]);
   dialog.control("like", cx);
-  assert.deepEqual([v.liked(), dialog.liked()], [false, false]);
+  assert.deepEqual([v.latest("liked"), dialog.latest("liked")], [false, false]);
   await tick();
   // The second helper starts when the first one is done.
   assert.deepEqual(likes(calls), ["true"]);
@@ -769,10 +769,10 @@ test("the shortcut and then L in the player add the favorite and take it away, i
   assert.deepEqual(likes(calls), ["true", "false"]);
   calls.filter(c => c.name === "like")[1].reply();
   await tick();
-  assert.deepEqual([v.liked(), dialog.liked()], [false, false]);
+  assert.deepEqual([v.latest("liked"), dialog.latest("liked")], [false, false]);
   // A newer reading counts again: the favorite may have been changed in Music.
   dialog.player = { ...player, track: { ...SONG, liked: true }, observed: Date.now() + 1000 };
-  assert.equal(dialog.liked(), true);
+  assert.equal(dialog.latest("liked"), true);
 });
 
 test("a favorite Music refused, one of another song and one from before a switch show nowhere", async () => {
@@ -781,17 +781,17 @@ test("a favorite Music refused, one of another song and one from before a switch
   v.control("like", cx);
   await tick();
   dialog.player = { ...dialog.player, track: { ...SONG, id: "0".repeat(16) } };
-  assert.equal(dialog.liked(), false);
+  assert.equal(dialog.latest("liked"), false);
   dialog.player = { ...dialog.player, track: SONG };
-  assert.equal(dialog.liked(), true);
+  assert.equal(dialog.latest("liked"), true);
   calls[0].reply({ ok: false, error: "Music did not change the favorite." });
   await tick();
-  assert.equal(dialog.liked(), false);
+  assert.equal(dialog.latest("liked"), false);
   v.sending = null;
   v.control("like", cx);
-  assert.equal(dialog.liked(), true);
+  assert.equal(dialog.latest("liked"), true);
   generation++;
-  assert.equal(dialog.liked(), false);
+  assert.equal(dialog.latest("liked"), false);
 });
 
 test("a favorite that waits for its turn is not sent once the other app is chosen", async () => {
@@ -806,6 +806,71 @@ test("a favorite that waits for its turn is not sent once the other app is chose
   assert.deepEqual(likes(calls), ["true"]);
 });
 
+test("play/pause and the volume go on from the last press in either copy, for both apps", async () => {
+  for (const music_player of ["spotify", "apple_music"]) {
+    const { v, dialog, cx, calls, player } = twoCopies({ music_player });
+    const sent = () => calls.filter(c => !["state", "playlists"].includes(c.name)).map(c => [c.name, ...c.args].join(" "));
+    v.control("toggle", cx);
+    assert.deepEqual([dialog.player.playing, dialog.latest("playing")], [true, false]);
+    dialog.control("toggle", cx);
+    assert.deepEqual([v.latest("playing"), dialog.latest("playing")], [true, true]);
+    v.control("louder", cx);
+    dialog.control("louder", cx);
+    assert.deepEqual([v.latest("volume"), dialog.latest("volume")], [80, 80]);
+    // The volume of the status row waits in its queue and is outdated by then.
+    for (let i = 0; i < 40; i++) {
+      for (const call of calls.filter(c => !c.done)) { call.done = true; call.reply(call.name === "state" ? { ...player, observed: undefined, volume: 80 } : undefined); }
+      await tick();
+    }
+    assert.deepEqual(sent(), ["pause", "play", "volume 80"], music_player);
+    // The Pause that was taken back is neither sent again nor reported.
+    assert.deepEqual([v.playIntent, dialog.playIntent], [null, null]);
+    assert.deepEqual([v.latest("playing"), dialog.latest("playing"), v.latest("volume")], [true, true, 80]);
+  }
+});
+
+test("a Pause of a closed player counts until the next reading", async () => {
+  const { v, dialog, cx, calls, player } = twoCopies();
+  dialog.control("toggle", cx);
+  calls[0].reply();
+  await tick();
+  await dialog.close();
+  assert.equal(v.latest("playing"), false);
+  v.player = { ...player, observed: Date.now() + 2000 };
+  assert.equal(v.latest("playing"), true);
+});
+
+test("three quick presses in both copies end with the last one", async () => {
+  const { v, dialog, cx, calls } = twoCopies();
+  v.control("like", cx);
+  dialog.control("like", cx);
+  v.control("like", cx);
+  assert.equal(dialog.latest("liked"), true);
+  for (let i = 0; i < 20; i++) {
+    for (const call of calls.filter(c => c.name === "like" && !c.done)) { call.done = true; call.reply(); }
+    await tick();
+  }
+  // The second one is outdated before its turn.
+  assert.deepEqual(likes(calls), ["true", "true"]);
+});
+
+test("a player finds its waiting favorite as it closes, also after a switch away and back", async () => {
+  let generation = 0;
+  const options = { music_player: "apple_music" };
+  const { dialog, cx, calls, player } = twoCopies(options, key => key === "spotify-mini.generation" ? generation : null);
+  dialog.control("like", cx);
+  for (const app of ["spotify", "apple_music"]) { options.music_player = app; generation++; dialog.syncTransport(); }
+  dialog.player = player;
+  dialog.control("like", cx);
+  calls[0].reply();
+  await tick();
+  await tick();
+  assert.equal(likes(calls).length, 2);
+  await dialog.close();
+  const [request] = dialog.inTurn;
+  assert.ok(request.turn.until < Date.now() + 5000);
+});
+
 test("a player that closes with its favorite under way holds up the next one only for a moment", async () => {
   const { v, dialog, cx, calls } = twoCopies();
   dialog.control("like", cx);
@@ -813,7 +878,7 @@ test("a player that closes with its favorite under way holds up the next one onl
   // Herdr ends the tasks of a closed copy, so the answer never comes.
   await dialog.close();
   v.control("like", cx);
-  assert.equal(v.liked(), false);
+  assert.equal(v.latest("liked"), false);
   await tick();
   await tick();
   assert.deepEqual(likes(calls), ["true"]);
@@ -827,9 +892,9 @@ test("a favorite still in the queue of a player that closes is not shown any mor
   const { v, dialog, cx, calls } = twoCopies();
   dialog.control("next", cx);
   dialog.control("like", cx);
-  assert.equal(v.liked(), true);
+  assert.equal(v.latest("liked"), true);
   await dialog.close();
-  assert.equal(v.liked(), false);
+  assert.equal(v.latest("liked"), false);
   assert.deepEqual(likes(calls), []);
 });
 

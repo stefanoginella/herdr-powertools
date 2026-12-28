@@ -124,12 +124,12 @@ function button(t, id, title, action, { glyph, size = 24, primary = false, disab
 }
 
 function controls(v, t, small) {
-  const s = v.player;
-  const favorite = v.app?.like === "favorite", liked = Boolean(favorite && v.liked());
+  const s = v.player, playing = v.latest("playing");
+  const favorite = v.app?.like === "favorite", liked = Boolean(favorite && v.latest("liked"));
   const group = h_flex().items_center().gap(small ? 1 : 6).flex_none();
   const items = [
     ["previous", "previous", "Previous track", "left", !s.running],
-    ["toggle", s.playing ? "pause" : "play", s.playing ? "Pause" : "Play", "space", false],
+    ["toggle", playing ? "pause" : "play", playing ? "Pause" : "Play", "space", false],
     ["next", "next", "Next track", "right", !s.running],
     ["like", !favorite ? "like" : liked ? "star-filled" : "star", !favorite ? likeTip : liked ? "Remove from favorites" : "Add to favorites", "l", !canLike(v, s)],
   ];
@@ -142,7 +142,7 @@ function controls(v, t, small) {
     const key = small ? global : [formatShortcut(localKey, v.mac) + " in player", global && (global + " in Herdr")].filter(Boolean).join(" · ");
     // A click belongs to the glyph that was drawn. A delayed/duplicate Pause
     // callback must still send Pause even if the underlying model now says paused.
-    const action = cmd === "toggle" && s.running && s.track ? (s.playing ? "pause" : "play") : cmd;
+    const action = cmd === "toggle" && s.running && s.track ? (playing ? "pause" : "play") : cmd;
     const el = button(t, cmd, key ? tip + " (" + key + ")" : tip,
       cx => v.control(action, cx, cmd === "like" ? s.track.id : undefined), {
       glyph, disabled: !v.mac || disabled, pressed: v.pressed === cmd || v.desktopAction === cmd,
@@ -194,7 +194,7 @@ export function statusBar(v, t, hidden, cx) {
   if (!v.mac) return bar;
   const open = h_flex().id("open-spotify-mini").h_full().min_w(0).flex_1().items_center().gap(6).px(3).rounded(4)
     .cursor_pointer().role("button").accessibility_label("Open " + title + "…")
-    .hover(h => h.bg(t.hover)).on_mouse_down("left", () => v.pressSong()).on_click(() => v.clickSong()).child(playingMark(s.playing, t.muted, isDark(t.chrome) ? bright : darker));
+    .hover(h => h.bg(t.hover)).on_mouse_down("left", () => v.pressSong()).on_click(() => v.clickSong()).child(playingMark(v.latest("playing"), t.muted, isDark(t.chrome) ? bright : darker));
   if (s.running && s.track) {
     const song = hidden ? name : [s.track.title, s.track.artist].filter(Boolean).join(" · ") || name;
     open.tooltip(song + " — Open player…").child(div().flex_1().min_w(0)
@@ -210,7 +210,7 @@ export function statusBar(v, t, hidden, cx) {
 }
 
 function volume(v, t) {
-  const level = v.dragVolume ?? v.player.volume ?? 0;
+  const level = v.dragVolume ?? v.latest("volume") ?? 0;
   return h_flex().gap(12).items_center().h(24)
     .child(label("Volume", 12, t.muted))
     .child(div().flex_1().min_w(0).child(Slider.new(v.volume).w_full().child(
@@ -326,7 +326,7 @@ export function panel(v, theme) {
       v.endEdit(cx);
     }))
     .child(h_flex().flex_none().gap(14).items_center().child(sleeve.size(76).flex_none().rounded(8)).child(info)
-      .child(playingMark(s.playing, t.muted, t.mark[0])))
+      .child(playingMark(v.latest("playing"), t.muted, t.mark[0])))
     .child(v.volumeShown && s.running ? volume(v, t).flex_none() : elapsed(v, t))
     .child(h_flex().flex_none().justify_center().child(controls(v, t, false)))
     .child(v_flex().flex_1().min_h(0).gap(4)

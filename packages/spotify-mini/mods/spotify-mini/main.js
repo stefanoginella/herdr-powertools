@@ -44,20 +44,30 @@ let boundKeys = null;
 let opened = null, closedAt = 0, last = {};
 // The status row's copy reads at least this often. An older state may be of another song.
 const FRESH_MS = 25000;
-// The favorite asked for last. Each copy reads the song for itself, so one can be pressed before it has
-// read what another changed. All of them show and turn over this one until they have a newer reading.
+// What was asked for last, in any copy: whether the song plays, whether it is a favorite, and the volume. Each
+// copy reads the app for itself, so one can be pressed before it has read what another changed. All of them
+// show this and go on from it until they have a newer reading. Memory only: the shared value just makes them draw.
 // `until`: readings begun before it are older. While the helper is at work that is its timeout and a bit more.
-const FAVORITE = "spotify-mini.favorite", FAVORITE_MS = 95000;
-// `favoriteTurn`: the helper at work on one, for all copies. Two at once could end in the other order.
-let presses = 0, favoriteTurn = null;
-function askFavorite(app, track, liked) {
-  const press = ++presses;
-  setShared(FAVORITE, { press, app: app.id, track, liked, generation: generation(), until: Date.now() + FAVORITE_MS });
-  return press;
+const ASK_MS = 95000;
+const asks = {};
+// The helper at work on each of them, for all copies. Two at once could end in the other order.
+const turns = {};
+let presses = 0;
+function askFor(by, field, value) {
+  asks[field] = { press: ++presses, by, app: by.app, track: by.player.track?.id, value, generation: generation(), until: Date.now() + ASK_MS };
+  setShared("spotify-mini.asked", presses);
+  return { ...asks[field], field };
 }
-function endFavorite(press, done, until = Date.now()) {
-  const asked = shared(FAVORITE);
-  if (asked?.press === press) setShared(FAVORITE, done ? { ...asked, until } : null);
+function endAsk({ field, press }, done, until = Date.now()) {
+  if (asks[field]?.press !== press) return;
+  if (done) asks[field].until = until;
+  else delete asks[field];
+  setShared("spotify-mini.asked", -press);
+}
+// Whether another copy asked for something else since. One copy sends its own presses in their order.
+function outdated({ field, press, by, track }) {
+  const last = asks[field];
+  return Boolean(last) && last.press > press && last.by !== by && (field !== "liked" || last.track === track);
 }
 function bindMenuKeys(cx) {
   const version = JSON.stringify(keys());
@@ -122,7 +132,7 @@ export default class SpotifyMini extends View {
         this.library = last.library ?? null;
       }
       this.loadCover(cx, this.player.track?.art);
-      this.volume.set_value(this.player.volume ?? 0);
+      this.volume.set_value(this.latest("volume") ?? 0);
       this.focus.focus();
       cx.spawn(async cx => {
         try {
@@ -176,7 +186,7 @@ export default class SpotifyMini extends View {
         if (this.listening !== loop) return;
         this.listening = false;
         this.player = {};
-        this.playIntent = null;
+        this.endIntent(false);
         this.requests.length = 0;
         this.revision++;
         for (const m of this.marquees.values()) m.motion = null;
@@ -212,6 +222,8 @@ export default class SpotifyMini extends View {
       this.observed = 0;
       this.revision++;
     }
+    // Another copy's press takes the place of this one's: nothing is left to confirm or to send again.
+    if (this.playIntent && outdated(this.playIntent.ask)) this.playIntent = null;
     return now;
   }
 
@@ -236,14 +248,14 @@ export default class SpotifyMini extends View {
     this.syncTransport();
     if (!enabled() || this.sending || revision !== this.revision || observed < this.observed) return;
     this.observed = observed;
-    if (state.paused && !state.track && this.player.track) state.track = { ...this.player.track, liked: this.liked() };
+    if (state.paused && !state.track && this.player.track) state.track = { ...this.player.track, liked: this.latest("liked") };
     state.observed = observed;
     const intent = this.playIntent;
     if (intent && (!state.running || state.error || (state.track && state.track.id !== intent.track)))
-      this.playIntent = null;
+      this.endIntent(false);
     this.player = this.playIntent ? { ...state, playing: this.playIntent.playing } : state;
     last = { ...(last.app === app ? last : null), app, player: this.player, at: Date.now() };
-    if (this.volume && this.dragVolume == null) this.volume.set_value(state.volume ?? 0);
+    if (this.volume && this.dragVolume == null) this.volume.set_value(this.latest("volume") ?? 0);
     if (this.block) {
       const width = statusWidth(state);
       if (width !== this.barWidth) {
@@ -315,11 +327,12 @@ export default class SpotifyMini extends View {
   async close() {
     // What was not sent yet goes with this copy. A helper at work goes on, but a closed copy never hears of
     // its end. Give it the time it takes: it waits two seconds at most for Music to change the favorite.
-    for (const request of [this.favorite, ...this.requests ?? []]) {
-      if (!request?.press) continue;
-      const until = Date.now() + 3000;
-      if (request.turn) request.turn.until = until;
-      endFavorite(request.press, Boolean(request.turn), until);
+    if (this.playIntent) this.endIntent(true, Date.now() + 1000);
+    for (const { ask, turn } of [...this.inTurn ?? [], ...this.requests ?? []]) {
+      if (!ask) continue;
+      const until = Date.now() + (ask.field === "liked" ? 3000 : 1000);
+      if (turn) turn.until = until;
+      endAsk(ask, Boolean(turn), until);
     }
     if (!this.overlay || opened !== this.overlay) return;
     opened = null;
@@ -360,11 +373,17 @@ export default class SpotifyMini extends View {
     });
   }
 
-  // Whether the song is a favorite: what was asked for last, or a newer reading.
-  liked() {
-    const { track, observed = 0 } = this.player, asked = shared(FAVORITE);
-    return asked && asked.app === this.app?.id && asked.track === track?.id && asked.generation === generation() && observed < asked.until
-      ? asked.liked : track?.liked;
+  // "playing", "liked" or "volume": what was asked for last, or a newer reading.
+  latest(field) {
+    const { track, observed = 0 } = this.player, asked = asks[field];
+    if (asked && asked.app === this.app && asked.generation === generation() && observed < asked.until && (field === "volume" || asked.track === track?.id))
+      return asked.value;
+    return field === "liked" ? track?.liked : this.player[field];
+  }
+
+  endIntent(done, until) {
+    if (this.playIntent) endAsk(this.playIntent.ask, done, until);
+    this.playIntent = null;
   }
 
   control(command, cx, value) {
@@ -376,18 +395,18 @@ export default class SpotifyMini extends View {
       return;
     }
     if (command === "louder" || command === "quieter") {
-      value = Math.max(0, Math.min(100, (s.volume ?? 0) + (command === "louder" ? 10 : -10)));
+      value = Math.max(0, Math.min(100, (this.latest("volume") ?? 0) + (command === "louder" ? 10 : -10)));
       command = "volume";
     }
     if (["previous", "next", "volume"].includes(command) && !s.running) return;
     let args = value == null ? [] : [String(value)];
-    let press;
+    let asked;
     if (command === "like") {
-      const track = s.track, liked = this.liked();
+      const track = s.track, liked = this.latest("liked");
       // A click belongs to the song its heart was drawn for.
       if (typeof liked !== "boolean" || value && value !== track.id) return;
       args = [track.id, String(!liked)];
-      press = askFavorite(this.app, track.id, !liked);
+      asked = askFor(this, "liked", !liked);
     }
     if (command === "playlists") {
       // A first-time Accessibility prompt must not hold up playback commands.
@@ -407,27 +426,29 @@ export default class SpotifyMini extends View {
       return;
     }
     if (command === "toggle" && s.running && s.track) {
-      command = s.playing ? "pause" : "play";
+      command = this.latest("playing") ? "pause" : "play";
     }
     const playback = command === "play" || command === "pause";
     const button = playback ? "toggle" : command;
     if (playback) {
       const playing = command === "play";
       if (this.playIntent?.playing === playing) return;
-      this.playIntent = { playing, track: s.track?.id };
+      asked = askFor(this, "playing", playing);
+      this.playIntent = { playing, track: s.track?.id, ask: asked };
       this.player = { ...s, playing };
     } else if (command === "volume") {
+      asked = askFor(this, "volume", value);
       this.player = { ...s, volume: value };
       this.volume?.set_value(value);
       if (!this.block) this.showVolume(cx);
     } else if (command !== "like") {
-      this.playIntent = null;
+      this.endIntent(false);
     }
     this.revision++;
     // Slider releases and repeated volume keys can replace an unsent level.
     // Every skip and play/pause press keeps its place in the sequence.
     if (command === "volume" && this.requests.at(-1)?.command === "volume") this.requests.pop();
-    this.requests.push({ app: this.app, command, button, args, intent: playback ? this.playIntent : null, press, current: sinceNow() });
+    this.requests.push({ app: this.app, command, button, args, intent: playback ? this.playIntent : null, ask: asked, current: sinceNow() });
     cx.notify();
     this.drain(cx);
   }
@@ -443,14 +464,15 @@ export default class SpotifyMini extends View {
         this.pressed = request.button;
         cx.notify();
         try {
-          if (request.press) await this.sendFavorite(request, cx);
+          if (request.ask) await this.sendInTurn(request, cx);
           else await ask(request.app, request.command, ...request.args);
         } catch (e) {
           if (!enabled()) break;
           const now = this.syncTransport();
           if (this.sending !== turn) return;
           if (generation !== now) continue;
-          if (request.intent && this.playIntent === request.intent) this.playIntent = null;
+          if (request.intent && this.playIntent === request.intent) this.endIntent(false);
+          if (request.ask && outdated(request.ask)) continue;
           notify({ title: request.app.name, body: message(e), level: "warning" });
         }
         this.syncTransport();
@@ -469,20 +491,24 @@ export default class SpotifyMini extends View {
     });
   }
 
-  async sendFavorite(request, cx) {
-    const { app, args, press, current } = request;
-    this.favorite = request;
+  // Sends what askFor() noted, once the helper another copy started for the same thing is done.
+  async sendInTurn(request, cx) {
+    const { app, command, args, current } = request, { field } = request.ask;
+    const wanted = () => current() && !outdated(request.ask);
+    // More than one after a switch away and back: the old one still waits for its helper.
+    (this.inTurn ??= new Set()).add(request);
     try {
-      while (current() && favoriteTurn && Date.now() < favoriteTurn.until) await cx.sleep(50);
-      if (!current()) return;
-      const turn = favoriteTurn = request.turn = { until: Date.now() + FAVORITE_MS };
-      try { await ask(app, "like", ...args); }
-      finally { if (favoriteTurn === turn) favoriteTurn = null; }
-      endFavorite(press, true);
+      while (wanted() && turns[field] && Date.now() < turns[field].until) await cx.sleep(50);
+      if (!wanted()) return;
+      const turn = turns[field] = request.turn = { until: Date.now() + ASK_MS };
+      try { await ask(app, command, ...args); }
+      finally { if (turns[field] === turn) delete turns[field]; }
+      // An app can say for a moment longer that it plays, or doesn't. confirmPlayback() ends that one.
+      if (field !== "playing") endAsk(request.ask, true);
     } catch (e) {
-      endFavorite(press, false);
+      endAsk(request.ask, false);
       throw e;
-    } finally { this.favorite = null; }
+    } finally { this.inTurn.delete(request); }
   }
 
   async confirmPlayback(cx) {
@@ -493,12 +519,12 @@ export default class SpotifyMini extends View {
       const state = await this.refresh(cx);
       if (!enabled() || this.playIntent !== intent || revision !== this.revision) return;
       if (state) matches = state.playing === intent.playing ? matches + 1 : 0;
-      if (matches === 2) { this.playIntent = null; return; }
+      if (matches === 2) { this.endIntent(true); return; }
       // Spotify can report its old state just after an Apple event. If a Pause
       // actually failed to stick on the same track, send one idempotent Pause.
       if (attempt === 2 && !intent.retried && !intent.playing && state?.playing && state.track?.id === intent.track) {
         intent.retried = true;
-        this.requests.push({ app: this.app, command: "pause", button: "toggle", args: [], intent });
+        this.requests.push({ app: this.app, command: "pause", button: "toggle", args: [], intent, ask: intent.ask, current: sinceNow() });
         this.drain(cx);
         return;
       }
@@ -506,9 +532,9 @@ export default class SpotifyMini extends View {
       this.syncTransport();
       if (!enabled() || this.playIntent !== intent || revision !== this.revision) return;
     }
-    this.playIntent = null;
+    this.endIntent(false);
     const state = await this.refresh(cx);
-    if (revision === this.revision && state?.running && state.playing !== intent.playing)
+    if (!asks.playing && revision === this.revision && state?.running && state.playing !== intent.playing)
       notify({ title: this.app.name, body: this.app.name + (intent.playing ? " did not start playing." : " did not stay paused."), level: "warning" });
   }
 
