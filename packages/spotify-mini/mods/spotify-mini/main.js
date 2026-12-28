@@ -50,7 +50,7 @@ const FRESH_MS = 25000;
 // `until`: readings begun before it are older. While the helper is at work that is its timeout and a bit more.
 const ASK_MS = 95000;
 const asks = {};
-// The helper at work on each of them, for all copies. Two at once could end in the other order.
+// The helper at work on each of them, by app and for all copies. Two at once could end in the other order.
 const turns = {};
 let presses = 0;
 function askFor(by, field, value) {
@@ -60,8 +60,8 @@ function askFor(by, field, value) {
 }
 function endAsk({ field, press }, done, until = Date.now()) {
   if (asks[field]?.press !== press) return;
-  if (done) asks[field].until = until;
-  else delete asks[field];
+  // What came to nothing shows nowhere, but still outdates the presses before it.
+  asks[field].until = done ? until : 0;
   setShared("spotify-mini.asked", -press);
 }
 // Whether another copy asked for something else since. One copy sends its own presses in their order.
@@ -493,16 +493,16 @@ export default class SpotifyMini extends View {
 
   // Sends what askFor() noted, once the helper another copy started for the same thing is done.
   async sendInTurn(request, cx) {
-    const { app, command, args, current } = request, { field } = request.ask;
+    const { app, command, args, current } = request, { field } = request.ask, key = app.id + "." + field;
     const wanted = () => current() && !outdated(request.ask);
     // More than one after a switch away and back: the old one still waits for its helper.
     (this.inTurn ??= new Set()).add(request);
     try {
-      while (wanted() && turns[field] && Date.now() < turns[field].until) await cx.sleep(50);
+      while (wanted() && turns[key] && Date.now() < turns[key].until) await cx.sleep(50);
       if (!wanted()) return;
-      const turn = turns[field] = request.turn = { until: Date.now() + ASK_MS };
+      const turn = turns[key] = request.turn = { until: Date.now() + ASK_MS };
       try { await ask(app, command, ...args); }
-      finally { if (turns[field] === turn) delete turns[field]; }
+      finally { if (turns[key] === turn) delete turns[key]; }
       // An app can say for a moment longer that it plays, or doesn't. confirmPlayback() ends that one.
       if (field !== "playing") endAsk(request.ask, true);
     } catch (e) {
@@ -534,7 +534,7 @@ export default class SpotifyMini extends View {
     }
     this.endIntent(false);
     const state = await this.refresh(cx);
-    if (!asks.playing && revision === this.revision && state?.running && state.playing !== intent.playing)
+    if (asks.playing?.press === intent.ask.press && revision === this.revision && state?.running && state.playing !== intent.playing)
       notify({ title: this.app.name, body: this.app.name + (intent.playing ? " did not start playing." : " did not stay paused."), level: "warning" });
   }
 
@@ -658,6 +658,9 @@ export default class SpotifyMini extends View {
       await cx.sleep(0);
       this.start(cx);
     });
+    // The slider follows a volume that another copy asked for.
+    const level = this.volume && this.latest("volume");
+    if (level != null && this.dragVolume == null && level !== this.level) this.volume.set_value(this.level = level);
     const t = theme();
     if (this.likeMenu) {
       if (chosen().like !== "menu") this.closeSoon(cx);

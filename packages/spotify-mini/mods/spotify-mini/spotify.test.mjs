@@ -829,6 +829,50 @@ test("play/pause and the volume go on from the last press in either copy, for bo
   }
 });
 
+test("a Pause that waits in one copy is outdated by the other's Play, also after its Next", async () => {
+  const { v, dialog, cx, calls, player } = twoCopies();
+  v.control("next", cx);
+  v.control("toggle", cx);
+  dialog.control("toggle", cx);
+  dialog.control("next", cx);
+  for (let i = 0; i < 30; i++) {
+    for (const call of calls.filter(c => !c.done)) { call.done = true; call.reply(call.name === "state" ? { ...player, observed: undefined } : undefined); }
+    await tick();
+  }
+  assert.deepEqual(calls.map(c => c.name).filter(name => !["state", "playlists"].includes(name)).sort(), ["next", "next", "play"]);
+});
+
+test("a command the old app never answers holds up none of the new one's", async () => {
+  const options = { music_player: "spotify" };
+  const { v, cx, calls, player } = twoCopies(options);
+  v.control("toggle", cx);
+  options.music_player = "apple_music";
+  v.syncTransport();
+  v.player = player;
+  v.control("toggle", cx);
+  await tick();
+  assert.deepEqual(calls.map(c => [c.helper, c.name]), [["macos.jxa", "pause"], ["music.jxa", "pause"]]);
+});
+
+test("the open player's slider follows the shortcut's volume, but not while it is dragged", () => {
+  const { v, dialog, cx } = twoCopies();
+  const set = [];
+  dialog.volume = { set_value: value => set.push(value) };
+  // What it draws doesn't matter here.
+  const draw = () => { try { dialog.render(cx); } catch (e) { assert.match(e.message, /panel is not defined/); } };
+  draw();
+  v.control("louder", cx);
+  draw();
+  draw();
+  dialog.dragVolume = 20;
+  v.control("louder", cx);
+  draw();
+  assert.deepEqual(set, [60, 70]);
+  dialog.dragVolume = null;
+  draw();
+  assert.deepEqual(set, [60, 70, 80]);
+});
+
 test("a Pause of a closed player counts until the next reading", async () => {
   const { v, dialog, cx, calls, player } = twoCopies();
   dialog.control("toggle", cx);
