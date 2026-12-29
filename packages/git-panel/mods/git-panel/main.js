@@ -29,6 +29,7 @@ import * as C from "./controls.js";
 import * as ops from "./ops.js";
 import { forgeOf, repoAt } from "./forge.js";
 import { mapping, gitArgs } from "./git-guard.js";
+import { directoryPrefix, repositoryPaths } from "./git-path.js";
 import * as worktrees from "./worktrees.js";
 import * as git from "./git.js";
 import * as write from "./write.js";
@@ -858,9 +859,19 @@ export default class GitPanel extends View {
       try {
         const [file] = await pickFiles({ prompt: "Choose a file to track", multiple: false }) ?? [];
         if (!file || this.key() !== key) return;
-        const path = file.startsWith("/") ? file : file.replace(/\\/g, "/");
-        if (!path.startsWith(repo.root + "/") || path.startsWith(repo.gitDir + "/")) throw new Error("Choose a file in the worktree outside the Git directory.");
-        const relative = path.slice(repo.root.length + 1);
+        // The Windows picker returns a native path even when Git runs in WSL.
+        let path = file;
+        if (app()?.platform === "windows") {
+          if (settings()?.wsl) {
+            const result = await exec("wslpath", ["-u", file]);
+            if (this.key() !== key) return;
+            path = result.stdout.replace(/\r?\n$/, "");
+            if (result.code !== 0 || !path.startsWith("/")) throw new Error("Couldn't convert the file path for WSL.");
+          } else path = file.replace(/\\/g, "/");
+        }
+        const prefix = directoryPrefix(repo.root);
+        if (!path.startsWith(prefix) || path.startsWith(directoryPrefix(repo.gitDir))) throw new Error("Choose a file in the worktree outside the Git directory.");
+        const relative = path.slice(prefix.length);
         openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 188, props: { confirm: {
           title: "Track this file?", detail: `Git will stage “${relative}” even if it is ignored. Check it for secrets first.`,
           button: "Stage file", request: { op: "track-file", path: relative, root: repo.root, repo, on: null, expect: { branch } },
@@ -1329,7 +1340,7 @@ export default class GitPanel extends View {
     const all = { ...this.about(), tab: focused()?.tab, ...m, refocus };
     if (this.storageOnly) {
       if (m.kind === "repo" || m.kind === "worktrees") all.places = this.places;
-      if (!this.on) all.project = shared("git-panel.repositories")?.find(entry => entry.gitDir === this.root)?.project;
+      if (!this.on) all.project = repositoryPaths(shared("git-panel.repositories")).find(entry => entry.gitDir === this.root)?.project;
     }
     // The keyboard is only lent: it comes back to the row it was on (takeKeys()).
     if (refocus) this.gaveKeys = false;
@@ -1411,7 +1422,7 @@ export default class GitPanel extends View {
   }
 
   edit(path) {
-    if (!this.storageOnly) this.pane(EDITOR, { path: `${this.root}/${path}` });
+    if (!this.storageOnly) this.pane(EDITOR, { path: directoryPrefix(this.root) + path });
   }
 
   // Shows the commits that changed a file, in the tab's diff pane. From a commit's file, or

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 import * as git from "./git.js";
+import * as gitPath from "./git-path.js";
 import { layout as lanes } from "./lanes.js";
 import * as diff from "../../../git-diff/mods/git-diff/diff.js";
 import * as history from "../../../git-diff/mods/git-diff/history.js";
@@ -45,6 +46,7 @@ function fixture(t) {
   put("private", "untracked");
   const state = {};
   const host = {
+    ...gitPath,
     exec, sh: (args, options) => exec("sh", args, options), home: () => root, appHome: () => base, readTextFile: async () => null,
     shared: key => state[key], setShared: (key, value) => { state[key] = value; }, ...git,
   };
@@ -102,6 +104,49 @@ test("a local project can select an external worktree without changing the termi
   settings.forget(external);
   assert.match((await f.perform("unstage")).error, /settings changed/);
   assert.equal(f.dot("diff", "--cached", "--name-only"), "private");
+});
+
+test("a bare directory inside its mapped project still opens the Worktrees menu", async t => {
+  const { settings, external, panel, refresh, gitDir, root, mapping } = fixture(t);
+  const project = root.slice(0, root.lastIndexOf("/"));
+  assert.equal(await settings.save({ ...external, project }), null);
+  assert.equal(mapping(gitDir + "/", null), null);
+  assert.equal(mapping(gitDir + "-other", null).project, project);
+  panel.pin.cwd = gitDir;
+  await refresh();
+  assert.ok(panel.storageOnly);
+  assert.equal(panel.root, gitDir);
+  let menu;
+  panel.menu = item => { menu = item; };
+  panel.branches();
+  assert.equal(menu.kind, "worktrees");
+  panel.pin.cwd = project;
+  await refresh();
+  assert.equal(panel.storageOnly, false);
+  assert.equal(panel.root, root);
+});
+
+test("saved projects and terminal folders match with repeated separators", async t => {
+  const { settings, external, project, mapping, refresh, panel, state } = fixture(t);
+  const repeated = project.replace("/.config/", "//.config///");
+  assert.equal(await settings.save({ ...external, project: repeated }), null);
+  assert.deepEqual(structuredClone(settings.saved()), [external]);
+  assert.equal(mapping(repeated + "//nested", null).project, project);
+  state["git-panel.repositories"] = [{ ...external, project: repeated }];
+  await refresh();
+  assert.equal(panel.root, external.root);
+  assert.equal(panel.repo.project, project);
+});
+
+test("a root project matches its children and a closer project wins", t => {
+  const { mapping, state, external, project } = fixture(t);
+  for (const root of ["/", "C:/"]) {
+    const entry = { project: root, root, gitDir: root + "bare" };
+    state["git-panel.repositories"] = [entry, external];
+    assert.equal(mapping(root + "folder", null).project, root);
+    assert.equal(mapping(project, null).project, project);
+    assert.equal(mapping(entry.gitDir, null), null);
+  }
 });
 
 test("bare history, new and existing branches, opening and removing linked worktrees", async t => {

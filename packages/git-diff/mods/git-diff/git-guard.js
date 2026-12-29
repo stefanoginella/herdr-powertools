@@ -1,16 +1,20 @@
 // Shared with git-diff. Check the checkout and any refs a write was based on.
 import { exec, shared } from "herdr";
 import { sh } from "./sh.js";
+import { directoryPath, directoryPrefix, repositoryPaths } from "./git-path.js";
 
 // Only local project folders opt in. Never infer a worktree from a bare directory.
 export function mapping(cwd, on) {
   if (on || !cwd) return null;
-  const entries = shared("git-panel.repositories");
-  const path = cwd.replace(/\\/g, "/");
+  const entries = repositoryPaths(shared("git-panel.repositories"));
+  if (!entries.length) return null;
+  const path = directoryPath(cwd);
   let match = null;
-  if (Array.isArray(entries)) for (const entry of entries) {
-    if (!entry?.project || !entry.gitDir || !entry.root) continue;
-    if (path !== entry.project && !path.startsWith(entry.project + "/")) continue;
+  for (const entry of entries) {
+    if (!entry.project || !entry.gitDir || !entry.root) continue;
+    // Opening the Git directory itself always shows its linked worktrees.
+    if (path === entry.gitDir) return null;
+    if (path !== entry.project && !path.startsWith(directoryPrefix(entry.project))) continue;
     if (!match || entry.project.length > match.project.length) match = entry;
   }
   return match;

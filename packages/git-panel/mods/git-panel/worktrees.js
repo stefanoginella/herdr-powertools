@@ -2,6 +2,7 @@
 import { appHome, exec, home, readTextFile, shared } from "herdr";
 import { sh } from "./sh.js";
 import { probe } from "./git-guard.js";
+import { repositoryPaths } from "./git-path.js";
 import { nameError, READ, oid } from "./git.js";
 
 export async function list(root, on) {
@@ -43,7 +44,7 @@ export async function directory(root, on) {
 
 export async function create(root, on, name, parent, start) {
   if (nameError(name) !== null || name === "HEAD") throw new Error("Enter a valid branch name.");
-  if (!on && shared("git-panel.repositories")?.some(item => item.gitDir === root))
+  if (!on && repositoryPaths(shared("git-panel.repositories")).some(item => item.gitDir === root))
     throw new Error("This repository uses an external worktree. Open its project folder.");
   if (parent !== await directory(root, on)) throw new Error("The worktree folder changed. Try again.");
   const path = parent + "/" + name.replaceAll("/", "-");

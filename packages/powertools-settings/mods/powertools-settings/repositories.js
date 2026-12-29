@@ -1,22 +1,24 @@
 // The project is where the terminal starts. Only Git uses the other two paths.
 import { exec, home, shared, setShared } from "herdr";
+import { directoryPath, directoryPrefix, repositoryPaths } from "./git-path.js";
 
 const KEY = "git-panel.repositories";
 export function saved() {
-  const entries = shared(KEY);
-  return Array.isArray(entries) ? entries : [];
+  return repositoryPaths(shared(KEY));
 }
 
 export function display(value) {
-  const base = home().replace(/\\/g, "/");
-  return value === base ? "~" : value.startsWith(base + "/") ? "~" + value.slice(base.length) : value;
+  const base = directoryPath(home()), prefix = directoryPrefix(base);
+  return value === base ? "~" : value.startsWith(prefix) ? "~/" + value.slice(prefix.length) : value;
 }
 
 function path(value) {
-  const text = value.trim().replace(/\\/g, "/").replace(/^~(?=\/|$)/, () => home().replace(/\\/g, "/"));
+  const text = value.trim().replace(/\\/g, "/").replace(/^~(\/+|$)/, (_, slash) => {
+    const base = directoryPath(home());
+    return slash ? directoryPrefix(base) : base;
+  });
   if (!/^(?:[A-Za-z]:)?\//.test(text) || /[\x00-\x1f]|(?:^|\/)\.{1,2}(?:\/|$)/.test(text)) return null;
-  const clean = text.replace(/\/+$/, "");
-  return !clean || /^[A-Za-z]:$/.test(clean) ? null : clean;
+  return directoryPath(text);
 }
 
 export async function save(values, original) {

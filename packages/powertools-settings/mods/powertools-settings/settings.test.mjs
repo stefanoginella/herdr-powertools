@@ -2,6 +2,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import * as apps from "./apps.js";
+import * as gitPath from "./git-path.js";
 import * as registry from "./usage-agents.js";
 import * as rules from "./model-rules.js";
 import { readBirthday, showBirthday } from "./birthday.js";
@@ -462,10 +463,30 @@ test("a switch has the name of its row in both states", () => {
   assert.deepEqual(labels, [["Studio", true], ["Studio", false], ["Toolbar labels", false], ["Toolbar labels", true]]);
 });
 
+test("repository paths preserve filesystem roots and network shares", async () => {
+  let entries = [];
+  const { save, display } = functionsFrom(new URL("./repositories.js", import.meta.url), {
+    ...gitPath, shared: () => entries, setShared: (_, value) => { entries = structuredClone(value); },
+    home: () => "C:\\", exec: async () => ({ code: 0, stdout: "true" }),
+  }, ["save", "display"]);
+  const paths = { project: "/project", gitDir: "/bare", root: "/" };
+  assert.equal(await save(paths), null);
+  assert.deepEqual(entries[0], paths);
+  assert.equal(await save({ project: "C:\\project\\", gitDir: "//server/share///bare/", root: "C:\\" }), null);
+  assert.deepEqual(entries[1], { project: "C:/project", gitDir: "//server/share/bare", root: "C:/" });
+  assert.equal(display("C:/project"), "~/project");
+  assert.equal(await save({ project: "~//other", gitDir: "~/bare", root: "~" }), null);
+  assert.deepEqual(entries[2], { project: "C:/other", gitDir: "C:/bare", root: "C:/" });
+  assert.equal((await save({ ...paths, project: "C:/project//", gitDir: "/other" })).key, "project");
+  assert.equal((await save({ ...paths, project: "/other", gitDir: "//server//share/bare" })).key, "gitDir");
+  assert.equal((await save({ ...paths, root: "C:" })).key, "root");
+});
+
 test("the bare repository form keeps invalid paths for correction and cancels without saving", async () => {
   const { cx, settle } = events();
   let saved = [], focused = 0;
   const repositories = functionsFrom(new URL("./repositories.js", import.meta.url), {
+    ...gitPath,
     shared: () => structuredClone(saved), setShared: (key, value) => {
       assert.equal(key, "git-panel.repositories");
       saved = structuredClone(value);

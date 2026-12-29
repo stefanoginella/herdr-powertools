@@ -22,7 +22,7 @@ Confirm local branch deletion first. Only if Git refuses because the branch is u
 
 Offer **Open history** in the menu of a file Git has. It lists the commits that changed the file in the tab's Git Diff pane, at the selected commit.
 
-For an external worktree configured in Power Tools Settings, keep the terminal in its project folder. Use the selected Git directory and worktree for all reads and writes. List tracked files only. Allow one new file after confirmation. Never discard or stash the whole worktree. Open a bare directory directly to show history and a Worktrees menu. Open or create a linked checkout in a new space.
+For an external worktree configured in Power Tools Settings, keep the terminal in its project folder. Use the selected Git directory and worktree for all reads and writes. List tracked files only. Check the mapping again before each Git command that writes. Allow one new file after confirmation. In WSL, convert the Windows selection to a Linux path first. Never discard or stash the whole worktree. Open a bare directory directly to show history and a Worktrees menu. Open or create a linked checkout in a new space.
 
 ## Built from
 

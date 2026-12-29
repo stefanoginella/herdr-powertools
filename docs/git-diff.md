@@ -22,7 +22,7 @@ Uncommitted changes refresh as files change while Herdr is active, less often af
 
 ![A slider reveals the earlier sunset illustration on the left and the revised night scene on the right](images/image-diff.webp)
 
-For [bare repositories](git-panel.md#bare-repositories), Git Diff uses the repository selected by the Git panel. An external worktree shows tracked files only. You can stage individual hunks and open the live files in File Editor. A bare repository opened without a worktree shows committed files and their history. Open a worktree to edit them.
+For [bare repositories](git-panel.md#bare-repositories), Git Diff uses the repository selected by the Git panel. An external worktree shows tracked files only. You can stage individual hunks and open the live files in File Editor. A bare repository opened without a worktree shows committed files and their history. An open file history on the current branch still refreshes when new commits arrive. Open a worktree to edit the files.
 
 ## A file's history
 

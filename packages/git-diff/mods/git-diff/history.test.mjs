@@ -5,8 +5,9 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { events, view } from "../../../../docs/tests/mod-view.mjs";
+import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
 import * as diff from "./diff.js";
+import * as gitPath from "./git-path.js";
 import * as history from "./history.js";
 import * as review from "./review.js";
 import * as syntax from "./syntax.js";
@@ -16,6 +17,7 @@ const LINES = ["one", "two", "three", "four", "five", "six", "seven", "eight"];
 const text = (lines) => lines.join("\n") + "\n";
 // What the pane made, as this file's own objects: the pane runs in a context of its own.
 const plain = (value) => JSON.parse(JSON.stringify(value ?? null));
+const { gitArgs } = functionsFrom(new URL("./git-guard.js", import.meta.url), { ...gitPath }, ["gitArgs"]);
 
 // A scratch repository whose file was added, edited, renamed with an edit, then edited on two
 // branches that were merged, and a pane that reads it with the real git. The names are ones
@@ -69,7 +71,7 @@ const fixture = (t, { page = history.PAGE, find = history.FIND } = {}) => {
   const scrolled = [];
   let state = {};
   const make = (host = {}) => view(new URL("./main.js", import.meta.url), {
-    diff, review, syntax, wrap, history: { ...history, PAGE: page, FIND: find },
+    diff, review, syntax, wrap, gitArgs, ...gitPath, history: { ...history, PAGE: page, FIND: find },
     exec: async (command, args, o) => exec(command, args, o),
     shared: (key) => state[key] ?? null, setShared: (key, value) => { state[key] = value; },
     watchFolder: () => Object.assign(new Promise(() => {}), { cancel() {} }),
@@ -316,6 +318,28 @@ test("a new commit and a change to the file show in a history that is open", asy
   pane.peek(cx); await settle();
   assert.deepEqual(subjects().slice(0, 2), ["Later", "Main edit"]);
   assert.equal(pane.stepId, made);
+});
+
+test("bare file history follows new commits without reading a worktree", async (t) => {
+  const { root, run, commit, pane, open, ask, subjects, calls, cx, settle } = fixture(t);
+  const gitDir = root + "/.git/bare";
+  run("clone", "--bare", ".", gitDir);
+  await open({ ...ask("other.txt"), root: gitDir, repo: { gitDir } });
+  assert.equal(pane.error, null);
+  assert.deepEqual(subjects(), ["Another file"]);
+  const selected = pane.stepId;
+  pane.shown = () => true;
+  const poll = async () => { pane.listedAt = 0; pane.tick(cx); await settle(); };
+  const before = calls.length;
+  await poll();
+  assert.equal(calls.length, before + 1);
+  assert.ok(calls.at(-1).includes("HEAD^{commit}"));
+  commit("Later", { "other.txt": "new\n" });
+  run("push", gitDir, "main");
+  await poll();
+  assert.deepEqual(subjects(), ["Later", "Another file"]);
+  assert.equal(pane.stepId, selected);
+  assert.equal(calls.some(args => args.includes("diff") && args.includes("HEAD")), false);
 });
 
 test("the history of the file shown, and the way back to what was shown before", async (t) => {

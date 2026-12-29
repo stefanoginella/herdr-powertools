@@ -16,7 +16,7 @@ A branch review compares the common ancestor of a chosen base with the branch ti
 
 A file's history lists the commits that changed one file, newest first, in the place of the file list. Show each commit's subject, author and day, and whether it added, renamed or deleted the file. Open it with H or the clock above a file's diff, and from **Open history** in Git Panel, File Explorer and File Editor. A row shows what that commit changed in the file. J and K step to the older and the newer commit. Follow the file across renames and show the renaming commit as one diff of the lines it changed. Put uncommitted changes first when the file has any, against the last commit. Read the newest 100 commits, and further back as the list reaches its end. Show a back arrow, also on B, when the pane showed something else before. The same list toggle is labeled Commits in history. When the list is hidden, clicking the subject opens the commit picker. F finds a commit by subject, author or ID at any width.
 
-Carry the Git panel’s bare repository through all reads, notes and hunk actions. Skip untracked files and recursive watches for an external worktree. Check its settings again before staging. Hide editor actions when there is no worktree.
+Carry the Git panel’s bare repository through all reads, notes and hunk actions. Skip untracked files and recursive watches for an external worktree. Check its settings again before staging. Without a worktree, hide editor actions and keep checking for new commits in file history on the current branch.
 
 ## Built from
 

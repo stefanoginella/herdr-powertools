@@ -58,13 +58,13 @@ Save the entry and open the project folder. Git follows the entry in that folder
 
 - Git shows only tracked files. A click opens the diff. **Open in File Editor** opens the live file, even outside the project folder.
 - **Stage all** and **Commit all** update tracked files only. If a tracked file appears to be missing, check access to it and stage changes individually. Git can mistake a file it cannot read for a deletion.
-- To add a file, use **Track a file…** in the Git header. Check the file for secrets before confirming. This stages one file even if Git ignores it.
+- To add a file, use **Track a file…** in the Git header. Check the file for secrets before confirming. This stages one file even if Git ignores it. With Windows Subsystem for Linux (WSL), the panel converts the Windows file selection to a Linux path before checking it.
 - **Discard all…** and **Stash all** are unavailable. Discarding one file still saves its changes in a stash. Switching branches or pulling can change your live configuration.
-- The panel checks periodically for changes. Choose **Git: Refresh** to check immediately. Forgetting the entry removes only the setting.
+- The panel checks periodically for changes. Choose **Git: Refresh** to check immediately. Forgetting the entry keeps your files. A running Git command can finish. If you forget the entry while **Commit all** stages files, the files stay staged and the commit stops.
 
 ### Linked worktrees
 
-Open the bare Git directory in a Herdr terminal and show Git. Graph and Refs show history without a checkout. Choose **Worktrees** to open an existing checkout in a new space or **New worktree…** to create one. Enter an existing branch name or a new one. A new branch starts at HEAD by default. To choose another commit, right-click it and select **New worktree here…**. The first worktree in an empty repository needs Git with `worktree add --orphan` support.
+Open the bare Git directory in a Herdr terminal and show Git. This also works when the Git directory is inside a project folder you set up above. Graph and Refs show history without a checkout. Choose **Worktrees** to open an existing checkout in a new space or **New worktree…** to create one. Enter an existing branch name or a new one. A new branch starts at HEAD by default. To choose another commit, right-click it and select **New worktree here…**. The first worktree in an empty repository needs Git with `worktree add --orphan` support.
 
 New checkouts use Herdr’s worktree directory, normally `~/.herdr/worktrees`. Start your agent in the new space. You can also open a linked worktree directly. It has the usual Git actions and needs no settings entry.
 

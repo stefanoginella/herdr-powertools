@@ -27,6 +27,7 @@ COPIES = {
     "external-apps.js": {"file-explorer", "project-search", "spaces-sidebar"},
     "app-config.js": {"file-explorer", "project-search", "spaces-sidebar", "powertools-settings"},
     "git-guard.js": {"git-panel", "git-diff"},
+    "git-path.js": {"git-panel", "git-diff", "powertools-settings"},
     "goodie.js": {"tabs-names", "pane-names"},
     "syntax.js": {"file-editor", "git-diff"},
     "wrap.js": {"file-editor", "git-diff"},

@@ -35,6 +35,7 @@
 import { exec, shared, setShared, home } from "herdr";
 import { READ, parseStatus } from "./git.js";
 import { guard, probe, gitArgs } from "./git-guard.js";
+import { directoryPrefix } from "./git-path.js";
 import { sh } from "./sh.js";
 export { probe };
 
@@ -166,18 +167,18 @@ export async function perform(r) {
   const at = { cwd: r.root, on: r.on };
   if (r.repo && (!r.repo.root || ["discard-all", "stash"].includes(r.op)))
     return { error: "This action needs a regular checkout." };
-  let prefix = [];
-  const git = (args) => exec("git", [...prefix, ...READ, ...args], at);
+  // Settings can change during any command, even between staging and committing.
+  const prefix = () => r.repo ? gitArgs(r.repo, r.root, r.on) : [];
+  const git = (args) => exec("git", [...prefix(), ...READ, ...args], at);
   // A path is that file and no other: without this git reads `*`, `[` and a first `:` in a
   // name as a pattern, and "x*" would be every file that starts with x.
-  const write = (args) => exec("git", [...prefix, "--literal-pathspecs", ...args], { ...at, timeout: LONG });
+  const write = (args) => exec("git", [...prefix(), "--literal-pathspecs", ...args], { ...at, timeout: LONG });
   // Whole-worktree stashes have no path arguments. With --literal-pathspecs, Git can
   // save untracked files but leave them in the worktree when it cleans up.
   const stash = (args) => exec("git", ["stash", "push", ...args], { ...at, timeout: LONG });
-  const net = (args) => sh(["-c", NET, "git-net", ...prefix, ...args], { ...at, timeout: LONG });
+  const net = (args) => sh(["-c", NET, "git-net", ...prefix(), ...args], { ...at, timeout: LONG });
   const done = (result, fallback, note) => (result.code === 0 ? (note ? { note } : {}) : { error: complaint(result, fallback) });
   try {
-    if (r.repo) prefix = gitArgs(r.repo, r.root, r.on);
     const why = await refused(r, git);
     if (why) return why;
     switch (r.op) {
@@ -194,7 +195,7 @@ export async function perform(r) {
         if (force && !tip) return { error: "Select the branch again before deleting it" };
         const result = force
           ? await write(["branch", "-D", "--", r.name])
-          : await sh(["-c", 'LC_ALL=C git "$@"', "git-branch", ...prefix, "--literal-pathspecs", "branch", "-d", "--", r.name], { ...at, timeout: LONG });
+          : await sh(["-c", 'LC_ALL=C git "$@"', "git-branch", ...prefix(), "--literal-pathspecs", "branch", "-d", "--", r.name], { ...at, timeout: LONG });
         if (result.code === 0) return {};
         // Git has no distinct exit code for this refusal. Match its C-locale diagnostic only.
         if (!force && /^error: the branch '.*' is not fully merged\.?$/im.test(result.stderr)) return { unmerged: true };
@@ -219,9 +220,9 @@ export async function perform(r) {
       case "track-file": {
         if (!r.repo?.root || !r.path || /(^|[\\/])\.\.?([\\/]|$)|^[\\/]|^[a-z]:/i.test(r.path))
           return { error: "Choose a file inside the worktree." };
-        const file = r.root + "/" + r.path;
+        const file = directoryPrefix(r.root) + r.path;
         const check = await sh(["-c", '[ -f "$1" ] && [ ! -L "$1" ]', "git-file", file], at);
-        if (check.code || file.startsWith(r.repo.gitDir + "/")) return { error: "Choose one regular file outside the Git directory." };
+        if (check.code || file.startsWith(directoryPrefix(r.repo.gitDir))) return { error: "Choose one regular file outside the Git directory." };
         return done(await write(["add", "-f", "--", r.path]), "Couldn't stage the file.");
       }
       case "stage": return done(await write(["add", r.repo ? "-u" : "-A", ...(r.paths?.length ? ["--", ...r.paths] : [])]), "It could not be staged");

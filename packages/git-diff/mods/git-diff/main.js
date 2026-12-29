@@ -44,6 +44,7 @@ import * as review from "./review.js";
 import * as syntax from "./syntax.js";
 import * as wrap from "./wrap.js";
 import { guard, gitArgs, gitScript } from "./git-guard.js";
+import { directoryPrefix } from "./git-path.js";
 import FilePicker, { FILE_PICK } from "./file-picker.js";
 import ReviewNotes from "./notes.js";
 import * as C from "./controls.js";
@@ -360,6 +361,7 @@ export default class GitDiff extends View {
   // What is not committed in the file, against the last commit: { path, mark, add, del }, or
   // null. Staged or not, as one change.
   async uncommitted(req, path) {
+    if (req.repo && !req.repo.root) return null;
     const args = ["HEAD", "--", path];
     const [names, stats] = await Promise.all([this.gitOf(req, [...DIFF, "--name-status", "-z", ...args]), this.gitOf(req, [...DIFF, "--numstat", "-z", ...args])]);
     if (names.code !== 0 || stats.code !== 0) return null;
@@ -376,7 +378,7 @@ export default class GitDiff extends View {
     const tip = await git(["rev-parse", "-q", "--verify", "HEAD^{commit}"]);
     const head = tip.code === 0 && review.oid(tip.stdout.trim()) ? tip.stdout.trim() : null;
     const within = s.at && head && (s.at === head || (await git(["merge-base", "--is-ancestor", s.at, head])).code === 0);
-    const rev = s.at && !within ? s.at : head, live = Boolean(head) && rev === head && (!req.repo || Boolean(req.repo.root));
+    const rev = s.at && !within ? s.at : head, live = Boolean(head) && rev === head;
     let steps = [], more = false, work = null;
     if (rev) {
       // As many as were listed and a page more, so the commit shown is still in the list when
@@ -530,7 +532,7 @@ export default class GitDiff extends View {
         raw = JSON.stringify(pictures.map(p => [p.label, p.id, p.error]));
         parsed = { binary: true, hunks: [] };
       } else if (s.kind === "work" && f.untracked) {
-        raw = await readTextFile(`${req.root}/${f.path}`, { on: req.on });
+        raw = await readTextFile(directoryPrefix(req.root) + f.path, { on: req.on });
         parsed = raw === null ? { note: "This file can't be shown (too large, or gone)", failed: true } : raw.includes("\0") ? { binary: true, hunks: [] } : diff.added(raw);
       } else if (cur.group === "untracked") {
         const r = await this.gitOf(req, ["show", `${s.sha}^3:${f.path}`]);
@@ -935,7 +937,7 @@ export default class GitDiff extends View {
     const line = first?.next ?? null;
     // In a history, the file by the name it has now, whatever it was called in the commit shown.
     const path = r.source.kind === "history" ? r.source.path : f.path;
-    setShared(`${EDITOR}.open`, { tab: this.tab, path: `${r.root}/${path}`, on: r.on ?? null, at: Date.now(), ...(line && r.source.kind === "work" ? { select: { line, start: 0, end: 0 } } : {}) });
+    setShared(`${EDITOR}.open`, { tab: this.tab, path: directoryPrefix(r.root) + path, on: r.on ?? null, at: Date.now(), ...(line && r.source.kind === "work" ? { select: { line, start: 0, end: 0 } } : {}) });
     if (editor) run("pane.focus", { pane: editor.pane });
     else run("pane.split", { pane: me.pane, direction: "down", mod: EDITOR, props: { tab: this.tab } });
   }
