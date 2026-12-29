@@ -129,6 +129,7 @@ export default class SpotifyMini extends View {
       opened = this.overlay;
       if (last.app === this.app) {
         if (Date.now() - last.at < FRESH_MS) this.player = last.player;
+        // Of any age: with the app closed there is no newer list, and a click on a playlist opens the app.
         this.library = last.library ?? null;
       }
       this.loadCover(cx, this.player.track?.art);

@@ -52,7 +52,7 @@ Choose **Apple Music** under **[Power Tools Settings](powertools-settings.md) â†
 
 - The player is the same one, in Music's red.
 - A star, as in Music, takes the place of the heart and is filled for a favorite. Clicking it, Ctrl+Cmd+L or L in the player adds or removes the favorite. A radio station has none.
-- **Playlists** lists your own playlists and those you added from Apple Music. The list shows three and scrolls. Click one to play it. Music's own smart playlists are left out.
+- **Playlists** lists your own playlists and those you added from Apple Music. The list shows three and scrolls. Click one to play it. Music's own smart playlists are left out. While Music is closed, the player keeps the last list it read, so a playlist you renamed or deleted can still show until Music is open again.
 - The cover comes from the Music app, not from the network. The eight newest stay in `data/spotify-mini/art/`.
 
 Allow Herdr to control Music when macOS asks. It needs no Accessibility permission.

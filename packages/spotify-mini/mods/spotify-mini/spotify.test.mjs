@@ -1339,6 +1339,37 @@ test("the playlists are read once while Music is open, again after a failure, an
   assert.equal(v.library, null);
 });
 
+test("a player opened with Music closed lists what Music had last, until Music is open again", async () => {
+  const { dialog, copy, cx, calls, player, warnings } = twoCopies();
+  const id = "A".repeat(16), names = v => Array.from(v.library.playlists, p => p.name);
+  const read = async (v, state) => {
+    const reading = v.refresh(cx);
+    calls.findLast(c => c.name === "state").reply({ ...player, ...state, observed: Date.now() });
+    await reading;
+  };
+  await read(dialog);
+  calls.findLast(c => c.name === "playlists").reply({ ok: true, playlists: [{ id, name: "Old name" }] });
+  await tick();
+  await dialog.close();
+
+  // Renamed or deleted in Music since, and Music quit.
+  const again = copy({ overlay: "p2", player: true });
+  again.listening = false;
+  await read(again, { running: false, playing: false, track: undefined });
+  assert.deepEqual(names(again), ["Old name"]);
+  again.control("play-playlist", cx, id);
+  await tick();
+  const play = calls.findLast(c => c.name === "play-playlist");
+  assert.deepEqual(Array.from(play.args), [id]);
+  play.reply({ ok: false, error: "Music no longer has this playlist." });
+  await tick();
+  assert.ok(warnings.includes("Music no longer has this playlist."));
+  await read(again);
+  calls.findLast(c => c.name === "playlists").reply({ ok: true, playlists: [{ id: "B".repeat(16), name: "Another" }] });
+  await tick();
+  assert.deepEqual(names(again), ["Another"]);
+});
+
 test("the list of playlists always says something", () => {
   const says = (player, more) => {
     const p = painted();
