@@ -506,6 +506,33 @@ test("repository paths preserve filesystem roots and network shares", async () =
   assert.equal((await save({ ...paths, root: "C:" })).key, "root");
 });
 
+test("editing a path during validation keeps the form open and saves only the next submission", async () => {
+  const { cx, settle } = events();
+  let release;
+  const checking = new Promise(resolve => { release = resolve; });
+  let saved = [];
+  const repositories = functionsFrom(new URL("./repositories.js", import.meta.url), {
+    ...gitPath, shared: () => structuredClone(saved), setShared: (_, value) => { saved = structuredClone(value); },
+    exec: async () => { await checking; return { code: 0, stdout: "true" }; },
+  }, ["save"]);
+  const mod = view(new URL("./main.js", import.meta.url), { repositories });
+  const paths = { project: "/before", gitDir: "/bare", root: "/files" };
+  const fields = Object.fromEntries(Object.keys(paths).map(key => [key, { state: { value: () => paths[key] } }]));
+  mod.repository = { fields, original: null };
+  mod.saveRepository(cx);
+  paths.project = "/after";
+  release();
+  await settle();
+  assert.deepEqual(saved, []);
+  assert.equal(mod.repository.fields.project.state.value(), "/after");
+  assert.equal(mod.repository.saving, false);
+  assert.match(mod.repository.problem.error, /save again/i);
+  mod.saveRepository(cx);
+  await settle();
+  assert.deepEqual(saved, [paths]);
+  assert.equal(mod.repository, null);
+});
+
 test("the bare repository form keeps invalid paths for correction and cancels without saving", async () => {
   const { cx, settle } = events();
   let saved = [], focused = 0;

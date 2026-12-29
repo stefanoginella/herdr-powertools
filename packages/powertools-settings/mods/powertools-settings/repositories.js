@@ -21,7 +21,7 @@ function path(value) {
   return directoryPath(text);
 }
 
-export async function save(values, original) {
+export async function save(values, original, unchanged = () => true) {
   const entry = {};
   for (const key of ["project", "gitDir", "root"]) {
     entry[key] = path(values[key]);
@@ -44,6 +44,8 @@ export async function save(values, original) {
     await git(root, "--git-dir", gitDir, "--work-tree", root, "rev-parse", "--show-toplevel");
   } catch (e) { return { key, error: String(e.message ?? e) }; }
 
+  // The fields stay editable while Git checks the folders.
+  if (!unchanged()) return { error: "The paths changed during the check. Review them and save again." };
   const entries = saved();
   const index = original ? entries.findIndex(item => same(item, original)) : -1;
   if (original && index < 0) return { error: "This entry changed. Cancel and open it again." };

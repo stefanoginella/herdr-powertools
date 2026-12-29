@@ -158,9 +158,10 @@ export default class PowerToolsSettings extends View {
     const form = this.repository;
     if (!form || form.saving) return;
     const values = Object.fromEntries(Object.entries(form.fields).map(([key, f]) => [key, f.state.value()]));
+    const unchanged = () => this.repository === form && Object.keys(values).every(key => form.fields[key].state.value() === values[key]);
     form.saving = true;
     cx.spawn(async cx => {
-      form.problem = await repositories.save(values, form.original);
+      form.problem = await repositories.save(values, form.original, unchanged);
       form.saving = false;
       if (!form.problem) {
         this.repository = null;
