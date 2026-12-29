@@ -1,11 +1,11 @@
 // An issue's right-click menu, opened as a popup with props { menu: { panel, source, number, title,
-// url, start } }: `panel` and `source` name the panel and the repository the issue was listed in,
-// and `start` is the name of the agent Start uses, null before one is chosen.
+// url, forge, start } }: `panel` and `source` name the panel and the repository the issue was listed in,
+// `forge` is the service it is on, and `start` the name of the agent Start uses, null before one is chosen.
 // ↑/↓ move, Enter runs, Esc closes. Drawn like Herdr's own menu.
 // `refocus` beside `menu` in the props: M opened it, and the list takes the keyboard back when it
 // closes, but not after a click beside it (main.js, close()).
 // The clipboard and the browser are used here. What needs the panel's issues, its drafts or its
-// `gh` is left for the panel, as a request it takes on its next draw.
+// `gh` or `tea` is left for the panel, as a request it takes on its next draw.
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -56,7 +56,7 @@ export function rows(m) {
     { section: `#${m.number} ${m.title ?? ""}` },
     { label: m.start ? `Start ${m.start}` : "Start agent…", icon: "start", key: "S", ...ask("start") },
     { label: "Copy for agent", icon: "copy", key: "C", ...ask("copy") },
-    { label: "Open on GitHub", icon: "open", key: "O", act: cx => cx.open_url(m.url) },
+    { label: `Open on ${m.forge}`, icon: "open", key: "O", act: cx => cx.open_url(m.url) },
     { label: "Copy link", icon: "copy", rule: true, act: cx => cx.write_to_clipboard(m.url) },
     { label: "Copy number", icon: "copy", act: cx => cx.write_to_clipboard(`#${m.number}`) },
     { label: "Edit…", icon: "edit", rule: true, ...ask("edit") },

@@ -22,7 +22,7 @@ The surfaces:
 | Side panel | Files, Search, Issues, Git and Databases, in the sheet at the right |
 | Pane | File Editor, Git Diff and the pane of Database Explorer, beside the terminals |
 | Large window | The dialogs of Power Tools Settings, Agent Usage and Quick Actions, apart from their questions. A **settings window** is Power Tools Settings, or the settings of Agent Usage in a dialog of their own |
-| Small dialog | Every other dialog: a name, a question, a form, the failed CI run. The player of Spotify Mini takes only the close mark and the form field from the small dialog, in colors of its own |
+| Small dialog | Every other dialog: a name, a question, a form, the failed CI run. The player of Spotify Mini, a popup, takes only the form field from the small dialog, in colors of its own |
 | Picker | A popup with a search field over a list: Go To, Go to File, the Git branch picker, the file and commit picker of Git Diff. The list of Quick Actions is a picker inside a large window |
 | Context menu | A right-click menu, and every other menu except the list of a dropdown button |
 | Status row | The row under the sheet |
@@ -45,11 +45,10 @@ New text never has another size than these. A use that is named here has only th
 | 12.8 | Context menus. The dialog input. The search field of a picker and its rows with one line, apart from the rows of Quick Actions |
 | 13 | The base text everywhere else: the rows of Files, the file rows of Search, sidebar rows, the text of a question. Form fields. Section headings and dropdown lists in a large window. Segmented controls in small dialogs and large windows. The database grid |
 | 13.5 | In a settings window: a row's title and the entries of the left list |
-| 14 | The name of Power Tools Settings when Herdr's window is narrower than 700 px. In the player of Spotify Mini: the artist and "Pinned playlists" |
+| 14 | The name of Power Tools Settings when Herdr's window is narrower than 700 px |
 | 15 | The title of a small dialog, a picker, or a large window that is not a settings window. The `−` and `+` of a stepper |
-| 16 | In a settings window: its name and the title of a page |
+| 16 | In a settings window: its name and the title of a page. The title in the player of Spotify Mini |
 | 20 | The large figures of the Agent Usage dashboard: the percentage of a limit and the count of tokens |
-| 22 | The title in the player of Spotify Mini |
 | 15 to 22, whole numbers | The forecast headline of the Agent Usage dashboard, one size for all forecasts |
 
 - Code in the editor and the diff has the font and the size of the terminals: `settings().font_family` and `settings().font_size`. Code, SQL and logs elsewhere have that font and a size of the table.
@@ -354,7 +353,7 @@ These characters are text, and stay: `↑ ↓` and `+ −` before a number, `↑
 | Status row | No line above it. It keeps the branch | A straight line would cut under the round corners of the sheet |
 | Notifications | A fixed card of 340×72 px | Herdr lets only its own `toast` mod grow with the text |
 | Panes without the keyboard | A veil of 0.3, where core has 0.15 | The owner's choice, set in the layout |
-| Spotify Mini, player | Its own colors in place of those of `theme()`, under every theme: dark green with light text, Spotify's green for the border of the control that has the keyboard (a light one on the two green buttons), `#ff9b9b` for every error and for the border of a field with an error. Under a light theme its two fields are light with dark text | The owner chose Spotify's colors for the whole dialog. Herdr draws the cursor, the placeholder and the selection of a field in the theme's colors, and a mod cannot change them |
+| Spotify Mini, player | Its own colors in place of those of `theme()`, under every theme: dark green with light text, Spotify's green for the border of the control that has the keyboard (a light one on the two green buttons), `#ff9b9b` for every error and for the border of a field with an error. For Apple Music, a dark red-grey with Music's red. Under a light theme its two fields are light with dark text | The owner chose Spotify's colors for the whole player. Herdr draws the cursor, the placeholder and the selection of a field in the theme's colors, and a mod cannot change them |
 | Spotify Mini, status row | 320 px wide while paused too. The heart opens a menu | The buttons keep their place. Spotify does not tell for sure whether a song is saved |
 | Goodie pictures | 16 px tall, where core's icons are 14 | A mascot is smaller under a hat |
 | Spaces | A color dot of 12 px. One slot of 18 px for the mark at every depth. No "Search or run" field. One click starts or stops a container | The owner's choices |

@@ -2,10 +2,11 @@
 // What labels say, the groups and their order, the search, the text for an agent, and what is written to GitHub.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { app, data } from "../../../../docs/tests/issues-host.mjs";
+import { app, data, forge } from "../../../../docs/tests/issues-host.mjs";
 
 const { grouped, forAgent, search, sorted, classify, priorityOf, typeOf, areaOf, isBlockedLabel, priorityLabel, priorityLevels,
-  setPriority, editIssue, createLabel, addLabel, addListed, addPriority, removeLabel, listLabels, tidyBody } = data;
+  setPriority, editIssue, createLabel, addPriority, tidyBody } = data;
+const { addLabel, addListed, removeLabel, listLabels } = forge;
 
 test("priority labels in the spellings repositories use, from 0 (most urgent) to 3", () => {
   const priorities = {
@@ -226,11 +227,11 @@ test("an agent is started with the text as its last argument, after the flag som
 test("the mod writes nothing to GitHub but an issue's labels, title and body, and only through `gh api`", async () => {
   const { readFileSync } = await import("node:fs");
   const source = name => readFileSync(new URL(name, import.meta.url), "utf8");
-  const writes = [...source("data.js").matchAll(/"-X", "([A-Z]+)", `\$\{parts\(repo\)\.base\}([^`]*)`/g)].map(m => `${m[1]} ${m[2]}`);
+  const writes = [...source("hub.js").matchAll(/"-X", "([A-Z]+)", `\$\{parts\(repo\)\.base\}([^`]*)`/g)].map(m => `${m[1]} ${m[2]}`);
   assert.deepEqual(writes.sort(), ["DELETE /issues/${number}/labels/${encodeURIComponent(name)}", "PATCH /issues/${number}", "POST /issues/${number}/labels", "POST /labels"]);
-  assert.equal(source("data.js").match(/"-X"/g).length, 4, "no other write");
-  assert.doesNotMatch(source("data.js"), /mutation|--method|"issue", "/);
-  assert.doesNotMatch(source("main.js"), /"-X"|mutation|--method|exec\("gh"/);
+  assert.equal(source("hub.js").match(/"-X"/g).length, 4, "no other write");
+  assert.doesNotMatch(source("hub.js"), /mutation|--method|"issue", "/);
+  for (const name of ["data.js", "main.js", "menu.js"]) assert.doesNotMatch(source(name), /"-X"|mutation|--method|exec\("gh"/, name);
 });
 
 // A stand-in for `gh api` on `host`: the repository's labels, the issue's labels and its title and body

@@ -366,7 +366,7 @@ test("Features switches share choices across layouts and keep the interval throu
     segmented: (_t, id, choices, value, click) => controls.set(id, { choices, value, click }),
   });
   const keys = ["machine_stats", "spotify_mini", "agent_usage", "container_discovery", "agent_tasks", "issues", "holiday_goodies"];
-  mod.available = Object.fromEntries(keys.map(k => [k, true]));
+  mod.available = { ...Object.fromEntries(keys.map(k => [k, true])), music_player: true };
   mod.platform = "macos";
   mod.features({});
   const refresh = controls.get("stats-refresh");
@@ -375,12 +375,24 @@ test("Features switches share choices across layouts and keep the interval throu
   assert.ok(controls.has("save-birthday"));
   // Each feature is under the part of the window it shows in.
   assert.deepEqual(groups.map(group => group.slice(0, 3)), [["Sidebar", "Agent Usage", "Machine Stats"], ["Right panel", "Issues", "Database Explorer"],
-    ["Tabs and pane headers", "Toolbar labels", "Holiday Goodies"], ["Status bar", "Spotify Mini"]]);
+    ["Tabs and pane headers", "Toolbar labels", "Holiday Goodies"], ["Status bar", "Music player", "Music app"]]);
   // The labels are no feature: their switch has a key of its own, and is off at first.
   assert.equal(controls.get("toolbar-labels").on, false);
   controls.get("toolbar-labels").click();
   assert.deepEqual(state, { "tabs-names.toolbarLabels": true });
   refresh.click("30");
+  const app = controls.get("music-player");
+  assert.deepEqual([app.value, ...Array.from(app.choices, c => c[1])], ["spotify", "Spotify", "Apple Music"]);
+  app.click("apple_music");
+  mod.features({});
+  assert.equal(controls.get("music-player").value, "apple_music");
+  // An older Spotify Mini has no choice of the app.
+  controls.clear();
+  mod.available.music_player = false;
+  mod.features({});
+  assert.deepEqual([controls.has("feature-spotify_mini"), controls.has("music-player")], [true, false]);
+  mod.available.music_player = true;
+  mod.features({});
   for (const k of keys) {
     const control = controls.get("feature-" + k);
     assert.ok(control.on);
@@ -389,6 +401,7 @@ test("Features switches share choices across layouts and keep the interval throu
   controls.clear();
   mod.features({});
   assert.equal(controls.has("stats-refresh"), false);
+  assert.equal(controls.has("music-player"), false);
   assert.equal(controls.has("save-birthday"), false);
   for (const k of keys) assert.equal(controls.get("feature-" + k).on, false);
   controls.get("feature-machine_stats").click();
@@ -461,6 +474,17 @@ test("a switch has the name of its row in both states", () => {
   state["tabs-names.toolbarLabels"] = true;
   mod.features({});
   assert.deepEqual(labels, [["Studio", true], ["Studio", false], ["Toolbar labels", false], ["Toolbar labels", true]]);
+});
+
+test("the first choice keeps what the layout's options show, and nothing else of them", () => {
+  const state = {}, options = { machine_stats: false, spotify_mini: true, stats_interval: "30", pane_gaps: "wide" };
+  const mod = view(new URL("./main.js", import.meta.url), { apps, shared: key => state[key], setShared: (key, value) => { state[key] = typeof value === "object" ? { ...value } : value; }, layoutOptions: () => options });
+  mod.setMusicPlayer("apple_music");
+  assert.deepEqual(state["powertools.features"], { machine_stats: false, spotify_mini: true, stats_interval: "30", music_player: "apple_music" });
+  // From then on the shared choices are the ones that count.
+  options.machine_stats = true;
+  mod.setFeature("issues", false);
+  assert.deepEqual(state["powertools.features"], { machine_stats: false, spotify_mini: true, stats_interval: "30", music_player: "apple_music", issues: false });
 });
 
 test("repository paths preserve filesystem roots and network shares", async () => {

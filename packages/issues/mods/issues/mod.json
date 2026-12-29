@@ -7,7 +7,7 @@
       "title": "Issues: Refresh",
       "command": "issues.refresh",
       "group": "Issues",
-      "words": "github reload"
+      "words": "github forgejo reload"
     }
   ]
 }

@@ -61,10 +61,11 @@ const field = ({ value = "", placeholder = "", on = {} } = {}) => ({ value: () =
   focus() { a.focus = placeholder.startsWith("Search") ? "search" : placeholder; }, blur() { this.left = true; } });
 export const InputState = { new: field }, TextareaState = { new: o => ({ ...field(o), set_auto_grow() {} }) };
 `);
-for (const name of ["data.js", "controls.js", "menu.js", "main.js"]) {
+for (const name of ["hub.js", "forgejo.js", "forge.js", "data.js", "controls.js", "menu.js", "main.js"]) {
   writeFileSync(join(dir, name.replace(".js", ".mjs")), readFileSync(new URL(name, mod), "utf8")
-    .replace('from "herdr"', 'from "./herdr.mjs"').replace(/from "gpui-(kit|base)"/g, 'from "./kit.mjs"').replace("./data.js", "./data.mjs").replace("./controls.js", "./controls.mjs").replace("./menu.js", "./menu.mjs"));
+    .replace('from "herdr"', 'from "./herdr.mjs"').replace(/from "gpui-(kit|base)"/g, 'from "./kit.mjs"').replace(/from "\.\/(\w+)\.js"/g, 'from "./$1.mjs"'));
 }
+export const forge = await import(pathToFileURL(join(dir, "forge.mjs")));
 export const data = await import(pathToFileURL(join(dir, "data.mjs")));
 export const menu = await import(pathToFileURL(join(dir, "menu.mjs")));
 const { default: Issues } = await import(pathToFileURL(join(dir, "main.mjs")));
@@ -99,6 +100,8 @@ export async function open({ kept = {}, ...state } = {}) {
     app.programs.push(`${cmd} ${args[0]}`); app.calls.push(Object.assign([...args], { cwd, on }));
     // What a machine's system says it is: `app.uname`, or no such program when that is null.
     if (cmd === "uname") { if (app.uname === null) throw new Error("uname: no such program"); return { code: 0, stdout: `${app.uname}\n`, stderr: "" }; }
+    if (cmd === "tea") throw new Error("tea: no such program");
+    if (args[0] === "remote") return { code: 0, stdout: `origin\thttps://${app.host}/${app.repos[cwd] ?? `me${cwd}`}.git (fetch)\n`, stderr: "" };
     // The repository's labels, which an unfolded card reads, are one JSON object a line.
     const out = args[0] === "rev-parse" ? app.roots[cwd] ?? cwd : args[0] === "for-each-ref" ? app.refs : args[0] === "repo" ? `https://${app.host}/${app.repos[cwd] ?? `me${cwd}`}`
       : args.some(a => /^repos\/[^/]+\/[^/]+\/labels\?/.test(a)) ? app.labels.map(name => JSON.stringify({ name, color: "000000" })).join("\n")

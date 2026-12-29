@@ -32,8 +32,8 @@ Each feature has a page with everything it does: every key, limit and edge case.
 | [Back and Forward](docs/back-forward.md) | Return to the tab and pane you left | `back-and-forward` |
 | [Power Tools Settings](docs/powertools-settings.md) | Enable features and configure external apps, Quick Actions, Agent Usage and tab labels | `powertools-settings` |
 | [Quick Actions](docs/quick-actions.md) | Run saved commands for the current project | `quick-actions` |
-| [Spotify Mini](docs/spotify-mini.md) | Control the Mac's Spotify player, open a song to save it and open pinned playlists | `spotify-mini` |
-| [Issues](docs/issues.md) | The project's open GitHub issues: what is ready, what waits, and one copied for an agent | `issues` |
+| [Spotify Mini](docs/spotify-mini.md) | Control the Mac's Spotify or Apple Music player, save songs and open playlists | `spotify-mini` |
+| [Issues](docs/issues.md) | The project's open issues on GitHub or Forgejo: what is ready, what waits, and one copied for an agent | `issues` |
 | [Go To](docs/go-to.md) | Preview waiting agents and jump to a specific pane | `go-to` |
 | [Go to File](docs/go-to-file.md) | Any file of the project, by some of its name | `go-to-file` |
 | [File Explorer](docs/file-actions.md) | The Files panel with icons, change marks, drag and drop and search shortcuts | `file-explorer` |
@@ -145,11 +145,11 @@ Browse SQLite, MySQL, MariaDB and PostgreSQL in the current space. Check SQL and
 
 ### Issues
 
-See what to start next without leaving the window. The panel groups the project's open GitHub issues by priority, type, area or flow: what is ready, and what waits on what.
+See what to start next without leaving the window. The panel groups the project's open issues, on GitHub or a Forgejo server, by priority, type, area or flow: what is ready, and what waits on what.
 
 ![The Issues panel grouped by what is ready to start and what waits, beside an agent at work](docs/images/issues.webp)
 
-Search in any view, and unfold an issue to read it. **Start agent** opens an agent on it, in a new tab or a new worktree, and **Copy for agent** puts it on the clipboard for the prompt. Set its priority and labels, or edit its title and description, through `gh`. [Everything about issues](docs/issues.md)
+Search in any view, and unfold an issue to read it. **Start agent** opens an agent on it, in a new tab or a new worktree, and **Copy for agent** puts it on the clipboard for the prompt. Set its priority and labels, or edit its title and description, through `gh` or `tea`. [Everything about issues](docs/issues.md)
 
 ### Go To
 
@@ -200,7 +200,7 @@ Use the status bar arrows, <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>�
 
 ### Spotify Mini
 
-The status equalizer moves while Spotify plays. Pause keeps the song, artist and controls in place. Long names scroll. **Ctrl+Cmd+P** plays or pauses from a terminal, and **Ctrl+Cmd+M** opens the player with artwork, volume and pinned playlists. Works with the Spotify desktop app on macOS and a Free account. [Spotify Mini controls and setup](docs/spotify-mini.md)
+The status equalizer moves while Spotify plays. Pause keeps the song, artist and controls in place. Long names scroll. **Ctrl+Cmd+P** plays or pauses from a terminal, and **Ctrl+Cmd+M** opens the player with artwork, volume and pinned playlists. Works with the Spotify desktop app on macOS and a Free account, or with Apple Music: choose the app in Power Tools Settings → Features. [Spotify Mini controls and setup](docs/spotify-mini.md)
 
 ![Spotify Mini with pinned playlists, and its controls in the status row while playing and paused](docs/images/spotify-mini.webp)
 
@@ -301,7 +301,7 @@ If you use both Agent Usage and Power Tools Settings, update both packages for t
 
 - The collection was built against Herdr 0.1.21. The layout needs 0.1.19 or later (its options and the program-colored tabs and pane headers).
 - `file-explorer`, `project-search`, `go-to-file`, `editor-links` and `git-panel` open files in `file-editor`. `git-panel` needs `git-diff`, which is what a click on a file opens.
-- `project-search` and `go-to-file` need [ripgrep](https://github.com/BurntSushi/ripgrep) (`brew install ripgrep`), also on another machine whose project is searched. The Issues panel and the Git panel's GitHub marks need [`gh`](https://cli.github.com), and its message writer a logged-in `claude`, `codex` or `copilot` CLI.
+- `project-search` and `go-to-file` need [ripgrep](https://github.com/BurntSushi/ripgrep) (`brew install ripgrep`), also on another machine whose project is searched. The Issues panel and the Git panel's GitHub marks need [`gh`](https://cli.github.com), the Issues panel needs [`tea`](https://gitea.com/gitea/tea) for a project on Forgejo, and the Git panel's message writer a logged-in `claude`, `codex` or `copilot` CLI.
 - The layout can load without `agent-usage`. When installed, it needs Node.js 18 or later on each machine it reads. [OpenCode](docs/usage.md#where-the-figures-come-from) needs either Node’s read-only SQLite support or the `sqlite3` command.
 - `editor-links` is turned on by the layout's `"link_handlers": ["editor-links"]` (Herdr adds it to a layout of your own the first time it sees the mod).
 - `go-to`, `go-to-file` and the `agent-usage` dialog are in no layout: their keys open them.

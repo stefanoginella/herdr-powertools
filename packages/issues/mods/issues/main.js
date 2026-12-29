@@ -1,8 +1,8 @@
-// The Issues panel: the open GitHub issues of the repository the focused pane is in, grouped by
-// priority, flow, area or type, with what blocks what. A click on an issue unfolds its body under
-// it, where its priority and labels can be set and its title and body edited.
+// The Issues panel: the open issues of the repository the focused pane is in, on GitHub or a Forgejo
+// server, grouped by priority, flow, area or type, with what blocks what. A click on an issue unfolds
+// its body under it, where its priority and labels can be set and its title and body edited.
 //
-//   refresh()   finds the repository (git, then `gh repo view`) and reads its issues (data.js)
+//   refresh()   finds the repository (git, then forge.js) and reads its issues (data.js)
 //   due()       on a timer: reads again when the folder changed, every few minutes while shown,
 //               and soon after a commit, merge, pull or push moves the repository's branches
 //   listKey()   the keys of the list, while the panel has the keyboard
@@ -10,9 +10,9 @@
 //
 // Switching projects is instant for a folder seen before: which repository a folder belongs to is
 // remembered (the refresh button looks it up again), and the last few repositories' issues are kept
-// and shown at once while GitHub is read again in the background.
+// and shown at once while the server is read again in the background.
 //
-// The panel writes to GitHub only when asked to in an unfolded card: its labels (priority among
+// The panel writes to the server only when asked to in an unfolded card: its labels (priority among
 // them), and its title and body (data.js). A label the repository lacks is made only after a yes.
 //
 // An agent can be started on an issue, in a new tab or a new worktree (`begin()`), and a
@@ -21,8 +21,9 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, Scrollbar, ScrollHandle, TextView, InputState, TextareaState } from "gpui-base";
 import { spaces, panes, focused, exec, theme, props, window, layout, layoutOptions, shared, nextCommand, openOverlay, run, checking, keys, knownAgents, notify } from "herdr";
-import { repoOf, fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, age, setPriority, editIssue, isPriority, isBlocked, isWaiting, classify, areaOf, typeOf,
-  priorityLabel, priorityLevels, listLabels, createLabel, addLabel, addListed, addPriority, removeLabel, tidyBody, branchFor, startArgs, START_TEXT,
+import { repoOf, listLabels, addLabel, addListed, removeLabel, forgeName, repoName, keepLogin, loginOf } from "./forge.js";
+import { fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, age, setPriority, editIssue, isPriority, isBlocked, isWaiting, classify, areaOf, typeOf,
+  priorityLabel, priorityLevels, createLabel, addPriority, tidyBody, branchFor, startArgs, START_TEXT,
   inProgress, PULL_WORDS, UNIX, COPY_TEXT, CUT_UNREAD } from "./data.js";
 import Menu, { token, waiting, take } from "./menu.js";
 import * as C from "./controls.js";
@@ -178,9 +179,15 @@ export default class Issues extends View {
     // button says so for a moment.
     this.startWith = load("start", null); this.choosing = null; this.wary = null; this.agents = new Map(); this.systems = new Map(); this.started = null;
     // Folder (`{cwd, on}`) → { root, repo }, and repository on a machine (source()) → { issues, fetched,
-    // ranked, total }, most recent last.
+    // ranked, total, login }, most recent last. `login` is Forgejo's: what it read is changed with it, also
+    // after a restart.
     this.places = load("places", {});
     this.cache = new Map(load("cache", []));
+    for (const [from, { login }] of this.cache) {
+      if (!login) continue;
+      const [on, repo] = JSON.parse(from);
+      keepLogin(repo, on, login);
+    }
     // Checkout (`{root, on}`) → its branches as last read, the last looked at last.
     this.refs = new Map();
     // Reads are numbered as they begin: the last one kept for each source() (`newest`), so that a
@@ -315,12 +322,13 @@ export default class Issues extends View {
           if (this.ticket !== ticket) return;
           root = top.code === 0 ? top.stdout.trim() : null;
           if (!root) { this.forget(key); this.show(null, null, on); this.none = "Not a Git repository"; return; }
-          // Several folders share a git root: ask `gh` only for a root not seen yet (or on ↻).
+          // Several folders share a git root: ask only for a root not seen yet (or on ↻).
           repo = force ? null : Object.values(this.places).find(p => p.root === root && p.on === on)?.repo;
           if (!repo) {
             if (!go()) return stop();
-            const found = await repoOf(root, on);
+            const found = await repoOf(root, on, go);
             if (this.ticket !== ticket) return;
+            if (!found) return stop();
             const was = this.places[key]?.repo;
             // A remote belongs to the whole checkout. Keep other machines and nested roots separate.
             if (force) {
@@ -333,7 +341,9 @@ export default class Issues extends View {
             if (!found.repo) {
               if (was && isDenied(found.error ?? "")) this.drop(source(was, on), turn);
               this.forget(key); this.show(null, root, on);
-              this.error = /no git remotes/i.test(found.error ?? "") ? "This Git repository has no remote. Add one with `git remote add origin <url>`, then refresh." : `Couldn't find the GitHub repository${found.error ? `: ${found.error}` : ""}`;
+              this.error = /no git remotes/i.test(found.error ?? "") ? "This Git repository has no remote. Add one with `git remote add origin <url>`, then refresh."
+                : /known GitHub host/i.test(found.error ?? "") ? "There is no login for this repository's server. Add one with `gh auth login` for GitHub or `tea login add` for Forgejo, then refresh."
+                : `Couldn't find the ${found.forge} repository${found.error ? `: ${found.error}` : ""}`;
               return;
             }
             repo = found.repo;
@@ -345,11 +355,12 @@ export default class Issues extends View {
         if (!go()) return stop();
         const read = await fetchIssues(repo, root, on, go), fetched = Date.now();
         if (!read) return stop();
-        const { issues, total, ranked } = read;
+        const { issues, total, ranked, login } = read;
         // Kept even if the panel has moved on meanwhile, but not over what a later read brought.
         const from = source(repo, on);
         if (turn <= (this.newest.get(from) ?? 0)) return;
-        this.newest.set(from, turn); this.keep(from, issues, fetched, ranked, total);
+        this.newest.set(from, turn); this.keep(from, issues, fetched, { ranked, total, login });
+        if (login) keepLogin(repo, on, login);
         // Shown whenever its repository is, also when the panel went to another one and came back meanwhile.
         if (source(this.repo, this.on) !== from) return;
         this.issues = issues; this.total = total; this.fetched = fetched; this.ranked = ranked;
@@ -418,9 +429,9 @@ export default class Issues extends View {
   }
 
   // Keep a repository's issues for the next switch; the oldest go when there are too many.
-  keep(from, issues, fetched, ranked = this.cache.get(from)?.ranked, total = this.cache.get(from)?.total) {
+  keep(from, issues, fetched, { ranked, total, login } = this.cache.get(from) ?? {}) {
     this.cache.delete(from);
-    this.cache.set(from, { issues, fetched, ranked, total });
+    this.cache.set(from, { issues, fetched, ranked, total, login });
     this.saveCache();
   }
 
@@ -711,17 +722,16 @@ export default class Issues extends View {
 
   setPriority(i, priority, cx, create = false) {
     if (priority === i.priority) return;
-    this.write(i.number, "priority", cx, (repo, root, on) => setPriority(repo, i.number, priority, create, root, on), (label, repo, on) => {
-      if (label?.missing) {
-        if (this.visited(repo, on)) this.asking = { number: i.number, name: label.missing, why: "It has no priority labels yet.", yes: cx => this.setPriority(i, priority, cx, true) };
+    this.write(i.number, "priority", cx, (repo, root, on) => setPriority(repo, i.number, priority, create, root, on), (set, repo, on) => {
+      if (set?.missing) {
+        if (this.visited(repo, on)) this.asking = { number: i.number, name: set.missing, why: "It has no priority labels yet.", yes: cx => this.setPriority(i, priority, cx, true) };
         return false;
       }
       // A label made just now: the levels offered are those the repository has from now on.
-      const known = this.repoLabels.get(source(repo, on));
+      const known = this.repoLabels.get(source(repo, on)), label = set?.name ? { name: set.name, color: set.color } : null;
       if (label && Array.isArray(known) && !known.some(l => l.name === label.name)) known.push(label);
       this.patch(repo, on, i.number, x => {
-        const labels = x.labels.filter(l => !isPriority(l.name));
-        if (label) labels.unshift(label);
+        const labels = set?.labels ?? [...(label ? [label] : []), ...x.labels.filter(l => !isPriority(l.name))];
         return { labels, names: labels.map(l => l.name) };
       });
     });
@@ -773,8 +783,10 @@ export default class Issues extends View {
     const current = () => this.repoLabels.get(from) === reading;
     cx.spawn(async cx => {
       try {
-        const labels = await listLabels(repo, root, on);
-        if (current()) this.repoLabels.set(from, labels);
+        const labels = await listLabels(repo, root, on, () => this.shown());
+        if (current() && labels) this.repoLabels.set(from, labels);
+        // Stopped, since the panel went out of sight: read again once it shows (`due`).
+        else if (current()) { this.repoLabels.delete(from); this.labelsOwed = true; this.wasShown = false; }
       } catch (e) {
         if (!current()) return;
         this.repoLabels.delete(from);
@@ -802,9 +814,10 @@ export default class Issues extends View {
 
   toggleLabel(i, label, cx) {
     const has = i.names.includes(label.name);
-    this.write(i.number, "labels", cx, (repo, root, on) => (has ? removeLabel : addListed)(repo, i.number, label.name, root, on), (_done, repo, on) =>
+    this.write(i.number, "labels", cx, (repo, root, on) => (has ? removeLabel : addListed)(repo, i.number, label.name, root, on), (now, repo, on) =>
       this.patch(repo, on, i.number, x => {
-        const labels = has ? x.labels.filter(l => l.name !== label.name) : [...x.labels, { name: label.name, color: label.color }];
+        // Forgejo answers with the issue's labels.
+        const labels = now ?? (has ? x.labels.filter(l => l.name !== label.name) : [...x.labels, { name: label.name, color: label.color }]);
         return { labels, names: labels.map(l => l.name) };
       }));
   }
@@ -817,18 +830,19 @@ export default class Issues extends View {
 
   newLabel(i, name, cx) {
     this.write(i.number, "labels", cx, async (repo, root, on, cx) => {
+      const login = loginOf(repo, on);
       // The list may be stale: a label someone made meanwhile is just added (and the list read again).
       let made;
-      try { made = await createLabel(repo, { name }, root, on); }
+      try { made = await createLabel(repo, { name }, root, on, login); }
       catch (e) { if (!/already_exists/.test(`${e?.answer} ${e?.message}`)) throw e; made = { name, color: "#ededed" }; this.labelsAgain(repo, on, cx); }
       const known = this.repoLabels.get(source(repo, on));
       if (Array.isArray(known) && !known.some(l => l.name.toLowerCase() === name.toLowerCase())) known.push(made);
       // A priority takes the place of the issue's other one.
-      await (isPriority(name) ? addPriority : addLabel)(repo, i.number, name, root, on);
-      return made;
-    }, (made, repo, on) => {
+      const now = await (isPriority(name) ? addPriority : addLabel)(repo, i.number, name, root, on, login);
+      return { made, now };
+    }, ({ made, now }, repo, on) => {
       this.patch(repo, on, i.number, x => {
-        const labels = [...x.labels.filter(l => !isPriority(name) || !isPriority(l.name)), { name, color: made.color }];
+        const labels = now ?? [...x.labels.filter(l => !isPriority(name) || !isPriority(l.name)), { name, color: made.color }];
         return { labels, names: labels.map(l => l.name) };
       });
       if (this.visited(repo, on) && this.picking?.number === i.number) { this.picking.filter.set_value(""); this.picking.text = ""; }
@@ -921,7 +935,7 @@ export default class Issues extends View {
     this.cursor = { group: g.id, number: i.number };
     // A popup is as tall as its rows: `height` is only the most.
     openOverlay({ mod: MOD, kind: "popup", width: 236, height: 330, props: { menu: {
-      panel: this.panelId, source: source(this.repo, this.on), number: i.number, title: i.title, url: i.url,
+      panel: this.panelId, source: source(this.repo, this.on), number: i.number, title: i.title, url: i.url, forge: forgeName(this.repo),
       start: this.startWith ? this.startWith.name ?? this.startWith.agent : null,
     }, refocus } });
   }
@@ -1086,7 +1100,7 @@ export default class Issues extends View {
   // hides some of what is written, and what is read here is what is sent.
   warning(i, t) {
     const { text, how } = this.wary, copy = how === "copy";
-    const who = i.author ? `@${i.author} is not a member of ${this.repo}.` : "The author of this issue isn't known to be a member of this repository.";
+    const who = i.author ? `@${i.author} is not a member of ${repoName(this.repo)}.` : "The author of this issue isn't known to be a member of this repository.";
     // A cut description is not all there is, and the agent is not sent for the rest (CUT_UNREAD).
     const what = text.endsWith(CUT_UNREAD) ? "The description is long: only the part shown here is " : "This is all that is ";
     return v_flex().id(`wary-${i.number}`).p(8).gap(6).rounded(6).border_1().border_color(t.blocked).bg(t.background).text_size(11.5)
@@ -1294,7 +1308,7 @@ export default class Issues extends View {
         .child(this.button(t, `copy-${i.number}`, this.copied?.number === i.number ? "Copied" : "Copy for agent", cx => this.copyForAgent(i, cx),
           { tip: "Copy the title, description and URL, to paste into an agent's prompt (C)" }))
         .child(this.button(t, `edit-${i.number}`, "Edit…", cx => this.startEditing(i, cx), { tip: "Edit the title and description" }))
-        .child(this.button(t, `gh-${i.number}`, "Open on GitHub", cx => this.open(i.url, cx), { icon: `mods/${MOD}/open.svg`, tip: "Open in the browser (O)" }))))
+        .child(this.button(t, `gh-${i.number}`, `Open on ${forgeName(this.repo)}`, cx => this.open(i.url, cx), { icon: `mods/${MOD}/open.svg`, tip: "Open in the browser (O)" }))))
       // Also while the issue is edited: the buttons are away then, but `S` and the menu still start.
       .when(this.choosing?.number === i.number, el => el.child(this.chooser(i, t)))
       .when(this.wary?.number === i.number, el => el.child(this.warning(i, t)))
@@ -1315,7 +1329,7 @@ export default class Issues extends View {
       .when(Boolean(failed), el => el.child(this.note(t, failed, true)))
       .when(Boolean(editing), el => el.child(h_flex().gap(6).items_center()
         .child(this.button(t, `save-${i.number}`, saving === "edit" ? "Saving…" : "Save", cx => this.save(i.number, cx),
-          { kind: "primary", tip: `Save the title and description to GitHub (${mac() ? "⌘↩" : "Ctrl+Enter"})`, still: saving === "edit", off: Boolean(saving) && saving !== "edit" }))
+          { kind: "primary", tip: `Save the title and description to ${forgeName(this.repo)} (${mac() ? "⌘↩" : "Ctrl+Enter"})`, still: saving === "edit", off: Boolean(saving) && saving !== "edit" }))
         .child(this.button(t, `cancel-${i.number}`, "Cancel", () => { this.closeEditing(i.number); this.failed.delete(i.number); },
           { tip: "Drop the changes", off: Boolean(saving) }))));
   }
@@ -1323,7 +1337,7 @@ export default class Issues extends View {
   // Only its buttons answer it: the Enter that asked, pressed twice, must not also say yes.
   question(q, t) {
     return v_flex().id(`ask-${q.number}`).p(8).gap(6).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(11.5)
-      .child(div().whitespace_normal().child(`Create the label “${q.name}” in ${this.repo}?${q.why ? ` ${q.why}` : ""}`))
+      .child(div().whitespace_normal().child(`Create the label “${q.name}” in ${repoName(this.repo)}?${q.why ? ` ${q.why}` : ""}`))
       .child(h_flex().gap(6)
         .child(this.button(t, `ask-yes-${q.number}`, "Create label", cx => { this.asking = null; q.yes(cx); }, { kind: "primary" }))
         .child(this.button(t, `ask-no-${q.number}`, "Cancel", () => { this.asking = null; })));
@@ -1442,7 +1456,7 @@ export default class Issues extends View {
       // Header: the repository at the right end, and a refresh button.
       .child(h_flex().h(32).flex_none().pl(14).pr(8).gap(2).items_center()
         .child(div().flex_none().font_medium().child("Issues"))
-        .child(div().flex_1().min_w(0).truncate().text_right().px(6).text_color(t.dim).child(this.repo ?? ""))
+        .child(div().flex_1().min_w(0).truncate().text_right().px(6).text_color(t.dim).child(this.repo ? repoName(this.repo) : ""))
         .child(refresh))
       // How the list is grouped, the search, and what is in it.
       .child(h_flex().flex_none().px(12).pb(6).gap(6).items_center()

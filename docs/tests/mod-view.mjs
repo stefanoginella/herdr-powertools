@@ -5,15 +5,18 @@ import { runInNewContext } from "node:vm";
 
 const sourceOf = url => readFileSync(url, "utf8").replace(/^import .*;$/gm, "");
 
+// Only a JavaScript export: a shell script in a template string has lines like `export LC_ALL=C` too.
+const EXPORT = /^export (?:default )?(?=async |function|class |const |let |var |\{)/gm;
+
 export function functionsFrom(moduleURL, host, names) {
-  const source = sourceOf(moduleURL).replace(/^export (?:default )?/gm, "");
+  const source = sourceOf(moduleURL).replace(EXPORT, "");
   return runInNewContext(source + "\n({" + names.join(", ") + "})", host, { filename: moduleURL.pathname });
 }
 
 export function view(moduleURL, host = {}) {
   const source = sourceOf(moduleURL)
     .replace("export default class ", "const Mod = class ")
-    .replace(/^export /gm, "");
+    .replace(EXPORT, "");
   return runInNewContext(source + "\nnew Mod()", { View: class {}, ...host }, { filename: moduleURL.pathname });
 }
 

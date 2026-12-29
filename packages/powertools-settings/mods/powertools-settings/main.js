@@ -17,6 +17,8 @@ const savedExtensions = () => {
   const extensions = shared(EXTERNAL_EXTENSIONS);
   return Array.isArray(extensions) ? extensions.join(", ") : "";
 };
+// The apps spotify-mini can control, by the values its players.js reads.
+const MUSIC_PLAYERS = [["spotify", "Spotify"], ["apple_music", "Apple Music"]];
 const DIR = "quick-actions.scriptDir", TIMEOUT = "quick-actions.timeoutMin";
 // Whether tabs-names labels its Editor, Files, Search and Git buttons: off unless true.
 const TOOLBAR_LABELS = "tabs-names.toolbarLabels";
@@ -25,6 +27,11 @@ const BIRTHDAY = "holiday-goodies.birthday";
 const DEFAULT_DIR = "~/.config/herdr-app/data/quick-actions/scripts";
 const FEATURES = "powertools.features";
 const featurePrefs = () => shared(FEATURES) ?? layoutOptions();
+// The keys of the Features page. A layout's options can hold others, which are its own.
+const FEATURE_KEYS = ["spotify_mini", "music_player", "machine_stats", "stats_interval", "agent_usage", "database_explorer",
+  "container_discovery", "space_git", "agent_tasks", "issues", "holiday_goodies"];
+const MUSIC_GENERATION = "spotify-mini.generation";
+const musicPlayer = prefs => prefs?.music_player === "apple_music" ? "apple_music" : "spotify";
 const intervals = [["10", "10s"], ["30", "30s"], ["60", "60s"]];
 const sections = { apps: ["External apps", "layers"], features: ["Features", "settings"], repositories: ["Bare repositories", "git-branch"], quick: ["Quick Actions", "terminal"], usage: ["Agent Usage", "usage"] };
 const osNames = { macos: "macOS", linux: "Linux", windows: "Windows" };
@@ -323,16 +330,17 @@ export default class PowerToolsSettings extends View {
   findUsage(cx) {
     const present = (file, mod = "agent-usage") => readTextFile(`${appHome()}/mods/${mod}/${file}`).then(text => text != null, () => false);
     cx.spawn(async cx => {
-      const [installed, claude, pi, spotify, stats, spaces, simple, forecast, database, list, issues, goodies, support] = await Promise.all([
+      const [installed, claude, pi, spotify, stats, spaces, simple, forecast, database, list, issues, goodies, players, support] = await Promise.all([
         present("mod.json"), present("claude-statusline.mjs"), present("pi-quotas.js"),
         present("mod.json", "spotify-mini"), present("mod.json", "machine-stats"), present("mod.json", "spaces-sidebar"), present("compact.js"),
         present("forecast-schedule.js"), present("mod.json", "database-explorer"), present("mod.json", "mark-agents-unread"),
-        present("mod.json", "issues"), present("mod.json", "holiday-goodies"), onlineSupport(readTextFile, `${appHome()}/mods/agent-usage`),
+        present("mod.json", "issues"), present("mod.json", "holiday-goodies"), present("players.js", "spotify-mini"), onlineSupport(readTextFile, `${appHome()}/mods/agent-usage`),
       ]);
       // Agent tasks are drawn by the agents list, or by the spaces sidebar under its spaces.
       this.available = {
         agent_usage: installed,
         spotify_mini: spotify,
+        music_player: spotify && players, // an older Spotify Mini has no choice
         machine_stats: stats,
         container_discovery: spaces,
         space_git: spaces,
@@ -349,8 +357,18 @@ export default class PowerToolsSettings extends View {
   }
 
   setFeature(key, value) {
-    // Merge with the current choices in case two settings dialogs are open.
-    setShared(FEATURES, { ...shared(FEATURES), [key]: value });
+    // Merge with the current choices in case two settings dialogs are open. The first choice also keeps
+    // those that show here from the layout's options: once there is a shared object, nothing reads them.
+    const prefs = shared(FEATURES) ?? Object.fromEntries(Object.entries(layoutOptions() ?? {}).filter(([name]) => FEATURE_KEYS.includes(name)));
+    setShared(FEATURES, { ...prefs, [key]: value });
+  }
+
+  // The player's commands wait in a queue, which this number ends. Without it, a choice that goes to
+  // another app and back before the player looks would leave them waiting.
+  setMusicPlayer(value) {
+    if (value === musicPlayer(featurePrefs())) return;
+    setShared(MUSIC_GENERATION, (Number(shared(MUSIC_GENERATION)) || 0) + 1);
+    this.setFeature("music_player", value);
   }
 
   saveBirthday(cx) {
@@ -400,6 +418,12 @@ export default class PowerToolsSettings extends View {
         h_flex().gap(6).items_center().child(div().w(130).child(input(t, this.birthday)))
           .child(button(t, "save-birthday", "Apply", cx => this.saveBirthday(cx)))));
     }
+    const music = [];
+    if (this.platform === "macos" && this.available?.spotify_mini && this.available.music_player && prefs.spotify_mini !== false) {
+      music.push(row(t, "Music app", "The app the status bar and the player control on this Mac.",
+        segmented(t, "music-player", MUSIC_PLAYERS, musicPlayer(prefs),
+          value => this.setMusicPlayer(value))));
+    }
     return v_flex().w_full().gap(22)
       .child(v_flex().w_full().child(heading(t, "Sidebar")).child(card(t, [
         feature("agent_usage", "Agent Usage", "Show the widget and check usage limits."),
@@ -409,13 +433,14 @@ export default class PowerToolsSettings extends View {
         feature("agent_tasks", "Agent tasks", "Show each agent's task list under it, in the agents list or under its space, read from its session log."),
       ])))
       .child(v_flex().w_full().child(heading(t, "Right panel")).child(card(t, [
-        feature("issues", "Issues", "Show the open GitHub issues of the focused repository. Needs gh."),
+        feature("issues", "Issues", "Show the open issues of the focused repository. Needs gh for GitHub, or tea for Forgejo."),
         feature("database_explorer", "Database Explorer", "Browse local databases and run SQL in the current space."),
       ])))
       .child(v_flex().w_full().child(heading(t, "Tabs and pane headers")).child(card(t, tabs))
         .when(festive && Boolean(this.birthdayError), el => el.child(caption(t, this.birthdayError, t.ansi1))))
       .child(v_flex().w_full().child(heading(t, "Status bar")).child(card(t, [
-        feature("spotify_mini", "Spotify Mini", "Show playback controls and enable the player and its shortcuts."),
+        feature("spotify_mini", "Music player", "Show playback controls and enable the player and its shortcuts."),
+        ...music,
       ])).child(caption(t, "Turning a feature off stops its background work across layouts. Commands already running can finish.")));
   }
 

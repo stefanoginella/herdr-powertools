@@ -140,8 +140,8 @@ test("more open issues than are read are counted in the summary", async () => {
 });
 
 test("out of sight once a read has begun, no other program starts, and it is read when it shows", async () => {
-  const steps = ["git rev-parse", "gh repo", "gh api"];
-  for (const [at, state] of [["git rev-parse", {}], ["gh repo", {}], ["gh api", { more: true }]]) {
+  const steps = ["git rev-parse", "git remote", "gh repo", "gh api"];
+  for (const [at, state] of [["git rev-parse", {}], ["git remote", {}], ["gh repo", {}], ["gh api", { more: true }]]) {
     const p = await open({ layout: tree({ hidden: true }), ...state });
     const run = app.exec;
     app.exec = async (cmd, args, o) => { const r = await run(cmd, args, o); if (`${cmd} ${args[0]}` === at) app.layout = tree({ hidden: true }); return r; };
@@ -166,7 +166,7 @@ test("a refresh asked for by hand is finished out of sight", async () => {
 });
 
 test("turned off, not even a refresh asked for by hand goes on or starts, and it is read once turned on", async () => {
-  const off = { "powertools.features": { issues: false } }, steps = ["git rev-parse", "gh repo", "gh api"];
+  const off = { "powertools.features": { issues: false } }, steps = ["git rev-parse", "git remote", "gh repo", "gh api"];
   for (const at of steps) {
     const p = await open({ more: true });
     p.ran();
@@ -1510,7 +1510,7 @@ test("the issue's menu says whether the list takes the keyboard back", () => {
       if (method === "on_key_down") handlers.key = args[0];
       return element;
     } });
-    const spec = { panel: "p", source: "s", number: 1, title: "t", url: "https://x/1", start: null };
+    const spec = { panel: "p", source: "s", number: 1, title: "t", url: "https://x/1", forge: "GitHub", start: null };
     const { Menu, rows } = functionsFrom(new URL("./menu.js", import.meta.url), {
       props: () => ({ overlay: "o1", refocus: true, menu: spec }), theme: () => ({}), closeOverlay: id => closed.push(id),
       shared: () => null, setShared: (_key, pending) => asked.push([pending.p.op, pending.p.refocus]), console,

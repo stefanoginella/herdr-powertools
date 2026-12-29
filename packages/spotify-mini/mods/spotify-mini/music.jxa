@@ -1,0 +1,239 @@
+// The helper for Apple's Music app. It takes the commands of macos.jxa and answers in the same form.
+// Run locally with osascript -l JavaScript music.jxa <command> [argument].
+ObjC.import("Foundation");
+ObjC.import("AppKit");
+
+const BUNDLE = "com.apple.Music";
+// Music posts each change under this name and again under com.apple.iTunes.playerInfo. One is enough.
+const NOTE = "com.apple.Music.playerInfo";
+
+// Errors of a process that has gone. An event to its PID never starts Music again (see macos.jxa).
+const GONE = [-2700, -609, -600];
+const ID = /^[0-9A-F]{16}$/;
+
+function process() {
+  const running = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(BUNDLE);
+  const target = Number(running.count) ? running.objectAtIndex(0) : null;
+  return target && !target.isTerminated ? target : null;
+}
+
+function read() {
+  const observed = Date.now();
+  const closed = { ok: true, running: false, observed };
+  const target = process();
+  if (!target) return closed;
+  try {
+    return readFrom(Application(Number(target.processIdentifier)), observed);
+  } catch (e) {
+    if (GONE.includes(Number(e.errorNumber)) || target.isTerminated) return closed;
+    throw e;
+  }
+}
+
+// A value that some kinds of track don't have, such as the album of a radio station.
+function optional(get) {
+  try { return get(); }
+  catch (e) {
+    if (GONE.includes(Number(e.errorNumber))) throw e;
+    return null;
+  }
+}
+
+// Music gives a streamed song an ID of its own, which may later belong to another song. The cover is
+// kept under what the song is called too.
+function hash(text) {
+  let a = 0x811c9dc5, b = 0x1000193;
+  for (let i = 0; i < text.length; i++) {
+    a = Math.imul(a ^ text.charCodeAt(i), 0x01000193);
+    b = Math.imul(b ^ text.charCodeAt(i), 0x5bd1e995);
+  }
+  return [a, b].map(n => (n >>> 0).toString(16).padStart(8, "0")).join("");
+}
+
+function readFrom(app, observed) {
+  const playback = String(app.playerState());
+  const item = app.currentTrack;
+  let track = null;
+  const id = optional(() => item.persistentID());
+  if (id) {
+    // A radio station names the song it plays in the stream title.
+    const title = optional(() => app.currentStreamTitle()) || optional(() => item.name()) || "";
+    const artist = optional(() => item.artist()) || "";
+    const album = optional(() => item.album()) || "";
+    const liked = optional(() => item.favorited());
+    track = { id, title, artist, album, liked: typeof liked === "boolean" ? liked : null,
+      art: "music:" + hash([title, artist, album].join("\n")) + ":" + id,
+      duration: Number(optional(() => item.duration())) || 0,
+      position: Number(optional(() => app.playerPosition())) || 0 };
+  }
+  const paused = playback === "paused";
+  return { ok: true, running: true, playing: !paused && playback !== "stopped", paused,
+    volume: Number(app.soundVolume()), track, observed };
+}
+
+function sleep(seconds) {
+  $.NSRunLoop.currentRunLoop.runModeBeforeDate($.NSDefaultRunLoopMode, $.NSDate.dateWithTimeIntervalSinceNow(seconds));
+}
+
+// Unlike sleep(), which an event ends early.
+function settle(seconds) {
+  const end = Date.now() + seconds * 1000;
+  while (Date.now() < end) sleep((end - Date.now()) / 1000);
+}
+
+// Hears of a change or of the end of the time, and asks the app nothing: it may be switched off or no longer
+// the chosen one by then. main.js knows, and reads the state itself.
+function wait(seconds) {
+  let woke = null;
+  ObjC.registerSubclass({
+    name: "MusicModWaiter",
+    methods: {
+      "music:": { types: ["void", ["id"]], implementation: () => { woke = woke || "music"; } },
+      "app:": {
+        types: ["void", ["id"]],
+        implementation: (note) => {
+          const app = note.userInfo.objectForKey($.NSWorkspaceApplicationKey);
+          if (app && ObjC.unwrap(app.bundleIdentifier) === BUNDLE) woke = ObjC.unwrap(note.name);
+        },
+      },
+    },
+  });
+  const waiter = $.MusicModWaiter.alloc.init;
+  $.NSDistributedNotificationCenter.defaultCenter.addObserverSelectorNameObject(waiter, "music:", NOTE, $());
+  const ws = $.NSWorkspace.sharedWorkspace.notificationCenter;
+  ws.addObserverSelectorNameObject(waiter, "app:", $.NSWorkspaceDidLaunchApplicationNotification, $());
+  ws.addObserverSelectorNameObject(waiter, "app:", $.NSWorkspaceDidTerminateApplicationNotification, $());
+  const end = Date.now() + Math.max(1, Math.min(300, seconds)) * 1000;
+  while (!woke && Date.now() < end) sleep(Math.min(1, (end - Date.now()) / 1000));
+  // One change posts several notes, and the first can come before Music answers with the new state.
+  if (woke === "music") settle(0.2);
+  // A Music that has just opened takes a moment before it answers.
+  if (woke && woke.includes("Launch")) settle(2);
+  if (woke && woke.includes("Terminate")) return { ok: true, running: false, observed: Date.now() };
+  return { ok: true };
+}
+
+const quoted = path => "'" + path.replace(/'/g, "'\\''") + "'";
+
+// Music has the picture itself and no link to it. Keep eight covers, made small.
+function cover(art, file) {
+  const id = String(art).split(":")[2];
+  if (!ID.test(id)) throw new Error("Unknown artwork.");
+  if (!process()) throw new Error("Artwork unavailable.");
+  const fm = $.NSFileManager.defaultManager;
+  const dir = $(file).stringByDeletingLastPathComponent;
+  fm.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(dir, true, $(), null);
+  // JavaScript for Automation can't read raw data. AppleScript can, and checks the song it reads.
+  // `get` gives that song itself: `current track` is another one as soon as Music goes on.
+  // `song` is a word of Music's own, so the name is another one.
+  const script = $.NSAppleScript.alloc.initWithSource('tell application id "' + BUNDLE + '"\n' +
+    "set theTrack to get current track\n" +
+    'if persistent ID of theTrack is not "' + id + '" then error "The track changed."\n' +
+    "return raw data of artwork 1 of theTrack\nend tell");
+  const answer = script.executeAndReturnError(null);
+  const raw = file + ".raw", small = file + ".part";
+  if (!answer || answer.isNil() || !Number(answer.data.length) || !answer.data.writeToFileAtomically(raw, true))
+    throw new Error("Artwork unavailable.");
+  const shell = Application.currentApplication();
+  shell.includeStandardAdditions = true;
+  try {
+    shell.doShellScript("/usr/bin/sips -s format jpeg -Z 264 " + quoted(raw) + " --out " + quoted(small) +
+      " && /bin/mv -f " + quoted(small) + " " + quoted(file));
+  } finally { fm.removeItemAtPathError(raw, null); }
+  const entries = ObjC.deepUnwrap(fm.contentsOfDirectoryAtPathError(dir, null)) || [];
+  const files = entries.filter(n => /^music-[0-9a-f]{16}-[0-9A-F]{16}\.jpg$/.test(n)).map(name => {
+    const path = dir.js + "/" + name;
+    const attrs = fm.attributesOfItemAtPathError(path, null);
+    return { path, time: Number(attrs.fileModificationDate.timeIntervalSince1970) };
+  });
+  for (const old of files.sort((a, b) => b.time - a.time).slice(8)) fm.removeItemAtPathError(old.path, null);
+  return { ok: true };
+}
+
+// The song can change between the press and here, and again at any moment: only the one that was shown is
+// changed. `get()` gives that song itself, where `currentTrack` is whatever plays when it is used.
+function like(expected, value) {
+  const target = process();
+  const app = target && Application(Number(target.processIdentifier));
+  const song = app && optional(() => app.currentTrack.get());
+  if (!song || optional(() => song.persistentID()) !== expected) throw new Error("The track changed. Try again.");
+  const wanted = value === "true";
+  song.favorited = wanted;
+  const end = Date.now() + 2000;
+  while (optional(() => song.favorited()) !== wanted) {
+    if (Date.now() > end) throw new Error("Music did not change the favorite.");
+    settle(0.1);
+  }
+  return { ok: true };
+}
+
+// The playlists of one kind: `fields` of each, with its ID. Each field is a read of its own, for all of
+// them, and a playlist made, deleted or moved between two reads would get the name of another. So the IDs
+// are read before and after. (`properties()` reads all at once, but with the size of each playlist, which once took Music 23 seconds.)
+function records(kind, fields) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const ids = kind.persistentID(), columns = fields.map(field => kind[field]());
+    if (String(kind.persistentID()) === String(ids))
+      return ids.map((id, i) => Object.assign({ id }, ...fields.map((field, n) => ({ [field]: columns[n][i] }))));
+  }
+  throw new Error("The playlists changed while Music listed them.");
+}
+
+// The person's own playlists and the ones they added from Apple Music, without the smart ones Music makes.
+function playlists() {
+  const target = process();
+  if (!target) return { ok: true, playlists: [] };
+  const app = Application(Number(target.processIdentifier));
+  const own = records(app.userPlaylists, ["name", "specialKind", "smart"]).filter(p => String(p.specialKind) === "none" && !p.smart);
+  const added = optional(() => app.subscriptionPlaylists.persistentID()) ? records(app.subscriptionPlaylists, ["name"]) : [];
+  const seen = new Set();
+  return { ok: true, playlists: [...own, ...added].filter(p => ID.test(p.id) && !seen.has(p.id) && seen.add(p.id))
+    .map(({ id, name }) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)) };
+}
+
+function playPlaylist(id) {
+  if (!ID.test(id)) throw new Error("Unknown playlist.");
+  const found = Application(BUNDLE).playlists.whose({ persistentID: id });
+  if (!found.length) throw new Error("Music no longer has this playlist.");
+  found[0].play();
+}
+
+function run(args) {
+  const [command, value, extra] = args;
+  try {
+    if (command === "state") return JSON.stringify(read());
+    if (command === "wait") return JSON.stringify(wait(20));
+    if (command === "cover") return JSON.stringify(cover(value, extra));
+    if (command === "like") return JSON.stringify(like(value, extra));
+    if (command === "playlists") return JSON.stringify(playlists());
+    const app = Application(BUNDLE);
+    switch (command) {
+      case "toggle":
+        if (app.running()) app.playpause();
+        else {
+          app.launch();
+          const until = Date.now() + 8000;
+          while (!read().running && Date.now() < until) settle(0.2);
+          app.play();
+        }
+        break;
+      case "previous": app.previousTrack(); break;
+      case "next": app.nextTrack(); break;
+      case "play":
+        if (!app.running() || String(app.playerState()) !== "playing") app.play();
+        break;
+      case "pause":
+        if (app.running() && String(app.playerState()) === "playing") app.pause();
+        break;
+      case "volume": app.soundVolume = Math.max(0, Math.min(100, Math.round(Number(value)))); break;
+      case "play-playlist": playPlaylist(value); break;
+      default: throw new Error("Unknown Music control.");
+    }
+    return JSON.stringify({ ok: true });
+  } catch (e) {
+    const message = Number(e.errorNumber) === -1743
+      ? "Allow Herdr to control Music in Privacy & Security → Automation."
+      : String(e.message || e);
+    return JSON.stringify({ ok: false, error: message });
+  }
+}
