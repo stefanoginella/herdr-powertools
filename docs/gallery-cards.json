@@ -129,6 +129,12 @@
       {"crop": [410, 300, 330, 351], "at": [634, 100], "width": 560}
     ]
   },
+  "agent-sleep": {
+    "caption": "Free the memory of idle agents and find them where you left them.",
+    "shots": [
+      {"crop": [210, 100, 780, 420], "at": [500, 240], "width": 700}
+    ]
+  },
   "hide-names": {
     "caption": "Disguise project names while you share your screen.",
     "shots": [

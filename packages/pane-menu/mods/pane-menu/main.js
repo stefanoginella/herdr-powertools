@@ -1,7 +1,7 @@
 // Adapted from the pane branch of Herdr's menu mod (0.1.21, Apache-2.0).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, theme, keys, window, terminals, spaces, panes, notify } from "herdr";
+import { run, props, closeOverlay, theme, keys, window, terminals, spaces, panes, notify, shared } from "herdr";
 import { formatShortcut } from "./shortcut.js";
 import { equalizePlan } from "./equalize.js";
 import { readLayoutDocument } from "./document.js";
@@ -11,6 +11,13 @@ function activeTab(pane, all) {
   const space = spaces().find(s => s.active && s.tabs.some(t => t.active && t.id === clicked?.tab));
   if (!space) return null;
   return { space, tab: clicked.tab, ids: all.filter(p => p.tab === clicked.tab).map(p => p.pane) };
+}
+
+// While Agent Sleep is on, for an agent of this computer. That mod makes the checks.
+function sleepItem(term) {
+  if (shared("powertools.features")?.agent_sleep !== true || !term || term.address.includes("/")) return [];
+  if (term.labels?.["powertools.sleep"]) return [["Resume agent", "clock", `agent-sleep.resume:${term.address}`, {}]];
+  return term.program?.agent ? [["Sleep agent", "clock", `agent-sleep.sleep:${term.address}`, {}]] : [];
 }
 
 function items(target) {
@@ -30,6 +37,7 @@ function items(target) {
       ["Zoom", "square", "pane.zoom", { pane }],
       ...(tab?.ids.length > 1 ? [["Equalize panes", null, "equalize", { pane }]] : []),
     ] : []),
+    ...sleepItem(term),
     ...(term ? [toProgram
       ? ["Use Herdr right-click menu", "terminal", "terminal.right_click", { terminal, to: "menu" }]
       : ["Send right-clicks to pane", "terminal", "terminal.right_click", { terminal, to: "program" }]

@@ -127,3 +127,16 @@ test("watch only for missing enabled packages, and release the watch on disable"
   assert.equal(cancels, 1);
   assert.equal(watches, 1);
 });
+
+test("Agent Sleep's block shows only once it is turned on", async () => {
+  const h = setup(async () => "{}");
+  const off = { machine_stats: false, database_explorer: false, agent_usage: false, spotify_mini: false, issues: false };
+  for (const agent_sleep of [undefined, "false", 1]) {
+    h.values[key] = { ...off, agent_sleep };
+    await h.syncBlocks();
+    assert.deepEqual(h.calls, []);
+  }
+  h.values[key] = { ...off, agent_sleep: true };
+  await h.syncBlocks();
+  assert.deepEqual(h.calls, [["layout.show", "agent-sleep"]]);
+});

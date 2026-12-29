@@ -361,7 +361,7 @@ test("Features switches share choices across layouts and keep the interval throu
   assert.equal(refresh.value, "10");
   assert.ok(controls.has("save-birthday"));
   // Each feature is under the part of the window it shows in.
-  assert.deepEqual(groups.map(group => group.slice(0, 3)), [["Sidebar", "Agent Usage", "Machine Stats"], ["Right panel", "Issues", "Database Explorer"],
+  assert.deepEqual(groups.map(group => group.slice(0, 3)), [["Sidebar", "Agent Usage", "Machine Stats"], ["Agents", "Agent Sleep"], ["Right panel", "Issues", "Database Explorer"],
     ["Tabs and pane headers", "Toolbar labels", "Holiday Goodies"], ["Status bar", "Spotify Mini"]]);
   // The labels are no feature: their switch has a key of its own, and is off at first.
   assert.equal(controls.get("toolbar-labels").on, false);
@@ -403,6 +403,33 @@ test("the embedded Collection switch uses the same mode preference as Agent Usag
   collectionSettings({});
   flip();
   assert.equal(state["agent-usage.simpleMode"], true);
+});
+
+test("Agent Sleep starts off, and offers its delay only while it is on", () => {
+  const state = {}, controls = new Map();
+  const el = new Proxy({}, { get: () => () => el });
+  const mod = view(new URL("./main.js", import.meta.url), {
+    shared: key => state[key], setShared: (key, value) => { state[key] = value; },
+    layoutOptions: () => ({}), div: () => el, v_flex: () => el, card() {}, caption() {}, heading() {}, row() {},
+    toggle: (_t, id, label, on, click) => controls.set(id, { on, click }),
+    segmented: (_t, id, choices, value, click) => controls.set(id, { choices, value, click }),
+  });
+  mod.available = { agent_sleep: true };
+  mod.platform = "macos";
+  mod.features({});
+  assert.equal(controls.get("feature-agent_sleep").on, false);
+  assert.equal(controls.has("sleep-after"), false);
+  controls.get("feature-agent_sleep").click();
+  mod.features({});
+  assert.equal(controls.get("feature-agent_sleep").on, true);
+  assert.equal(controls.get("sleep-after").value, "12");
+  controls.get("sleep-after").click("24");
+  assert.equal(state["powertools.features"].agent_sleep_hours, "24");
+  // A value that isn't a boolean, from a hand edit: only true turns Agent Sleep on, only false turns the others off.
+  state["powertools.features"] = { agent_sleep: "false", machine_stats: 0 };
+  mod.available.machine_stats = true;
+  mod.features({});
+  assert.deepEqual([controls.get("feature-agent_sleep").on, controls.get("feature-machine_stats").on], [false, true]);
 });
 
 test("the title and the X stay above the page that scrolls, on every page", () => {

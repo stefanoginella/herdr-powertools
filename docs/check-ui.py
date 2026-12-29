@@ -57,7 +57,7 @@ ICONS = {
 
 # "Wording": the names that keep their capitals. A word with a capital or a digit after its first
 # letter (GitHub, SQL, P0) counts as a name too.
-NAMES = """Agent Usage|Agents Sidebar|Back and Forward|Database Explorer|File Editor|File Explorer|Git Diff|Git Panel
+NAMES = """Agent Sleep|Agent Usage|Agents Sidebar|Back and Forward|Database Explorer|File Editor|File Explorer|Git Diff|Git Panel
 Go To|Go to File|Hide Names|Holiday Goodies|Machine Stats|Power Tools Settings|Power Tools|Project Search|Quick Actions
 Spaces Sidebar|Spotify Mini|Git|VS Code|Visual Studio Code|Finder|Trash|Recycle Bin|Docker Compose|Docker|Claude Code
 Claude|Codex|Copilot|Spotify|Herdr|Markdown|Pi|Agy|Antigravity|Mistral Vibe|Mistral|Gemini|Pro Lite|AI Credits|Adminer

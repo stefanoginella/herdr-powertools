@@ -24,6 +24,7 @@ const DEFAULT_DIR = "~/.config/herdr-app/data/quick-actions/scripts";
 const FEATURES = "powertools.features";
 const featurePrefs = () => shared(FEATURES) ?? layoutOptions();
 const intervals = [["10", "10s"], ["30", "30s"], ["60", "60s"]];
+const sleepHours = [["4", "4h"], ["12", "12h"], ["24", "24h"], ["72", "3d"]];
 const sections = { apps: ["External apps", "layers"], features: ["Features", "settings"], quick: ["Quick Actions", "terminal"], usage: ["Agent Usage", "usage"] };
 const osNames = { macos: "macOS", linux: "Linux", windows: "Windows" };
 const message = err => String(err?.message ?? err);
@@ -259,11 +260,12 @@ export default class PowerToolsSettings extends View {
   findUsage(cx) {
     const present = (file, mod = "agent-usage") => readTextFile(`${appHome()}/mods/${mod}/${file}`).then(text => text != null, () => false);
     cx.spawn(async cx => {
-      const [installed, claude, pi, spotify, stats, spaces, simple, forecast, database, list, issues, goodies, mistral] = await Promise.all([
+      const [installed, claude, pi, spotify, stats, spaces, simple, forecast, database, list, issues, goodies, mistral, sleep] = await Promise.all([
         present("mod.json"), present("claude-statusline.mjs"), present("pi-quotas.js"),
         present("mod.json", "spotify-mini"), present("mod.json", "machine-stats"), present("mod.json", "spaces-sidebar"), present("compact.js"),
         present("forecast-schedule.js"), present("mod.json", "database-explorer"), present("mod.json", "mark-agents-unread"),
         present("mod.json", "issues"), present("mod.json", "holiday-goodies"), supportsMistral(readTextFile, `${appHome()}/mods/agent-usage`),
+        present("mod.json", "agent-sleep"),
       ]);
       // Agent tasks are drawn by the agents list, or by the spaces sidebar under its spaces.
       this.available = {
@@ -276,6 +278,7 @@ export default class PowerToolsSettings extends View {
         agent_tasks: list || spaces,
         issues,
         holiday_goodies: goodies,
+        agent_sleep: sleep,
       };
       this.hasUsage = installed;
       this.usage.helpers = { claude, pi, simple, forecast, mistral };
@@ -308,13 +311,14 @@ export default class PowerToolsSettings extends View {
   features(t) {
     const prefs = featurePrefs();
     const feature = (key, title, detail) => {
-      const supported = key !== "spotify_mini" || this.platform === "macos";
+      const supported = { spotify_mini: this.platform === "macos", agent_sleep: this.platform !== "windows" }[key] ?? true;
       const available = this.available?.[key];
       if (!supported || !available) {
-        const why = !supported ? "Requires macOS" : available == null ? "Checking…" : "Not installed";
+        const why = !supported ? `Requires macOS${key === "agent_sleep" ? " or Linux" : ""}` : available == null ? "Checking…" : "Not installed";
         return row(t, title, detail, div().text_size(12).text_color(t.dim).child(why));
       }
-      const on = prefs[key] !== false;
+      // Agent Sleep stops programs: off until it is turned on.
+      const on = key === "agent_sleep" ? prefs[key] === true : prefs[key] !== false;
       return row(t, title, detail, toggle(t, "feature-" + key, title, on, () => this.setFeature(key, !on)));
     };
     const seconds = intervals.some(([value]) => value === prefs.stats_interval) ? prefs.stats_interval : "10";
@@ -322,6 +326,12 @@ export default class PowerToolsSettings extends View {
     if (this.available?.machine_stats && prefs.machine_stats !== false) {
       stats.push(row(t, "Stats refresh", "How often to read stats while Herdr is active.",
         segmented(t, "stats-refresh", intervals, seconds, value => this.setFeature("stats_interval", value))));
+    }
+    const sleep = [feature("agent_sleep", "Agent Sleep", "Stop agents idle for long to free their memory. Coming back to the tab resumes the conversation. Needs Node.js.")];
+    if (this.platform !== "windows" && this.available?.agent_sleep && prefs.agent_sleep === true) {
+      const after = sleepHours.some(([value]) => value === prefs.agent_sleep_hours) ? prefs.agent_sleep_hours : "12";
+      sleep.push(row(t, "Sleep after", "How long an agent must be idle. Pinned and unread agents stay running.",
+        segmented(t, "sleep-after", sleepHours, after, value => this.setFeature("agent_sleep_hours", value))));
     }
     // The names beside the tab row's buttons, or icons only. It is no feature of its own: tabs-names
     // reads the key on its next draw.
@@ -344,6 +354,7 @@ export default class PowerToolsSettings extends View {
         feature("space_git", "Git state in Spaces", "Show each space's branch and ahead/behind, and keep spaces of one repo together. Runs Git as agents finish."),
         feature("agent_tasks", "Agent tasks", "Show each agent's task list under it, in the agents list or under its space, read from its session log."),
       ])))
+      .child(v_flex().w_full().child(heading(t, "Agents")).child(card(t, sleep)))
       .child(v_flex().w_full().child(heading(t, "Right panel")).child(card(t, [
         feature("issues", "Issues", "Show the open GitHub issues of the focused repository. Needs gh."),
         feature("database_explorer", "Database Explorer", "Browse local databases and run SQL in the current space."),

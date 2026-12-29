@@ -22,6 +22,7 @@ body:
         - File Editor
         - Project Search
         - Issues
+        - Agent Sleep
         - Go To
         - Go to File
         - File Explorer

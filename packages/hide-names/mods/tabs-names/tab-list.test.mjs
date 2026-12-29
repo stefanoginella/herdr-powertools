@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { view } from "../../../../docs/tests/mod-view.mjs";
+import { leadPane } from "./asleep.js";
 
 const tabs = Array.from({ length: 12 }, (_, i) => ({ id: `t${i}`, name: `Tab ${i}`, named: true, active: i === 10 }));
 
@@ -30,7 +31,7 @@ function mount(shown, props = {}) {
     SIDEBAR: { id: "sidebar" }, DEFAULT_SIDEBAR_WIDTH: 252, expanded: () => true, findNode: () => null, sidebarMode: () => "rail", rememberWidth() {},
     panelTools: () => ({ buttons: [], enabled: new Set() }), goodie: () => null, toggleSidebar() {},
     spaces: () => [{ id: "other", tabs: [{ id: "elsewhere" }] }, { id: "s1", active: true, tabs: shown }],
-    props: () => props, panes: () => [], theme: () => ({ background: "#111111", foreground: "#ffffff" }), settings: () => ({ zoom: 1 }),
+    props: () => props, panes: () => [], terminals: () => [], leadPane, theme: () => ({ background: "#111111", foreground: "#ffffff" }), settings: () => ({ zoom: 1 }),
     shared: () => null, layout: () => null, keys: () => [], checking: () => true, focused: () => null, closeOverlay() {},
     openOverlay: overlay => overlays.push(overlay), run: (...command) => commands.push(command),
     localStorage: { getItem: () => null, setItem() {} },

@@ -14,6 +14,8 @@ Under **File Explorer**, enter the extensions to open in their system default ap
 
 Under **Tabs and pane headers**, turn on **Toolbar labels** to show the names of the Editor, Files, Search, Git, Issues and Databases buttons on the Power Tools tab bar. Off, the default, they are icons, each named when you point at it. The tab bar changes at once. A window too narrow for the names shows the icons either way, and one too narrow for the icons hides the buttons.
 
+[Agent Sleep](agent-sleep.md) is the exception: it stops programs, so it starts off. Once on, **Sleep after** sets how long an agent must be idle.
+
 ![Power Tools Settings showing the feature switches and Stats refresh](images/settings-features.webp)
 
 These choices follow you across layouts. On the first use of the updated Power Tools layout, it imports the choices saved for that layout in **Settings → Look**. Look keeps the appearance and sidebar options. The **Docker and DDEV in Spaces** switch controls the sidebar. To skip Docker when collecting agent usage too, turn off **Agent Usage → Collection → Collect devcontainer usage**.
