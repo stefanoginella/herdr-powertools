@@ -2,7 +2,7 @@
 // When the panel reads, what it remembers, and its keys. The stand-ins are in docs/tests/issues-host.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { app, data, menu, node, open, related, settle, stored, tree } from "../../../../docs/tests/issues-host.mjs";
+import { app, data, menu, node, open, related, run as ciRun, settle, stored, tree } from "../../../../docs/tests/issues-host.mjs";
 import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
 const { NONE } = data;
@@ -1084,7 +1084,7 @@ test("the controls are built in the order they are drawn, only when drawn, and d
   const built = async () => { app.drawn = []; app.built = new Map(); await draw(); const b = app.built; app.drawn = app.built = null; return b; };
   const having = (map, call) => [...map].filter(([, calls]) => calls.has(call)).map(([id]) => id);
   panel.expand(1, cx); await settle(); await draw();
-  const above = ["issues-refresh", "group-by", `group-${panel.rows()[0].g.id}`], values = ["set-1-1", "set-1-none", "labels-1"];
+  const above = ["issues-tabs-issues", "issues-tabs-actions", "issues-refresh", "group-by", `group-${panel.rows()[0].g.id}`], values = ["set-1-1", "set-1-none", "labels-1"];
   const card = await built();
   assert.deepEqual([...card.keys()], [...above, "start-agent-1", "copy-1", "edit-1", "gh-1", ...values]);
   // The priority the issue has takes no click, and is not disabled.
@@ -1121,10 +1121,10 @@ test("Tab goes through the header, the search field and the row the keyboard is 
   const around = async () => { const seen = []; while (seen.at(-1) !== "list" && seen.length < 30) seen.push(await tab()); return seen; };
   panel.expand(1, cx); await settle();
   go(1);
-  assert.deepEqual(await around(), ["issues-refresh", "group-by", "search", "start-agent-1", "copy-1", "edit-1", "gh-1",
+  assert.deepEqual(await around(), ["issues-tabs-issues", "issues-tabs-actions", "issues-refresh", "group-by", "search", "start-agent-1", "copy-1", "edit-1", "gh-1",
     "set-1-0", "set-1-1", "set-1-2", "set-1-3", "set-1-none", "labels-1", "list"]);
   go(2);
-  assert.deepEqual(await around(), ["issues-refresh", "group-by", "search", "by-2-#1", "list"]);
+  assert.deepEqual(await around(), ["issues-tabs-issues", "issues-tabs-actions", "issues-refresh", "group-by", "search", "by-2-#1", "list"]);
 
   // Copied from a button that Tab reached: the keyboard goes to the pane, as after the key.
   go(1);
@@ -1540,4 +1540,407 @@ test("the issue's menu says whether the list takes the keyboard back", () => {
     one.choose(label);
     assert.deepEqual([one.opened.back, one.closed, one.asked], [back, ["o1"], asked], label);
   }
+});
+
+// ---- The Actions tab: its own kept list, its own reads ----
+
+const source = (repo, on = null) => JSON.stringify([on, repo]);
+const keys = name => JSON.parse(stored.getItem(name) ?? "[]").map(([k]) => k);
+const textsOf = async p => { app.texts = []; await p.draw(); const t = app.texts; app.texts = null; return t; };
+const drawBuilt = async p => { app.drawn = []; app.built = new Map(); app.presses = new Map(); await p.draw(); const out = { built: app.built, presses: app.presses, drawn: app.drawn }; app.drawn = app.built = app.presses = null; return out; };
+const isRunsRead = args => args.some(a => /\/actions\/runs\?/.test(a));
+// Hold the workflow run reads of `app.exec` until `release()`.
+const holdRuns = () => {
+  const run = app.exec, held = [];
+  app.exec = (cmd, args, o) => isRunsRead(args) ? new Promise(done => held.push(() => done(run(cmd, args, o)))) : run(cmd, args, o);
+  return { release: () => held.splice(0).forEach(f => f()), held };
+};
+
+test("the tab saved is one of the tabs", async () => {
+  for (const [saved, want] of [["actions", "actions"], ["issues", "issues"], ["pulls", "issues"], ["nope", "issues"], [7, "issues"]]) {
+    const p = await open({ kept: { tab: saved } });
+    assert.equal(p.panel.tab, want, String(saved));
+  }
+});
+
+test("switching tabs clears the search and what is unfolded, and reads only a list that is old", async () => {
+  const p = await open({ issues: [node(1), node(2, { title: "zeta" })], runs: [ciRun(5)] });
+  await p.draw();
+  p.panel.expand(1, p.cx); await settle();
+  p.panel.query.set_value("zeta");
+  Object.assign(p.panel, { cursor: { group: "g", number: 1 }, flash: 1, choosing: { number: 1 }, wary: { number: 1 } });
+  p.panel.foldedInSearch.add("issues:g");
+  p.ran();
+  p.panel.setTab("actions", p.cx); await settle();
+  assert.deepEqual([p.panel.query.value(), p.panel.expanded.size, p.panel.cursor, p.panel.flash, p.panel.foldedInSearch.size, p.panel.choosing, p.panel.wary], ["", 0, null, null, 0, null, null]);
+  assert.equal(stored.getItem("tab"), JSON.stringify("actions"));
+  assert.equal(reads(p.ran()), 1, "no runs kept yet: read");
+  assert.deepEqual(p.panel.runs.map(r => r.id), [5]);
+  p.panel.setTab("actions", p.cx); p.panel.setTab("nope", p.cx); p.panel.setTab("issues", p.cx); await settle();
+  assert.deepEqual([p.panel.tab, p.panel.issues.map(i => i.number), p.ran()], ["issues", [1, 2], []], "same and unknown tabs are ignored; a fresh list isn't read");
+  p.panel.kept("me/a", null, "actions").fetched = 0;
+  p.panel.setTab("actions", p.cx); await settle();
+  assert.equal(reads(p.ran()), 1, "an old list is read");
+});
+
+test("switching tab while the repository is looked up reads the tab in front", async () => {
+  const p = await open({ issues: [node(1)], runs: [ciRun(7)] });
+  const run = app.exec;
+  let release;
+  app.calls = [];
+  app.exec = (cmd, args, o) => args[0] === "rev-parse" && o.cwd === "/b" ? new Promise(done => { release = () => done(run(cmd, args, o)); }) : run(cmd, args, o);
+  app.folder = "/b"; await p.draw();
+  assert.ok(release, "the lookup is held");
+  p.ran();
+  p.panel.setTab("actions", p.cx); await settle();
+  release(); await settle();
+  const runsReads = app.calls.filter(isRunsRead).length, issueReads = app.calls.filter(a => a[1] === "graphql").length;
+  assert.deepEqual([runsReads, issueReads], [1, 0], "one runs read, no issues read for that turn");
+  assert.deepEqual([p.panel.repo, p.panel.runs.map(r => r.id), p.panel.loading], ["me/b", [7], false]);
+});
+
+test("a refused runs read leaves the kept issues, and its error is seen only on Actions", async () => {
+  const p = await open({ issues: [node(1)] });
+  app.runsFail = "gh: HTTP 403";
+  p.panel.setTab("actions", p.cx); await settle();
+  assert.match(p.panel.error, /403/, "seen on the Actions tab");
+  assert.deepEqual([keys("cache"), keys("runs")], [[source("me/a")], []], "only the runs went");
+  p.panel.setTab("issues", p.cx); await settle();
+  assert.deepEqual([p.panel.error, p.panel.issues.map(i => i.number)], [null, [1]], "not seen on Issues");
+});
+
+test("a refused repository lookup drops both kept lists", async () => {
+  const p = await open({ issues: [node(1)], runs: [ciRun(7)] });
+  p.panel.setTab("actions", p.cx); await settle();
+  assert.deepEqual([keys("cache"), keys("runs")], [[source("me/a")], [source("me/a")]]);
+  const run = app.exec;
+  app.exec = async (cmd, args, o) => args[0] === "repo" ? { code: 1, stdout: "", stderr: "GraphQL: Could not resolve to a Repository with the name 'me/a'. (repository)" } : run(cmd, args, o);
+  p.panel.refresh(p.cx, true); await settle();
+  assert.deepEqual([keys("cache"), keys("runs"), p.panel.runs.length], [[], [], 0]);
+});
+
+test("a runs read that ends after switching to Issues is kept in runs and leaves the issues", async () => {
+  const p = await open({ issues: [node(1)] });
+  app.runs = [ciRun(4)];
+  const held = holdRuns();
+  p.panel.setTab("actions", p.cx); await settle();
+  assert.equal(held.held.length, 1);
+  p.panel.setTab("issues", p.cx); await settle();
+  held.release(); await settle();
+  assert.deepEqual([p.panel.tab, p.panel.issues.map(i => i.number), p.panel.runs.length, p.panel.loading], ["issues", [1], 0, false]);
+  assert.deepEqual(p.panel.kept("me/a", null, "actions").runs.map(r => r.id), [4]);
+  assert.deepEqual(keys("cache"), [source("me/a")]);
+  p.ran();
+  p.panel.setTab("actions", p.cx); await settle();
+  assert.deepEqual([p.panel.runs.map(r => r.id), p.ran()], [[4], []], "shown at once, and read no more");
+});
+
+test("kept lists fit the store once JSON-encoded, and runs never evict issues", async () => {
+  const p = await open({ issues: [node(1)] });
+  const before = keys("cache");
+  const thrown = [], set = stored.setItem;
+  stored.setItem = function (k, v) { try { return set.call(this, k, v); } catch (e) { thrown.push(k); throw e; } };
+  try {
+    // Quotes are 2 bytes as text and 4 encoded again: three of these are under 900 KiB as text and over 1 MiB encoded.
+    const name = '"'.repeat(130000);
+    for (const n of [1, 2, 3]) p.panel.keep(`i${n}`, [{ number: 1, body: name }], 0);
+    for (const n of [1, 2, 3]) p.panel.keepRuns(`k${n}`, [{ id: 1, name }], 0, 1);
+  } finally { stored.setItem = set; }
+  assert.deepEqual(thrown, [], "the store never refused a value");
+  for (const list of ["cache", "runs"]) {
+    const text = stored.getItem(list);
+    assert.ok(Buffer.byteLength(JSON.stringify(text)) <= 1 << 20, `${list} fits`);
+    assert.ok(JSON.parse(text).at(-1)[0].endsWith("3"), `${list} keeps the latest`);
+  }
+  const q = await open({ issues: [node(1)] });
+  const kept = keys("cache");
+  for (let n = 0; n < 8; n++) q.panel.keepRuns(`r${n}`, [], 0, 0);
+  assert.deepEqual(keys("cache"), kept, "the issues untouched");
+  assert.equal(keys("runs").length, 6, "at the limit of repositories");
+  assert.ok(before.length >= 1);
+});
+
+test("unfolding a run runs no gh and loads no labels", async () => {
+  const p = await open({ kept: { tab: "actions" }, runs: [ciRun(1), ciRun(2, { head_branch: "dev" })] });
+  await p.draw();
+  p.ran();
+  const [first] = p.panel.items();
+  assert.equal(p.panel.items().length, 2);
+  p.panel.expand(first.number, p.cx); await settle();
+  await p.draw(); await p.tick();
+  assert.deepEqual([p.ran().filter(r => r.startsWith("gh")), p.panel.expanded.has(first.number)], [[], true]);
+});
+
+test("out of sight nothing runs on the Actions tab; shown again it reads the runs", async () => {
+  const back = { layout: tree(), visible: true, active: true, shared: {} };
+  for (const [how, state] of Object.entries({ "panel hidden": { layout: tree({ hidden: true }) }, "window hidden": { visible: false },
+    "another app in front": { active: false }, "turned off": { shared: { "powertools.features": { issues: false } } } })) {
+    const p = await open({ kept: { tab: "actions" }, runs: [ciRun(3)], ...state });
+    await p.draw(); await p.tick();
+    app.folder = "/b";
+    await p.draw(); await p.tick();
+    assert.deepEqual(p.ran(), [], `${how}: nothing runs`);
+    Object.assign(app, back);
+    await p.draw();
+    assert.equal(reads(p.ran()), 1, `${how}: one read`);
+    assert.ok(isRunsRead(app.calls.at(-1)), `${how}: of the runs`);
+    assert.deepEqual(p.panel.runs.map(r => r.id), [3]);
+  }
+});
+
+// ---- The Actions tab on screen ----
+
+// The panel on the Actions tab, with its runs read and drawn.
+async function onRuns(state) {
+  const p = await open({ kept: { tab: "actions" }, ...state });
+  await p.draw();
+  return p;
+}
+const pr12 = (id, more = {}) => ciRun(id, { event: "pull_request", head_branch: "feat", pull_requests: [{ number: 12 }], ...more });
+const failed = (id, more = {}) => ciRun(id, { conclusion: "failure", ...more });
+
+test("the Actions summary counts workflows, not rows", async () => {
+  const p = await onRuns({ runs: [ciRun(1), pr12(2)] });
+  assert.equal(p.panel.items().length, 2, "two rows");
+  assert.ok((await textsOf(p)).includes("1 workflow"), "one workflow");
+  const mixed = await onRuns({ runs: [failed(1), ciRun(2, { workflow_id: 2, name: "Lint", status: "in_progress", conclusion: null }), ciRun(3, { workflow_id: 3, name: "Docs" })] });
+  assert.ok((await textsOf(mixed)).includes("3 workflows · 1 failing · 1 running"));
+  mixed.panel.runsTotal = 250;
+  assert.ok((await textsOf(mixed)).includes("3 workflows · 1 failing · 1 running · last 3 of 250 runs"), "cut");
+  mixed.panel.runsTotal = 3;
+  mixed.panel.query.set_value("docs");
+  assert.ok((await textsOf(mixed)).includes("1 of 3 match"), "searching");
+});
+
+test("the Actions tab says which empty it is", async () => {
+  const none = await onRuns({ runs: [] });
+  assert.ok((await textsOf(none)).includes("No workflow runs"));
+  const some = await onRuns({ runs: [ciRun(1)] });
+  some.panel.query.set_value("nothing like it");
+  assert.ok((await textsOf(some)).includes("No workflows match"));
+  const held = await open({ kept: { tab: "actions" }, runs: [ciRun(1)] });
+  held.panel.runs = []; held.panel.loading = true;
+  assert.ok((await textsOf(held)).includes("Loading workflow runs…"));
+  const failing = await open({ runsFail: "HTTP 502" });
+  failing.panel.setTab("actions", failing.cx); await settle();
+  assert.ok((await textsOf(failing)).includes("HTTP 502"));
+});
+
+test("on the Actions tab there is no Group by, the tabs are Issues then Actions, and the search says what it searches", async () => {
+  const p = await onRuns({ runs: [ciRun(1)] });
+  const { built } = await drawBuilt(p);
+  assert.ok(!built.has("group-by"), "no Group by");
+  const tabs = [...built.keys()].filter(id => id.startsWith("issues-tabs-"));
+  assert.deepEqual(tabs, ["issues-tabs-issues", "issues-tabs-actions"]);
+  assert.ok((await textsOf(p)).includes("Actions"));
+  assert.equal(p.panel.searchTip(), "Search workflows, branches and events (#12 for a pull request)");
+});
+
+test("the Pull requests group starts folded and stays as the person leaves it", async () => {
+  const runs = [ciRun(1), pr12(2)];
+  const p = await onRuns({ runs });
+  const shape = () => p.panel.rows().map(r => [r.g.id, Boolean(r.i)]);
+  assert.deepEqual(shape(), [["passed", false], ["passed", true], ["pulls", false]], "only its heading");
+  p.panel.toggle("pulls", p.cx);
+  assert.deepEqual(shape().at(-1), ["pulls", true], "opened");
+  assert.deepEqual(JSON.parse(stored.getItem("collapsed")), ["actions:pulls:open"]);
+  p.panel.toggle("pulls", p.cx);
+  assert.deepEqual([shape().length, JSON.parse(stored.getItem("collapsed"))], [3, []], "folded again");
+  // A search shows what it finds, in a group the person left folded, and leaves what was saved alone.
+  p.panel.query.set_value("feat");
+  assert.deepEqual(shape(), [["pulls", false], ["pulls", true]]);
+  p.panel.query.set_value("");
+  const reopened = await onRuns({ kept: { tab: "actions", collapsed: ["actions:pulls:open"] }, runs });
+  assert.equal(reopened.panel.rows().length, 4, "kept open across restarts");
+  // The keyboard: the heading's own keys.
+  const heading = p.panel.rows().find(r => r.g.id === "pulls").g;
+  p.panel.clicked(heading); p.panel.handle.focus();
+  p.panel.listKey({ key: "right", modifiers: {} }, p.cx);
+  assert.equal(p.panel.rows().length, 4, "right opens it");
+  p.panel.handle.focus();
+  p.panel.listKey({ key: "left", modifiers: {} }, p.cx);
+  assert.equal(p.panel.rows().length, 3, "left folds it");
+});
+
+test("a run's row has its mark, workflow, branch, event and age, and unfolds with its actions and history", async () => {
+  const p = await onRuns({ runs: [failed(3), ciRun(2, { head_branch: "main" }), pr12(4, { workflow_id: 2, name: "Lint" })] });
+  p.panel.toggle("pulls", p.cx);
+  const folded = await textsOf(p);
+  assert.ok(folded.some(t => /^main · push · /.test(t)) && folded.some(t => /^#12 · pull_request · /.test(t)), "where and when");
+  assert.ok(folded.includes("CI") && folded.includes("Lint"));
+  assert.ok(!folded.includes("Show failed jobs…"), "nothing of its card while folded");
+  const [first, ...rest] = p.panel.items();
+  p.panel.expand(first.number, p.cx); await settle();
+  const card = await textsOf(p);
+  assert.ok(card.includes("Show failed jobs…") && card.includes("Open on GitHub"));
+  assert.ok(!card.includes("No earlier runs"), "it has one");
+  const { built, drawn } = await drawBuilt(p);
+  p.ran();
+  built.get("run-past-failing-0-0").click({}, p.cx);
+  built.get("run-gh-failing-0").click({}, p.cx);
+  assert.deepEqual(app.urls, ["https://github.com/me/a/actions/runs/2", "https://github.com/me/a/actions/runs/3"]);
+  const ids = drawn.map(c => c.id).filter(id => id && id !== "item");   // "item" is the tabs' own inner element
+  assert.deepEqual(ids.filter((id, k) => ids.indexOf(id) !== k), [], "element ids are unique");
+  p.panel.expand(rest[0].number, p.cx); await settle();
+  assert.ok((await textsOf(p)).includes("No earlier runs"));
+  assert.deepEqual(p.ran().filter(r => r.startsWith("gh")), [], "no gh");
+});
+
+test("the keys of the Actions tab: o opens the last run, Enter unfolds", async () => {
+  const p = await onRuns({ runs: [failed(3)] });
+  const [g, r] = (x => [x.g, x.i])(p.panel.rows().find(x => x.i));
+  p.panel.clicked(g, r);
+  p.panel.handle.focus(); p.panel.listKey({ key: "o", modifiers: {} }, p.cx);
+  assert.deepEqual(app.urls, ["https://github.com/me/a/actions/runs/3"]);
+  p.panel.handle.focus(); p.panel.listKey({ key: "enter", modifiers: {} }, p.cx);
+  assert.equal(p.panel.expanded.has(r.number), true);
+});
+
+const GIT_PANEL = "/herdr-home/mods/git-panel/mod.json";
+
+test("a failed run opens Git Panel's failure window, else the run on GitHub", async () => {
+  const p = await onRuns({ runs: [failed(5)], files: { [GIT_PANEL]: "{}" } });
+  p.panel.expand(p.panel.items()[0].number, p.cx); await settle();
+  app.commands = [];
+  await click(p, "run-failed-failing-0");
+  assert.deepEqual(app.commands, [["overlay", { mod: "git-panel", kind: "window", key: "git-graph.failure", width: 0.65, height: 0.67,
+    props: { failure: { root: "/a", on: null, forge: null, repo: "github.com/me/a", run: { id: 5, name: "CI", url: "https://github.com/me/a/actions/runs/5" } } } }]]);
+  assert.deepEqual(app.urls, [], "not the browser");
+
+  const without = await onRuns({ runs: [failed(5)], files: {} });
+  without.panel.expand(without.panel.items()[0].number, without.cx); await settle();
+  app.commands = []; app.urls = [];
+  await click(without, "run-failed-failing-0");
+  assert.deepEqual([app.commands, app.urls], [[], ["https://github.com/me/a/actions/runs/5"]], "no Git Panel: the browser");
+
+  const other = await onRuns({ runs: [failed(5, { html_url: "https://github.com/other/b/actions/runs/5" })], files: { [GIT_PANEL]: "{}" } });
+  other.panel.expand(other.panel.items()[0].number, other.cx); await settle();
+  app.commands = []; app.urls = [];
+  await click(other, "run-failed-failing-0");
+  assert.deepEqual([app.commands, app.urls], [[], ["https://github.com/other/b/actions/runs/5"]], "another repository: the browser");
+});
+
+test("a passed run has no failed jobs button", async () => {
+  const p = await onRuns({ runs: [ciRun(1)] });
+  p.panel.expand(p.panel.items()[0].number, p.cx); await settle();
+  const card = await textsOf(p);
+  assert.ok(card.includes("Open on GitHub") && !card.includes("Show failed jobs…"));
+});
+
+test("runs never reach an agent", async () => {
+  const p = await onRuns({ runs: [failed(5)], panes: [{ pane: "p1", tab: "t1", terminal: "x1", cwd: "/a" }], pane: { pane: "p1", tab: "t1", cwd: "/a" } });
+  const { panel, cx } = p;
+  const [g, r] = (x => [x.g, x.i])(panel.rows().find(x => x.i));
+  panel.clicked(g, r);
+  panel.expand(r.number, cx); await settle();
+  app.commands = []; p.ran();
+  for (const k of ["c", "s", "m", "g", "ㅊ", "ㄴ", "ㅡ", "ㅎ"]) { panel.handle.focus(); panel.listKey({ key: k, modifiers: {} }, cx); }
+  await settle();
+  assert.equal(app.copied, undefined, "nothing copied");
+  assert.deepEqual([app.commands, p.ran(), panel.menu, panel.choosing, panel.wary, panel.started], [[], [], null, null, null, null], "no command, no program, no question");
+  const { drawn } = await drawBuilt(p);
+  assert.deepEqual(drawn.map(c => c.id).filter(id => /^(start-|copy-|edit-|set-|labels-)/.test(id ?? "")), []);
+  const row = drawn.find(c => /^run-failing-0$/.test(c.id ?? ""));
+  assert.ok(row && !row.has("on_mouse_down"), "no right-click on a row");
+});
+
+test("an automatic issues read of several pages stops once Actions is in front", async () => {
+  const p = await open({ issues: [node(1)], more: true });
+  await settle();
+  const run = app.exec, held = [];
+  app.exec = (cmd, args, o) => args[1] === "graphql" ? new Promise(done => held.push(() => done(run(cmd, args, o)))) : run(cmd, args, o);
+  p.panel.kept("me/a", null, "issues").fetched = 0;
+  p.panel.refresh(p.cx); await settle();
+  assert.equal(held.length, 1, "the first page is held");
+  app.calls = [];
+  p.panel.setTab("actions", p.cx); await settle();
+  held.splice(0).forEach(f => f()); await settle();
+  // The held first page is recorded when released; a second page would be a second call.
+  assert.deepEqual([app.calls.filter(a => a[1] === "graphql").length, held.length], [1, 0], "no further page of issues");
+});
+
+test("the starting view is settled from kept issues read while Actions was in front", async () => {
+  const p = await open({ labels: [], issues: [node(1)] });
+  await p.draw();
+  // Another repository, whose blocked issue would start it on Flow; its issues read is held.
+  app.issues = [node(1), node(2, { blockedBy: { nodes: [related(1)] } })];
+  const run = app.exec, held = [];
+  app.exec = (cmd, args, o) => args[1] === "graphql" ? new Promise(done => held.push(() => done(run(cmd, args, o)))) : run(cmd, args, o);
+  app.folder = "/b"; await p.draw(); await settle();
+  assert.equal(held.length, 1, "the issues read is held");
+  p.panel.setTab("actions", p.cx); await settle();
+  app.exec = run;
+  held.splice(0).forEach(f => f()); await settle();
+  p.panel.setTab("issues", p.cx); await settle(); await p.draw();
+  assert.deepEqual([p.panel.repo, p.panel.shownView], ["me/b", "flow"]);
+});
+
+test("a failed refresh stays on its tab after switching away and back", async () => {
+  const p = await onRuns({ runs: [ciRun(1)] });
+  app.runsFail = "gh: HTTP 502";
+  p.panel.refresh(p.cx, true); await settle();
+  assert.match(p.panel.error, /502/);
+  p.panel.setTab("issues", p.cx); await settle();
+  assert.equal(p.panel.error, null, "not on Issues");
+  p.panel.setTab("actions", p.cx); await settle();
+  assert.match(p.panel.error ?? "", /502/, "back on Actions, the warning is there");
+  app.runsFail = null;
+  p.panel.refresh(p.cx, true); await settle();
+  assert.equal(p.panel.error, null, "a read that succeeds clears it");
+});
+
+test("a runs read that ends while Issues is being read sets or clears the warning of Actions", async () => {
+  for (const [how, before, after] of [["a retry that succeeds", "gh: HTTP 502", null], ["a retry that fails", null, "gh: HTTP 502"]]) {
+    const p = await onRuns({ issues: [node(1)], runs: [ciRun(1)] });
+    app.runsFail = before;
+    p.panel.refresh(p.cx, true); await settle();
+    const held = holdRuns();
+    p.panel.refresh(p.cx, true); await settle();
+    assert.equal(held.held.length, 1, `${how}: held`);
+    p.ran();
+    p.panel.setTab("issues", p.cx); await settle();
+    assert.equal(reads(p.ran()), 1, `${how}: the issues are read meanwhile`);
+    app.runsFail = after;
+    held.release(); await settle();
+    assert.equal(p.panel.error, null, `${how}: nothing on Issues`);
+    p.panel.setTab("actions", p.cx);
+    assert.equal(p.panel.error, after, how);
+  }
+});
+
+test("an earlier runs read that ends last leaves the later one's warning as it is", async () => {
+  for (const [how, first, second] of [["the earlier one fails", "gh: HTTP 502", null], ["the earlier one succeeds", null, "gh: HTTP 502"]]) {
+    const p = await onRuns({ runs: [ciRun(1)] });
+    const run = app.exec, held = holdRuns();
+    p.panel.refresh(p.cx, true); await settle();
+    app.exec = run; app.runsFail = second;
+    p.panel.refresh(p.cx, true); await settle();
+    app.runsFail = first;
+    held.release(); await settle();
+    assert.equal(p.panel.error, second, how);
+  }
+});
+
+test("a failed refresh is still said in another folder of the repository, but not on another machine", async () => {
+  const p = await onRuns({ roots: { "/a/src": "/a" }, issues: [node(1)], runs: [ciRun(1)] });
+  const visit = async (folder, machine = null) => { Object.assign(app, { folder, machine }); await p.draw(); await settle(); };
+  const onActions = () => { p.panel.setTab("actions", p.cx); const { error } = p.panel; p.panel.setTab("issues", p.cx); return error; };
+  // The runs of the other machine are kept too, so that nothing is read on the way.
+  await visit("/a", "box"); await visit("/a");
+  p.panel.setTab("issues", p.cx); await settle(); p.panel.setTab("actions", p.cx);
+  app.runsFail = "gh: HTTP 502";
+  p.panel.refresh(p.cx, true); await settle();
+  p.panel.setTab("issues", p.cx); await settle();
+  for (const how of ["seen for the first time", "seen before"]) {
+    await visit("/a/src");
+    assert.match(onActions() ?? "", /502/, `a folder ${how}`);
+    await visit("/a");
+  }
+  await visit("/a", "box");
+  assert.equal(onActions(), null, "another machine");
+});
+
+test("two workflows with one name are counted as two", async () => {
+  const p = await onRuns({ runs: [ciRun(1), ciRun(2, { workflow_id: 2, head_branch: "dev" })] });
+  assert.ok((await textsOf(p)).includes("2 workflows"));
 });

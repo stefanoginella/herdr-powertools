@@ -1,5 +1,6 @@
 // What GitHub knows about the open issues of the repository the focused pane is in, read
 // with `gh` (its own login) in one GraphQL query per 100 issues, and the ways to group them.
+// The latest runs of its GitHub Actions workflows are read too (one REST page), for the Actions tab.
 // The only writes to GitHub are an issue's labels (setPriority, addLabel, removeLabel, and
 // createLabel for a label the repository lacks) and its title and body (editIssue).
 // Nothing touches the app but `exec`, so it runs under `node`.
@@ -90,6 +91,68 @@ async function gh(args, root, on) {
   const r = await exec("gh", args, { cwd: root, on, timeout: TIMEOUT });
   if (r.code !== 0) throw Object.assign(new Error((r.stderr || r.stdout).trim() || `gh exited ${r.code}`), { answer: r.stdout });
   return r.stdout;
+}
+
+// ---- CI: the runs of GitHub Actions ----
+
+// The latest runs of the repository's workflows (one page of 100, newest first) and how many it has in all
+// (`total`). One plain REST read: any `-f` would turn it into a POST. Actions off, or not visible to this login, answers
+// 404: that is no runs, not an error. `name` stays null when GitHub has none; `workflow` is what the board shows.
+export async function fetchRuns(repo, root, on) {
+  const { base, host } = parts(repo);
+  const r = await exec("gh", ["api", "--hostname", host, `${base}/actions/runs?per_page=100`], { cwd: root, on, timeout: TIMEOUT });
+  const text = (r.stderr || r.stdout).trim();
+  if (r.code !== 0) {
+    if (/HTTP 404/.test(text)) return { runs: [], total: 0 };
+    throw new Error(text || `gh exited ${r.code}`);
+  }
+  const { workflow_runs, total_count } = JSON.parse(r.stdout) ?? {};
+  if (!Array.isArray(workflow_runs)) throw new Error("GitHub returned no workflow runs");
+  const runs = workflow_runs.map(w => ({
+    id: w.id, name: w.name ?? null, workflowId: w.workflow_id, workflow: w.name || (w.path ?? "").split("/").pop() || "Workflow",
+    branch: w.head_branch ?? "", event: w.event ?? "",
+    pull: w.event === "pull_request" || w.event === "pull_request_target" || (w.head_branch ?? "").startsWith("refs/pull/"),
+    // A pull request from a fork lists none here: its row is told apart by where it comes from.
+    pr: w.pull_requests?.[0]?.number ?? null, from: w.head_repository?.full_name ?? null,
+    state: w.status !== "completed" ? "running" : ["failure", "timed_out", "startup_failure"].includes(w.conclusion) ? "failing" : w.conclusion === "success" ? "passed" : "other",
+    at: Date.parse(w.created_at), url: w.html_url,
+  }));
+  return { runs, total: total_count ?? runs.length };
+}
+
+const RUN_GROUPS = [["failing", "Failing"], ["running", "Running"], ["passed", "Passed"], ["other", "Other"], ["pulls", "Pull requests"]];
+
+// The board: one row per workflow and branch (`last`, with the earlier runs in `history`, newest first). A pull
+// request's runs have rows of their own, by its number or, for a fork's, by where it comes from, so a branch
+// with the pull request's name never shares one. A row is in the group `last` falls in: Pull requests, else its state.
+// Groups in order, empty ones left out, each row newest first. `number` is the key, so the panel's cursor can use it.
+export function runBoard(runs) {
+  const by = new Map();
+  for (const r of [...runs].sort((a, b) => b.at - a.at)) {
+    const key = `${r.workflowId}\n${r.pull ? (r.pr ? `pr#${r.pr}` : `pull:${r.from}:${r.branch}`) : `branch:${r.branch}`}`;
+    if (!by.has(key)) by.set(key, { number: key, key, last: r, history: [] });
+    else by.get(key).history.push(r);
+  }
+  const rows = [...by.values()];
+  return RUN_GROUPS.map(([id, title]) => ({ id, title, issues: rows.filter(r => (r.last.pull ? "pulls" : r.last.state) === id) })).filter(g => g.issues.length);
+}
+
+// The rows that match every word typed, in the workflow, the branch or the event. `#12` is the pull request 12 exactly.
+export function searchRuns(rows, text) {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  return rows.filter(r => words.every(w => /^#\d+$/.test(w) ? r.last.pr === Number(w.slice(1))
+    : [r.last.workflow, r.last.branch, r.last.event].some(x => x.toLowerCase().includes(w))));
+}
+
+// Where a failed run's window is asked for: `host/owner/name` from the run's own address, only when it is the shown
+// repository's (`repo` as the panel writes it) and the id is the run's. The pattern is git-panel's `runRepo`.
+export function failureRepo(run, repo) {
+  const m = /^https:\/\/([\w.:-]+)\/([\w.-]+)\/([\w.-]+)\/actions\/runs\/(\d+)(?:[/?#]|$)/.exec(run?.url || "");
+  if (!m || m[4] !== String(run.id)) return null;
+  const { host, owner, name } = parts(repo);
+  // GitHub names are case-insensitive: a place kept from before a rename in case only still matches.
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  return same(m[1], host) && same(m[2], owner) && same(m[3], name) ? m.slice(1, 4).join("/") : null;
 }
 
 // ---- What labels say, by common conventions ----

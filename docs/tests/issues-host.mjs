@@ -29,7 +29,13 @@ const element = globalThis.issuesElement = () => {
   return el;
 };
 
-globalThis.localStorage = { data: new Map(), getItem(k) { return this.data.get(k) ?? null; }, setItem(k, v) { this.data.set(k, v); } };
+// The store refuses a value over 1 MiB, counted as Herdr does: JSON-encoded, quotes and escapes included.
+globalThis.localStorage = { data: new Map(), getItem(k) { return this.data.get(k) ?? null; },
+  setItem(k, v) {
+    const size = Buffer.byteLength(JSON.stringify(v), "utf8");
+    if (size > 1048576) throw new Error(`value too large: ${size} bytes`);
+    this.data.set(k, v);
+  } };
 export const stored = globalThis.localStorage;
 
 const dir = mkdtempSync(join(tmpdir(), "issues-"));
@@ -44,6 +50,7 @@ export const theme = () => new Proxy({}, { get: () => "#000000" }), props = () =
 export const setShared = (name, value) => { a.shared[name] = value; }, closeOverlay = id => { a.commands.push(["close", id]); };
 export const window = () => ({ visible: a.visible, active: a.active, platform: a.platform }), layout = () => a.layout;
 export const notify = spec => { a.commands.push(["notify", spec]); };
+export const appHome = () => a.home, readTextFile = async path => { if (!(path in a.files)) throw new Error("no such file"); return a.files[path]; };
 export const nextCommand = () => new Promise(done => { a.command = done; }), checking = () => false, keys = () => a.keymap;
 `);
 writeFileSync(join(dir, "kit.mjs"), `
@@ -83,6 +90,10 @@ export const node = (number, { title = `t${number}`, names = [], ...more } = {})
   createdAt: "2026-01-01", updatedAt: `2026-01-0${number}`, comments: { totalCount: 0 }, assignees: { nodes: [] },
   labels: { nodes: names.map(name => ({ name, color: "000000" })) }, blockedBy: { nodes: [] }, blocking: { nodes: [] }, ...more });
 
+// A workflow run as GitHub's REST answers it (`app.runs`): a passed push to `main` of workflow 1 unless said.
+export const run = (id, more = {}) => ({ id, name: "CI", workflow_id: 1, path: ".github/workflows/ci.yml", head_branch: "main", event: "push", status: "completed", conclusion: "success",
+  created_at: `2026-04-${String(id % 28 + 1).padStart(2, "0")}T10:00:00Z`, html_url: `https://github.com/me/a/actions/runs/${id}`, pull_requests: [], head_repository: { full_name: "me/a" }, ...more });
+
 // A panel in a fresh window, whose folder `/a` is the repository `me/a` (on `app.host`), on this computer
 // unless `app.machine` names another. `app.agents` is what the machine's agents are said to be, and
 // `app.asked` the machines asked for them. `app.platform` is this computer's system, and `app.uname`
@@ -94,9 +105,12 @@ export async function open({ kept = {}, ...state } = {}) {
   Object.assign(app, { folder: "/a", machine: null, host: "github.com", roots: {}, repos: {}, visible: true, active: true, layout: tree(), refs: "1", issues: [], labels: ["P1"], shared: {},
     commands: [], calls: [], texts: null, total: null, more: false, bars: 0, panes: [], pane: null, copied: undefined, focus: null, programs: [], urls: [], sleeping: null, drawn: null, built: null, presses: null, actions: null, command: null, keymap: [], bound: [],
     agents: [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true }, { key: "agy", name: "Antigravity", run: ["agy"], installed: true }, { key: "codex", name: "Codex", run: ["codex"], installed: false }],
-    asked: [], agentsError: null, props: null, platform: "macos", uname: "Linux" }, state);
+    asked: [], agentsError: null, props: null, platform: "macos", uname: "Linux", runs: [], runsFail: null, home: "/herdr-home", files: {} }, state);
   app.exec = async (cmd, args, { cwd, on } = {}) => {
     app.programs.push(`${cmd} ${args[0]}`); app.calls.push(Object.assign([...args], { cwd, on }));
+    // The workflow runs: `app.runs` (REST objects); `app.runsFail` is gh's error for the read.
+    if (args.some(a => /^repos\/[^/]+\/[^/]+\/actions\/runs\?/.test(a))) return app.runsFail ? { code: 1, stdout: "", stderr: app.runsFail }
+      : { code: 0, stdout: JSON.stringify({ total_count: app.runs.length, workflow_runs: app.runs }), stderr: "" };
     // What a machine's system says it is: `app.uname`, or no such program when that is null.
     if (cmd === "uname") { if (app.uname === null) throw new Error("uname: no such program"); return { code: 0, stdout: `${app.uname}\n`, stderr: "" }; }
     // The repository's labels, which an unfolded card reads, are one JSON object a line.

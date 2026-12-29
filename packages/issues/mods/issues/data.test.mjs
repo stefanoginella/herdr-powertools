@@ -346,3 +346,98 @@ test("a title and body are saved only over what editing started from", async () 
   await assert.rejects(editIssue("me/a", 7, { title: "New", body: "" }, { title: "Old", body: "" }, "/a", null), /changed on GitHub/);
   assert.deepEqual(writes, []);
 });
+
+// ---- The runs of GitHub Actions (read only) ----
+
+const restRun = (id, more = {}) => ({ id, name: "CI", workflow_id: 7, path: ".github/workflows/ci.yml", head_branch: "main", event: "push",
+  status: "completed", conclusion: "success", pull_requests: [], head_repository: { full_name: "me/a" },
+  created_at: `2026-04-${String(id).padStart(2, "0")}T10:00:00Z`, html_url: `https://github.com/me/a/actions/runs/${id}`, ...more });
+const running = (reply) => {
+  app.calls = [];
+  app.exec = async (cmd, args, { cwd, on } = {}) => { app.calls.push(Object.assign([cmd, ...args], { cwd, on })); return reply; };
+};
+const answers = workflow_runs => running({ code: 0, stderr: "", stdout: JSON.stringify({ total_count: 250, workflow_runs }) });
+
+test("fetchRuns reads one GET page with --hostname and no -f, -F, -X or --method", async () => {
+  answers([restRun(3), restRun(2, { conclusion: "failure" })]);
+  const read = await data.fetchRuns("git.example.com/o/n", "/a", "vps");
+  assert.equal(app.calls.length, 1);
+  assert.deepEqual([...app.calls[0]], ["gh", "api", "--hostname", "git.example.com", "repos/o/n/actions/runs?per_page=100"]);
+  assert.equal(app.calls[0].on, "vps");
+  for (const flag of ["-f", "-F", "-X", "--method"]) assert.ok(!app.calls[0].includes(flag), flag);
+  assert.equal(read.total, 250);
+  assert.deepEqual(read.runs[1], { id: 2, name: "CI", workflowId: 7, workflow: "CI", branch: "main", event: "push", pull: false, pr: null,
+    from: "me/a", state: "failing", at: Date.parse("2026-04-02T10:00:00Z"), url: "https://github.com/me/a/actions/runs/2" });
+});
+
+test("a run with name null is named by its file, else \"Workflow\"", async () => {
+  answers([restRun(1, { name: null }), restRun(2, { name: null, path: undefined }), restRun(3, { name: "" })]);
+  const { runs } = await data.fetchRuns("me/a", "/a", null);
+  assert.deepEqual(runs.map(r => [r.name, r.workflow]), [[null, "ci.yml"], [null, "Workflow"], ["", "ci.yml"]]);
+});
+
+test("a run's state and whether it is a pull request's", async () => {
+  answers([restRun(1, { status: "in_progress", conclusion: null }), restRun(2, { conclusion: "timed_out" }), restRun(3, { conclusion: "cancelled" }),
+    restRun(4, { event: "pull_request_target", pull_requests: [{ number: 12 }], head_repository: null }), restRun(5, { head_branch: "refs/pull/9/head", event: "dynamic" })]);
+  const { runs } = await data.fetchRuns("me/a", "/a", null);
+  assert.deepEqual(runs.map(r => [r.state, r.pull, r.pr, r.from]), [["running", false, null, "me/a"], ["failing", false, null, "me/a"], ["other", false, null, "me/a"],
+    ["passed", true, 12, null], ["passed", true, null, "me/a"]]);
+});
+
+test("Actions off (404) is no runs; a 403 throws", async () => {
+  running({ code: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" });
+  assert.deepEqual(await data.fetchRuns("me/a", "/a", null), { runs: [], total: 0 });
+  running({ code: 1, stdout: "", stderr: "gh: Resource not accessible (HTTP 403)" });
+  await assert.rejects(data.fetchRuns("me/a", "/a", null), /HTTP 403/);
+  running({ code: 4, stdout: "", stderr: "" });
+  await assert.rejects(data.fetchRuns("me/a", "/a", null), /gh exited 4/);
+  running({ code: 0, stdout: "{}", stderr: "" });
+  await assert.rejects(data.fetchRuns("me/a", "/a", null), /no workflow runs/);
+});
+
+const board = async list => data.runBoard((await (answers(list), data.fetchRuns("me/a", "/a", null))).runs);
+
+test("a pull request's run and a branch of the same name never share a row", async () => {
+  const groups = await board([restRun(1, { conclusion: "failure" }),
+    restRun(5, { event: "pull_request", pull_requests: [], head_repository: { full_name: "fork/a" } })]);
+  assert.deepEqual(groups.map(g => [g.id, g.title, g.issues.map(r => r.last.id)]), [["failing", "Failing", [1]], ["pulls", "Pull requests", [5]]]);
+});
+
+test("two workflows with one name stay apart, and a row keeps its older runs newest first", async () => {
+  const groups = await board([restRun(1), restRun(2, { workflow_id: 8 }), restRun(4), restRun(3)]);
+  assert.deepEqual(groups.map(g => g.id), ["passed"]);
+  const rows = groups[0].issues;
+  assert.deepEqual(rows.map(r => [r.last.id, r.history.map(h => h.id), r.number === r.key]), [[4, [3, 1], true], [2, [], true]]);
+});
+
+test("groups come in order, empty ones left out", async () => {
+  const groups = await board([restRun(1, { head_branch: "a", conclusion: "cancelled" }), restRun(2, { head_branch: "b", status: "queued", conclusion: null }),
+    restRun(3, { head_branch: "c", conclusion: "failure" }), restRun(4, { head_branch: "d" })]);
+  assert.deepEqual(groups.map(g => g.id), ["failing", "running", "passed", "other"]);
+});
+
+test("searching runs never throws on a run with no name and #12 finds the pull request's row", async () => {
+  const groups = await board([restRun(1, { name: null, path: undefined, head_branch: "Feature-X" }),
+    restRun(2, { event: "pull_request", pull_requests: [{ number: 12 }], head_branch: "topic" }),
+    restRun(3, { event: "pull_request", pull_requests: [{ number: 123 }], head_branch: "other" })]);
+  const rows = groups.flatMap(g => g.issues);
+  assert.deepEqual(data.searchRuns(rows, "#12").map(r => r.last.id), [2]);
+  assert.deepEqual(data.searchRuns(rows, "feature workflow").map(r => r.last.id), [1]);
+  assert.deepEqual(data.searchRuns(rows, "PUSH").map(r => r.last.id), [1]);
+  assert.deepEqual(data.searchRuns(rows, "  ").length, 3);
+});
+
+test("a run of the shown repository gives host/owner/name; another repository's url or id gives null", () => {
+  const run = { id: 9, url: "https://git.example.com/Owner/Repo.x/actions/runs/9?check=1" };
+  assert.equal(data.failureRepo(run, "git.example.com/Owner/Repo.x"), "git.example.com/Owner/Repo.x");
+  assert.equal(data.failureRepo(run, "GIT.example.com/Owner/Repo.x"), "git.example.com/Owner/Repo.x");
+  assert.equal(data.failureRepo({ id: 9, url: "https://github.com/me/a/actions/runs/9" }, "me/a"), "github.com/me/a");
+  assert.equal(data.failureRepo({ id: 9, url: "https://github.com/me/b/actions/runs/9" }, "me/a"), null);
+  assert.equal(data.failureRepo({ id: 9, url: "https://github.com/me/a/actions/runs/10" }, "me/a"), null);
+  assert.equal(data.failureRepo({ id: 9, url: "https://git.example.com/me/a/actions/runs/9" }, "me/a"), null);
+  assert.equal(data.failureRepo({ id: 9, url: "https://github.com/me/a/actions/runs/9" }, "git.example.com/me/a"), null);
+  assert.equal(data.failureRepo({ id: 9, url: "https://github.com/me/a/actions/runs/90" }, "me/a"), null);
+  assert.equal(data.failureRepo({ id: 9 }, "me/a"), null);
+  // Owner and name differ only in case: still the shown repository, written as the run's address writes it.
+  assert.equal(data.failureRepo({ id: 9, url: "https://github.com/Me/A/actions/runs/9" }, "me/a"), "github.com/Me/A");
+});

@@ -1,6 +1,6 @@
 # Issues
 
-The open GitHub issues of the project you are in, in the right panel: what is ready to start, what waits on what, and what each one says. Start an agent on one, or copy it for an agent, without opening a browser. The panel reads with [`gh`](https://cli.github.com), which must be installed and signed in (`gh auth login`). It writes to GitHub only what you change in an unfolded issue: its priority, its labels, and its title and description.
+The open GitHub issues of the project you are in, in the right panel: what is ready to start, what waits on what, and what each one says. Start an agent on one, or copy it for an agent, without opening a browser. The panel reads with [`gh`](https://cli.github.com), which must be installed and signed in (`gh auth login`). It writes to GitHub only what you change in an unfolded issue: its priority, its labels, and its title and description. A second tab, **Actions**, shows the latest runs of the project's GitHub Actions workflows, read-only.
 
 ![The Issues panel grouped by what is ready to start and what waits, beside an agent at work](images/issues.webp)
 
@@ -54,9 +54,19 @@ An unfolded issue can be changed from the panel, as your `gh` login. GitHub deci
 
 A change shows at once, and the panel then reads GitHub again. Nothing else is written: no comments, assignees or change of state, and no change to a label that exists.
 
+## Actions
+
+**Actions** in the switch at the top of the panel, after **Issues**, shows the latest runs of the project's GitHub Actions workflows, as a board. It is read-only and only for GitHub: nothing here writes, and a run never reaches an agent (no **Start agent**, no **Copy for agent**, no right-click menu).
+
+- **A row** is one workflow on one branch: a mark for its last run (a cross, a check, a dot while it runs or a dash for the rest), the workflow's name, and under it the branch, the event that started it and how long ago. The runs of a pull request have rows of their own, shown by its number (`#12`), apart from the branch of the same name.
+- **Groups** are by the state of each row's last run: Failing, Running, Passed and Other, then Pull requests, which starts folded. Empty groups are left out, and in a group the newest comes first. There is no **Group by** here. The line above the list counts the workflows and how many are failing and running (`6 workflows · 1 failing · 2 running`, leaving out what is in Pull requests). The last 100 runs are read: with more, it says so (`last 100 of 340 runs`), and an older workflow may have no row.
+- **Unfolded**, a row lists the workflow's earlier runs on that branch, newest first, each opening on GitHub, so you can see whether it passed there an hour ago. **Open on GitHub** opens the last run. On a failed run, **Show failed jobs…** opens the Git panel's window with the failed jobs and their logs, or the run on GitHub when the Git panel isn't installed.
+- **Search** matches the workflow, the branch and the event, all the words typed. `#12` is the pull request 12.
+- A repository with Actions turned off, or that your login can't see the runs of, shows **No workflow runs**.
+
 ## Keys
 
-With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), and so does a click on an issue or a group. The row the keys act on is highlighted. They act only while the list has the keyboard. Tab and Shift+Tab go through the refresh button, **Group by**, the search field and the buttons and fields of the marked issue, and back to the list. Enter or Space presses a button.
+With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), and so does a click on an issue or a group. The row the keys act on is highlighted. They act only while the list has the keyboard. Tab and Shift+Tab go through the **Issues | Actions** switch, the refresh button, **Group by**, the search field and the buttons and fields of the marked issue, and back to the list. Enter or Space presses a button.
 
 | Key | |
 |---|---|
@@ -67,14 +77,16 @@ With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), 
 | `G` | Group by |
 | `S` | Start an agent on the issue. It unfolds the issue, where its questions show |
 | `C` | Copy for agent, and back to the pane to paste it. For an outsider's issue it unfolds the issue, where its question shows |
-| `O` | Open on GitHub |
+| `O` | Open on GitHub. On **Actions**, the row's last run |
 | `M` | The issue's right-click menu. After Escape the keyboard is back in the list |
 | `R` | Refresh |
 | Escape | Back to the pane |
 
+On **Actions**, `G`, `S`, `C` and `M` do nothing.
+
 ## When it reads
 
-While it is on screen and Herdr is the active app: every five minutes, when you go to another project, a few seconds after a commit, merge, pull or push moves a branch, and on the refresh button or **Issues: Refresh** in the command palette. Otherwise it starts nothing by itself, and catches up when you come back. A refresh you asked for is finished even if you hide the panel meanwhile. With **Issues** turned off nothing runs at all, but a change you clicked before that is still finished. Going back to a project seen before shows its issues at once, as that machine's `gh` last read them. So does starting Herdr with another app in front: the issues kept from the last time show, and are read again once Herdr is in front. Once GitHub says that your login can't see a repository, its issues are gone from the panel too.
+While it is on screen and Herdr is the active app: every five minutes, when you go to another project, a few seconds after a commit, merge, pull or push moves a branch, and on the refresh button or **Issues: Refresh** in the command palette. Otherwise it starts nothing by itself, and catches up when you come back. A refresh you asked for is finished even if you hide the panel meanwhile. With **Issues** turned off nothing runs at all, but a change you clicked before that is still finished. Going back to a project seen before shows its issues at once, as that machine's `gh` last read them. So does starting Herdr with another app in front: the issues kept from the last time show, and are read again once Herdr is in front. Once GitHub says that your login can't see a repository, its issues are gone from the panel too. Only the tab in front is read: **Actions** keeps its own list per project, read when you switch to it if it is more than a minute old, and then on the same schedule as the issues.
 
 After changing a project's remote, refresh once from any folder in the checkout. This updates all its folders on that machine. Until then the panel keeps reading the old repository.
 
