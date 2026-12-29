@@ -1,7 +1,7 @@
 // Branch review uses only full ref names and immutable commit IDs. All git reads are
 // supplied by the pane, which knows the repository and machine that opened it.
 export const branchName = (ref) => ref.replace(/^refs\/(heads|remotes)\//, "");
-export const storeKey = (req) => "git-diff.review." + JSON.stringify([req.on ?? null, req.root, req.source.branch, req.source.base]);
+export const storeKey = (req) => "git-diff.review." + JSON.stringify([req.on ?? null, req.root, ...(req.repo ? [req.repo.gitDir] : []), req.source.branch, req.source.base]);
 export const oid = (s) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(s || "");
 // What tells one source from another: in a viewed mark, and when a request for what is shown
 // comes again. A comparison of two commits is named by both: by the newer one alone it would

@@ -1,0 +1,208 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
+import * as git from "./git.js";
+import { layout as lanes } from "./lanes.js";
+import * as diff from "../../../git-diff/mods/git-diff/diff.js";
+import * as history from "../../../git-diff/mods/git-diff/history.js";
+import * as review from "../../../git-diff/mods/git-diff/review.js";
+import * as syntax from "../../../git-diff/mods/git-diff/syntax.js";
+import * as wrap from "../../../git-diff/mods/git-diff/wrap.js";
+
+const source = name => new URL(name + ".js", import.meta.url);
+
+function fixture(t) {
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), "bare git "))).replaceAll("\\", "/");
+  t.after(() => rmSync(base, { recursive: true, force: true, maxRetries: 3 }));
+  const root = base + "/files", project = root + "/.config/helpers", gitDir = base + "/it's bare";
+  mkdirSync(project, { recursive: true });
+  const own = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  const env = { ...own, GIT_CONFIG_GLOBAL: base + "/empty.config", GIT_CONFIG_NOSYSTEM: "1" };
+  const exec = (command, args, { cwd = base } = {}) => {
+    const r = spawnSync(command, args, { cwd, env, encoding: "utf8" });
+    if (r.error) throw r.error;
+    return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+  };
+  const run = (...args) => {
+    const r = exec("git", args, { cwd: root });
+    assert.equal(r.code, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const dot = (...args) => run("--git-dir", gitDir, "--work-tree", root, ...args);
+  const put = (path, text) => writeFileSync(join(root, path), text + "\n");
+  run("init", "--bare", "-b", "main", gitDir);
+  dot("config", "user.name", "Fixture");
+  dot("config", "user.email", "fixture@example.invalid");
+  put(".profile", "old");
+  put(".config/helpers/readme", "helper");
+  dot("add", "--", ".profile", ".config/helpers/readme");
+  dot("commit", "-m", "Initial");
+  put(".profile", "new");
+  put("private", "untracked");
+  const state = {};
+  const host = {
+    exec, sh: (args, options) => exec("sh", args, options), home: () => root, appHome: () => base, readTextFile: async () => null,
+    shared: key => state[key], setShared: (key, value) => { state[key] = value; }, ...git,
+  };
+  const settings = functionsFrom(source("../../../powertools-settings/mods/powertools-settings/repositories"), { ...host }, ["saved", "save", "forget"]);
+  const helpers = functionsFrom(source("./git-guard"), { ...host }, ["probe", "mapping", "guard", "gitArgs", "gitScript"]);
+  const ops = functionsFrom(source("./ops"), { ...host, ...helpers }, ["perform", "probe"]);
+  const worktrees = functionsFrom(source("./worktrees"), { ...host, ...helpers }, ["list", "open", "create", "directory"]);
+  const { cx, settle } = events();
+  const panel = view(source("./main"), { ...host, ...helpers, git, lanes, ops, worktrees });
+  Object.assign(panel, {
+    pin: { cwd: project, on: null }, input: { value: () => "" }, find: { value: () => "" },
+    drafts: new Map(), pending: {}, choice: {}, tasks: [], bad: new Set(), surveys: new Map(),
+  });
+  const refresh = async () => {
+    panel.refresh(cx);
+    await settle();
+    assert.equal(panel.error, null);
+  };
+  const external = { root, project, gitDir };
+  const perform = (op, more = {}) => ops.perform({ op, root, repo: external, on: null, expect: { branch: "main" }, ...more });
+  return { ...host, ...helpers, root, gitDir, project, external, dot, put, settings, panel, refresh, perform, worktrees, cx, settle, state };
+}
+
+test("a local project can select an external worktree without changing the terminal folder", async t => {
+  const f = fixture(t);
+  const { settings, external, project, root, gitDir, panel, mapping } = f;
+  assert.ok((await settings.save({ ...external, gitDir: project })).error);
+  assert.equal(await settings.save({ project: "~/.config/helpers/", root: "~", gitDir }), null);
+  assert.deepEqual(structuredClone(settings.saved()), [external]);
+  assert.ok((await settings.save(external)).error);
+  assert.equal(mapping(project + "-other", null), null);
+  assert.equal(mapping(project, "another machine"), null);
+  assert.equal(mapping(project + "/nested", null).gitDir, gitDir);
+  await f.refresh();
+  assert.equal(panel.where().cwd, project);
+  assert.equal(panel.root, root);
+  assert.equal(panel.status.branch, "main");
+  assert.deepEqual(panel.status.unstaged.map(f => f.path), [".profile"]);
+  assert.equal(panel.surveys.size, 0);
+  assert.equal(panel.watching, null);
+  assert.ok(panel.commits.some(c => c.subject === "Initial"));
+  assert.ok((await f.perform("discard-all")).error);
+  assert.ok((await f.perform("stash")).error);
+  assert.equal((await f.perform("stage")).error, undefined);
+  assert.equal(f.dot("diff", "--cached", "--name-only"), ".profile");
+  assert.equal((await f.perform("unstage")).error, undefined);
+  assert.equal((await f.perform("commit", { all: true, message: "Only tracked changes" })).error, undefined);
+  assert.equal(f.dot("ls-files", "private"), "");
+  assert.ok((await f.perform("track-file", { path: ".config" })).error);
+  assert.equal((await f.perform("track-file", { path: "private" })).error, undefined);
+  assert.equal(f.dot("diff", "--cached", "--name-only"), "private");
+  rmSync(join(root, ".profile"));
+  assert.match((await f.perform("stage")).error, /missing/);
+  assert.match((await f.perform("commit", { all: true, message: "No" })).error, /missing/);
+  settings.forget(external);
+  assert.match((await f.perform("unstage")).error, /settings changed/);
+  assert.equal(f.dot("diff", "--cached", "--name-only"), "private");
+});
+
+test("bare history, new and existing branches, opening and removing linked worktrees", async t => {
+  const { panel, gitDir, dot, refresh, worktrees, probe } = fixture(t);
+  panel.pin.cwd = gitDir;
+  await refresh();
+  assert.ok(panel.storageOnly);
+  assert.equal(panel.commits[0].subject, "Initial");
+  assert.equal(panel.heads[0].name, "main");
+  const sha = dot("rev-parse", "HEAD");
+  const parent = await worktrees.directory(gitDir, null);
+  const create = (name, tip) => worktrees.create(gitDir, null, name, parent, { sha, tip });
+  await assert.rejects(create("../outside", null));
+  await assert.rejects(create("main", null), /branch changed/);
+  await create("main", sha);
+  const folder = await create("feature/topic", null);
+  await refresh();
+  assert.equal(panel.places.length, 2);
+  const place = panel.places.find(p => p.branch === "feature/topic");
+  assert.equal(await worktrees.open(gitDir, null, place), folder);
+  assert.equal((await probe(folder, null)).common, gitDir);
+  await assert.rejects(create("feature/topic", sha));
+  dot("worktree", "remove", folder);
+  await assert.rejects(worktrees.open(gitDir, null, place), /changed/);
+});
+
+test("Git Diff reads only tracked files, stages a hunk and rejects an expired mapping", async t => {
+  const f = fixture(t);
+  const { external, settings, cx, settle, root } = f;
+  assert.equal(await settings.save(external), null);
+  const pane = view(source("../../../git-diff/mods/git-diff/main"), {
+    ...f, diff, history, review, syntax, wrap, needsGit: () => false, settings: () => ({}), app: () => ({}),
+    panes: () => [{ tab: "t", pane: "diff", mod: "git-diff" }], run() {},
+  });
+  const scroll = { scroll_to_item() {} };
+  Object.assign(pane, { tab: "t", pending: {}, viewed: {}, groups: [], scroll, splitScroll: scroll, stepScroll: scroll, wrap: true, mode: "auto" });
+  pane.take({ root, repo: external, source: { kind: "work" } }, cx);
+  await settle();
+  assert.equal(pane.error, null);
+  assert.equal(pane.all().length, 1);
+  assert.equal(pane.file().path, ".profile");
+  assert.equal(pane.historyOf(pane.file()).repo.gitDir, external.gitDir);
+  pane.edit();
+  assert.equal(f.state["file-editor.open"].path, root + "/.profile");
+  pane.stageHunk(pane.doc, 0, cx);
+  await settle();
+  assert.equal(pane.actionError, null);
+  assert.equal(f.dot("diff", "--cached", "--name-only"), ".profile");
+  settings.forget(external);
+  pane.stageHunk(pane.doc, 0, cx);
+  await settle();
+  assert.match(pane.actionError, /settings changed/);
+  assert.equal(f.dot("diff", "--cached", "--name-only"), ".profile");
+});
+
+test("external menus omit bulk discard and stash, and a single discard keeps a recovery stash", async t => {
+  const { external, settings, dot, perform } = fixture(t);
+  assert.equal(await settings.save(external), null);
+  const { rows } = functionsFrom(source("./menu"), { forgeOf: () => ({}), ops: {} }, ["rows"]);
+  const work = rows({ kind: "work", repo: external, unstaged: 1 });
+  assert.equal(work.some(r => ["Discard all…", "Stash all"].includes(r.label)), false);
+  const file = rows({ kind: "file", repo: external, path: ".profile", work: true, mark: "M" });
+  assert.equal(file.some(r => r.label === "Discard all…"), false);
+  assert.ok(file.some(r => r.label === "Discard changes…"));
+  const result = await perform("discard", { path: ".profile" });
+  assert.equal(result.error, undefined);
+  assert.equal(dot("show", "stash@{0}:.profile"), "new");
+  assert.equal(dot("diff", "--name-only"), "");
+  assert.equal(dot("ls-files", "--others", "--exclude-standard"), "private");
+});
+
+test("mapped bare directories open the project folder instead of creating a conflicting checkout", async t => {
+  const f = fixture(t);
+  const { external, settings, gitDir, worktrees, panel, refresh, cx } = f;
+  assert.equal(await settings.save(external), null);
+  panel.pin.cwd = gitDir;
+  await refresh();
+  let asked, opened;
+  const { rows } = functionsFrom(source("./menu"), { forgeOf: () => ({}), ops: { request: r => { asked = r; } } }, ["rows"]);
+  const menu = rows({ kind: "worktrees", ...panel.about(), project: external.project, places: [] });
+  assert.equal(menu.some(r => r.label === "New worktree…"), false);
+  menu.find(r => r.label === "Open project folder").act();
+  const active = view(source("./main"), { mapping: f.mapping, run: (command, args) => { opened = [command, args.folder]; } });
+  active.repo = panel.repo;
+  await active.act(asked, cx);
+  assert.deepEqual(opened, ["space.new", external.project]);
+  await assert.rejects(worktrees.create(gitDir, null, "other", "", {}), /external worktree/);
+});
+
+test("empty bare repositories can start their first branch when Git supports --orphan", async t => {
+  const f = fixture(t);
+  const root = f.root + "/empty.git";
+  const git = (...args) => f.exec("git", args, { cwd: f.root });
+  assert.equal(git("init", "--bare", root).code, 0);
+  f.panel.pin.cwd = root;
+  await f.refresh();
+  assert.ok(f.panel.storageOnly);
+  assert.equal(f.panel.commits.length, 0);
+  const help = git("--git-dir", root, "worktree", "add", "-h");
+  if (!(help.stdout + help.stderr).includes("--orphan")) return t.skip("Git lacks --orphan");
+  const parent = await f.worktrees.directory(root, null);
+  await f.worktrees.create(root, null, "first", parent, { tip: null, empty: true });
+  assert.equal((await f.worktrees.list(root, null))[0].branch, "first");
+});

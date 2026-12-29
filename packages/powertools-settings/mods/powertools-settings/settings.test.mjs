@@ -433,9 +433,9 @@ test("the title and the X stay above the page that scrolls, on every page", () =
   };
   const within = (el, id) => el === byId.get(id) || el.inside.some(child => within(child, id));
   const { cx } = events();
-  for (const width of [880, 600]) for (const section of ["apps", "features", "quick", "usage"]) {
+  for (const width of [880, 600]) for (const section of ["apps", "features", "repositories", "quick", "usage"]) {
     byId.clear();
-    const mod = view(new URL("./main.js", import.meta.url), { apps, C: controls(node), theme: () => ({}), settings: () => ({}), shared: () => undefined, layoutOptions: () => ({}),
+    const mod = view(new URL("./main.js", import.meta.url), { apps, repositories: { saved: () => [] }, C: controls(node), theme: () => ({}), settings: () => ({}), shared: () => undefined, layoutOptions: () => ({}),
       div: node, h_flex: node, v_flex: node, icon: node, button: node, caption: node, card: node, heading: node, input: node, row: node, toggle: node, segmented: node, stepper: node,
       window: { viewport_size: () => ({ width, height: 700 }) } });
     Object.assign(mod, { section, platform: "macos", overlay: "o1", doc: apps.readApps(null), handle: {},
@@ -460,4 +460,44 @@ test("a switch has the name of its row in both states", () => {
   state["tabs-names.toolbarLabels"] = true;
   mod.features({});
   assert.deepEqual(labels, [["Studio", true], ["Studio", false], ["Toolbar labels", false], ["Toolbar labels", true]]);
+});
+
+test("the bare repository form keeps invalid paths for correction and cancels without saving", async () => {
+  const { cx, settle } = events();
+  let saved = [], focused = 0;
+  const repositories = functionsFrom(new URL("./repositories.js", import.meta.url), {
+    shared: () => structuredClone(saved), setShared: (key, value) => {
+      assert.equal(key, "git-panel.repositories");
+      saved = structuredClone(value);
+    },
+    home: () => "/home", exec: async () => ({ code: 0, stdout: "true" }),
+  }, ["save", "saved", "display", "forget"]);
+  const InputState = { new: ({ value }) => ({
+    focus() {}, on() {}, value: () => value, set_value(text) { value = text; },
+  }) };
+  const mod = view(new URL("./main.js", import.meta.url), { repositories, InputState });
+  Object.assign(mod, { section: "repositories", handle: { focus() { focused++; } } });
+  mod.editRepository(null, cx);
+  mod.saveRepository(cx);
+  await settle();
+  assert.equal(mod.repository.problem.key, "project");
+  const { project, gitDir, root } = mod.repository.fields;
+  project.state.set_value("~/helpers");
+  gitDir.state.set_value("~/config.git");
+  root.state.set_value("~");
+  mod.saveRepository(cx);
+  await settle();
+  assert.equal(mod.asking(), false);
+  assert.deepEqual(saved, [{ project: "/home/helpers", gitDir: "/home/config.git", root: "/home" }]);
+  mod.editRepository(saved[0], cx);
+  assert.equal(mod.repository.fields.root.state.value(), "~");
+  mod.repository.fields.root.state.set_value("~/other");
+  assert.ok(mod.back(cx));
+  assert.equal(saved[0].root, "/home");
+  assert.equal(focused, 2);
+  const old = saved[0];
+  assert.equal(await repositories.save({ ...old, project: "~/other" }, old), null);
+  assert.ok((await repositories.save(old, old)).error);
+  repositories.forget(old);
+  assert.equal(saved[0].project, "/home/other");
 });

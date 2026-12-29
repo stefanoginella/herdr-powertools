@@ -98,8 +98,8 @@ const cut = (text, most) => (text.length > most ? `${text.slice(0, most)}\n[… 
 // What is about to be committed, and how this repository words its commits. `staged`: only
 // what is staged (else everything, untracked files too: what "Commit all" commits). `fresh`:
 // the untracked files' paths. Resolves with { stat, diff, added, earlier } or { error }.
-export async function gather({ root, on, staged, head, fresh, read }) {
-  const git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
+export async function gather({ root, on, prefix = [], staged, head, fresh, read }) {
+  const git = (args) => exec("git", [...prefix, ...READ, ...args], { cwd: root, on });
   const range = staged ? ["--cached"] : head ? ["HEAD"] : [];
   const plain = ["--no-ext-diff", "--no-textconv", "--no-color"];
   const [stat, diff, log] = await Promise.all([

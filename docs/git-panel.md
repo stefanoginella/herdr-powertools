@@ -40,6 +40,34 @@ Before anything is changed the panel checks that what it showed is still true: t
 
 The panel reads the repository only while it is on screen: when a file changes on this Mac, and every few seconds on another machine. While Herdr is in the background it reads nothing, and asks GitHub nothing, until you come back.
 
+## Bare repositories
+
+A bare repository holds Git history. The folder with the files you edit is called a worktree.
+
+### Dotfiles in an external worktree
+
+In **Power Tools Settings → Bare repositories**, choose **Add repository…**. Enter three existing folders on this computer. The following example tracks files in your home folder.
+
+| Field | Example | Purpose |
+|---|---|---|
+| Project folder | `~/.config/dotfiles` | Open this folder in Herdr and start Claude Code or Codex here. |
+| Git directory | `~/.dotfiles` | This bare repository stores the history and staging area. |
+| Worktree | `~` | Git resolves tracked paths from this folder. |
+
+Save the entry and open the project folder. Git follows the entry in that folder and its subfolders. The closest matching entry wins. Other terminals, Files and Search keep their own folders. An agent may need permission to edit files outside its starting folder. The setting does not change how a terminal runs Git.
+
+- Git shows only tracked files. A click opens the diff. **Open in File Editor** opens the live file, even outside the project folder.
+- **Stage all** and **Commit all** update tracked files only. If a tracked file appears to be missing, check access to it and stage changes individually. Git can mistake a file it cannot read for a deletion.
+- To add a file, use **Track a file…** in the Git header. Check the file for secrets before confirming. This stages one file even if Git ignores it.
+- **Discard all…** and **Stash all** are unavailable. Discarding one file still saves its changes in a stash. Switching branches or pulling can change your live configuration.
+- The panel checks periodically for changes. Choose **Git: Refresh** to check immediately. Forgetting the entry removes only the setting.
+
+### Linked worktrees
+
+Open the bare Git directory in a Herdr terminal and show Git. Graph and Refs show history without a checkout. Choose **Worktrees** to open an existing checkout in a new space or **New worktree…** to create one. Enter an existing branch name or a new one. A new branch starts at HEAD by default. To choose another commit, right-click it and select **New worktree here…**. The first worktree in an empty repository needs Git with `worktree add --orphan` support.
+
+New checkouts use Herdr’s worktree directory, normally `~/.herdr/worktrees`. Start your agent in the new space. You can also open a linked worktree directly. It has the usual Git actions and needs no settings entry.
+
 ## Keys
 
 With the panel open, Cmd+Alt+Right goes to it as to a pane (Herdr's `pane.go`), and so does a click in it. The row the keys act on is highlighted. Tab goes from the graph or Refs to the files in the lower half, then to the commit message and the buttons, and back.

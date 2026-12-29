@@ -22,6 +22,8 @@ Confirm local branch deletion first. Only if Git refuses because the branch is u
 
 Offer **Open history** in the menu of a file Git has. It lists the commits that changed the file in the tab's Git Diff pane, at the selected commit.
 
+For an external worktree configured in Power Tools Settings, keep the terminal in its project folder. Use the selected Git directory and worktree for all reads and writes. List tracked files only. Allow one new file after confirmation. Never discard or stash the whole worktree. Open a bare directory directly to show history and a Worktrees menu. Open or create a linked checkout in a new space.
+
 ## Built from
 
 Offer **Go to open checkout** in the menu for a checked-out branch. Focus the terminal using that checkout, offering a choice if several spaces have one open. Check the repository and branch on the space’s machine before navigating.

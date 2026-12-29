@@ -62,12 +62,13 @@ export default class BranchPicker {
 
   pick(row) {
     if (!row) return;
-    const { root, on, tab, branch } = this.target;
+    const { root, on, tab, branch, repo } = this.target;
+    const target = { root, on, ...(repo && { repo }) };
     // A comparison opens in the diff pane, which takes the keyboard.
     this.back = !this.review;
     closeOverlay(this.id);
-    if (this.review) request({ root, on, tab, branch, base: row.ref, op: "review-branch" });
-    else if (!row.current) request({ root, on, row, op: "pick-branch", expect: { branch, refs: [[row.ref, row.sha]] } });
+    if (this.review) request({ ...target, tab, branch, base: row.ref, op: "review-branch" });
+    else if (!row.current) request({ ...target, row, op: "pick-branch", expect: { branch, refs: [[row.ref, row.sha]] } });
   }
 
   row(t, row, selected) {

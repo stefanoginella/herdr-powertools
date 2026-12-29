@@ -1,6 +1,8 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, TextareaState } from "gpui-base";
 import { layoutOptions, appHome, checking, closeOverlay, pickFolder, props, readTextFile, settings, shared, setShared, theme, window, writeTextFile } from "herdr";
+import * as alias from "./alias.js";
+import * as repositories from "./repositories.js";
 import * as apps from "./apps.js";
 import { readBirthday, showBirthday } from "./birthday.js";
 import * as C from "./controls.js";
@@ -24,7 +26,7 @@ const DEFAULT_DIR = "~/.config/herdr-app/data/quick-actions/scripts";
 const FEATURES = "powertools.features";
 const featurePrefs = () => shared(FEATURES) ?? layoutOptions();
 const intervals = [["10", "10s"], ["30", "30s"], ["60", "60s"]];
-const sections = { apps: ["External apps", "layers"], features: ["Features", "settings"], quick: ["Quick Actions", "terminal"], usage: ["Agent Usage", "usage"] };
+const sections = { apps: ["External apps", "layers"], features: ["Features", "settings"], repositories: ["Bare repositories", "git-branch"], quick: ["Quick Actions", "terminal"], usage: ["Agent Usage", "usage"] };
 const osNames = { macos: "macOS", linux: "Linux", windows: "Windows" };
 const message = err => String(err?.message ?? err);
 const effectiveTimeout = () => Number(shared(TIMEOUT)) > 0 ? Number(shared(TIMEOUT)) : 30;
@@ -129,17 +131,79 @@ export default class PowerToolsSettings extends View {
     this.save(cx, apps.saveLauncher(this.doc, f.original, entry));
   }
 
-  // The launcher form or the Restore question, when it is on screen.
+  editRepository(original, cx) {
+    const fields = {};
+    for (const [key, label, placeholder] of [
+      ["project", "Project folder", "~/.config/dotfiles"],
+      ["gitDir", "Git directory", "~/.dotfiles"],
+      ["root", "Worktree", "~"],
+    ]) {
+      const state = InputState.new({ value: original ? repositories.display(original[key]) : "", placeholder });
+      state.on("submit", (_e, cx) => this.saveRepository(cx));
+      fields[key] = { label, state };
+    }
+    this.repository = { original, fields };
+    fields.project.state.focus();
+    cx.notify();
+  }
+
+  saveRepository(cx) {
+    const form = this.repository;
+    if (!form || form.saving) return;
+    const values = Object.fromEntries(Object.entries(form.fields).map(([key, f]) => [key, f.state.value()]));
+    form.saving = true;
+    cx.spawn(async cx => {
+      form.problem = await repositories.save(values, form.original);
+      form.saving = false;
+      if (!form.problem) {
+        this.repository = null;
+        if (this.section === "repositories") this.handle.focus();
+      }
+      cx.notify();
+    });
+  }
+
+  repositoryView(t) {
+    const form = this.repository;
+    if (form) {
+      const box = v_flex().gap(10).text_size(13)
+        .child(heading(t, form.original ? "Edit repository" : "Add repository"))
+        .child(caption(t, "Start agents in the project folder. Git reads tracked files across the worktree."));
+      for (const [key, { label, state }] of Object.entries(form.fields)) {
+        box.child(v_flex().gap(4).child(div().text_size(12).text_color(t.muted).child(label))
+          .child(C.field(t, state, { error: form.problem?.key === key })));
+      }
+      if (form.problem) box.child(caption(t, form.problem.error, t.ansi1));
+      return box.child(h_flex().gap(8).justify_end()
+        .child(button(t, "repo-cancel", "Cancel", form.saving ? null : cx => this.back(cx)))
+        .child(button(t, "repo-save", form.saving ? "Checking…" : "Save repository", form.saving ? null : cx => this.saveRepository(cx), null, true)));
+    }
+    const hidden = shared("names.hidden");
+    const show = path => hidden ? alias.path(repositories.display(path), "~") : repositories.display(path);
+    const rows = repositories.saved().map((entry, i) => row(t, show(entry.project),
+      v_flex().child("Git directory · " + show(entry.gitDir)).child("Worktree · " + show(entry.root)),
+      h_flex().gap(4)
+        .child(button(t, "repo-edit-" + i, "Edit repository…", cx => this.editRepository(entry, cx), "square-pen"))
+        .child(button(t, "repo-forget-" + i, "Forget repository", cx => { repositories.forget(entry); cx.notify(); }, "x"))));
+    rows.push(row(t, "Add a local repository", "Use a separate worktree for files such as dotfiles.",
+      button(t, "repo-add", "Add repository…", cx => this.editRepository(null, cx))));
+    return v_flex().child(heading(t, "External worktrees")).child(card(t, rows))
+      .child(caption(t, "Open the project folder in Herdr. Git shows only tracked files. Forgetting an entry keeps all files."))
+      .child(caption(t, "For linked worktrees, open the bare repository itself in Git. No entry is needed."));
+  }
+
+  // A form or the Restore question on the current page.
   asking() {
-    return this.section === "apps" && Boolean(this.form || (this.doc && this.reset));
+    return this.section === "repositories" ? Boolean(this.repository) : this.section === "apps" && Boolean(this.form || (this.doc && this.reset));
   }
 
   // Escape does what the Cancel button of the form or the question does, so nothing during a
   // save. The field with the keyboard leaves with the form: the dialog takes the keyboard.
   back(cx) {
     if (!this.asking()) return false;
-    if (this.busy) return true;
-    if (this.form) {
+    if (this.section === "repositories" ? this.repository.saving : this.busy) return true;
+    if (this.section === "repositories") this.repository = null;
+    else if (this.form) {
       this.form = null;
       this.error = "";
     } else this.reset = false;
@@ -384,6 +448,7 @@ export default class PowerToolsSettings extends View {
     const edge = compact ? 16 : 22;
     const body = v_flex().px(compact ? 14 : 28).pt(usage ? edge : 18).pb(edge).gap(18);
     if (this.section === "features") body.child(this.features(t));
+    else if (this.section === "repositories") body.child(this.repositoryView(t));
     else if (this.section === "quick") body.child(this.quick(t));
     else if (usage) body.child(this.usage.content(t, cx));
     else {
@@ -412,7 +477,7 @@ export default class PowerToolsSettings extends View {
         .child(v_flex().flex_none().px(compact ? 14 : 28).pt(edge).gap(12)
           .child(header).when(usage && compact, head => head.child(this.usage.tabs(t))))
         // The bar shows as long as there is more than fits, so people see that the page scrolls.
-        .child(div().id("body-" + this.section + (usage ? "-" + this.usage.pageId() : this.form ? "-form" : ""))
+        .child(div().id("body-" + this.section + (usage ? "-" + this.usage.pageId() : (this.section === "repositories" ? this.repository : this.form) ? "-form" : ""))
           .flex_1().min_w(0).min_h(0).overflow_y_scrollbar().mode("always").child(body)));
   }
 }

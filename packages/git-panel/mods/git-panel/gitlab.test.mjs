@@ -242,7 +242,7 @@ test("the project is looked up again when the remotes changed, not before", asyn
 
 test("marks and links go as soon as the remotes change, and stay while they don't", async () => {
   let remotes = `origin\t${URL_}.git (fetch)\norigin\t${URL_}.git (push)\n`;
-  const panel = view(at("./main.js"), { git, ops: { probe: async () => ({ root: "/r" }) },
+  const panel = view(at("./main.js"), { git, mapping: () => null, ops: { probe: async () => ({ root: "/r" }) },
     exec: async (_command, args) => ({ code: 0, stdout: args.includes("remote") ? remotes : "", stderr: "" }) });
   Object.assign(panel, { root: "/r", on: null, choice: {}, stashes: [], index: new Map(), hub: null, hubAt: 0 });
   for (const name of ["survey", "showDraft", "filter", "history", "load", "between"]) panel[name] = () => {};

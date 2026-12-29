@@ -89,7 +89,9 @@ export function parseMerged(text) {
   return out;
 }
 
-export const statusArgs =["status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all"];
+const status = ["status", "--porcelain=v2", "--branch", "-z", "--no-renames"];
+export const statusArgs = [...status, "--untracked-files=all"];
+export const trackedStatusArgs = [...status, "--untracked-files=no"];
 
 // { branch (null: detached), oid (null: no commit yet), upstream, ahead, behind, staged,
 // unstaged }. A file: { path, mark, untracked? }, where the mark is M, A or D, and ! for a conflict.
