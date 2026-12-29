@@ -168,7 +168,7 @@ export default class PowerToolsSettings extends View {
     if (form) {
       const box = v_flex().gap(10).text_size(13)
         .child(heading(t, form.original ? "Edit repository" : "Add repository"))
-        .child(caption(t, "Start agents in the project folder. Git reads tracked files across the worktree."));
+        .child(caption(t, "Start agents in the project folder. Git can change files anywhere in the worktree, including outside the project folder."));
       for (const [key, { label, state }] of Object.entries(form.fields)) {
         box.child(v_flex().gap(4).child(div().text_size(12).text_color(t.muted).child(label))
           .child(C.field(t, state, { error: form.problem?.key === key })));

@@ -59,7 +59,8 @@ Save the entry and open the project folder. Git follows the entry in that folder
 - Git shows only tracked files. A click opens the diff. **Open in File Editor** opens the live file, even outside the project folder.
 - **Stage all** and **Commit all** update tracked files only. If a tracked file appears to be missing, check access to it and stage changes individually. Git can mistake a file it cannot read for a deletion.
 - To add a file, use **Track a file…** in the Git header. Check the file for secrets before confirming. This stages one file even if Git ignores it. With Windows Subsystem for Linux (WSL), the panel converts the Windows file selection to a Linux path before checking it.
-- **Discard all…** and **Stash all** are unavailable. Discarding one file still saves its changes in a stash. Switching branches or pulling can change your live configuration.
+- **Discard all…** and **Stash all** are unavailable. Discarding one file still saves its changes in a stash.
+- Switching branches, pulling or applying a stash can change files outside the project folder. Git Panel shows the worktree path and asks before each action. This includes switching to a new branch and using **Apply** or **Pop**. Choose **Cancel** or press Esc to leave the files alone. Opening a checkout in another space needs no confirmation.
 - The panel checks periodically for changes. Choose **Git: Refresh** to check immediately. Forgetting the entry keeps your files. A running Git command can finish. If you forget the entry while **Commit all** stages files, the files stay staged and the commit stops.
 
 ### Linked worktrees

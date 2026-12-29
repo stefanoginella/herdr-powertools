@@ -161,12 +161,35 @@ function discardCollision(deleted, entries, ignoreCase) {
   return null;
 }
 
-// Runs a request. { unmerged: true } asks the panel for a second confirmation.
+// These actions can replace files outside the project folder. Ask after the
+// branch picker has resolved a remote branch to the actual Git operation.
+function worktreeQuestion(r) {
+  switch (r.op) {
+    case "pull":
+      return { title: "Pull changes?", detail: r.expect?.branch ? `Pull changes into “${r.expect.branch}”.` : "Pull changes into the current branch.", button: "Pull" };
+    case "switch":
+      return { title: "Switch branches?", detail: `Switch to “${r.branch}”.`, button: "Switch" };
+    case "track":
+      return { title: "Switch branches?", detail: `Create and switch to a branch that tracks “${r.name.replace(/^refs\/remotes\//, "")}”.`, button: "Switch" };
+    case "branch":
+      return r.go ? { title: "Create and switch branches?", detail: `Create and switch to “${r.name}”.`, button: "Create and switch" } : null;
+    case "stash-apply":
+      return { title: "Apply this stash?", detail: `Apply “${r.ref}” and keep it in Stashes.`, button: "Apply" };
+    case "stash-pop":
+      return { title: "Apply and drop this stash?", detail: `Apply “${r.ref}” and drop it if Git succeeds.`, button: "Apply and drop" };
+  }
+}
+
+// A question returns before running Git. { unmerged: true } asks the panel for a second confirmation.
 // Otherwise resolves with { error }, or with {} or { note } (something to say).
 export async function perform(r) {
   const at = { cwd: r.root, on: r.on };
   if (r.repo && (!r.repo.root || ["discard-all", "stash"].includes(r.op)))
     return { error: "This action needs a regular checkout." };
+  if (r.repo && r.worktreeConfirmed !== true) {
+    const confirm = worktreeQuestion(r);
+    if (confirm) return { confirm };
+  }
   // Settings can change during any command, even between staging and committing.
   const prefix = () => r.repo ? gitArgs(r.repo, r.root, r.on) : [];
   const git = (args) => exec("git", [...prefix(), ...READ, ...args], at);

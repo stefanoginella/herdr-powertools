@@ -46,13 +46,14 @@ function fixture(t) {
   put("private", "untracked");
   const state = {};
   const host = {
+    openOverlay: data => { state.dialog = data.props; },
     ...gitPath,
     exec, sh: (args, options) => exec("sh", args, options), home: () => root, appHome: () => base, readTextFile: async () => null,
     shared: key => state[key], setShared: (key, value) => { state[key] = value; }, ...git,
   };
   const settings = functionsFrom(source("../../../powertools-settings/mods/powertools-settings/repositories"), { ...host }, ["saved", "save", "forget"]);
   const helpers = functionsFrom(source("./git-guard"), { ...host }, ["probe", "mapping", "guard", "gitArgs", "gitScript"]);
-  const ops = functionsFrom(source("./ops"), { ...host, ...helpers }, ["perform", "probe"]);
+  const ops = functionsFrom(source("./ops"), { ...host, ...helpers }, ["perform", "probe", "request", "take"]);
   const worktrees = functionsFrom(source("./worktrees"), { ...host, ...helpers }, ["list", "open", "create", "directory"]);
   const { cx, settle } = events();
   const panel = view(source("./main"), { ...host, ...helpers, git, lanes, ops, worktrees });
@@ -67,8 +68,78 @@ function fixture(t) {
   };
   const external = { root, project, gitDir };
   const perform = (op, more = {}) => ops.perform({ op, root, repo: external, on: null, expect: { branch: "main" }, ...more });
-  return { ...host, ...helpers, root, gitDir, project, external, dot, put, settings, panel, refresh, perform, worktrees, cx, settle, state };
+  return { ...host, ...helpers, root, gitDir, project, external, dot, put, settings, panel, refresh, perform, ops, worktrees, cx, settle, state };
 }
+
+test("the connected worktree asks before a switch and checks the same branch again after confirmation", async t => {
+  const { settings, external, panel, refresh, dot, state, ops, cx, settle } = fixture(t);
+  dot("branch", "topic");
+  assert.equal(await settings.save(external), null);
+  await refresh();
+  const sha = panel.status.oid;
+  const { rows } = functionsFrom(source("./menu"), { ops, forgeOf: () => ({}) }, ["rows"]);
+  const switchTo = async () => {
+    const menu = rows({ ...panel.about(), kind: "branch", name: "topic", sha, refocus: true });
+    menu.find(row => row.label === "Switch to branch…").act();
+    await panel.act(ops.take(() => true), cx);
+    assert.equal(dot("branch", "--show-current"), "main");
+    const { confirm, refocus } = state.dialog;
+    assert.equal(refocus, true);
+    assert.equal(confirm.button, "Switch");
+    assert.match(confirm.detail, /topic.*outside the project folder/);
+    assert.ok(confirm.detail.includes(external.root));
+    assert.deepEqual(structuredClone(confirm.request.expect), { branch: "main", refs: [["refs/heads/topic", sha], ["HEAD", sha]] });
+  };
+  const dialog = view(source("./confirm"), { ops, props: () => state.dialog, closeOverlay: () => { state.dialog = null; } });
+  const accept = async () => {
+    dialog.yes();
+    await panel.act(ops.take(() => true), cx);
+    await settle();
+  };
+  await switchTo();
+  dot("commit", "--allow-empty", "-m", "New head");
+  await accept();
+  assert.match(panel.note.error, /HEAD is not what it was/);
+  assert.equal(dot("branch", "--show-current"), "main");
+  await panel.act({ ...panel.about(), op: "switch", branch: "topic" }, cx);
+  await accept();
+  assert.equal(dot("branch", "--show-current"), "topic");
+  assert.equal(state.dialog, null);
+  await panel.act({ ...panel.about(), op: "switch", branch: "main" }, cx);
+  settings.forget(external);
+  dialog.yes();
+  const result = await ops.perform(ops.take(() => true));
+  assert.match(result.error, /settings changed/);
+  assert.equal(dot("branch", "--show-current"), "topic");
+});
+
+test("pull, tracking a remote branch, creating and switching, and both stash actions ask first", async t => {
+  const { settings, external, panel, refresh, state, cx, settle, dot, ops, perform } = fixture(t);
+  assert.equal(await settings.save(external), null);
+  await refresh();
+  panel.current().upstream = "origin/main";
+  panel.pull(cx);
+  await settle();
+  assert.equal(state.dialog.confirm.button, "Pull");
+  const sha = panel.status.oid;
+  const row = { remote: true, name: "origin/topic", branch: "topic", ref: "refs/remotes/origin/topic", sha };
+  await panel.act({ ...panel.about(), op: "pick-branch", row, expect: { refs: [[row.ref, sha]] } }, cx);
+  assert.equal(state.dialog.confirm.request.op, "track");
+  assert.match(state.dialog.confirm.detail, /origin\/topic/);
+  assert.equal((await perform("branch", { go: true, name: "feature", at: sha })).confirm.button, "Create and switch");
+  assert.equal((await perform("branch", { go: false, name: "feature", at: sha })).error, undefined);
+  assert.equal(dot("branch", "--show-current"), "main");
+  const { rows } = functionsFrom(source("./menu"), { ops, forgeOf: () => ({}) }, ["rows"]);
+  const stash = { kind: "stash", ref: "stash@{0}", sha };
+  for (const [label, op] of [["Apply", "stash-apply"], ["Apply and drop", "stash-pop"]]) {
+    rows({ ...panel.about(), ...stash }).find(r => r.label === label + "…").act();
+    await panel.act(ops.take(() => true), cx);
+    const { button, request } = state.dialog.confirm;
+    assert.equal(button, label);
+    assert.equal(request.op, op);
+    assert.deepEqual(structuredClone(request.expect.refs), [[stash.ref, sha], ["HEAD", sha]]);
+  }
+});
 
 test("a local project can select an external worktree without changing the terminal folder", async t => {
   const f = fixture(t);

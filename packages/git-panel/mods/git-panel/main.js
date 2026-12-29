@@ -809,6 +809,18 @@ export default class GitPanel extends View {
     }
     if (this.job !== r || key !== this.draftKey) return;
     this.job = null; this.busy = null;
+    if (done.confirm) {
+      // Keep the original target checks. The current branch can also move while the dialog is open.
+      const refs = [...(r.expect?.refs ?? [])];
+      if (!refs.some(([ref]) => ref === "HEAD")) refs.push(["HEAD", this.status.oid]);
+      const expect = { branch: this.status.branch, ...r.expect, refs };
+      const detail = `${done.confirm.detail} Git can change files anywhere in this worktree, including outside the project folder.\n\n${r.root}`;
+      openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 224, props: {
+        confirm: { ...done.confirm, detail, request: { ...r, expect, worktreeConfirmed: true } },
+        refocus: r.refocus === true || this.hasKeys(),
+      } });
+      return;
+    }
     if (done.unmerged) {
       openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 188, props: { confirm: {
         title: `Delete “${r.name}” anyway?`,
@@ -1596,6 +1608,9 @@ export default class GitPanel extends View {
     return o.label ? C.tool(t, id, o.label, run, { ...own, icon }) : C.icon(t, id, icon, tip, run, own);
   }
 
+  // Only external worktrees ask for confirmation before these actions.
+  changeLabel(text) { return this.repo?.root ? text + "…" : text; }
+
   head(t) {
     const st = this.status, h = this.current(), to = this.pushTarget();
     const note = this.note;
@@ -1603,7 +1618,7 @@ export default class GitPanel extends View {
     const survey = !this.repo && this.surveys.get(this.folder()), repos = survey?.repos ?? [], many = Boolean(this.root) && repos.length > 1;
     const states = many ? this.states(survey) : {}, strip = many && repos.length <= STRIP_MOST;
     const branch = st.branch ?? (st.oid ? `detached at ${short(st.oid)}` : this.root ? "no commits yet" : "");
-    const pull = h?.upstream ? `Pull from ${h.upstream} (fast-forward only)` : "No upstream branch to pull from", push = to ? `Push to ${to.label}` : "No remote to push to";
+    const pull = h?.upstream ? this.changeLabel(`Pull from ${h.upstream} (fast-forward only)`) : "No upstream branch to pull from", push = to ? `Push to ${to.label}` : "No remote to push to";
     const bare = this.bare;
     return v_flex().flex_none().when(!bare, (e) => e.border_b(1).border_color(t.border))
       .child(h_flex().id("git-head").h(bare ? 32 : 42).pl(14).pr(8).gap(2).items_center()
@@ -1767,12 +1782,13 @@ export default class GitPanel extends View {
             acts: () => [
               ...(row.current || this.storageOnly ? [] : [h.checkedOut
                 ? this.button(t, `${id}-open`, ICON("open"), "Go to the checkout that has it open (S)", there, { label: "Go to" })
-                : this.button(t, `${id}-switch`, CHROME("check"), `Switch to ${h.name} (S)`, to, { label: "Switch" })]),
+                : this.button(t, `${id}-switch`, CHROME("check"), `${this.changeLabel("Switch to " + h.name)} (S)`, to, { label: this.changeLabel("Switch") })]),
               more(id, menu)],
           });
         } else if (s.kind === "remote") {
           const r = row.item;
-          const menu = (refocus) => this.menu({ kind: "remote", name: r.name, sha: r.sha, remote: r.remote, short: r.branch, local: row.local }, refocus);
+          const menu = (refocus) => this.menu({ kind: "remote", name: r.name, sha: r.sha, remote: r.remote, short: r.branch, local: row.local,
+            localTip: this.repo?.root && row.local ? this.heads.find(h => h.name === r.branch)?.sha : undefined }, refocus);
           // As the branch picker switches to one (`pickBranch()`): to the local branch that
           // tracks this very ref, or to a new one; a local branch of that name tracking
           // something else is said, not switched to. Checked against the tip that was shown.
@@ -1787,7 +1803,8 @@ export default class GitPanel extends View {
             click: () => this.go(r.sha), menu, keys: this.storageOnly ? {} : { s: this.byKey((cx) => { if (!here(local())) to(cx); }) },
             acts: () => {
               const tracking = local();
-              return [...(this.storageOnly || here(tracking) ? [] : [this.button(t, `${id}-switch`, CHROME("check"), tracking ? `Switch to ${tracking.name} (S)` : `Switch to it as ${r.branch} (S)`, to, { label: "Switch" })]), more(id, menu)];
+              const tip = tracking ? `Switch to ${tracking.name}` : `Switch to it as ${r.branch}`;
+              return [...(this.storageOnly || here(tracking) ? [] : [this.button(t, `${id}-switch`, CHROME("check"), `${this.changeLabel(tip)} (S)`, to, { label: this.changeLabel("Switch") })]), more(id, menu)];
             },
           });
         } else if (s.kind === "tags") {
@@ -1811,7 +1828,7 @@ export default class GitPanel extends View {
             // puts it away again.
             click: () => { if (on) this.unpick(); else { this.shifted = Date.now(); this.pick({ kind: "stash", sha: x.sha }); } },
             twice: () => {}, menu, keys: { a: this.byKey(apply) },
-            acts: () => [this.button(t, `${id}-apply`, ICON("down"), "Apply, and keep the stash (A)", apply, { label: "Apply" }), more(id, menu)],
+            acts: () => [this.button(t, `${id}-apply`, ICON("down"), `${this.changeLabel("Apply, and keep the stash")} (A)`, apply, { label: this.changeLabel("Apply") }), more(id, menu)],
           });
         }
       }
@@ -1996,8 +2013,8 @@ export default class GitPanel extends View {
           .when(put, (e) => e.child(this.button(t, "git-stash-close", CHROME("x"), "Close", () => this.unpick()))))
         .child(h_flex().gap(4).items_center().text_size(11).text_color(t.dim)
           .child(div().flex_1().child(`${stash.ref} · ${git.when(stash.time)}`))
-          .child(this.button(t, "git-stash-apply", ICON("down"), "Apply, and keep the stash", (cx) => this.ask({ op: "stash-apply", ref: stash.ref, expect: same }, cx), { label: "Apply" }))
-          .child(this.button(t, "git-stash-pop", ICON("down"), "Apply, and drop the stash", (cx) => this.ask({ op: "stash-pop", ref: stash.ref, expect: same }, cx), { label: "Pop" }))));
+          .child(this.button(t, "git-stash-apply", ICON("down"), this.changeLabel("Apply, and keep the stash"), (cx) => this.ask({ op: "stash-apply", ref: stash.ref, expect: same }, cx), { label: this.changeLabel("Apply") }))
+          .child(this.button(t, "git-stash-pop", ICON("down"), this.changeLabel("Apply, and drop the stash"), (cx) => this.ask({ op: "stash-pop", ref: stash.ref, expect: same }, cx), { label: this.changeLabel("Pop") }))));
     }
     const pair = this.pair();
     if (pair) return this.changed(t, `${pair.from.sha}..${pair.to.sha}`, (d) => this.compared(t, pair, d));

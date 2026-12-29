@@ -59,6 +59,9 @@ function rows(m) {
   const storageOnly = m.repo && !m.repo.root;
   const { WORDS, links } = forgeOf(m.forge);
   const ask = (r) => () => ops.request({ ...at, ...r });
+  const change = (label, request) => m.repo?.root
+    ? { label: label + "…", away: true, act: ask({ ...request, refocus: m.refocus === true }) }
+    : { label, act: ask(request) };
   const copy = (label, text, rule) => ({ label, icon: "copy", rule, act: ask({ op: "copy", text }) });
   const web = (label, url, rule) => ({ label, icon: "open", rule, act: ask({ op: "url", url }) });
   const naming = (n) => () => openOverlay({ mod: MOD, kind: "dialog", width: 440, height: 214, props: { naming: { ...at, ...n }, refocus: m.refocus === true } });
@@ -109,8 +112,8 @@ function rows(m) {
       const named = branches.length > 1 || b.remote, row = named ? { rule: i === 0, tip: b.name } : { rule: i === 0 };
       if (b.checkedOut) out.push({ ...row, label: named ? `Go to open checkout of ${b.name}` : "Go to open checkout", icon: "open", act: ask({ op: "open-checkout", branch: b.name }) });
       else out.push({
-        ...row, label: named ? `Switch to ${b.name}` : "Switch to branch", icon: "check",
-        act: ask(b.remote
+        ...row, icon: "check",
+        ...change(named ? `Switch to ${b.name}` : "Switch to branch", b.remote
           ? { op: "pick-branch", row: b.remote, expect: { ...here, refs: [[b.remote.ref, m.sha]] } }
           : { op: "switch", branch: b.name, expect: { refs: [[`refs/heads/${b.name}`, m.sha]] } }),
       });
@@ -127,9 +130,9 @@ function rows(m) {
     const current = m.name === m.branch, tip = [[`refs/heads/${m.name}`, m.sha]];
     out.push({ section: m.name });
     if (m.checkedOut) out.push({ label: "Go to open checkout", icon: "open", key: current ? null : "S", act: ask({ op: "open-checkout", branch: m.name }) });
-    if (!current) out.push({ label: "Switch to branch", icon: "check", key: m.checkedOut ? null : "S", act: ask({ op: "switch", branch: m.name, expect: { refs: tip } }) });
+    if (!current) out.push({ icon: "check", key: m.checkedOut ? null : "S", ...change("Switch to branch", { op: "switch", branch: m.name, expect: { refs: tip } }) });
     if (m.upstream && !m.gone) {
-      if (current) out.push({ label: `Pull from ${m.upstream}`, icon: "down", act: ask({ op: "pull", expect: here }) });
+      if (current) out.push({ icon: "down", ...change(`Pull from ${m.upstream}`, { op: "pull", expect: here }) });
       else if (m.behind > 0 && m.ahead === 0 && m.remote && m.remoteBranch) {
         out.push({ label: `Fast-forward to ${m.upstream}`, icon: "down", act: ask({ op: "forward", branch: m.name, remote: m.remote, remoteBranch: m.remoteBranch, expect: { refs: tip } }) });
       }
@@ -155,9 +158,11 @@ function rows(m) {
     });
   } else if (m.kind === "remote") {
     out.push({ section: m.name });
-    out.push(m.local
-      ? { label: `Switch to “${m.short}”`, icon: "check", act: ask({ op: "switch", branch: m.short }) }
-      : { label: `Switch to it as “${m.short}”`, icon: "check", act: ask({ op: "track", name: m.name }) });
+    const target = m.local ? ["refs/heads/" + m.short, m.localTip] : ["refs/remotes/" + m.name, m.sha];
+    const expect = m.repo?.root ? { expect: { ...here, refs: [target] } } : {};
+    out.push({ icon: "check", ...(m.local
+      ? change(`Switch to “${m.short}”`, { op: "switch", branch: m.short, ...expect })
+      : change(`Switch to it as “${m.short}”`, { op: "track", name: m.name, ...expect })) });
     out.push(inGraph(true), review("refs/remotes/" + m.name));
     out.push(copy("Copy name", m.name));
     // A fork's branch is in the fork, also when the marks come from its project.
@@ -181,8 +186,8 @@ function rows(m) {
   } else if (m.kind === "stash") {
     const same = { refs: [[m.ref, m.sha]] };
     out.push({ section: m.subject || m.ref });
-    out.push({ label: "Apply", icon: "down", key: "A", act: ask({ op: "stash-apply", ref: m.ref, expect: same }) });
-    out.push({ label: "Apply and drop", icon: "down", act: ask({ op: "stash-pop", ref: m.ref, expect: same }) });
+    out.push({ icon: "down", key: "A", ...change("Apply", { op: "stash-apply", ref: m.ref, expect: same }) });
+    out.push({ icon: "down", ...change("Apply and drop", { op: "stash-pop", ref: m.ref, expect: same }) });
     out.push({
       label: "Drop stash…", icon: "trash", rule: true, away: true,
       act: confirm({

@@ -1,4 +1,4 @@
-// Asks before something is deleted or discarded. Opened as a dialog with props { confirm: { title, detail,
+// Asks before a deletion, discard or external worktree change. Opened with props { confirm: { title, detail,
 // button, request } }: Enter confirms (leaves `request` for the panel, see ops.js), Esc cancels.
 // Drawn like Herdr's own confirm, which can only run an app command.
 
@@ -70,8 +70,10 @@ export default class Confirm {
           .justify_end()
           .gap(8)
           .child(C.button(t, "no", "Cancel", close))
-          .child(C.button(t, "yes", c.button ?? "Confirm", (_cx, e) => { if (!forceDelete || !(e.click_count > 1)) this.yes(); },
-            { kind: red ? "red" : "primary", off: Boolean(blocked) })),
+          .child(C.button(t, "yes", c.button ?? "Confirm", (_cx, e) => {
+            if ((forceDelete || c.request?.worktreeConfirmed) && e?.click_count > 1) return;
+            this.yes();
+          }, { kind: red ? "red" : "primary", off: Boolean(blocked) })),
       );
   }
 }

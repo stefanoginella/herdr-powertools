@@ -554,6 +554,41 @@ test("in Refs S switches to a branch, A applies a stash and M opens the menu", (
   assert.deepEqual(menus, [["branch", "main", true], ["remote", "origin/topic", true], ["stash", "stash@{0}", true]]);
 });
 
+test("the connected worktree asks on S and A, and Escape leaves Git alone", async () => {
+  const dialogs = [], requests = [];
+  const ops = functionsFrom(new URL("./ops.js", import.meta.url), { probe() {}, sh: () => assert.fail("Unexpected shell command") }, ["perform"]);
+  const repo = { root: "/repo", gitDir: "/bare", project: "/repo/project" };
+  const { p, colors, upper, host, drawn } = panel({ ops, openOverlay: data => dialogs.push(data.props) }, {
+    repo, view: "refs", listed: "repo", heads: [{ name: "side", sha: sha(2), time: 1 }],
+    stashes: [{ sha: sha(7), ref: "stash@{0}", subject: "On main: try it", time: 1 }],
+  });
+  p.draftKey = p.draftId(null, repo.root, repo);
+  upper.on = true;
+  const { cx, settle } = events();
+  cx.stop_propagation = () => {};
+  for (const [id, letter, op] of [["git-h-side", "s", "switch"], [`git-s-${sha(7)}`, "a", "stash-apply"]]) {
+    p.draws++;
+    p.refs(colors);
+    p.lists.refs.at = { id, i: p.lists.refs.rows.findIndex(row => row.id === id) };
+    assert.ok(p.listKey(key(letter), cx));
+    await settle();
+    assert.equal(dialogs.length, 1);
+    assert.equal(dialogs[0].confirm.request.op, op);
+    assert.equal(dialogs[0].refocus, true);
+    const dialog = view(new URL("./confirm.js", import.meta.url), {
+      ...host, props: () => dialogs[0], closeOverlay: () => dialogs.pop(), ops: { request: r => requests.push(r) },
+    });
+    dialog.init({ focus_handle: handle });
+    dialog.render();
+    const press = drawn.get("confirm").on_key_down;
+    press(key("enter", { is_held: true }), cx);
+    assert.equal(dialogs.length, 1);
+    press(key("escape"), cx);
+    assert.equal(dialogs.length, 0);
+    assert.equal(requests.length, 0);
+  }
+});
+
 test("after a menu that M opened, the list has the keyboard again, on the row it was on", () => {
   // The panel, its menu and its dialogs are copies of one mod: `props` is what each was opened with.
   let own = null, opened = null, shown = true;
