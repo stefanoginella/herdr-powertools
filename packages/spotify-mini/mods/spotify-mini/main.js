@@ -132,7 +132,7 @@ export default class SpotifyMini extends View {
         this.library = last.library ?? null;
       }
       this.loadCover(cx, this.player.track?.art);
-      this.volume.set_value(this.latest("volume") ?? 0);
+      this.setSlider(this.latest("volume") ?? 0);
       this.focus.focus();
       cx.spawn(async cx => {
         try {
@@ -255,7 +255,7 @@ export default class SpotifyMini extends View {
       this.endIntent(false);
     this.player = this.playIntent ? { ...state, playing: this.playIntent.playing } : state;
     last = { ...(last.app === app ? last : null), app, player: this.player, at: Date.now() };
-    if (this.volume && this.dragVolume == null) this.volume.set_value(this.latest("volume") ?? 0);
+    if (this.dragVolume == null) this.setSlider(this.latest("volume") ?? 0);
     if (this.block) {
       const width = statusWidth(state);
       if (width !== this.barWidth) {
@@ -439,7 +439,7 @@ export default class SpotifyMini extends View {
     } else if (command === "volume") {
       asked = askFor(this, "volume", value);
       this.player = { ...s, volume: value };
-      this.volume?.set_value(value);
+      this.setSlider(value);
       if (!this.block) this.showVolume(cx);
     } else if (command !== "like") {
       this.endIntent(false);
@@ -548,6 +548,12 @@ export default class SpotifyMini extends View {
       } catch (e) { if (current()) notify({ title: "Spotify", body: message(e), level: "warning" }); }
       finally { if (this.likeMenu) this.closePanel(); }
     });
+  }
+
+  // `render()` goes by `level`, so whatever moves the slider keeps it too.
+  setSlider(level) {
+    this.level = level;
+    this.volume?.set_value(level);
   }
 
   // The player shows the volume in the place of the elapsed time, for as long as it is used.
@@ -660,7 +666,7 @@ export default class SpotifyMini extends View {
     });
     // The slider follows a volume that another copy asked for.
     const level = this.volume && this.latest("volume");
-    if (level != null && this.dragVolume == null && level !== this.level) this.volume.set_value(this.level = level);
+    if (level != null && this.dragVolume == null && level !== this.level) this.setSlider(level);
     const t = theme();
     if (this.likeMenu) {
       if (chosen().like !== "menu") this.closeSoon(cx);

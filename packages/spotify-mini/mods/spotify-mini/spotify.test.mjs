@@ -873,6 +873,37 @@ test("the open player's slider follows the shortcut's volume, but not while it i
   assert.deepEqual(set, [60, 70, 80]);
 });
 
+test("the slider follows another copy back to a level it had before", async () => {
+  const open = () => {
+    const h = twoCopies(), slider = {};
+    h.dialog.volume = { set_value: value => { slider.value = value; } };
+    h.dialog.volumeShown = true;
+    // What it draws doesn't matter here.
+    const draw = () => { try { h.dialog.render(h.cx); } catch (e) { assert.match(e.message, /panel is not defined/); } };
+    draw();
+    assert.equal(slider.value, 60);
+    return { ...h, slider, draw };
+  };
+  const pressed = open();
+  pressed.dialog.control("louder", pressed.cx);
+  assert.equal(pressed.slider.value, 70);
+  pressed.v.control("quieter", pressed.cx);
+  pressed.draw();
+  assert.equal(pressed.slider.value, 60);
+  // Unanswered, it would keep the other copy waiting for its turn.
+  pressed.calls[0].reply();
+
+  const read = open(), player = { ...read.player, volume: 50, observed: Date.now() };
+  const reading = read.dialog.refresh(read.cx);
+  read.calls.at(-1).reply(player);
+  await reading;
+  assert.equal(read.slider.value, 50);
+  read.v.player = player;
+  read.v.control("louder", read.cx);
+  read.draw();
+  assert.equal(read.slider.value, 60);
+});
+
 test("a Pause of a closed player counts until the next reading", async () => {
   const { v, dialog, cx, calls, player } = twoCopies();
   dialog.control("toggle", cx);
