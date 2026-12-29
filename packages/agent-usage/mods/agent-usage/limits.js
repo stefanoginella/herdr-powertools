@@ -212,10 +212,11 @@ export function byDanger(list, get = (x) => x.block ?? x) {
 // 100% while the ruler is over its even line. The second line then says so. From 85% on the first
 // line also says "tight", as short() does.
 // Copilot's month is said the same way ("Copilot's month is dry.").
-export function verdict(name, b, burst, now) {
+export function verdict(name, b, burst, now, showWindow = false) {
   if (b.pace.state === "out") {
     return { one: `${name}'s ${windowWord(b)} is dry.`, two: `Resets ${dayWord(b.resets, now)} ${clock(b.resets)}, in ${dur(b.resets - now)}.` };
   }
+  if (showWindow) name += `'s ${windowWord(b)}`;
   const p = b.pace;
   let detail;
   if (burst) {
@@ -273,12 +274,13 @@ function subscriptionRows(subscriptions, now, all, schedule) {
       return;
     }
     const [rank, projection] = danger(b);
-    // Among windows that will run out, the first run-out matters most in the sidebar.
-    const priority = b.pace?.runsOutAt ? -b.pace.runsOutAt : projection;
+    // Show the last reset among exhausted limits and the first projected run-out otherwise.
+    const priority = b.level === "out" ? b.resets : b.pace?.runsOutAt ? -b.pace.runsOutAt : projection;
     blocks.push({ agent, label, weekly: windowMs === WEEK_MS, b, rank, priority, at, source });
   };
   for (const q of subscriptions) {
     if (q.id === "copilot" || q.monthly) {
+      if (q.week) add(q.id, q.name, q.week, WEEK_MS, q.at);
       const chat = q.free?.chat;
       const completions = q.free?.completions;
       // Free balances reset independently. Prefer Chat, then any live Completions
@@ -317,7 +319,7 @@ function subscriptionRows(subscriptions, now, all, schedule) {
       const bu = weekly && !stale ? burn(week, at ?? now, now) : null;
       const pct = Math.round(b.pct);
       const words = stale ? `${b.level === "out" ? "dry" : pct + "% used"} as of ${WEEKDAYS[new Date(at).getDay()]} ${clock(at)}` : short(b, now);
-      rows.push({ agent, label, weekly, ...(agent === "copilot" || q.monthly ? { month: true } : {}), order: ranked.indexOf(item), pct, even: Math.round(b.even * 2) / 2,
+      rows.push({ agent, label, weekly, ...(!weekly && (agent === "copilot" || q.monthly) ? { month: true } : {}), order: ranked.indexOf(item), pct, even: Math.round(b.even * 2) / 2,
         ...(source && { source, at }), ...(all && { at, resets: b.resets }), level: b.level, old: stale, words, rate: bu ? `${formatRate(bu.perHour)}%/h` : null });
     }
   }

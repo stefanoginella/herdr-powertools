@@ -6,8 +6,12 @@
 //   headless: true   collect only, draw nothing (a 0 px block in a layout whose sidebar draws them)
 //   interval: s      seconds between reads when there is no saved Stats refresh choice (default 10, at least 5)
 //   compact: true    smaller type in the standalone panel
+//   overlay: ...     the "Choose machines" dialog, opened by the palette entry or Ctrl+Shift+M
 //
 // Without `headless` it draws its own panel (machine name + row each), for any layout.
+// Shared "powertools.stats.machines" maps a machine name ("" is this computer) to false for the
+// machines to hide; absent or true means shown. Hidden machines are not polled and have no
+// figures published, so any reader (spaces-sidebar or this mod's own panel) drops their row.
 //
 // What it costs, and what keeps it small:
 // - One copy collects, whichever started first (module scope is shared by every copy of the mod).
@@ -23,12 +27,12 @@
 //   Herdr's, so without that an old sample would show as current after the collector is gone.
 //   The collector also clears its figures when it starts and when it closes.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { machines, shared, setShared, theme, props, window, checking, layoutOptions } from "herdr";
 import { detect, read, extras, EXTRA_RETRY_MS } from "./collect.js";
 import { shownKey } from "./parse.js";
 import { statsRow, statsSide, currentStats, STATS_KEY, HEARTBEAT_MS } from "./stats-row.js";
-import * as alias from "./alias.js";
+import { chooseMachines, machineLabels, SHOWN_KEY, onShownChange } from "./choose.js";
 
 // This mod's folder, where the row's icons are (stat-*.svg).
 const MOD = "machine-stats";
@@ -42,19 +46,31 @@ const EXTRAS_WITHIN_MS = 2000;
 
 // The copy that collects, shared by every copy of this module.
 let collector = null;
+// Pending-task tokens are shared too: turning the feature off and on can hand collection to
+// another copy while the previous copy's task is still running.
+const readTasks = new Map(); // key -> token of a detect/read task still running, across hides, restarts and copies
+const extraTasks = new Map(); // key -> token of a card-extras task still running, across hides, restarts and copies
 
 const namesHidden = () => shared("names.hidden") === true;
+const statsShown = (m) => (shared(SHOWN_KEY) ?? {})[m ?? ""] !== false;
 
 export default class MachineStats extends View {
   init(_p, cx) {
+    const p = props() ?? {};
+    // props() may answer for another copy after an await: keep what it says now.
+    this.overlay = p.overlay;
     this.machines = new Map(); // "" (this computer) or name -> { info, busy, next, fails, epoch, goodAt, extraBusy, extraNext }
     this.data = {};            // the same keys -> stats, as published
     this.shown = {};           // the same keys -> shownKey of what was published
     this.live = new Set();     // the keys the last tick asked for
     this.gen = 0;              // bumped when the switch turns off: reads begun before it are dropped
     this.publishedAt = 0;      // when the figures were last written
-    // props() may answer for another copy after an await: keep what it says now.
-    this.propSec = Number(props()?.interval) || 0;
+    this.propSec = Number(p.interval) || 0;
+    if (this.overlay) {
+      this.choose = { scroll: ScrollHandle.new(), handle: cx.focus_handle(), at: 0 };
+      this.choose.handle.focus();
+      return;
+    }
     if (checking()) return;
     this.start(cx);
   }
@@ -71,16 +87,51 @@ export default class MachineStats extends View {
     this.gen++;
     this.live.clear();
     this.machines.clear();
+    // stop() cannot cancel tasks already spawned; their own finally keeps their tokens until
+    // they retire, so a restarted collector still waits instead of sending a second round.
     this.data = {};
     this.shown = {};
+    this.off?.();
+    this.off = null;
     if (collector === this) {
       collector = null;
       if (shared(STATS_KEY) != null) setShared(STATS_KEY, null);
     }
   }
 
+  track(tasks, key) {
+    const token = { owner: this };
+    tasks.set(key, token);
+    return () => {
+      if (tasks.get(key) === token) tasks.delete(key);
+    };
+  }
+
+  // The chooser changed a machine's preference. Hiding it takes effect now, not on the next tick:
+  // an untick and tick inside one second must not let its figures back or keep its failure backoff.
+  // Showing it again needs nothing here: its cached state is already gone, so the next tick starts
+  // from scratch.
+  shownChanged(key, shown) {
+    if (collector !== this || shown) return;
+    const st = this.machines.get(key);
+    if (st) st.epoch += 1;
+    this.machines.delete(key);
+    this.live.delete(key);
+    if (!Object.hasOwn(this.data, key)) return;
+    delete this.data[key];
+    delete this.shown[key];
+    this.publish();
+  }
+
   async close() {
     this.stop();
+    // Herdr can leave this copy's pending calls unresolved on close. Their
+    // finally blocks will never run. Other copies may still be collecting.
+    for (const tasks of [readTasks, extraTasks]) {
+      for (const [key, token] of tasks) {
+        if (token.owner === this) tasks.delete(key);
+      }
+    }
   }
 
   on() {
@@ -112,13 +163,14 @@ export default class MachineStats extends View {
   // out is made again EXTRA_RETRY_MS later, until they come once; the card has them from the read
   // after that. Called from tick(), past its checks: never while the switch is off or Herdr
   // isn't in front.
-  askExtras(cx, m, st, now) {
+  askExtras(cx, k, m, st, now) {
     if (st.info?.os !== "windows" || st.info.extra || st.extraBusy || now < st.extraNext) return;
-    if (st.busy || st.fails || now - st.goodAt >= EXTRAS_WITHIN_MS) return;
+    if (st.busy || st.fails || now - st.goodAt >= EXTRAS_WITHIN_MS || extraTasks.has(k)) return;
     st.extraBusy = true;
     st.extraNext = now + EXTRA_RETRY_MS;
+    const done = this.track(extraTasks, k);
     cx.spawn(async () => {
-      try { await extras(m, st.info); } finally { st.extraBusy = false; }
+      try { await extras(m, st.info); } finally { st.extraBusy = false; done(); }
     });
   }
 
@@ -128,17 +180,27 @@ export default class MachineStats extends View {
     if (collector && collector !== this) return;
     if (!collector) {
       collector = this;
+      this.off?.();
+      this.off = onShownChange((key, shown) => this.shownChanged(key, shown));
       // What's there is from before this collector (a sample saved before Herdr restarted):
       // nothing shows until its own first read.
       if (shared(STATS_KEY) != null) setShared(STATS_KEY, null);
     }
-    // Before the active check: a machine that leaves while Herdr is in the background loses its
-    // figures then, so they can't come back as current when it reconnects. Writes only on a change.
-    const names = [null, ...machines().filter((m) => m.name && m.layout !== "unavailable").map((m) => m.name)];
+    // Before the active check: a machine that leaves, or is hidden in the chooser, while Herdr is
+    // in the background loses its figures then, so they can't come back as current when it
+    // reconnects or is shown again. Writes only on a change.
+    const names = [null, ...machines().filter((m) => m.name && m.layout !== "unavailable").map((m) => m.name)]
+      .filter(statsShown);
     const live = this.live = new Set(names.map((m) => m ?? ""));
     // A read still running for a machine that left belongs to before it left: drop it even if
-    // the machine comes back (its first read included, before it had figures).
-    for (const [k, st] of this.machines) if (!live.has(k)) st.epoch += 1;
+    // the machine comes back (its first read included, before it had figures). A hidden machine
+    // also drops its cached setup, schedule, backoff and card extras, so showing it again starts
+    // from scratch; a machine that merely disconnected keeps its state as before.
+    for (const [k, st] of this.machines) {
+      if (live.has(k)) continue;
+      st.epoch += 1;
+      if (!statsShown(k)) this.machines.delete(k);
+    }
     const gone = Object.keys(this.data).filter((k) => !live.has(k));
     if (gone.length) {
       for (const k of gone) { delete this.data[k]; delete this.shown[k]; }
@@ -153,14 +215,19 @@ export default class MachineStats extends View {
 
     for (const m of names) {
       const k = m ?? "";
+      // A hidden machine's record is discarded, so a fresh record must wait for the old task
+      // to retire before starting another round of detection and reads.
+      if (readTasks.has(k)) continue;
       if (!this.machines.has(k)) this.machines.set(k, { info: null, busy: false, next: 0, fails: 0, epoch: 0, goodAt: -Infinity, extraBusy: false, extraNext: 0 });
       const st = this.machines.get(k);
-      this.askExtras(cx, m, st, now);
+      this.askExtras(cx, k, m, st, now);
       if (st.busy || now < st.next) continue;
       st.busy = true;
+      const done = this.track(readTasks, k);
       const gen = this.gen, epoch = st.epoch;
-      // Dropped if the switch went off meanwhile, or the machine left the list (even if it is back).
-      const stale = () => gen !== this.gen || epoch !== st.epoch || !this.on() || !this.live.has(k);
+      // Dropped if the switch went off meanwhile, the machine left the list (even if it is back),
+      // or the chooser hid it before the collector's next tick.
+      const stale = () => gen !== this.gen || epoch !== st.epoch || !this.on() || !this.live.has(k) || !statsShown(k);
       // No command starts once its answer is no longer wanted, or while Herdr isn't in front.
       const wanted = () => !stale() && this.allowed();
       cx.spawn(async () => {
@@ -183,6 +250,7 @@ export default class MachineStats extends View {
           s = { ...(this.data[k] ?? { os: st.info?.os ?? null }), error: String(e?.message ?? e).slice(0, 200) };
         } finally {
           st.busy = false;
+          done();
         }
         if (stale()) return;
         this.data[k] = s;
@@ -196,6 +264,7 @@ export default class MachineStats extends View {
   }
 
   render(cx) {
+    if (this.overlay) return chooseMachines(this.overlay, this.choose);
     // Reading the preference here makes Herdr redraw the retained copy on re-enable.
     const on = this.on();
     if (!checking() && on !== Boolean(this.timer)) cx.spawn(async cx => {
@@ -209,12 +278,23 @@ export default class MachineStats extends View {
     const t = theme();
     const value = shared(STATS_KEY);
     const hidden = namesHidden();
-    const keys = ["", ...Object.keys(value?.machines ?? {}).filter((k) => k && currentStats(value, k)).sort()];
-    return v_flex().id("machine-stats").size_full().overflow_y_scrollbar().bg(t.chrome).py(4).gap(2).children(
+    const list = machines();
+    const connected = new Set(list.map((m) => m.name).filter(Boolean));
+    const keys = ["", ...Object.keys(value?.machines ?? {}).filter((k) => k && connected.has(k) && currentStats(value, k)).sort()]
+      .filter(statsShown);
+    const panel = v_flex().id("machine-stats").size_full().overflow_y_scrollbar().bg(t.chrome);
+    if (!keys.length) {
+      const shown = list.filter((m) => m.name && statsShown(m.name));
+      const message = !shown.length ? "All machines are hidden. Open “Machine Stats: choose machines…” in the command palette."
+        : shown.some((m) => m.layout !== "unavailable") ? "Waiting for machine stats…" : "No selected machines online";
+      return panel.child(div().p(8).text_size(12).text_color(t.dim).child(message));
+    }
+    const labels = machineLabels([...connected], hidden);
+    return panel.py(4).gap(2).children(
       keys.map((k) => v_flex().flex_none()
         .child(h_flex().h(22).px(8).gap(7).items_center().text_size(11).text_color(t.dim)
           .child(svg(`mods/workspace-chrome/${k ? "server" : "monitor"}.svg`).size(13).flex_none())
-          .child(div().flex_1().truncate().child(k ? (hidden ? alias.machine(k) : k) : "This computer"))
+          .child(div().flex_1().truncate().child(k ? labels.get(k) : "This computer"))
           .children([statsSide(currentStats(value, k), t, { mod: MOD, compact: !!p.compact })].filter(Boolean)))
         .child(statsRow(currentStats(value, k), t, { machine: k || null, id: k || "local", compact: !!p.compact, namesHidden: hidden, mod: MOD }))));
   }

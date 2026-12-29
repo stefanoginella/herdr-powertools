@@ -486,6 +486,29 @@ test('Claude accounts: each keeps its windows and history through switches, and 
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).claudeWeeks[week * 1000].map(x => x[1]), [60]);
 });
 
+test('Claude accounts: the other account leaves the list at its last reset and keeps its history', t => {
+  const { home, cache, run } = fixture(t);
+  const state = path.join(home, 'state');
+  const other = 'a'.repeat(64), current = 'b'.repeat(64);
+  fs.mkdirSync(path.dirname(cache), { recursive: true });
+  fs.writeFileSync(cache, JSON.stringify({
+    acct: current, sevenDay: 15, sevenDayResets: now + 3000,
+    accounts: { [other]: { at: now - 1000, fiveHour: 20, fiveHourResets: now + 1000, sevenDay: 40, sevenDayResets: now + 2000 } },
+  }));
+  const read = (offset, ...flags) => JSON.parse(run([path.join(here, 'collect.mjs'), '--home', home, '--state', state,
+    '--no-devcontainers', '--no-rg', '--no-codex', '--no-copilot', '--now', String(now + offset), ...flags]));
+  assert.equal(read(0, '--limits').quotas[0].fiveHour.pct, 20);
+  const [remaining] = read(1000).quotas;
+  assert.equal(remaining.fiveHour, undefined);
+  assert.equal(remaining.week.pct, 40);
+  for (const doc of [read(2000, '--limits'), read(2000)]) {
+    assert.equal(doc.quotas, undefined);
+    assert.equal(doc.limits.claude.acct, current);
+  }
+  const saved = JSON.parse(fs.readFileSync(path.join(state, 'limits.json'), 'utf8'));
+  assert.equal(saved.claudeOthers[other].weeks[now + 2000][0][1], 40);
+});
+
 test('Claude accounts: two profiles at once keep their own readings, whichever replied last, redraws included', t => {
   const { home, cache, run } = fixture(t);
   const digest = (id) => createHash('sha256').update('agent-usage-account:claude:' + id).digest('hex');

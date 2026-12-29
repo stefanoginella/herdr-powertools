@@ -441,7 +441,8 @@ export function weekView(data, now, agent = "claude") {
   const SLOT = month ? DAY_MS : HOUR_MS;
   const len = month ? (week?.resets && week?.start && week.start < week.resets ? week.resets - week.start : 30 * DAY_MS) : WEEK_MS;
   const days = month ? MONTH_MAX_DAYS : undefined;
-  const more = month ? { month: true, cacheMachine: lim?.cacheMachine, cacheKey: lim?.cacheKey, ...(lim?.free && { free: lim.free }), entitlement: lim?.entitlement ?? null, unlimited: lim?.unlimited === true,
+  const more = month ? { month: true, ...(agent === "mistral" && lim?.week && { week: lim.week }),
+    cacheMachine: lim?.cacheMachine, cacheKey: lim?.cacheKey, ...(lim?.free && { free: lim.free }), entitlement: lim?.entitlement ?? null, unlimited: lim?.unlimited === true,
     credits: data.credits === true, tb: lim?.tb === true } : {};
   // A week cut short: the next window (the current one for the newest) started, its reset less a
   // week, over 3 hours before this one's reset: Codex's server moved the reset or ended it early.

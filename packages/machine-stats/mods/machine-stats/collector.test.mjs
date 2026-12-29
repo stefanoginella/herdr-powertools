@@ -5,25 +5,46 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 
+const ELEMENT = `const el = (eid) => {
+    const kids = [];
+    const self = new Proxy(function () {}, { get: (_t, k) => {
+      if (k === "then") return undefined;
+      if (k === "kids") return kids;
+      if (k === "eid") return eid;
+      if (k in _t) return _t[k];
+      return (...a) => {
+        if (k === "child" || k === "trigger" || k === "content") kids.push(a[0]);
+        else if (k === "children") kids.push(...a[0]);
+        else if (k === "when" && a[0]) a[1](self);
+        else if (k !== "when" && k !== "tab_stop") _t[k] = a[0];
+        return self;
+      };
+    } });
+    return self;
+  };`;
 const STUBS = {
   herdr: `const h = () => globalThis.__herdr;
+    export const keys = () => [];
     export const machines = () => h().machines;
     export const shared = (k) => h().shared[k];
     export const setShared = (k, v) => { h().writes += 1; if (v == null) delete h().shared[k]; else h().shared[k] = v; };
     export const theme = () => ({});
-    export const props = () => ({});
+    export const props = () => h().props ?? {};
     export const window = () => ({ active: h().active !== false, visible: true, platform: h().platform ?? "macos" });
     export const checking = () => false;
+    export const closeOverlay = () => {};
     export const layoutOptions = () => h().options;
     export const settings = () => ({});
     export const exec = (cmd, args, opts) => h().exec(cmd, args, opts ?? {});
     export const run = () => {};
     export const spaces = () => [];`,
-  "gpui-kit": `const el = () => new Proxy(function () {}, { get: (_t, p) => (p === "then" ? undefined : () => el()) });
+  "gpui-kit": `${ELEMENT}
     export class View {}
     export const div = el, svg = el;`,
-  "gpui-base": `const el = () => new Proxy(function () {}, { get: (_t, p) => (p === "then" ? undefined : () => el()) });
-    export const v_flex = el, h_flex = el, Popover = { new: el };`,
+  "gpui-base": `${ELEMENT}
+    export const v_flex = el, h_flex = el, Popover = { new: el }, Button = { new: el }, Checkbox = { new: el };
+    export const Input = {}, Radio = {}, Textarea = {};
+    export const ScrollHandle = { new: () => ({ scroll_to_item() {}, offset: () => ({ x: 0, y: 0 }), content_size: () => ({ width: 0, height: 0 }), viewport_size: () => ({ width: 0, height: 0 }) }) };`,
 };
 const hooks = `const STUBS = ${JSON.stringify(STUBS)};
 export async function resolve(spec, ctx, next) {
@@ -33,8 +54,23 @@ export async function resolve(spec, ctx, next) {
 register("data:text/javascript," + encodeURIComponent(hooks));
 
 const { default: MachineStats } = await import("./main.js");
+const { chooseMachines, SHOWN_KEY } = await import("./choose.js");
 const { UNAME, SH, WIN_ONCE, WIN_EXTRA } = await import("./parse.js");
 const { currentStats, HEARTBEAT_MS, STATS_KEY } = await import("./stats-row.js");
+
+const nodes = (node) => (node == null || node === false || typeof node === "string" ? []
+  : Array.isArray(node.kids) ? [node, ...node.kids.flatMap(nodes)] : []);
+const texts = (node) => (typeof node === "string" ? [node]
+  : node == null || node === false ? []
+    : Array.isArray(node.kids) ? node.kids.flatMap(texts) : []);
+const boxes = (tree) => nodes(tree).filter((n) => n.eid?.startsWith("stats-machine-"));
+function chooserRows() {
+  const host = globalThis.__herdr, before = host.props;
+  host.props = { overlay: "o1" };
+  try { return boxes(chooseMachines("o1")); }
+  finally { host.props = before; }
+}
+const boxRow = () => chooserRows().find((r) => r.eid === "stats-machine-m:box");
 
 const LINUX = "os=linux\ncpu=10\nram=20\ndisk=30\n";
 const flush = () => new Promise((r) => setImmediate(r));
@@ -210,8 +246,12 @@ test("off has no timer, stops a hidden copy and rejects old results after re-ena
     c.view.render(c.cx);
     c.view.render(c.cx);
     await flush(); await flush();
+    assert.equal(c.timers.size, 1);
+    assert.equal(c.calls.length, 2, "the pending read stays tracked across the restart");
     pending.resolve({ code: 0, stdout: LINUX.replace("cpu=10", "cpu=99") });
     await c.settle();
+    assert.equal(c.h.shared[STATS_KEY]?.machines?.[""]?.cpu, undefined, "the old generation's result is dropped");
+    c.tick(); await c.settle();
     assert.equal(c.timers.size, 1);
     assert.equal(c.h.shared[STATS_KEY].machines[""].cpu, 10);
     options.machine_stats = false;
@@ -579,6 +619,516 @@ test("a Windows in another language: the row reads typeperf's header by the name
     const win = winRow(c);
     assert.equal(win.error, undefined);
     assert.deepEqual([Math.round(win.cpu), Math.round(win.ram), Math.round(win.disk)], [19, 53, 97]);
+  } finally {
+    await c.stop();
+  }
+});
+
+test("hiding a machine clears its figures and stops polling it", async () => {
+  const c = await start((cmd, args, on) => {
+    if (args?.[1] === UNAME) return ok("Linux\n");
+    if (args?.[1] === SH) return ok(LINUX);
+    return Promise.resolve({ code: 1, stdout: "", stderr: "" });
+  }, ["box"]);
+  try {
+    await c.settle();
+    assert.equal(c.h.shared[STATS_KEY].machines.box.cpu, 10);
+    const before = c.calls.length;
+
+    c.h.shared["powertools.stats.machines"] = { box: false };
+    c.tick();
+    await c.settle();
+    assert.equal(c.h.shared[STATS_KEY].machines.box, undefined, "no figures for a hidden machine");
+    assert.equal(c.h.shared[STATS_KEY].machines[""].cpu, 10, "this computer stays");
+
+    c.advance(60_000); c.tick(); await c.settle();
+    assert.equal(c.calls.slice(before).filter((x) => x.on === "box").length, 0, "no reads for the hidden machine");
+    assert.ok(c.calls.slice(before).some((x) => x.on === null), "this computer is still read");
+    assert.equal(c.h.shared["powertools.stats.machines"].box, false, "the collector leaves the preference alone");
+
+    c.h.shared["powertools.stats.machines"] = {};
+    c.tick(); await c.settle();
+    assert.equal(c.h.shared[STATS_KEY].machines.box.cpu, 10, "showing it again reads it");
+  } finally {
+    await c.stop();
+  }
+});
+
+test("a read begun before a machine is hidden is dropped while it is still hidden", async () => {
+  const pending = [];
+  const c = await start((cmd, args, on) => {
+    if (args?.[1] === UNAME) return ok("Linux\n");
+    if (args?.[1] === SH && on === "box") { const d = deferred(); pending.push(d); return d.promise; }
+    if (args?.[1] === SH) return ok(LINUX);
+    return Promise.resolve({ code: 1, stdout: "", stderr: "" });
+  }, ["box"]);
+  try {
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(pending.length, 1, "the box's read started");
+
+    c.h.shared["powertools.stats.machines"] = { box: false };
+    c.tick();
+    assert.equal(c.view.machines.has("box"), false, "its cached collector state is gone");
+    pending[0].resolve({ code: 0, stdout: "os=linux\ncpu=99\nram=99\ndisk=99\n", stderr: "" });
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(c.h.shared[STATS_KEY]?.machines?.box, undefined, "the hidden read isn't published");
+
+    c.h.shared["powertools.stats.machines"] = {};
+    c.tick(); await flush();
+    assert.equal(pending.length, 2, "showing it starts a fresh read");
+    pending[1].resolve({ code: 0, stdout: LINUX, stderr: "" });
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(c.h.shared[STATS_KEY].machines.box.cpu, 10);
+  } finally {
+    await c.stop();
+  }
+});
+
+test("a read begun before a machine was hidden is dropped, even after it is shown again", async () => {
+  const pending = [];
+  const c = await start((cmd, args, on) => {
+    if (args?.[1] === UNAME) return ok("Linux\n");
+    if (args?.[1] === SH && on === "box") { const d = deferred(); pending.push(d); return d.promise; }
+    if (args?.[1] === SH) return ok(LINUX);
+    return Promise.resolve({ code: 1, stdout: "", stderr: "" });
+  }, ["box"]);
+  try {
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(pending.length, 1, "the box's read started");
+
+    c.h.shared["powertools.stats.machines"] = { box: false };
+    c.tick();
+    c.h.shared["powertools.stats.machines"] = {};
+    c.tick(); await flush();
+    assert.equal(pending.length, 1, "showing it waits for the old check to retire first");
+
+    pending[0].resolve({ code: 0, stdout: "os=linux\ncpu=99\nram=99\ndisk=99\n", stderr: "" });
+    for (let i = 0; i < 5; i++) await flush();
+    assert.notEqual(c.h.shared[STATS_KEY]?.machines?.box?.cpu, 99, "the old read isn't published");
+    assert.equal(pending.length, 1, "the retired check doesn't start another by itself");
+
+    c.tick();
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(pending.length, 2, "then showing it starts a fresh read");
+    pending[1].resolve({ code: 0, stdout: LINUX, stderr: "" });
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(c.h.shared[STATS_KEY].machines.box.cpu, 10, "only the fresh read is published");
+  } finally {
+    await c.stop();
+  }
+});
+
+test("a hidden machine's pending read stays tracked across turning the feature off and on", async () => {
+  const pending = [];
+  const options = { machine_stats: true };
+  const c = await start((cmd, args, on) => {
+    if (args?.[1] === UNAME) return ok("Linux\n");
+    if (args?.[1] === SH && on === "box") { const d = deferred(); pending.push(d); return d.promise; }
+    if (args?.[1] === SH) return ok(LINUX);
+    return Promise.resolve({ code: 1, stdout: "", stderr: "" });
+  }, ["box"], { "powertools.features": options });
+  try {
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(pending.length, 1, "the box's read started");
+
+    c.h.shared[SHOWN_KEY] = { box: false };
+    c.tick();
+    options.machine_stats = false;
+    c.tick();
+    assert.equal(c.timers.size, 0, "turning the feature off stops the timer");
+    options.machine_stats = true;
+    c.view.render(c.cx);
+    await flush(); await flush();
+    assert.equal(c.timers.size, 1, "turning it back on starts a new timer");
+    c.h.shared[SHOWN_KEY] = {};
+    c.tick();
+    assert.equal(pending.length, 1, "re-showing still waits for the old read across the restart");
+
+    pending[0].resolve({ code: 0, stdout: "os=linux\ncpu=99\nram=99\ndisk=99\n", stderr: "" });
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(c.h.shared[STATS_KEY]?.machines?.box?.cpu, undefined, "the old read isn't published");
+
+    c.tick();
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(pending.length, 2, "once the old read retires, a fresh one starts");
+    pending[1].resolve({ code: 0, stdout: LINUX, stderr: "" });
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(c.h.shared[STATS_KEY].machines.box.cpu, 10, "only the fresh read is published");
+  } finally {
+    await c.stop();
+  }
+});
+
+test("another collector copy waits for a detect/read left running by the previous one", async () => {
+  const pending = [];
+  const options = { machine_stats: true };
+  const c = await start((cmd, args, on) => {
+    if (args?.[1] === UNAME) return ok("Linux\n");
+    if (args?.[1] === SH && on === "box") { const d = deferred(); pending.push(d); return d.promise; }
+    if (args?.[1] === SH) return ok(LINUX);
+    return Promise.resolve({ code: 1, stdout: "", stderr: "" });
+  }, ["box"], { "powertools.features": options });
+  let b;
+  try {
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(pending.length, 1, "the first copy's box read started");
+
+    c.h.shared[SHOWN_KEY] = { box: false };
+    c.tick();
+    options.machine_stats = false;
+    c.tick();
+    assert.equal(c.timers.size, 0, "the first copy stops when the feature goes off");
+    const other = new MachineStats();
+    other.init({}, c.cx);
+    await other.close(); // Closing another copy must not release the first copy's read.
+    options.machine_stats = true;
+    b = new MachineStats();
+    b.init({}, c.cx);
+    await flush(); await flush();
+    assert.equal(c.timers.size, 1, "the second copy takes over collection");
+    c.h.shared[SHOWN_KEY] = {};
+    b.tick(c.cx);
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(pending.length, 1, "the second copy waits for the old read");
+    assert.equal(b.machines.has("box"), false, "no fresh state is made while it runs");
+
+    pending[0].resolve({ code: 0, stdout: "os=linux\ncpu=99\nram=99\ndisk=99\n", stderr: "" });
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(c.h.shared[STATS_KEY]?.machines?.box?.cpu, undefined, "the old read isn't published");
+
+    b.tick(c.cx);
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(pending.length, 2, "once it retires, the second copy starts a fresh read");
+    pending[1].resolve({ code: 0, stdout: LINUX, stderr: "" });
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(c.h.shared[STATS_KEY].machines.box.cpu, 10, "only the fresh read is published");
+  } finally {
+    b?.stop();
+    await c.stop();
+  }
+});
+
+test("another collector copy doesn't repeat card extras left running by the previous one", async () => {
+  const box = windowsBox();
+  box.hold("extra");
+  const options = { machine_stats: true };
+  const c = await start(box.answer, ["win"], { "powertools.features": options });
+  let b;
+  try {
+    await turns();
+    c.advance(1000); c.tick(); await turns();
+    assert.equal(asked(c).filter((k) => k === "extra").length, 1);
+
+    c.h.shared[SHOWN_KEY] = { win: false };
+    c.tick();
+    options.machine_stats = false;
+    c.tick();
+    options.machine_stats = true;
+    b = new MachineStats();
+    b.init({}, c.cx);
+    await turns();
+    c.h.shared[SHOWN_KEY] = {};
+    b.tick(c.cx);
+    await turns();
+    assert.deepEqual(asked(c).slice(6), ["sh", "cmd", "once", "typeperf", "nvidia-smi"],
+      "a fresh detect/read can start while the old extras still run");
+    c.advance(1000); b.tick(c.cx); await turns();
+    assert.equal(asked(c).filter((k) => k === "extra").length, 1,
+      "the old extras call still holds its place");
+    box.release("extra"); await turns();
+    b.tick(c.cx);
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(asked(c).filter((k) => k === "extra").length, 2,
+      "once it retires, the second copy can ask again");
+  } finally {
+    b?.stop();
+    await c.stop();
+  }
+});
+
+for (const kind of ["typeperf", "extra"]) {
+  test(`switching layouts during ${kind} lets the new collector resume`, async () => {
+    const box = windowsBox();
+    box.hold(kind);
+    const name = "win-" + kind;
+    const old = await start(box.answer, [name]);
+    try {
+      await turns();
+      old.advance(1000); old.tick(); await turns();
+      assert.ok(asked(old, name).includes(kind));
+    } finally {
+      // Herdr never settles the pending call after the layout closes.
+      await old.stop();
+    }
+
+    const next = await start(windowsBox().answer, [name]);
+    const row = () => next.h.shared[STATS_KEY]?.machines?.[name];
+    try {
+      await next.settle();
+      assert.equal(Math.round(row()?.ram), 53, "fresh readings return");
+      next.advance(1000); next.tick(); await next.settle();
+      assert.ok(asked(next, name).includes("extra"), "the new collector asks for card details");
+      next.advance(10_000); next.tick(); await next.settle();
+      assert.match(row().more.cpuName, /i7-10700/);
+    } finally {
+      await next.stop();
+    }
+  });
+}
+
+test("hiding and showing during a slow detection waits for it before starting another", async () => {
+  const box = windowsBox();
+  box.hold("sh");
+  const c = await start(box.answer, ["win"]);
+  try {
+    await turns();
+    assert.deepEqual(asked(c), ["sh"]);
+    c.h.shared["powertools.stats.machines"] = { win: false };
+    c.tick();
+    c.h.shared["powertools.stats.machines"] = {};
+    c.tick(); await turns();
+    assert.deepEqual(asked(c), ["sh"], "no second detection while the old one is still running");
+    box.release("sh"); await turns();
+    assert.deepEqual(asked(c), ["sh"], "the old detection stops once it retires");
+    c.tick(); await c.settle();
+    assert.deepEqual(asked(c), ["sh", "sh", "cmd", "once", "typeperf", "nvidia-smi"],
+      "showing it again starts detection from scratch once the old task retires");
+    assert.equal(Math.round(winRow(c).ram), 53);
+  } finally {
+    await c.stop();
+  }
+});
+
+test("hiding and showing doesn't repeat the card's extras while the first call runs", async () => {
+  const box = windowsBox();
+  box.hold("extra");
+  const c = await start(box.answer, ["win"]);
+  try {
+    await turns();
+    c.advance(1000); c.tick(); await turns();
+    assert.equal(asked(c).filter((k) => k === "extra").length, 1);
+    c.h.shared["powertools.stats.machines"] = { win: false };
+    c.tick();
+    c.h.shared["powertools.stats.machines"] = {};
+    c.tick(); await turns();
+    assert.deepEqual(asked(c).slice(6), ["sh", "cmd", "once", "typeperf", "nvidia-smi"],
+      "a fresh detect/read can start while the old extras still run");
+    c.advance(1000); c.tick(); await turns();
+    assert.equal(asked(c).filter((k) => k === "extra").length, 1,
+      "the old extras call still holds its place");
+    box.release("extra"); await turns();
+    c.tick(); await c.settle();
+    assert.equal(asked(c).filter((k) => k === "extra").length, 2,
+      "once it retires, the fresh record can ask again");
+  } finally {
+    await c.stop();
+  }
+});
+
+test("hiding a machine discards its backoff and card extras, so showing it again starts fresh", async () => {
+  let typeperf = 0;
+  const box = windowsBox({
+    typeperf: () => (typeperf++ === 0 ? { code: 1, stdout: "", stderr: "boom" } : ok(TYPEPERF_WIN)),
+  });
+  const c = await start(box.answer, ["win"]);
+  try {
+    await c.settle();
+    c.advance(1000); c.tick(); await turns();
+    assert.equal(asked(c).length, 5, "in failure backoff: no fresh read yet");
+
+    c.h.shared["powertools.stats.machines"] = { win: false };
+    c.tick();
+    assert.equal(winRow(c), undefined);
+    assert.equal(c.view.machines.has("win"), false);
+
+    c.h.shared["powertools.stats.machines"] = {};
+    c.tick(); await c.settle();
+    assert.deepEqual(asked(c).slice(5), ["sh", "cmd", "once", "typeperf", "nvidia-smi"],
+      "detection and reading start from scratch, without the old deadline");
+    assert.equal(winRow(c).error, undefined);
+    assert.equal(Math.round(winRow(c).ram), 53);
+
+    c.advance(1000); c.tick(); await c.settle();
+    assert.deepEqual(asked(c).slice(10), ["extra"], "card extras are asked again");
+    c.advance(10_000); c.tick(); await c.settle();
+    assert.match(winRow(c).more.cpuName, /i7-10700/, "and reach the card");
+  } finally {
+    await c.stop();
+  }
+});
+
+test("hiding this computer stops its reads while remote machines still read", async () => {
+  const c = await start((cmd, args, on) => {
+    if (args?.[1] === UNAME) return ok("Linux\n");
+    if (args?.[1] === SH) return ok(LINUX);
+    return Promise.resolve({ code: 1, stdout: "", stderr: "" });
+  }, ["box"], { "powertools.stats.machines": { "": false } });
+  try {
+    await c.settle();
+    assert.equal(c.h.shared[STATS_KEY]?.machines?.[""], undefined, "no figures for this computer");
+    assert.equal(c.h.shared[STATS_KEY]?.machines?.box?.cpu, 10, "the remote machine still reads");
+    assert.equal(c.calls.some((x) => x.on === null), false, "no local commands");
+    const panel = texts(c.view.render(c.cx));
+    assert.ok(panel.includes("box"));
+    assert.ok(!panel.includes("This computer"));
+    assert.ok(!panel.includes("reading stats…"));
+  } finally {
+    await c.stop();
+  }
+});
+
+test("only the standalone panel explains how to show hidden machines", async () => {
+  const c = await start(() => ok(LINUX), ["box"], { [SHOWN_KEY]: { "": false, box: false } });
+  try {
+    const panel = () => texts(c.view.render(c.cx)).join(" ");
+    assert.match(panel(), /All machines are hidden.*command palette/);
+    c.h.props = { headless: true };
+    assert.equal(panel(), "");
+    c.h.props = {};
+    c.h.shared[SHOWN_KEY] = { "": false };
+    assert.equal(panel(), "Waiting for machine stats…");
+    c.h.machines[0].layout = "unavailable";
+    assert.equal(panel(), "No selected machines online");
+    c.h.shared[SHOWN_KEY] = {};
+    assert.match(panel(), /This computer.*reading stats…/);
+  } finally {
+    await c.stop();
+  }
+});
+
+test("an overlay copy prepares the chooser's scroll and keyboard without starting a collector", () => {
+  globalThis.__herdr = { machines: [], shared: {}, props: { overlay: "o1" }, writes: 0, options: {} };
+  const view = new MachineStats();
+  let focused = false;
+  view.init({}, { focus_handle: () => ({ focus() { focused = true; } }) });
+  assert.equal(view.overlay, "o1");
+  assert.ok(view.choose.scroll, "the list has a scroll handle created in init");
+  assert.equal(focused, true, "the keyboard opens on the active row");
+  assert.equal(view.timer, undefined, "the overlay copy does not collect");
+  assert.equal(view.machines.size, 0);
+});
+
+test("the panel and chooser use the same collision-free labels while names are hidden", () => {
+  const names = ["host0", "host22", "host66", "host93"];
+  const now = Date.now();
+  const samples = Object.fromEntries(names.map((name) => [name, { os: "linux", cpu: 10, ram: 20, disk: 30, at: now }]));
+  globalThis.__herdr = {
+    machines: names.map((name) => ({ name, layout: "ready" })),
+    shared: {
+      "names.hidden": true,
+      [SHOWN_KEY]: { host0: false },
+      [STATS_KEY]: { machines: samples },
+    },
+    writes: 0,
+    options: {},
+  };
+  const rows = chooserRows();
+  const chooser = rows.map((r) => r.accessibility_label);
+  assert.deepEqual(chooser, ["This computer", "bastion", "bastion 2", "bastion 3", "bastion 4"]);
+  assert.equal(rows[1].checked, false, "the hidden machine stays listed in the chooser");
+
+  const view = new MachineStats();
+  view.timer = {};
+  const panel = texts(view.render({ spawn() { assert.fail("the panel must not start a collector"); } }));
+  const labels = panel.filter((entry) => entry.startsWith("bastion"));
+  assert.deepEqual(labels, ["bastion 2", "bastion 3", "bastion 4"],
+    "hiding host0 does not renumber the other machines in the panel");
+  assert.deepEqual(chooser.slice(2), labels, "the panel uses the chooser's labels for the shown machines");
+});
+
+test("a stale published key doesn't renumber the panel's labels away from the chooser", () => {
+  const sample = { os: "linux", cpu: 10, ram: 20, disk: 30, at: Date.now() };
+  globalThis.__herdr = {
+    machines: [{ name: "host22", layout: "ready" }],
+    shared: {
+      "names.hidden": true,
+      [STATS_KEY]: { machines: { host0: sample, host22: sample } },
+    },
+    writes: 0,
+    options: {},
+  };
+  const rows = chooserRows();
+  const chooser = rows.map((r) => r.accessibility_label);
+  assert.deepEqual(chooser, ["This computer", "bastion"]);
+
+  const view = new MachineStats();
+  view.timer = {};
+  const panel = texts(view.render({ spawn() { assert.fail("the panel must not start a collector"); } }));
+  const labels = panel.filter((entry) => entry.startsWith("bastion"));
+  assert.deepEqual(labels, ["bastion"],
+    "host0's uncleared sample no longer takes the first alias from connected host22");
+  assert.deepEqual(labels, chooser.slice(1), "the panel label matches the chooser's");
+});
+
+test("hiding and showing a machine in the chooser between ticks drops its read, even before the next tick", async () => {
+  const pending = [];
+  let boxReads = 0;
+  const c = await start((cmd, args, on) => {
+    if (args?.[1] === UNAME) return ok("Linux\n");
+    if (args?.[1] === SH && on === "box") {
+      boxReads += 1;
+      if (boxReads === 1) return ok(LINUX);
+      const d = deferred();
+      pending.push(d);
+      return d.promise;
+    }
+    if (args?.[1] === SH) return ok(LINUX);
+    return Promise.resolve({ code: 1, stdout: "", stderr: "" });
+  }, ["box"]);
+  try {
+    await c.settle();
+    assert.equal(c.h.shared[STATS_KEY].machines.box.cpu, 10);
+    c.advance(10_000);
+    c.tick();
+    await flush();
+    assert.equal(pending.length, 1, "the box's next read is on its way");
+
+    boxRow().on_change(false, { notify() {} });
+    assert.equal(c.h.shared[STATS_KEY].machines.box, undefined, "hiding clears its figures at once");
+    assert.equal(c.view.machines.has("box"), false, "and its cached collector state");
+    boxRow().on_change(true, { notify() {} });
+    c.tick(); await flush();
+    assert.equal(pending.length, 1, "a tick while the old read runs doesn't start a second");
+    pending[0].resolve({ code: 0, stdout: "os=linux\ncpu=99\nram=99\ndisk=99\n", stderr: "" });
+    await c.settle();
+    assert.equal(c.h.shared[STATS_KEY].machines?.box, undefined, "the read begun before the hide is dropped");
+
+    c.tick();
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(pending.length, 2, "showing it starts a fresh read");
+    pending[1].resolve({ code: 0, stdout: LINUX, stderr: "" });
+    await c.settle();
+    assert.equal(c.h.shared[STATS_KEY].machines.box.cpu, 10);
+  } finally {
+    await c.stop();
+  }
+});
+
+test("hiding and showing a machine in the chooser between ticks discards its failure backoff", async () => {
+  let boxReads = 0;
+  const c = await start((cmd, args, on) => {
+    if (args?.[1] === UNAME) return ok("Linux\n");
+    if (args?.[1] === SH && on === "box") {
+      boxReads += 1;
+      return boxReads === 1 ? Promise.resolve({ code: 1, stdout: "", stderr: "boom" }) : ok(LINUX);
+    }
+    if (args?.[1] === SH) return ok(LINUX);
+    return Promise.resolve({ code: 1, stdout: "", stderr: "" });
+  }, ["box"]);
+  try {
+    await c.settle();
+    assert.ok(c.h.shared[STATS_KEY].machines.box.error, "the first read failed and is backed off");
+    const before = c.calls.length;
+    boxRow().on_change(false, { notify() {} });
+    boxRow().on_change(true, { notify() {} });
+    assert.equal(c.calls.length, before, "no command runs before the next tick");
+    c.tick();
+    await c.settle();
+    assert.deepEqual(c.calls.slice(before).filter((x) => x.on === "box").map((x) => x.args[1]), [UNAME, SH],
+      "detection and reading start from scratch");
+    assert.equal(c.h.shared[STATS_KEY].machines.box.error, undefined);
+    assert.equal(c.h.shared[STATS_KEY].machines.box.cpu, 10);
+    assert.equal(c.h.shared[SHOWN_KEY]?.box, undefined, "and the preference is left shown");
   } finally {
     await c.stop();
   }

@@ -361,9 +361,11 @@ export default class Tabs extends View {
           .text_color(t.foreground).when(i === this.menu.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
           .on_click(() => pick(tab))
           .child(div().size(14).flex_none().when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14))))
-          .child(div().flex_1().min_w(0).truncate().when(Boolean(tab.active), el => el.text_color(t.accent)).child(name))
+          .child(div().flex_1().min_w(0).truncate().child(name))
           .when(tab.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-          .when(tab.status === "blocked" || tab.status === "done", el => el.child(div().size(6).rounded(3).flex_none().bg(t[tab.status])));
+          .when(tab.status === "blocked" || tab.status === "done", el => el.child(div().size(6).rounded(3).flex_none().bg(t[tab.status])))
+          // names: the check stays on the active tab while the arrow keys move the highlight.
+          .when(Boolean(tab.active), el => el.child(svg("mods/workspace-chrome/check.svg").size(12).flex_none().text_color(t.accent)));
       }));
   }
 

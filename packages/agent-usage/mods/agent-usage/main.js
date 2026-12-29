@@ -12,7 +12,7 @@
 //   relink()    which projects are open spaces: by the live folders of their panes only
 //   palette()   one color a project, the same everywhere on the page
 //   reading()   the verdict, the rulers (one per limit) and the limit in focus
-//   headline()  one forecast per agent: its week, or Copilot's month
+//   headline()  one forecast per weekly or monthly limit
 //   rulers(), ruler(): one budget ruler a limit, all alike
 //   fit()       the layout for the dialog's size: charts side by side or tabbed, three lower
 //               columns or two, the year in one row or two, and the heights
@@ -50,7 +50,7 @@ import * as alias from "./alias.js";
 import { collectorPath, runLocal } from "./local-run.js";
 import { prepareRemote, runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
-import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, COLLECT_DEVCONTAINERS, supportsMistral } from "./usage-agents.js";
+import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, COLLECT_DEVCONTAINERS, onlineSupport } from "./usage-agents.js";
 import { beginCheck, beginClaudeCheck, beginCodexCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, collectionKey, linkedViewAt, visibleAgy, POLL_SOURCES } from "./subscriptions.js";
 import { simpleMode, modeRevision } from "./usage-mode.js";
 import { compactView } from "./compact.js";
@@ -729,7 +729,7 @@ export default class Usage extends View {
   buildOnlineViews(snap, prefs) {
     const now = Date.now();
     const poll = this.mistralPoll(snap, prefs);
-    this.mistralView = poll && weekView({ rows: this.data?.rows ?? [], mistral: { at: poll.at, month: poll } }, now, "mistral");
+    this.mistralView = poll && weekView({ rows: this.data?.rows ?? [], mistral: { at: poll.at, month: poll, week: poll.week } }, now, "mistral");
     this.cliSig = cliKey(prefs);
     this.cliViews = {};
     for (const source of prefs.claudeSources) {
@@ -1188,6 +1188,18 @@ export default class Usage extends View {
     };
     for (const agent of ids) {
       let w = weeks[agent];
+      // Vibe reports both periods together. Only the month has a project chart.
+      const week = w?.week;
+      const liveWeek = week && current(agent, week.resets);
+      if (liveWeek) {
+        const forecastAt = w.now ?? w.at;
+        const block = limitBlock(week.pct, week.resets, WEEK_MS, forecastAt, prefs.schedule);
+        if (block) {
+          const name = displayName(agent, w);
+          rulers.push({ id: `${agent}-weekly`, agent, name: `${name} week`, block, forecastAt, windowMs: WEEK_MS, headline: true });
+          verdicts.push({ agent, level: block.level, ...verdict(name, block, null, forecastAt, true) });
+        }
+      }
       if (!w || !current(agent, w.end ?? w.stale) || w.none) continue;
       const forecastAt = w.now ?? now;
       const b = limitBlock(w.pct, w.end, windowOf(w), forecastAt, prefs.schedule);
@@ -1198,7 +1210,7 @@ export default class Usage extends View {
           scheduleKey: b.scheduled ? JSON.stringify(prefs.schedule) : null };
         weeks[agent] = w;
       }
-      verdicts.push({ agent, level: b.level, ...verdict(displayName(agent, w), b, w.burst, forecastAt) });
+      verdicts.push({ agent, level: b.level, ...verdict(displayName(agent, w), b, w.burst, forecastAt, liveWeek) });
       const pl = agent === "codex" ? plan(lx?.plan) : w.month && w.entitlement && (!w.source || w.tb != null) ? charge(w.entitlement, w.tb) : null;
       rulers.push({ id: `${agent}-week`, agent, week: true, name: windowName(agent, w), plan: pl, block: b, forecastAt, view: w, headline: true });
     }
@@ -1262,10 +1274,11 @@ export default class Usage extends View {
   async settingsInstalled() {
     const dir = `${appHome()}/mods/${SETTINGS_MOD}`;
     try {
-      return (await readTextFile(dir + "/mod.json")) != null && (await readTextFile(dir + "/settings.js")) != null
-        && (await readTextFile(dir + "/usage-mode.js")) != null
-        && (await readTextFile(dir + "/settings-forecast.js")) != null
-        && await supportsMistral(readTextFile, dir);
+      for (const file of ["mod.json", "settings.js", "usage-mode.js", "settings-forecast.js"]) {
+        if (await readTextFile(dir + "/" + file) == null) return false;
+      }
+      const support = await onlineSupport(readTextFile, dir);
+      return support.mistral && support.claudeOnline;
     } catch { return false; }
   }
 
@@ -1273,6 +1286,7 @@ export default class Usage extends View {
     this.settingsOpened = true;
     const mod = this.hasSettings ? SETTINGS_MOD : "agent-usage";
     const route = this.hasSettings ? { section: "usage" } : { role: "settings" };
+    if (this.overlay) route.usageOverlay = this.overlay;
     openOverlay({ mod, kind: "dialog", width: 880, props: { ...route, tab, ...target } });
   }
 
@@ -1534,7 +1548,7 @@ export default class Usage extends View {
     const b = r.block;
     const el = div().relative().w(W).h(TICKS_H).flex_none().mt(3);
     const start = b.start, end = b.resets;
-    if ((r.week || r.balance) && b.time) {
+    if ((r.week || r.balance || r.windowMs === WEEK_MS) && b.time) {
       const month = Boolean(r.balance || r.view?.month);
       const at = (ms) => b.time.even(ms) / 100 * W;
       const today = localMidnight(now);
@@ -2604,7 +2618,7 @@ export default class Usage extends View {
     const count = this.weekly().length;
     const wideAt = count > 3 ? Infinity : count > 2 ? WIDE_THREE : WIDE_CHARTS;
     const notes = this.reading().verdicts.length;
-    const stackNotes = W < wideAt && notes > 1;
+    const stackNotes = notes > 3 || (notes > 1 && W < (notes === 3 ? WIDE_THREE : WIDE_CHARTS));
     const headlineH = !notes ? 0 : stackNotes ? STACKED_HEADLINE_H + (notes - 2) * STACKED_NOTE_H : HEADLINE_H;
     // While the charts take turns, the chart choice stands in the place of the title.
     const choice = count > 1 && W < wideAt ? SEGMENTED_H - CHART_TITLE : 0;

@@ -7,6 +7,7 @@ import { events, view, functionsFrom } from "../../../../docs/tests/mod-view.mjs
 import { controls } from "../../../../docs/tests/usage-host.mjs";
 import * as rules from "./model-rules.js";
 import * as registry from "./usage-agents.js";
+import * as subscriptions from "./subscriptions.js";
 import * as reduce from "./reduce.js";
 import * as limits from "./limits.js";
 
@@ -173,6 +174,8 @@ test("an installed settings panel receives every dashboard destination, older or
   dashboard.hasSettings = await dashboard.settingsInstalled();
   dashboard.openSettings();
   assert.equal(opened.pop().props.role, "settings");
+  registryText = registry.MISTRAL_QUOTA_NETWORK;
+  assert.equal(await dashboard.settingsInstalled(), false);
   registryText = readFileSync(moduleOf("usage-agents"), "utf8");
   dashboard.hasSettings = await dashboard.settingsInstalled();
   assert.equal(dashboard.hasSettings, true);
@@ -187,6 +190,32 @@ test("an installed settings panel receives every dashboard destination, older or
     { section: "usage", tab: "collection", setup: "devcontainers" },
     { section: "usage", tab: "models", agent: "claude", model: "local" },
   ]);
+});
+
+test("Vibe login closes Settings and only the Agent Usage dialog that opened it", () => {
+  const state = { [registry.MISTRAL_QUOTA_NETWORK]: true,
+    [subscriptions.ONLINE_CHECKS]: [{ id: "mistral", host: null, signedOut: true, ok: false }] };
+  const h = host(state), { cx } = events(), calls = [];
+  const { ModelSettings } = functionsFrom(moduleOf("settings-models"), h, ["ModelSettings"]);
+  const { subscriptionSettings } = functionsFrom(moduleOf("settings-subscriptions"), {
+    ...h, ...subscriptions, pathRow: h.div, home: () => "/demo", appHome: () => "/demo", app: () => null,
+    closeOverlay: id => calls.push(["close", id]), run: (name, args) => calls.push([name, args]),
+  }, ["subscriptionSettings"]);
+  const login = ["space.new", { name: "Mistral sign-in", machine: "", folder: "/demo", argv: ["vibe", "--setup"] }];
+  for (const parent of [null, "dashboard", "limits"]) {
+    let props = {};
+    if (parent) {
+      const usage = view(moduleOf("main"), { ...h, openOverlay: spec => { props = spec.props; } });
+      usage.overlay = parent;
+      usage.hasSettings = parent === "dashboard";
+      usage.openSettings();
+    }
+    const settings = view(moduleOf("settings"), { ...h, ModelSettings, subscriptionSettings });
+    settings.init({ ...props, overlay: "settings" }, cx, { focus() {} });
+    settings.content({});
+    h.clicks.get("mistral-login")();
+    assert.deepEqual(calls.splice(0), [["close", "settings"], ...(parent ? [["close", parent]] : []), login]);
+  }
 });
 
 test("switching price editors keeps unsaved model and pattern text until save or cancel", () => {

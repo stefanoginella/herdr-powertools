@@ -133,7 +133,7 @@
     "caption": "Disguise project names while you share your screen.",
     "shots": [
       {"crop": [91, 57, 366, 517], "at": [599, 104], "width": 353},
-      {"crop": [576, 427, 366, 517], "at": [864, 226], "width": 364}
+      {"crop": [496, 427, 366, 517], "at": [864, 226], "width": 364}
     ]
   }
 }

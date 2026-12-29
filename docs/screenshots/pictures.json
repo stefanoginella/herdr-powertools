@@ -197,7 +197,7 @@
     "hide-names": {
       "cards": [
         {"src": "raw/hero.png", "crop": [0, 0, 1015, 567], "at": [90, 56], "radius": 13, "lights": [16, 21, 12, 20]},
-        {"src": "raw/hidden.png", "crop": [0, 0, 1015, 567], "at": [575, 426], "radius": 13, "lights": [16, 21, 12, 20]}
+        {"src": "raw/hidden.png", "crop": [0, 0, 1095, 567], "at": [495, 426], "radius": 13, "lights": [16, 21, 12, 20]}
       ]
     }
   }

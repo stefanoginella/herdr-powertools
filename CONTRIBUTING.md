@@ -49,7 +49,7 @@ The README's [How the repository works](README.md#how-the-repository-works) expl
 
 A bug fix should come with a test when the logic can run under `node`. Before a push, the `pre-push` hook runs the tests of the packages you changed. It also checks that the Herdr home holds what the checkout does (not from a linked worktree, which leaves the home alone), that the shared helpers match, that the mods pass the design guide's check and that the gallery files are up to date.
 
-Every pull request also gets the tests, the shared helpers check, the design guide's check and the gallery check from GitHub Actions. They can't run Herdr, so trying the change by hand stays with you. [CodeRabbit](https://coderabbit.ai) reviews it too, following `.coderabbit.yaml` and AGENTS.md. Its comments are suggestions: answer or resolve them, and write `@coderabbitai` in a reply to talk to it.
+GitHub Actions runs the tests and checks the shared helpers, the design guide and the gallery files. It can't run Herdr, so try the change by hand too.
 
 ## Update the docs
 
@@ -79,6 +79,8 @@ Claude Code and Codex read [AGENTS.md](AGENTS.md) automatically. Make sure your 
 
 ## Open the pull request
 
+**Open every pull request as a draft.** On GitHub, use the arrow next to **Create pull request** and choose **Create draft pull request**. The maintainer reviews it once you mark it **Ready for review**.
+
 - **Title and commits follow [Conventional Commits](https://www.conventionalcommits.org/):** `<type>(<scope>): <description>`, where the scope is the mod or the package. Pull requests are squash-merged, so the title becomes the commit message. For example:
 
   ```
@@ -89,6 +91,18 @@ Claude Code and Codex read [AGENTS.md](AGENTS.md) automatically. Make sure your 
 - **Say what you tested and where:** what you did by hand, your operating system and your Herdr version (`herdr-app --version`). Say also what you could not test, such as another operating system or a space on another machine.
 - **Keep private things out.** This repository is public. No secrets or tokens, no names or email addresses, no home or project paths (`/Users/...`, `/home/...`), no machine or project names. That holds for code, notes, pictures and commit messages.
 - **Say where borrowed code comes from.** Code or assets from another project need a compatible license and a mention in the pull request, so [NOTICE](NOTICE) can credit them.
+
+## Ask for review
+
+The checks run on drafts too. If GitHub needs approval to run checks on a pull request from a fork, keep it in draft. The maintainer can approve the run there.
+
+- Review the whole diff. Try changes to a mod in Herdr yourself.
+- Make sure the GitHub checks pass.
+- Review CodeRabbit's suggestions and CodeQL's security alerts. Address each finding or explain why no change is needed.
+
+[CodeRabbit](https://coderabbit.ai) reviews drafts using [`.coderabbit.yaml`](.coderabbit.yaml) and [AGENTS.md](AGENTS.md). Mention `@coderabbitai` in a reply to ask it a question.
+
+If you need help, ask in a comment on the draft. Once the pull request checklist is complete, click **Ready for review**.
 
 ## License
 

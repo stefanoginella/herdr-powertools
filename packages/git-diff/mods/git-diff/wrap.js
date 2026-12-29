@@ -8,6 +8,8 @@ const CLUSTER = /(?:\p{Regional_Indicator}{2}|[^\u200d][\p{Grapheme_Extend}\p{Em
 
 const cells = glyph => WIDE.test(glyph) ? 2 : EXTEND.test(glyph[0]) || glyph === "\u200d" ? 0 : 1;
 
+export { CLUSTER, EXTEND, cells };
+
 // A style change inside one glyph would make the renderer shape its pieces separately.
 export function alignStyleCuts(text, cuts) {
   if (cuts.size <= 2 || ASCII.test(text)) return;

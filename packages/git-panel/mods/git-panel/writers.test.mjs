@@ -27,7 +27,7 @@ const LISTS = {
     quiet: args => args.includes("--strict-mcp-config") && JSON.parse(args[args.indexOf("--settings") + 1]).disableAllHooks === true },
   codex: { answer: { models: [{ ...codexModel("gpt-6-luna"), display_name: "GPT-6-Luna", visibility: "list" }, { ...codexModel("hidden"), display_name: "Hidden", visibility: "hide" },
     { ...codexModel("keeps-tools"), display_name: "Keeps tools", visibility: "list", use_responses_lite: false }] }, models: [["gpt-6-luna", "GPT-6-Luna"]],
-    quiet: args => args.join(" ") === "debug models --bundled" },
+    quiet: args => args.join(" ") === 'debug models --bundled -c sandbox_mode="read-only"' },
   copilot: { answer: `Content-Length: ${COPILOT.length}\r\n\r\n${COPILOT}`, models: [["auto", "Auto"], ["gpt-6-luna", "GPT-6 Luna", { low: true }], ["gemini-4-neon", "Gemini 4 Neon", { low: false }]],
     // Only a session starts servers and hooks, and none is made.
     quiet: args => JSON.parse(args.at(-1)).method === "models.list" && !args.join(" ").includes("session") },

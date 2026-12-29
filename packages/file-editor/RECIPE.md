@@ -12,6 +12,8 @@ Use a split pane with tabs across the top, a dot beside unsaved files, a find ba
 
 Cmd+S saves. Cmd+F finds, Cmd+Alt+F replaces, and Cmd+Shift+V or Ctrl+Shift+V toggles source and preview for Markdown, CSV, SVG and HTML. Cmd-click a web URL in source or CSV (Ctrl-click on Linux or Windows), or click a link in Markdown preview. HTML and SVG snapshots surface clickable source links in a separate bar. Fit an image's first frame to the pane and show a **Try again** button if decoding or staging fails. Show PDF and converted pages with continuous scrolling, arrows and a collapsible thumbnail column. Show spreadsheets as a read-only grid with sheet tabs, CSV as a paged table, SVG in full color and HTML as a static snapshot with a separate browser button. Drag a CSV column edge to resize and double-click a cell to edit. Applying a cell updates only that field in the draft. Support multiple cursors, per-file wrap, indentation inferred from the file, and line and Markdown commands from the package keys. Preserve unsaved drafts when a pane closes. If the file changes outside the editor, refresh clean text and ask how to reconcile dirty text.
 
+While Find or Replace has focus, highlight the current match over the source. Keep the last column clear of the scrollbar so the match is clickable with Wrap on or off. Keep the editor open underneath so undo still works.
+
 A single click in Files reuses one temporary tab per pane, with its filename in italics. Double-clicking the file or its tab, editing it, or pinning it keeps that tab open.
 
 In Markdown preview, show a relative raster image written as `![alt](path)` in its own paragraph. Resolve the path on the document’s machine and fit the picture to the pane.

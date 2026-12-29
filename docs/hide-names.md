@@ -6,6 +6,8 @@ For a screenshot or a screen share: Cmd+Shift+H (or "Hide names / Show names" in
 
 *The same window, with names shown and hidden. The names in the pictures are made up.*
 
+When a space has two or more tabs, the down arrow after **+** lists them. A check marks the current tab. The list uses the same made-up names as the tab bar while names are hidden.
+
 What stays as it is:
 
 - The content: terminals, the editor, the diff, and the right panel (Files, Git, Search).

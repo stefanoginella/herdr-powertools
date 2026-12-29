@@ -19,7 +19,7 @@ Open **Power Tools Settings…** from the palette. Tab and Shift-Tab move focus.
 
 Enable, disable and reorder apps, edit a custom launcher or restore presets after confirmation. Pick the script folder with the system picker. Change the timeout by 5 minutes a press, and by 1 below 5. Save each press and use it for future jobs.
 
-The **Settings…** button in either Agent Usage view opens its section directly. Show the same setup instructions, quota sources, account confirmations and online status as standalone Agent Usage. Keep **Show**, **Check online** and agent collection independent. Offer one weekly schedule across agents, with multiple active periods and days off. Preserve price drafts when switching models, tabs or sections until the dialog closes.
+The **Settings…** button in either Agent Usage view opens its section directly. For Vibe sign-in, close Settings and the view that opened it so the local sign-in space is visible. Show the same setup instructions, quota sources, account confirmations and online status as standalone Agent Usage. Keep **Show**, **Check online** and agent collection independent. Offer one weekly schedule across agents, with multiple active periods and days off. Preserve price drafts when switching models, tabs or sections until the dialog closes.
 
 ## Built from
 
@@ -29,7 +29,7 @@ Check for the `agent-usage` manifest and each installed helper. Show the Simple 
 
 ## Watch out
 
-Herdr imports only from the current mod. Ship identical copies of the shared Agent Usage controls and preference readers in both packages. Settings reads shared results and launches no collector. Claude, Codex, Copilot, Mistral Vibe and Antigravity online checks each default to off. Make their scope on connected machines clear. Hide private folders on screen in Hide Names mode while copying the full paths.
+Herdr imports only from the current mod. Ship identical copies of the shared Agent Usage controls and preference readers in both packages. Settings reads shared results and launches no collector. Check the installed Agent Usage registry before offering Claude or Mistral online checks. For an older package, show an update hint and keep Claude’s offline controls available. Claude, Codex, Copilot, Mistral Vibe and Antigravity online checks each default to off. Make their scope on connected machines clear. Hide private folders on screen in Hide Names mode while copying the full paths.
 
 Preserve other platforms’ launcher definitions. Leave a changed file untouched if an expected-text write fails. A missing helper should offer an update instead of a broken command.
 

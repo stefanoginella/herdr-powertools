@@ -29,14 +29,15 @@ test("Agy sidebar checks report the newest group observation, not the poll start
   assert.equal(state[ONLINE_CHECKS].find(c => c.id === "agy").success, agy.gemini.at);
 });
 
-test("Vibe polls publish the monthly reading to Settings and stop when permission is withdrawn", async () => {
+test("Vibe polls publish both periods to Settings and stop when permission is withdrawn", async () => {
   const now = Date.now(), calls = [];
   const state = { "agent-usage.claude": false, "agent-usage.codex": false };
   const { mod, cx, settle } = widget(state, {
     exec: async (_cmd, args) => {
       const online = args.includes("--mistral-quota-network");
       calls.push(online);
-      const mistral = { at: now, month: { start: now - WEEK_MS, resets: now + 3 * WEEK_MS, pct: 18 } };
+      const mistral = { at: now, week: { pct: 100, resets: now + HOUR_MS },
+        month: { start: now - WEEK_MS, resets: now + 3 * WEEK_MS, pct: 18 } };
       return { code: 0, stdout: JSON.stringify({ limits: online ? { mistral } : {} }) };
     },
   });
@@ -47,9 +48,12 @@ test("Vibe polls publish the monthly reading to Settings and stop when permissio
   await mod.look(cx, false);
   assert.deepEqual(calls, [false, true, false]);
   assert.equal(mod.shown[0].agent, "mistral");
-  assert.equal(mod.shown[0].pct, 18);
-  assert.equal(mod.shown[0].month, true);
-  assert.equal(settingsSources(key => state[key]).mistral.pct, 18);
+  assert.equal(mod.shown[0].pct, 100);
+  assert.equal(mod.shown[0].weekly, true);
+  assert.match(mod.tip(mod.shown[0]), /Mistral week/);
+  const reading = settingsSources(key => state[key]).mistral;
+  assert.equal(reading.pct, 18);
+  assert.equal(reading.week.pct, 100);
   state["agent-usage.mistralQuotaNetwork"] = false;
   assert.deepEqual(mod.render(cx), []);
   await settle();

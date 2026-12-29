@@ -85,9 +85,9 @@ function snapshotCodex(s) {
 // Keep a dated unlimited Copilot reading so it can retire an older finite one.
 function snapshotMonth(w) {
   if (!w || w.at == null) return null;
-  if (w.none && !w.stale && !w.free && !w.unlimited && w.entitlement !== 0) return null;
+  if (w.none && !w.stale && !w.week && !w.free && !w.unlimited && w.entitlement !== 0) return null;
   return { at: w.at, cacheMachine: w.cacheMachine, cacheKey: w.cacheKey, pct: w.pct ?? null, resets: w.end ?? w.stale ?? null, start: w.start ?? null,
-    entitlement: w.entitlement ?? null, unlimited: w.unlimited === true, ...(w.free && { free: w.free }) };
+    entitlement: w.entitlement ?? null, unlimited: w.unlimited === true, ...(w.free && { free: w.free }), ...(w.week && { week: w.week }) };
 }
 
 function snapshotWeek(w) {
@@ -220,7 +220,7 @@ export default class Glance {
     }
     const mistral = doc?.limits?.mistral;
     if (mistral?.at > (next.mistral?.at ?? 0) && quotaPrefs(shared).mistralOnline) {
-      next.mistral = { at: mistral.at, ...mistral.month };
+      next.mistral = { at: mistral.at, ...mistral.month, ...(mistral.week && { week: mistral.week }) };
     }
     if (doc || onlineCopilot) setShared(POLL_SOURCES, next);
     this.syncSources(settingsSources(shared));
@@ -643,7 +643,7 @@ export default class Glance {
       .child(refresh)));
 
     const preview = (row, x) => row.id(`usage-row-${x.agent}`)
-      .when(width < 250 || Boolean(x.source) || x.agent.startsWith("q:") || x.agent.startsWith("agy:"), (d) => d.tooltip(this.tip(x)))
+      .when(width < 250 || x.agent === "mistral" || Boolean(x.source) || x.agent.startsWith("q:") || x.agent.startsWith("agy:"), (d) => d.tooltip(this.tip(x)))
       .on_hover((over, cx) => {
         if (!over && this.hoverAgent !== x.agent) return;
         this.hoverAgent = over ? x.agent : null;

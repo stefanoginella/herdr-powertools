@@ -287,7 +287,10 @@ s_window() {
   h pane.focus "{\"terminal\":\"$TERM1\"}"; draw 3
   open_file "$R/packages/git-panel/mods/git-panel/git.js" 145; nap 3; draw 4
   shot hero
+  # Leave room for the longer tab names and the arrow without cropping into the editor.
+  h layout.hide '{"id":"panel"}'
   h hide-names.toggle; nap 1.5; draw 4; shot hidden
+  h layout.show '{"id":"panel"}'
   h hide-names.toggle; nap 1; draw 3
 }
 

@@ -7,11 +7,12 @@ const tabs = Array.from({ length: 12 }, (_, i) => ({ id: `t${i}`, name: `Tab ${i
 
 // The mod drawing `shown`, with what it runs and the click of every element by its id.
 function mount(shown, props = {}) {
-  const clicks = {}, overlays = [], commands = [];
+  const clicks = {}, overlays = [], commands = [], icons = {}, paths = new Map();
   const element = () => {
     let id;
     const el = new Proxy({}, { get: (_, name) => (...args) => {
       if (name === "id") id = args[0];
+      else if (name === "child" && paths.has(args[0])) (icons[id] ??= []).push(paths.get(args[0]));
       else if (name === "on_click") clicks[id] = args[0];
       else if (name === "when" && args[0]) args[1](el);
       return el;
@@ -24,7 +25,8 @@ function mount(shown, props = {}) {
     timer: { after: () => ({ cancel() {} }) },
   };
   const mod = view(new URL("./main.js", import.meta.url), {
-    div: element, svg: element, image: element, h_flex: element, v_flex: element, Button: { new: id => element().id(id) },
+    svg: path => { const icon = element(); paths.set(icon, path); return icon; },
+    div: element, image: element, h_flex: element, v_flex: element, Button: { new: id => element().id(id) },
     PathBuilder: { fill: element }, Background: { linear_gradient() {} }, window: Object.assign(() => ({}), { paint_path: element }),
     ScrollHandle: { new: () => ({ scroll_to_item(index) { this.item = index; } }) },
     SIDEBAR: { id: "sidebar" }, DEFAULT_SIDEBAR_WIDTH: 252, expanded: () => true, findNode: () => null, sidebarMode: () => "rail", rememberWidth() {},
@@ -37,7 +39,7 @@ function mount(shown, props = {}) {
   });
   mod.init({}, cx);
   mod.render(cx);
-  return { mod, clicks, overlays, commands };
+  return { mod, clicks, overlays, commands, icons };
 }
 
 test("the button lists the space's tabs from the current one, and a click selects one", () => {
@@ -52,6 +54,12 @@ test("the button lists the space's tabs from the current one, and a click select
   assert.equal(list.mod.menu.scroll.item, 10, "the current tab is scrolled into view");
   list.clicks["hidden-tab-t3"]();
   assert.equal(JSON.stringify(list.commands), JSON.stringify([["tab.select", { id: "t3" }]]));
+});
+
+test("the check stays beside the active tab's spinner when the keyboard moves", () => {
+  const shown = tabs.map(tab => tab.active ? { ...tab, status: "working" } : tab);
+  const { icons } = mount(shown, { hidden: tabs.map(tab => tab.id), at: 11 });
+  assert.deepEqual(icons, { "hidden-tab-t10": ["mods/workspace-chrome/spinner.svg", "mods/workspace-chrome/check.svg"] });
 });
 
 test("a space with one tab has no list button", () => {

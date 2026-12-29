@@ -14,7 +14,7 @@ USAGE_PANEL = (
 
 # The builders of the controls. The first mod holds the source.
 CONTROLS = ("database-explorer", "agent-usage", "back-and-forward", "file-editor", "file-explorer", "git-diff", "git-panel",
-            "go-to", "go-to-file", "issues", "mark-agents-unread", "powertools-settings", "project-search", "quick-actions",
+            "go-to", "go-to-file", "issues", "machine-stats", "mark-agents-unread", "powertools-settings", "project-search", "quick-actions",
             "spaces-sidebar", "spotify-mini")
 
 COPIES = {
@@ -28,6 +28,8 @@ COPIES = {
     "app-config.js": {"file-explorer", "project-search", "spaces-sidebar", "powertools-settings"},
     "git-guard.js": {"git-panel", "git-diff"},
     "goodie.js": {"tabs-names", "pane-names"},
+    "syntax.js": {"file-editor", "git-diff"},
+    "wrap.js": {"file-editor", "git-diff"},
     "sh.js": {"agent-usage", "file-editor", "file-explorer", "git-diff", "git-panel", "go-to-file", "mark-agents-unread", "project-search", "spaces-sidebar", "machine-stats", "pane-menu"},
     "stats-row.js": {"machine-stats", "spaces-sidebar"},
     # The icons stats-row.js draws: svg() reads a mod's pictures from its own folder.

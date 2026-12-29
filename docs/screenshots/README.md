@@ -14,7 +14,7 @@ It takes about ten minutes. It builds the sandbox from nothing (deleting the las
 
 It needs macOS, Herdr installed with `herdr-app` and `hc` on the `PATH`, `python3` with [Pillow](https://python-pillow.org), `node`, `rg`, `git`, `rsync`, `cwebp` (`brew install webp`) and Go 1.26 or newer, which the database step uses to build herdr-db. The shots are 2220×1410, taken on a display of one pixel a point: on a Retina display a shot has twice the pixels, and the boxes in `pictures.json` no longer fit.
 
-Then look at what changed (`git status docs/images`) before committing: the times, the figures and the newest commits in the pictures differ from run to run.
+Then look at what changed (`git status docs/images`) before committing: the times, figures and commit IDs differ from run to run. The graph uses sample authors and subjects. Keep some subjects short enough to show their IDs.
 
 For the indent-guide picture, set `HERDR_SHOTS_APP` to the absolute path of the patched Herdr executable when running `build.sh` or `retake.sh`. The sandbox links that binary for both the window and CLI. It picks up a local release at `build/Herdr Power Tools.app` automatically, but only when its version is the installed Herdr's: an older build is passed over, and `build.sh` says so. `HERDR_SHOTS_APP` may also name the installed Herdr itself (`/Applications/Herdr.app/Contents/MacOS/Herdr`), to be sure no local build is used: that counts as stock. With stock Herdr, the full retake preserves the published native guide picture and retakes the others. The `guides` step stages two same-named files and a wrapped line indented with literal tabs; since closing an editor's last file closes its pane, it splits the editor in again before and after.
 

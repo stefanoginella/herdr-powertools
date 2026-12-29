@@ -18,6 +18,10 @@ const NO_TOOLS = { shell_type: "disabled", tool_mode: "direct", apply_patch_tool
 // preview shows the tools only of a "Responses Lite" model: for another, none proves nothing.
 const canLoseTools = (entry) => Object.keys(NO_TOOLS).every((field) => field in entry) && entry.use_responses_lite === true;
 
+// Use the same read-only mode for the picker and the checks before writing.
+// The computer may forbid the user's default mode.
+const ask = (args, timeout = 10000) => exec("codex", [...args, "-c", 'sandbox_mode="read-only"'], { cwd: home(), timeout });
+
 // The arguments that start Codex without tools: its own entry for the model, changed and kept in
 // a file, and the person's MCP servers off by name. Their other settings stay: a provider of
 // their own is one. Then, before it gets the diff, Codex says what it would send with all this,
@@ -25,9 +29,6 @@ const canLoseTools = (entry) => Object.keys(NO_TOOLS).every((field) => field in 
 // of its other extensions (web search, images, goals, memories): those are only turned off.
 // Resolves with { args } or { error }.
 async function codexWithoutTools(who) {
-  // `exec --sandbox` overrides the person's mode. These commands need it too: where the computer's
-  // rules forbid that mode, they would fail.
-  const ask = (args) => exec("codex", [...args, "-c", 'sandbox_mode="read-only"'], { cwd: home(), timeout: 10000 });
   const failed = (what, r) => ({ error: /Unknown feature flag/.test(r?.stderr)
     ? "This version of Codex can't be started without tools. Update Codex or choose another writer."
     : `${who.label} could not list ${what}: ${r ? r.stderr.trim().slice(0, 200) : "unexpected response"}` });
@@ -88,7 +89,7 @@ export const codex = {
   // The list `run` takes the model's entry from, as far as it can take the tools away. It is the
   // installed version's own: nothing goes online, and no MCP server starts.
   async list() {
-    const r = await exec("codex", ["debug", "models", "--bundled"], { cwd: home(), timeout: 8000 });
+    const r = await ask(["debug", "models", "--bundled"], 8000);
     return JSON.parse(r.stdout).models.filter((m) => m.visibility === "list" && canLoseTools(m)).map((m) => [m.slug, m.display_name]);
   },
   async run(who, text, timeout) {

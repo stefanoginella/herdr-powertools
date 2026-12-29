@@ -352,11 +352,15 @@ test("the standalone controls use the settings keys and require a second click t
     subscriptionSettings(viewState, {});
     controls.get(key)({ notify() {}, timer: { after() {} }, write_to_clipboard(s) { state.copy = s; } });
   };
-  subscriptionSettings({ helpers: { mistral: false } }, {});
+  subscriptionSettings({ helpers: { mistral: false, claudeOnline: false } }, {});
+  assert.equal(controls.has("online-claude"), false);
+  assert.ok(controls.has("visible-claude"));
+  assert.match(details.get("Claude"), /Update Agent Usage to check Claude limits online/);
   assert.equal(controls.has("online-mistral"), false);
   assert.equal(controls.has("visible-mistral"), false);
   assert.ok(controls.has("online-codex"));
   click("online-mistral");
+  assert.ok(controls.has("online-claude"));
   assert.equal(state[registry.MISTRAL_QUOTA_NETWORK], true);
   click("link-" + id);
   assert.match(details.get("Claude · Pi · example"), /^Unlinked/);
@@ -897,19 +901,64 @@ test("settings schedule one redraw per pending check deadline and ignore superse
   assert.equal(pending.length, 2);
 });
 
+test("Vibe shows both periods in Simple mode and the more urgent one in the sidebar", () => {
+  const reading = { at: now, pct: 30, start: now - 2 * WEEK_MS, resets: now + 2 * WEEK_MS,
+    week: { pct: 100, resets } };
+  const rows = (fn, at = now, hidden = {}) => fn(null, null, at, null, null, [], { mistralOnline: true, hidden }, [], reading);
+  const compact = rows(limits.limitRows);
+  assert.deepEqual(compact.map(r => [r.weekly, !!r.month, r.pct, r.resets]),
+    [[true, false, 100, resets], [false, true, 30, reading.resets]]);
+  assert.equal(rows(limits.widgetRows)[0].level, "out");
+  assert.equal(rows(limits.widgetRows, resets)[0].pct, 30);
+  assert.deepEqual(rows(limits.limitRows, now, { mistral: true }), []);
+  reading.week.pct = 0;
+  reading.pct = 100;
+  assert.equal(rows(limits.widgetRows)[0].month, true);
+});
+
+test("when both Vibe limits are exhausted the sidebar shows the later reset", () => {
+  const early = now + HOUR_MS, late = now + 3 * 24 * HOUR_MS;
+  for (const [week, month] of [[early, late], [late, early]]) {
+    const reading = { at: now, pct: 100, start: month - 30 * 24 * HOUR_MS, resets: month,
+      week: { pct: 100, resets: week } };
+    const rows = fn => fn(null, null, now, null, null, [], { mistralOnline: true }, [], reading);
+    const [shown] = rows(limits.widgetRows);
+    assert.equal(shown.weekly, week === late);
+    assert.equal(shown.words, `dry until ${limits.shortWhen(late, now)}`);
+    assert.deepEqual(rows(limits.limitRows).map(r => r.resets), [week, month]);
+  }
+});
+
 test("the dashboard follows newer Vibe polls until a fresher scan or an opt-out", async () => {
   const state = { [registry.MISTRAL_QUOTA_NETWORK]: true };
   const month = { pct: 18, start: resets - 30 * 24 * HOUR_MS, resets };
-  const mistral = { at: now - 1000, month };
+  const mistral = { at: now - 1000, month, week: { pct: 100, resets: now + HOUR_MS } };
   const mod = panel(state, { exec: async () => ({ code: 0, stdout: JSON.stringify({ rows: [], limits: { mistral } }) }) });
   const { cx, settle } = events();
   await mod.collect(cx);
   assert.equal(mod.reading().weeks.mistral.pct, 18);
+  assert.deepEqual(Array.from(mod.reading().rulers, r => [r.name, r.block.pct]),
+    [["Mistral week", 100], ["Mistral month", 18]]);
+  assert.match(mod.reading().verdicts[0].one, /week is dry/);
+  assert.match(mod.reading().verdicts[1].one, /Mistral's month/);
+  assert.equal(mod.reading().expires, now + HOUR_MS);
+  let snapshot;
+  const { publishLimits } = functionsFrom(new URL("glance.js", import.meta.url), {
+    QUOTA_AGENTS: registry.QUOTA_AGENTS, WEEK_MS, shared: () => undefined, setShared: (_, value) => { snapshot = value; }
+  }, ["publishLimits"]);
+  publishLimits(mod.snap);
+  assert.equal(snapshot.mistral.pct, 18);
+  assert.deepEqual({ ...snapshot.mistral.week }, mistral.week);
+  state[HIDDEN_QUOTAS] = { mistral: true };
+  assert.equal(mod.reading().rulers.length, 0);
+  state[HIDDEN_QUOTAS] = {};
   mod.shapes.set("old", {});
-  state[subscriptions.POLL_SOURCES] = { mistral: { ...month, at: now, pct: 95 } };
+  state[subscriptions.POLL_SOURCES] = { mistral: { ...month, at: now, pct: 95, week: { pct: 42, resets } } };
   mod.followOnline(cx);
   await settle();
   assert.equal(mod.reading().weeks.mistral.pct, 95);
+  assert.equal(mod.reading().rulers[0].block.pct, 42);
+  delete mistral.week;
   assert.equal(mod.shapes.size, 0);
   mistral.at = now + 1000;
   mistral.month.pct = 97;
@@ -917,6 +966,7 @@ test("the dashboard follows newer Vibe polls until a fresher scan or an opt-out"
   mod.followOnline(cx);
   await settle();
   assert.equal(mod.reading().weeks.mistral.pct, 97);
+  assert.equal(mod.reading().rulers.length, 1);
   state[registry.MISTRAL_QUOTA_NETWORK] = false;
   assert.equal(mod.reading().weeks.mistral, undefined);
 });

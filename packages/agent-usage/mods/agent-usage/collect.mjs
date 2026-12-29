@@ -18,7 +18,7 @@
 //   --no-quotas     skip local quota files (for connected machines)
 //   --claude-quota-network   allow Claude Code to read weekly account and Fable limits online
 //   --codex-quota-network    allow Codex CLI to read ChatGPT account limits online
-//   --mistral-quota-network  allow Vibe to read the monthly account budget
+//   --mistral-quota-network  allow Vibe to read the monthly and weekly limits
 //   --copilot-quota-network  allow Copilot CLI to refresh its quota online
 //   --agy-quota-network  allow `agy usage --json` to refresh quotas (may contact its backend)
 //   --agy-limits    only Agy's limits and limits.json: the sidebar's 5-minute poll
@@ -67,7 +67,7 @@
 //             hourly trail, recent samples and its restarts (week: { pct, resets, trail, samples, restarts },
 //             codexTrail) and the earlier weeks' peaks (weeks)
 //             agy: optional Antigravity five-hour and weekly windows by model group
-//             mistral: optional monthly Vibe budget
+//             mistral: optional Vibe month and week
 //             claudeOnline: optional weekly account and Fable limits, separate from the statusline
 //             codexOnline: optional five-hour and weekly account windows, separate from sessions
 //             copilotOnline: optional CLI snapshot, isolated from the cache and its history
@@ -956,6 +956,29 @@ function refreshClaudeQuota(home, customHome, fixedTime) {
   });
 }
 
+// Vibe uses resetAt for the month and resetsAt for the week. A week
+// that starts on the next request has no reset time yet.
+function vibeBudget(budget, at) {
+  const reading = { at };
+  const resets = typeof budget?.resetAt === 'string' ? Date.parse(budget.resetAt) : NaN;
+  const pct = budget?.usagePercentage;
+  const start = monthBefore(resets);
+  if (Number.isFinite(pct) && pct >= 0 && resets > at && start <= at) {
+    reading.month = { start, resets, pct: Math.min(100, pct) };
+  }
+  if (Array.isArray(budget?.windows)) {
+    for (const w of budget.windows) {
+      if (w?.name !== 'week' || typeof w.resetsAt !== 'string') continue;
+      const end = Date.parse(w.resetsAt), used = w.usagePercentage;
+      if (Number.isFinite(used) && used >= 0 && end > at && end <= at + 7 * 86400000) {
+        reading.week = { pct: Math.min(100, used), resets: end };
+        break;
+      }
+    }
+  }
+  return reading.month || reading.week ? reading : null;
+}
+
 // Both app servers use newline-delimited JSON over stdio. Ask only for
 // account information and quota. The CLI owns its login and any token refresh.
 function requestQuota(cmd, fixedTime, provider, mistralKey) {
@@ -1011,10 +1034,8 @@ function requestQuota(cmd, fixedTime, provider, mistralKey) {
           send('account/read', { sessionId }, ++expected);
         } else if (vibe) {
           const { budget, status } = msg.result.account ?? {};
-          const at = fixedTime ?? Date.now(), resets = Date.parse(budget?.resetAt), pct = budget?.usagePercentage;
-          const start = monthBefore(resets);
-          reply = Number.isFinite(pct) && pct >= 0 && resets > at && start <= at
-            ? { mistral: { at, month: { start, resets, pct: Math.min(100, pct) } } }
+          const mistral = vibeBudget(budget, fixedTime ?? Date.now());
+          reply = mistral ? { mistral }
             // Vibe also answers when the sign-in was rejected or the request failed.
             : mistralKey ? null
             : status === 'ready' ? { mistralSignedOut: false }
@@ -1065,7 +1086,7 @@ async function refreshQuota(provider, home, customHome, fixedTime) {
     const cmd = quotaCommand(provider === 'mistral' ? 'vibe-app-server' : 'codex', home, customHome);
     if (!cmd) return null;
     if (provider === 'mistral' && process.env.MISTRAL_API_KEY?.trim()) {
-      // An API key can authenticate without a monthly budget. Vibe binds the login at initialization.
+      // An API key can authenticate without a budget. Vibe binds the login at initialization.
       const quota = await requestQuota(cmd, fixedTime, provider, process.env.MISTRAL_API_KEY);
       if (quota) return quota;
     }
@@ -2374,11 +2395,13 @@ class Collector {
     const meta = readJson(path.join(dir, 'meta.json'));
     const project = entry?.metadata?.cwd ?? meta?.environment?.working_directory ?? meta?.repository_root;
     const model = meta?.config?.model_name ?? entry?.metadata?.active_model ?? meta?.config?.active_model;
+    const title = entry?.session?.title;
     const usage = entry?.session?.tokenUsage;
     const cached = usage?.cachedInputTokens ?? 0;
     const total = { ts: entry?.session?.createdAt, in: usage?.inputTokens - cached, out: usage?.outputTokens, cr: cached };
     return {
       id: path.basename(dir),
+      title: typeof title === 'string' ? title.trim().slice(0, 200) || null : null,
       project: typeof project === 'string' ? project : null,
       model: typeof model === 'string' ? model : null,
       sub: entry || meta ? Boolean(entry?.metadata?.parent_session_id ?? meta?.parent_session_id) : null,
@@ -3657,13 +3680,13 @@ function claudeReading(c, at) {
 // The other accounts' readings (claudeLimits()'s `others`) as subscription sources, like a local
 // quota file's: both views then group, link, hide and chart them as any source. Taken out of
 // `limits` with the history step's `obs`, for printing.
-function claudeSources(limits) {
+function claudeSources(limits, now) {
   const { others = [] } = limits ?? {};
   if (limits) {
     delete limits.obs;
     delete limits.others;
   }
-  const live = (w) => w && Number.isFinite(w.resets);
+  const live = (w) => w && Number.isFinite(w.resets) && w.resets > now;
   return others.filter((o) => live(o.week) || live(o.fiveHour)).map(({ acct, plan, at, week, fiveHour, weeks }) => ({
     v: 1, source: 'code', provider: 'claude', at, account: (plan ?? acct).slice(0, 12), acct, ...(plan && { plan }),
     ...(live(week) && { week }), ...(live(fiveHour) && { fiveHour }), weeks,
@@ -4736,7 +4759,7 @@ async function main(argv) {
   // The quota sources printed: the files', and Claude Code's of its other accounts.
   const printedQuotas = (claude) => {
     const { quotas = [], ...rest } = localQuotas();
-    const sources = claudeSources(claude);
+    const sources = claudeSources(claude, rest.quotasAt ?? now);
     if (!quotaDir || !sources.length) return localQuotas();
     const own = new Set(sources.map(quotaKey));
     return { ...rest, quotas: [...sources, ...quotas.filter((q) => !own.has(quotaKey(q)))] };

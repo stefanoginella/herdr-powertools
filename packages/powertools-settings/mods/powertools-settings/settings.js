@@ -16,6 +16,7 @@ const tabs = [["subscriptions", "Subscriptions"], ["collection", "Collection"], 
 export default class UsageSettings {
   init(p, cx, handle = null) {
     this.overlay = p.overlay;
+    this.usageOverlay = p.usageOverlay;
     this.tab = tabs.some(([id]) => id === p.tab) ? p.tab : "subscriptions";
     this.setup = ["claude", "pi", "devcontainers"].includes(p.setup) ? p.setup : null;
     this.guide = this.tab === "subscriptions" && p.setup === "statusline";

@@ -34,7 +34,7 @@ test("Agent Usage renders inside the existing dialog with the saved preferences 
   const h = {
     ...rules, ...registry, C: controls(node), showBirthday, seenList: rules.seen, apps, shared: key => state[key], checking: () => false,
     theme: () => ({}), settings: () => ({}), window: () => null, appHome: () => "/demo",
-    props: () => ({ overlay: "o1", section: "usage", tab: "models", agent: "claude", model: "local-chat" }),
+    props: () => ({ overlay: "o1", usageOverlay: "dashboard", section: "usage", tab: "models", agent: "claude", model: "local-chat" }),
     div: node, h_flex: node, v_flex: node, icon: node, button: node, caption: node, segmented: node, input: node, row: node, section: node,
     InputState: { new: ({ value }) => ({ on() {}, focus() {}, value: () => value, set_value: v => { value = v; } }) },
     readTextFile: async path => { paths.push(path); return path.endsWith("mod.json") ? "{}" : null; },
@@ -47,6 +47,8 @@ test("Agent Usage renders inside the existing dialog with the saved preferences 
   mod.init({}, cx);
   await settle();
   assert.equal(mod.section, "usage");
+  assert.equal(mod.usage.overlay, "o1");
+  assert.equal(mod.usage.usageOverlay, "dashboard");
   assert.equal(mod.usage.tab, "models");
   assert.equal(mod.usage.models.price.in.value(), "1.5");
   assert.equal(mod.usage.models.price.out.value(), "3");
@@ -65,6 +67,10 @@ test("Agent Usage renders inside the existing dialog with the saved preferences 
   assert.equal(mod.section, "usage");
   assert.equal(mod.usage.models.price.in.value(), "2");
   assert.equal(JSON.stringify(state), initial);
+  const direct = view(new URL("./main.js", import.meta.url), { ...h, UsageSettings, props: () => ({ overlay: "o2" }), checking: () => true });
+  direct.init({}, cx);
+  assert.equal(direct.usage.overlay, "o2");
+  assert.equal(direct.usage.usageOverlay, undefined);
 });
 
 test("Settings checks the installed registry even when an old installation has a Vibe icon", async () => {
@@ -77,10 +83,16 @@ test("Settings checks the installed registry even when an old installation has a
   mod.findUsage(cx);
   await settle();
   assert.equal(mod.usage.helpers.mistral, false);
+  text = registry.MISTRAL_QUOTA_NETWORK;
+  mod.findUsage(cx);
+  await settle();
+  assert.equal(mod.usage.helpers.mistral, true);
+  assert.equal(mod.usage.helpers.claudeOnline, false);
   text = readFileSync(new URL("./usage-agents.js", import.meta.url), "utf8");
   mod.findUsage(cx);
   await settle();
   assert.equal(mod.usage.helpers.mistral, true);
+  assert.equal(mod.usage.helpers.claudeOnline, true);
 });
 
 test("Settings without Agent Usage falls back to External apps on an old section link", async () => {

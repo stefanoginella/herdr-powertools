@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 #
-# CodeRabbit reviews every pull request. The repository is public, so it runs on CodeRabbit's
+# CodeRabbit reviews drafts too. The repository is public, so it runs on CodeRabbit's
 # free open-source plan. It reads AGENTS.md and CLAUDE.md as review guidelines by itself; the
 # Herdr manual that CLAUDE.md imports lives in a Herdr home, outside the repository, so the
 # rules from it that reviews need most are repeated below.
@@ -17,7 +17,7 @@ reviews:
   suggested_reviewers: false
   auto_review:
     enabled: true
-    drafts: false
+    drafts: true
     base_branches:
       - "main"
   path_filters:

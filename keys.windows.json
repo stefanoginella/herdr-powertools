@@ -12,6 +12,7 @@
     "alt-q": "mod.open:quick-actions",
     "alt-shift-u": "mod.open:agent-usage",
     "ctrl-shift-h": "hide-names.toggle",
+    "ctrl-shift-m": "mod.open:machine-stats",
     "alt-shift-left": "back-and-forward.back",
     "alt-shift-right": "back-and-forward.forward",
     "alt-shift-z": "file-explorer.undo",

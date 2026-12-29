@@ -336,17 +336,36 @@ git checkout -q -B main
 # The whole name, cut here: git's short one is `heads/main` when a tag is called `main` too.
 git for-each-ref --format='%(refname)' refs/heads | while read -r ref; do b=${ref#refs/heads/}; [ "$b" = main ] || git branch -q -D "$b"; done
 
-# Its last commits get times of minutes and hours ago, newest first, so that the graph reads like
-# a day of work whenever the pictures are taken. Their messages and authors stay.
-AGES=(31 37 44 50 56 59 1320 1325 1335 1380 1385 1390)
+# The graph shows sample authors and subjects, including when the checkout has unpublished work.
+# Mix short and long subjects so some rows have room for the commit ID.
+AGES=(31 37 44 50 56 59 1320 1325 1335 1380 1385 1390 1400 1410 1420 1430)
+AUTHORS=("Robin Vale" "Mika Sato" "Jun Park" "Noor Haddad")
+SUBJECTS=(
+  "fix(git): align dates"
+  "test(git): cover long branch names in the graph"
+  "feat(search): show line numbers"
+  "fix(editor): keep the selection after a save"
+  "docs(search): list shortcuts"
+  "fix(files): refresh the list after a rename"
+  "test(files): cover empty folders"
+  "feat(git): show the current branch in the header"
+  "fix(tabs): keep the active tab in view"
+  "docs(editor): describe previews"
+  "feat(files): add a filter"
+  "test(editor): cover undo after replacing text"
+  "fix(git): sort branches"
+  "feat(search): show the number of matches"
+  "test(search): cover empty results"
+  "docs(git): explain the graph"
+)
 n=${#AGES[@]}
+[ "${#SUBJECTS[@]}" -eq "$n" ] || { echo "build: each sample commit needs a subject"; exit 1; }
 [ "$(git rev-list --count HEAD)" -gt "$n" ] || { echo "build: the repository has too few commits to draw"; exit 1; }
 parent=$(git rev-parse "HEAD~$n")
 for ((i = n - 1; i >= 0; i--)); do
   c=$(git rev-parse "HEAD~$i"); t=$((now - AGES[i] * 60))
-  parent=$(GIT_AUTHOR_NAME="$(git log -1 --format=%an "$c")" GIT_AUTHOR_EMAIL="$(git log -1 --format=%ae "$c")" \
-    GIT_COMMITTER_NAME="$(git log -1 --format=%cn "$c")" GIT_COMMITTER_EMAIL="$(git log -1 --format=%ce "$c")" \
-    GIT_AUTHOR_DATE="@$t" GIT_COMMITTER_DATE="@$t" git commit-tree "$c^{tree}" -p "$parent" -m "$(git log -1 --format=%B "$c")")
+  parent=$(GIT_AUTHOR_NAME="${AUTHORS[i % ${#AUTHORS[@]}]}" GIT_AUTHOR_EMAIL="dev@example.com" \
+    GIT_AUTHOR_DATE="@$t" GIT_COMMITTER_DATE="@$t" git commit-tree "$c^{tree}" -p "$parent" -m "${SUBJECTS[i]}")
 done
 git reset -q --hard "$parent"
 git tag herdr-0.1.18 "HEAD~9"
@@ -375,9 +394,9 @@ export function rows(text) {
   return out;
 }
 X
-commit 27 "Noor Haddad" "feat(file-editor): work out a minimap's rows"
+commit 27 "Noor Haddad" "feat(editor): count minimap rows"
 printf '\nexport const width = (row, most) => Math.min(1, row / most);\n' >> packages/file-editor/mods/file-editor/minimap.js
-commit 18 "Noor Haddad" "feat(file-editor): scale the minimap to the longest line"
+commit 18 "Noor Haddad" "feat(editor): scale the minimap"
 printf '\n// Not drawn yet: the editor gives a mod no scroll position.\n' >> packages/file-editor/mods/file-editor/minimap.js
 commit 9 "Noor Haddad" "docs(file-editor): say why the minimap is not drawn"
 
