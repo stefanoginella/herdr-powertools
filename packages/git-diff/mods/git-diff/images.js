@@ -38,8 +38,9 @@ if [ "$1" = work ]; then
   path=./$2
   [ -f "$path" ] && [ ! -L "$path" ] || exit 2
   parent=\${path%/*}; parent=\${parent#./}
-  [ "$parent" = . ] && parent=''
-  [ "$(cd -P -- "\${path%/*}" && pwd -P)" = "$(pwd -P)\${parent:+/}$parent" ] || exit 2
+  expected=$(pwd -P)
+  if [ "$parent" != . ]; then expected=\${expected%/}/$parent; fi
+  [ "$(cd -P -- "\${path%/*}" && pwd -P)" = "$expected" ] || exit 2
   size=$(wc -c < "$path")
 else
   id=$(git rev-parse --verify --end-of-options "$2")

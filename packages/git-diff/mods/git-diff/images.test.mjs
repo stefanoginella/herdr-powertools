@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from "node:fs/promises";
+import { join, parse, relative } from "node:path";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
+import * as gitPath from "./git-path.js";
 import { oid, sourceEnds } from "./review.js";
 
 const script = new URL("./images.js", import.meta.url);
@@ -29,19 +30,53 @@ test("each image revision comes from the selected comparison", () => {
   assert.deepEqual(sources({ kind: "history" }, "M", "files", null, {}), ["HEAD:new.png", null]);
 });
 
-test("binary bytes survive index and working reads, refresh and cache cleanup", async t => {
-  const root = await mkdtemp(join(tmpdir(), "image-diff-"));
+async function fixture(t) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "image-diff-")));
   t.after(() => rm(root, { force: true, recursive: true }));
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
-  const run = (command, args) => {
-    const r = spawnSync(command, args, { cwd: root, env, encoding: "utf8" });
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const run = (command, args, { cwd = root } = {}) => {
+    const r = spawnSync(command, args, { cwd, env, encoding: "utf8" });
     if (r.error) throw r.error;
     return { code: r.status, stdout: r.stdout, stderr: r.stderr };
   };
   const { sh } = functionsFrom(new URL("./sh.js", import.meta.url), {
-    exec: async (command, args) => run(command, args),
+    exec: run,
     window: () => ({ platform: process.platform === "win32" ? "windows" : process.platform }), settings: () => ({}),
   }, ["sh"]);
+  return { root, run, sh };
+}
+
+test("a mapped filesystem root allows nested working images but rejects symbolic links", async t => {
+  const { root: folder, run, sh } = await fixture(t);
+  const root = gitPath.directoryPath(parse(folder).root);
+  const project = gitPath.directoryPath(folder);
+  const repo = { root, project, gitDir: project + "/bare" };
+  assert.equal(run("git", ["init", "--bare", "-q", repo.gitDir]).code, 0);
+  const { gitScript } = functionsFrom(new URL("./git-guard.js", import.meta.url),
+    { ...gitPath, shared: () => [repo] }, ["gitScript"]);
+  const { SNAPSHOT, LIMIT } = functionsFrom(script, {}, ["SNAPSHOT", "LIMIT"]);
+  const snapshot = file => sh(gitScript({ root, repo }, SNAPSHOT, "diff-image", "work",
+    relative(root, file).replaceAll("\\", "/"), "", String(LIMIT)), { cwd: root });
+  const art = join(folder, "nested art"), file = join(art, "image.png");
+  await mkdir(art);
+  const bytes = Buffer.from([255, 0, 3]);
+  await writeFile(file, bytes);
+  const result = await snapshot(file);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(Buffer.from(result.stdout.slice(result.stdout.indexOf("\n") + 1), "base64"), bytes);
+  // Windows can require special permission to create symbolic links.
+  if (process.platform !== "win32") {
+    const link = join(folder, "link");
+    await symlink(art, link);
+    assert.equal((await snapshot(join(link, "image.png"))).code, 2);
+    const linkedFile = join(folder, "linked.png");
+    await symlink(file, linkedFile);
+    assert.equal((await snapshot(linkedFile)).code, 2);
+  }
+});
+
+test("binary bytes survive index and working reads, refresh and cache cleanup", async t => {
+  const { root, run, sh } = await fixture(t);
   const path = "art/two [1]'s.png", file = join(root, path);
   await mkdir(join(root, "art"));
   const before = Buffer.from([255, 0, 3]), after = Buffer.from([255, 0, 4]);
