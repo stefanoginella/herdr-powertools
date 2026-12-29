@@ -637,7 +637,7 @@ export default class FileEditor extends View {
     let preview = d.markdownPreview;
     if (preview?.source !== d.text) {
       const links = edit.markdownLinks(d.text);
-      const blocks = d.text.includes("![") && app()?.platform !== "windows" ? scanMarkdownImages(links?.text ?? d.text) : null;
+      const blocks = d.text.includes("![") ? scanMarkdownImages(links?.text ?? d.text) : null;
       const paths = blocks?.filter(block => block.type === "image").map(block => block.path) ?? [];
       if (!paths.length && preview?.paths.length) closeMedia(d);
       preview = d.markdownPreview = { source: d.text, links, blocks, paths };

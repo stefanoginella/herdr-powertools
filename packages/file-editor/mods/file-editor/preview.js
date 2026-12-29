@@ -30,15 +30,24 @@ project_file() {
 const PROJECT_IMAGE = `${PROJECT_ROOT}
 project_file "$2" || exit 1
 exec 3<"$file" || exit 1
-if [ "$(uname)" = Darwin ]; then
-  [ -f /dev/fd/3 ] && [ "$(realpath -- "$file")" = "$file" ] || exit 1
-  descriptor=$(stat -L -f '%i %z %m %c' -- /dev/fd/3) && named=$(stat -L -f '%i %z %m %c' -- "$file") || exit 1
-  [ "$descriptor" = "$named" ] || exit 1
-else
-  fd="/proc/$$/fd/3"
-  opened=$(realpath -- "$fd") && [ -f "$fd" ] || exit 1
-  case "$opened" in "\${root%/}/"*) ;; *) exit 1 ;; esac
-fi
+case "$(uname)" in
+  Darwin)
+    [ -f /dev/fd/3 ] && [ "$(realpath -- "$file")" = "$file" ] || exit 1
+    descriptor=$(stat -L -f '%i %z %m %c' -- /dev/fd/3) && named=$(stat -L -f '%i %z %m %c' -- "$file") || exit 1
+    [ "$descriptor" = "$named" ] || exit 1
+    ;;
+  MSYS*|MINGW*|CYGWIN*)
+    # Git for Windows cannot resolve /proc/$$/fd/3 with realpath, so compare the open descriptor with the checked path.
+    [ -f /dev/fd/3 ] && [ "$(realpath -- "$file")" = "$file" ] || exit 1
+    descriptor=$(stat -Lc '%d %i %s %y %z' -- /dev/fd/3) && named=$(stat -Lc '%d %i %s %y %z' -- "$file") || exit 1
+    [ "$descriptor" = "$named" ] || exit 1
+    ;;
+  *)
+    fd="/proc/$$/fd/3"
+    opened=$(realpath -- "$fd") && [ -f "$fd" ] || exit 1
+    case "$opened" in "\${root%/}/"*) ;; *) exit 1 ;; esac
+    ;;
+esac
 exec head -c "$3" <&3`;
 const FILE_STAMP = `system=$(uname)
 file_stamp() {
@@ -95,7 +104,7 @@ for path do
     printf '%s\\n' missing
   fi
 done`;
-  const keys = (await checked("sh", ["-c", script, "markdown-image-stamps", folder, ...paths], { on, timeout: 5000 })).split("\n");
+  const keys = (await checked("sh", ["-c", script, "markdown-image-stamps", folder, ...paths], { on, timeout: 5000 }, (_, args, options) => sh(args, options))).split(/\r?\n/);
   if (keys.length !== paths.length) throw new Error("Couldn't check Markdown images");
   return keys;
 }
@@ -205,6 +214,8 @@ export async function readMedia(path, on, kind, info, previous, page) {
   }
 }
 
+let shReady = false;
+
 export async function readMarkdownImage(folder, path, on, current, deadline) {
   if (format(path) !== "image") throw new Error("Only raster files can be previewed inline");
   const extension = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
@@ -212,6 +223,17 @@ export async function readMarkdownImage(folder, path, on, current, deadline) {
     const remaining = Math.ceil(deadline - performance.now());
     if (!current() || remaining < 1) throw new Error("Image preview ended");
     return exec(command, args, { ...options, timeout: Math.min(remaining, options.timeout) });
+  };
+  const runSh = async (args, options) => {
+    let remaining = Math.ceil(deadline - performance.now());
+    if (!current() || remaining < 1) throw new Error("Image preview ended");
+    if (windows() && !shReady) {
+      const probe = await sh(["-c", "exit 0"], { timeout: Math.min(remaining, 10000) });
+      if (probe.code === 0) shReady = true;
+      remaining = Math.ceil(deadline - performance.now());
+      if (!current() || remaining < 1) throw new Error("Image preview ended");
+    }
+    return sh(args, { ...options, timeout: Math.min(remaining, options.timeout) });
   };
   const dir = await directory(run);
   let retained = false;
@@ -223,7 +245,7 @@ export async function readMarkdownImage(folder, path, on, current, deadline) {
 else
   exec sh -c "$2" markdown-image "$3" "$4" "$6" > "$5"
 fi`;
-    const r = await run("sh", ["-c", copy, "markdown-image-copy", on ?? "", PROJECT_IMAGE, folder, path, source,
+    const r = await runSh(["-c", copy, "markdown-image-copy", on ?? "", PROJECT_IMAGE, folder, path, source,
       String(MAX_INLINE_BYTES + 1)], { timeout: on ? 15000 : 5000 });
     if (r.code !== 0) throw new Error("Image is missing, unreadable, or outside the document's project");
     if (!current()) return null;

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdir, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
 const helper = fileURLToPath(new URL("./html-preview.py", import.meta.url));
@@ -305,4 +308,128 @@ test("sips accepts both extensions for a HEIF image", async () => {
     await preview.full(path);
     assert.deepEqual(preview.calls.map(call => call[0]), ["sips", "sips"]);
   }
+});
+
+test("markdownImageStamps and readMarkdownImage run through sh() and keep images inside the project", async () => {
+  const runFile = promisify(execFile);
+  const realExec = async (cmd, args, opts = {}) => {
+    try {
+      const r = await runFile(cmd, args, { env, timeout: opts.timeout ?? 5000, windowsHide: true });
+      return { code: 0, stdout: r.stdout, stderr: r.stderr };
+    } catch (e) {
+      return { code: e.code === "ENOENT" ? -1 : (e.code ?? 1), stdout: e.stdout ?? "", stderr: e.stderr ?? e.message };
+    }
+  };
+  const win = process.platform === "win32";
+  const shHelper = functionsFrom(new URL("./sh.js", import.meta.url), {
+    exec: realExec,
+    settings: () => ({}),
+    window: () => ({ platform: win ? "windows" : process.platform === "darwin" ? "macos" : "linux" }),
+  }, ["sh"]);
+  const root = mkdtempSync(join(tmpdir(), "md-img-sh-"));
+  const repo = join(root, "repo");
+  const docs = join(repo, "docs");
+  const imgDir = join(docs, "images");
+  const cacheHome = join(root, "home");
+  const inside = join(imgDir, "pic.png");
+  const missing = join(imgDir, "missing.png");
+  const outside = join(root, "outside.png");
+  const sample = Buffer.from("png-bytes");
+  try {
+    mkdirSync(imgDir, { recursive: true });
+    mkdirSync(cacheHome, { recursive: true });
+    writeFileSync(inside, sample);
+    writeFileSync(outside, sample);
+    execFileSync("git", ["init", "-q", repo], { env });
+    let shCalls = 0, copied = null;
+    const preview = functionsFrom(new URL("./preview.js", import.meta.url), {
+      app: () => ({ platform: win ? "windows" : process.platform === "darwin" ? "macos" : "linux" }),
+      appHome: () => cacheHome,
+      home: () => cacheHome,
+      performance,
+      mkdir,
+      unlink,
+      sh: (...args) => {
+        shCalls += 1;
+        return shHelper.sh(...args);
+      },
+      exec: async (cmd, args, opts) => {
+        if (cmd === "sh") throw new Error("must use sh() from sh.js, not exec('sh')");
+        if (cmd === "magick") {
+          if (args[0] === "identify") {
+            const first = args[args.length - 1];
+            const src = first.replace(/^png:(.*)\[0\]$/, "$1");
+            copied = readFileSync(src);
+            return { code: 0, stdout: "1 1", stderr: "" };
+          }
+          const out = args[args.length - 1];
+          writeFileSync(out, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1]));
+          return { code: 0, stdout: "", stderr: "" };
+        }
+        return realExec(cmd, args, opts);
+      },
+    }, ["markdownImageStamps", "readMarkdownImage"]);
+
+    const stamps = await preview.markdownImageStamps(docs, [inside, missing, outside], null);
+    assert.equal(stamps.length, 3);
+    assert.notEqual(stamps[0], "missing");
+    assert.equal(stamps[1], "missing");
+    assert.equal(stamps[2], "missing");
+    assert.ok(shCalls >= 1);
+
+    const media = await preview.readMarkdownImage(docs, inside, null, () => true, performance.now() + 20000);
+    assert.equal(media.width, 1);
+    assert.equal(media.height, 1);
+    assert.deepEqual(copied, sample);
+
+    await assert.rejects(
+      preview.readMarkdownImage(docs, missing, null, () => true, performance.now() + 20000),
+      /missing, unreadable, or outside/,
+    );
+    await assert.rejects(
+      preview.readMarkdownImage(docs, outside, null, () => true, performance.now() + 20000),
+      /missing, unreadable, or outside/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("readMarkdownImage rechecks deadline and cancellation after the initial Windows shell lookup", async () => {
+  const make = (step, activeAfterProbe) => {
+    let now = 0, active = true;
+    const calls = [];
+    const preview = functionsFrom(new URL("./preview.js", import.meta.url), {
+      app: () => ({ platform: "windows" }),
+      appHome: () => "C:/home",
+      home: () => "C:/home",
+      performance: { now: () => now },
+      mkdir: async () => {},
+      unlink: async () => {},
+      sh: async (args, opts) => {
+        calls.push({ args, timeout: opts.timeout });
+        if (calls.length === 1) {
+          now += step;
+          active = activeAfterProbe;
+          return { code: 0, stdout: "", stderr: "" };
+        }
+        return { code: 1, stdout: "", stderr: "stop" };
+      },
+      exec: async () => ({ code: 0, stdout: "", stderr: "" }),
+    }, ["readMarkdownImage"]);
+    return { calls, run: () => preview.readMarkdownImage("C:/repo", "C:/repo/pic.png", null, () => active, 3000) };
+  };
+
+  const slowed = make(1200, true);
+  await assert.rejects(slowed.run(), /missing, unreadable, or outside/);
+  assert.equal(slowed.calls.length, 2);
+  assert.equal(slowed.calls[1].timeout, 1800);
+
+  const cancelled = make(200, false);
+  await assert.rejects(cancelled.run(), /Image preview ended/);
+  assert.equal(cancelled.calls.length, 1);
+
+  const expired = make(3500, true);
+  await assert.rejects(expired.run(), /Image preview ended/);
+  assert.equal(expired.calls.length, 1);
 });
