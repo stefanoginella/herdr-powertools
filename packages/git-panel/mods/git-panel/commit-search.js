@@ -18,13 +18,14 @@ async function read(ask, args) {
 }
 
 // `--disambiguate` lists every object whose ID begins so, where naming the ID to `git log` fails
-// when there are two. Files and folders have IDs too, and `git log` leaves those out.
+// when there are two. Files and folders have IDs too, and `git log` leaves those out. For the ID of
+// an annotated tag it gives the tagged commit, which has another ID.
 async function withId(ask, text) {
   if (!ID.test(text)) return [];
   const ids = (await read(ask, ["rev-parse", `--disambiguate=${text}`])).split("\n").filter(oid);
   if (!ids.length) return [];
   const named = logArgs(ids.length, false).filter((arg) => !["--branches", "--tags", "--remotes"].includes(arg));
-  return parseLog(await read(ask, [...named, "--no-walk", ...ids]));
+  return parseLog(await read(ask, [...named, "--no-walk", ...ids])).filter((c) => ids.includes(c.sha));
 }
 
 // Asks for one more than are shown, to know whether there are more.

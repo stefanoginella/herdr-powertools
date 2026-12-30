@@ -387,6 +387,8 @@ export default class GitPanel extends View {
     // stays, and read() searches again.
     this.hits = null; this.known = new Map(); this.looking = false; this.entering = false;
     this.lookTurn = (this.lookTurn ?? 0) + 1;
+    // The comparisons that pair() had the wrong way round, as `from..to`.
+    this.turned = new Set();
     this.limit = PAGE; this.more = false; this.paged = null; this.stamp = null;
     this.sel = null; this.details = new Map(); this.empty = null; this.offer = null; this.wanted = null;
     this.job = null;
@@ -627,8 +629,11 @@ export default class GitPanel extends View {
     if (dirty && head) commits.unshift({ sha: WORK, parents: [head], loose: true, subject: "Uncommitted changes", time: 0, author: "" });
     const placed = lanes(commits);
     const index = new Map(commits.map((c, i) => [c.sha, i]));
-    // A commit that left the graph, as an amended one does, is not kept for having been found.
-    for (const sha of [...this.known?.keys() ?? []]) if (this.index.has(sha) && !index.has(sha)) this.known.delete(sha);
+    // A commit that left the graph, as an amended one does, is not kept for having been found. One that
+    // new commits pushed off a full page is: it was below the rows that are still there.
+    const left = [...this.known?.keys() ?? []].filter((sha) => this.index.has(sha) && !index.has(sha));
+    const last = left.length && this.more ? this.commits.reduce((at, c, i) => (index.has(c.sha) ? i : at), -1) : -1;
+    for (const sha of left) if (last < 0 || this.index.get(sha) < last) this.known.delete(sha);
     this.commits = commits; this.rows = placed.rows; this.width = Math.max(1, Math.min(placed.width, LANES));
     this.index = index;
     // What points at each commit: a local branch and its remote one in the same place are one.
@@ -672,6 +677,15 @@ export default class GitPanel extends View {
           base ? ask(["merge-base", "--is-ancestor", base, sha]) : null,
         ]);
         if (base && names.code !== 0) throw new Error(names.stderr.trim() || "git diff failed");
+        // The dates put the newer one first (pair()): the comparison is read again the other way round.
+        if (line?.code === 1 && !(this.index.has(base) && this.index.has(sha)) && (await ask(["merge-base", "--is-ancestor", sha, base])).code === 0) {
+          this.turned.add(key);
+          this.details.delete(key);
+          if (this.wanted?.key === key) this.wanted.key = `${sha}..${base}`;
+          this.between();
+          cx.notify();
+          return;
+        }
         // Git answers 1 when the older commit is not behind the newer one: the two are on
         // separate lines of history, and the diff also undoes what only the older one has.
         entry.apart = line?.code === 1;
@@ -1332,9 +1346,11 @@ export default class GitPanel extends View {
     const one = this.commitAt(s.sha), two = this.commitAt(s.other);
     if (!one || !two || one === two) return null;
     const a = this.index.get(s.sha), b = this.index.get(s.other);
-    // A commit that the graph has not read has no row there: then the dates say which one is older.
-    const older = a === undefined || b === undefined ? one.time < two.time : a > b;
-    return older ? { from: one, to: two } : { from: two, to: one };
+    if (a !== undefined && b !== undefined) return a > b ? { from: one, to: two } : { from: two, to: one };
+    // A commit that the graph has not read has no row there. Then the dates say which one is older,
+    // until load() has asked git: a rebased commit keeps its author date, which can be before its parent's.
+    const [from, to] = [one, two].sort((x, y) => x.time - y.time || (x.sha < y.sha ? -1 : 1));
+    return this.turned.has(`${from.sha}..${to.sha}`) ? { from: to, to: from } : { from, to };
   }
 
   // Reads what the two commits compared differ by, once.

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs";
@@ -33,8 +33,12 @@ function scratch(t) {
     return r.stdout.trim();
   };
   const ids = {};
+  // Each a minute after the one before: git may list commits of one second in any order.
   const commit = (name, message) => {
-    run("commit", "--allow-empty", "-qm", message);
+    env.GIT_COMMITTER_DATE = env.GIT_AUTHOR_DATE = `${1700000000 + Object.keys(ids).length * 60} +0000`;
+    writeFileSync(join(root, `${name}.txt`), name + "\n");
+    run("add", `${name}.txt`);
+    run("commit", "-qm", message);
     ids[name] = run("rev-parse", "HEAD");
   };
   run("init", "-q", "-b", "main");
@@ -64,6 +68,8 @@ test("a search finds commits by every word of the whole message, or by their ID"
   assert.deepEqual(await found(ids.side.slice(0, 12).toUpperCase()), ["side"]);
   assert.deepEqual(await found(ids.widget), ["widget", "revert"], "the commit itself comes before one that names it");
   assert.deepEqual(await found(run("rev-parse", "HEAD^{tree}")), [], "a folder has an ID too");
+  run("tag", "-a", "v1", "-m", "Version 1", ids.docs);
+  assert.deepEqual(await found(run("rev-parse", "v1")), [], "and so has a tag, which is not its commit's");
 });
 
 test("a search says when there are more commits than it shows, and when git failed", async () => {
@@ -117,8 +123,10 @@ async function fixture(t, { host = {}, props = {} } = {}) {
   // The loop that waits for commands never ends, so settle() does not wait for it.
   panel.init({}, { ...cx, spawn() {} });
   const later = async () => {
-    for (const body of panel.tasks.splice(0)) await body(cx);
-    await settle();
+    while (panel.tasks.length) {
+      for (const body of panel.tasks.splice(0)) await body(cx);
+      await settle();
+    }
   };
   const read = async () => { panel.refresh(cx); await settle(); await later(); assert.equal(panel.error, null); };
   const seek = fields.Search;
@@ -131,7 +139,7 @@ async function fixture(t, { host = {}, props = {} } = {}) {
   await read();
   panel.limit = 1;
   await read();
-  return { ...repo, panel, cx, seek, fields, read, letters, pause, settle, type, enter, draw, subjects: () => panel.listing.commits.map((c) => c.subject) };
+  return { ...repo, panel, cx, seek, fields, read, later, letters, pause, settle, type, enter, draw, subjects: () => panel.listing.commits.map((c) => c.subject) };
 }
 
 test("the panel finds commits that the graph has not read, and shows the graph again afterwards", async (t) => {
@@ -160,6 +168,20 @@ test("the panel finds commits that the graph has not read, and shows the graph a
   assert.deepEqual(subjects(), ["The turbine that this drives"]);
 });
 
+test("a commit that was found stays selected when new ones push it off the page that the graph read", async (t) => {
+  const { panel, ids, commit, read, type, enter } = await fixture(t);
+  panel.limit = 2;
+  await read();
+  await type("reverts");
+  enter();
+  assert.equal(panel.sel.sha, ids.revert);
+  assert.equal(panel.index.has(ids.revert), true, "the last row of the page");
+  commit("next", "Start again");
+  await read();
+  assert.equal(panel.index.has(ids.revert), false);
+  assert.equal(panel.sel.sha, ids.revert);
+});
+
 test("a commit that was found and then amended does not stay selected", async (t) => {
   const { panel, ids, run, read, type, enter } = await fixture(t);
   await type("release");
@@ -171,18 +193,39 @@ test("a commit that was found and then amended does not stay selected", async (t
   assert.equal(panel.sel.sha, run("rev-parse", "HEAD"));
 });
 
-test("two commits that only the search knows are compared, the older one first", async (t) => {
-  const { panel, ids, type } = await fixture(t);
-  // Commits made within one second have the same date: these are a day apart.
-  const day = (sha, time) => { panel.known.get(sha).time = time; };
-  await type("turbine");
-  day(ids.widget, 86400); day(ids.side, 172800);
-  for (const [one, other] of [[ids.widget, ids.side], [ids.side, ids.widget]]) {
+test("two commits that only the search knows are compared, the older one first whatever their dates say", async (t) => {
+  const { panel, ids, type, later } = await fixture(t);
+  await type("e");
+  // An author date stays when a commit is rebased, so a child's can be earlier than its parent's.
+  for (const [parent, child] of [[1, 2], [1, 1], [2, 1]]) for (const [one, other] of [[ids.widget, ids.docs], [ids.docs, ids.widget]]) {
+    panel.details.clear();
+    panel.known.get(ids.widget).time = parent; panel.known.get(ids.docs).time = child;
+    panel.pick({ kind: "commit", sha: one });
+    const opened = [];
+    panel.show = (path) => opened.push(path);
+    // As "Compare with selected commit" in the menu.
+    panel.act({ op: "compare", sha: other, with: one, root: panel.root, on: panel.on }, {});
+    await later();
+    const { from, to } = panel.pair(), { files, apart } = panel.details.get(`${from.sha}..${to.sha}`);
+    assert.deepEqual([from.sha, to.sha], [ids.widget, ids.docs]);
+    assert.deepEqual([files.map((f) => `${f.mark} ${f.path}`), apart, opened], [["A docs.txt"], false, ["docs.txt"]]);
+  }
+});
+
+test("two commits on separate lines of history are compared the same way round whichever was clicked first", async (t) => {
+  const { panel, ids, type, later } = await fixture(t);
+  await type("e");
+  for (const sha of [ids.side, ids.docs]) panel.known.get(sha).time = 1;
+  const pairs = [];
+  for (const [one, other] of [[ids.side, ids.docs], [ids.docs, ids.side]]) {
     panel.pick({ kind: "commit", sha: one });
     panel.compare(other);
+    await later();
     const { from, to } = panel.pair();
-    assert.deepEqual([from.sha, to.sha], [ids.widget, ids.side]);
+    assert.equal(panel.details.get(`${from.sha}..${to.sha}`).apart, true);
+    pairs.push(`${from.sha}..${to.sha}`);
   }
+  assert.equal(pairs[0], pairs[1]);
 });
 
 test("the answer to an earlier search that comes last is not shown", async (t) => {
