@@ -245,9 +245,12 @@ test("a commit that was found and then amended does not stay selected", async (t
 test("two commits that only the search knows are compared, the older one first whatever their dates say", async (t) => {
   const { panel, ids, type, later } = await fixture(t);
   await type("e");
+  const orders = [[ids.widget, ids.docs], [ids.docs, ids.widget]];
   // An author date stays when a commit is rebased, so a child's can be earlier than its parent's.
-  for (const [parent, child] of [[1, 2], [1, 1], [2, 1]]) for (const [one, other] of [[ids.widget, ids.docs], [ids.docs, ids.widget]]) {
-    panel.details.clear();
+  // `read`: the comparison was read before, when the graph had the rows of both.
+  for (const read of [false, true]) for (const [parent, child] of [[1, 2], [1, 1], [2, 1]]) for (const [one, other] of orders) {
+    panel.turned.clear();
+    if (!read) panel.details.clear();
     panel.known.get(ids.widget).time = parent; panel.known.get(ids.docs).time = child;
     panel.pick({ kind: "commit", sha: one });
     const opened = [];

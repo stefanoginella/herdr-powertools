@@ -683,8 +683,10 @@ export default class GitPanel extends View {
         if (line?.code === 1 && !(this.index.has(base) && this.index.has(sha)) && (await ask(["merge-base", "--is-ancestor", sha, base])).code === 0) {
           this.turned.add(key);
           this.details.delete(key);
-          if (this.wanted?.key === key) this.wanted.key = `${sha}..${base}`;
+          const turned = `${sha}..${base}`;
+          if (this.wanted?.key === key) this.wanted.key = turned;
           this.between();
+          if (this.wanted?.key === turned && this.details.get(turned)?.loading === false) this.first();
           cx.notify();
           return;
         }
