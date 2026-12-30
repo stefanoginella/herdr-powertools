@@ -389,7 +389,7 @@ export default class GitPanel extends View {
     this.lookTurn = (this.lookTurn ?? 0) + 1;
     // The comparisons that pair() had the wrong way round, as `from..to`.
     this.turned = new Set();
-    this.limit = PAGE; this.more = false; this.paged = null; this.stamp = null;
+    this.limit = PAGE; this.more = false; this.paged = null; this.stamp = null; this.reaching = null;
     this.sel = null; this.details = new Map(); this.empty = null; this.offer = null; this.wanted = null;
     this.job = null;
     this.error = null; this.note = null; this.busy = null; this.stale = true; this.last = 0;
@@ -553,6 +553,8 @@ export default class GitPanel extends View {
     if (!this.sel) this.sel = dirty ? { kind: "work" } : st.oid && this.index.has(st.oid) ? { kind: "commit", sha: st.oid } : null;
     if (this.sel?.kind === "commit") this.load(this.sel.sha);
     this.between();
+    const row = this.reaching && this.reaching === this.sel && !this.term ? this.graphAt() : undefined;
+    if (row !== undefined) this.center(row);
   }
 
   // The repositories there are to choose from, for the folder the pane is in: the one it is
@@ -1171,7 +1173,33 @@ export default class GitPanel extends View {
     // The graph is back: at the commit that was selected.
     const at = this.graphAt();
     if (at !== undefined) this.center(at);
-    else if (this.sel?.kind === "commit" && !this.sel.other) this.say(`That commit is not among the ${this.commits.length} read: load more in the graph`);
+    else if (this.sel?.kind === "commit") this.reach();
+  }
+
+  // Has the graph read as many pages as it takes to show the commit selected. read() then scrolls to it,
+  // unless the graph was scrolled to another one meanwhile (center()).
+  reach() {
+    const { sel, root, on, repo } = this, head = Boolean(this.status.oid);
+    this.reaching = sel;
+    this.spawn(async (cx) => {
+      let at, error;
+      try {
+        // The order of the graph's own log, of which only the IDs are asked for.
+        const r = await exec("git", [...(repo ? gitArgs(repo, root, on) : []), ...git.READ, ...git.logArgs(MOST, head), "--format=%H"], { cwd: root, on });
+        if (r.code !== 0) throw new Error(r.stderr.trim() || "git log failed");
+        at = r.stdout.split("\0").indexOf(sel.other ?? sel.sha);
+      } catch (e) { error = String(e?.message ?? e); }
+      if (this.reaching !== sel || this.sel !== sel || this.term) return;
+      if (at >= 0) {
+        this.limit = Math.max(this.limit, Math.ceil((at + 1) / PAGE) * PAGE);
+        this.refresh(cx);
+      } else {
+        this.reaching = null;
+        if (error) this.note = { error, at: Date.now() };
+        else this.say(`That commit is not among the newest ${MOST} of the branches and tags`);
+      }
+      cx.notify();
+    });
   }
 
   // Empties the field, which says nothing of a value it was given.
@@ -1391,6 +1419,7 @@ export default class GitPanel extends View {
   center(at) {
     this.scroll.scroll_to_item(at, "center");
     this.centered = true;
+    this.reaching = null;
   }
 
   // Selects the commit a branch or a tag leads to. `graph`: and goes to it in the graph. A

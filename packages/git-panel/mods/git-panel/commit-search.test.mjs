@@ -168,6 +168,55 @@ test("the panel finds commits that the graph has not read, and shows the graph a
   assert.deepEqual(subjects(), ["The turbine that this drives"]);
 });
 
+test("the graph reads on to the commit that was selected in the search when the field is emptied", async (t) => {
+  for (const reading of [false, true]) {
+    const { panel, cx, ids, read, later, type, enter, subjects } = await fixture(t);
+    await type("drives the turbine");
+    enter();
+    await type("");
+    // A read that began before the graph knew how far to read brings the old page once more.
+    if (reading) panel.refresh(cx);
+    await later();
+    if (reading) await read();
+    assert.equal(panel.listing, panel);
+    assert.equal(panel.sel.sha, ids.widget);
+    const at = subjects().indexOf("Add a widget");
+    assert.ok(at > 0, "the graph has its row");
+    assert.equal(panel.scroll.asked.at(-1), at, "and is scrolled to it");
+    await read();
+    assert.equal(panel.scroll.asked.filter((i) => i === at).length, 1, "once");
+  }
+});
+
+test("the graph stays as it is when it cannot show the commit selected, or when something else was selected since", async (t) => {
+  const { panel, ids, commit, run, read, later, type, enter } = await fixture(t);
+  commit("lost", "On no branch any more");
+  run("reset", "-q", "--hard", "HEAD~1");
+  await type(ids.lost);
+  enter();
+  await type("");
+  await later();
+  assert.equal(panel.sel.sha, ids.lost);
+  assert.match(panel.note.text, /not among/);
+  assert.equal(panel.limit, 1);
+
+  await type("drives the turbine");
+  enter();
+  await type("");
+  panel.pick({ kind: "commit", sha: ids.last });
+  await later();
+  await read();
+  assert.deepEqual([panel.sel.sha, panel.limit], [ids.last, 1]);
+
+  // A click on one end of a comparison shows that one, and ends the search too.
+  await type("drives the turbine");
+  panel.compare(ids.widget);
+  panel.reveal(ids.last);
+  await later();
+  await read();
+  assert.deepEqual([panel.sel.other, panel.scroll.asked.at(-1), panel.limit], [ids.widget, panel.index.get(ids.last), 1]);
+});
+
 test("a commit that was found stays selected when new ones push it off the page that the graph read", async (t) => {
   const { panel, ids, commit, read, type, enter } = await fixture(t);
   panel.limit = 2;
