@@ -8,6 +8,7 @@ import { events, functionsFrom, view } from "../../../../docs/tests/mod-view.mjs
 import * as git from "./git.js";
 import * as gitPath from "./git-path.js";
 import { layout as lanes } from "./lanes.js";
+import { findCommits } from "./commit-search.js";
 import * as diff from "../../../git-diff/mods/git-diff/diff.js";
 import * as history from "../../../git-diff/mods/git-diff/history.js";
 import * as review from "../../../git-diff/mods/git-diff/review.js";
@@ -56,7 +57,7 @@ function fixture(t) {
   const ops = functionsFrom(source("./ops"), { ...host, ...helpers }, ["perform", "probe", "request", "take"]);
   const worktrees = functionsFrom(source("./worktrees"), { ...host, ...helpers }, ["list", "open", "create", "directory"]);
   const { cx, settle } = events();
-  const panel = view(source("./main"), { ...host, ...helpers, git, lanes, ops, worktrees });
+  const panel = view(source("./main"), { ...host, ...helpers, git, lanes, ops, worktrees, findCommits });
   Object.assign(panel, {
     pin: { cwd: project, on: null }, input: { value: () => "" }, find: { value: () => "" },
     drafts: new Map(), pending: {}, choice: {}, tasks: [], bad: new Set(), surveys: new Map(),
@@ -175,6 +176,17 @@ test("a local project can select an external worktree without changing the termi
   settings.forget(external);
   assert.match((await f.perform("unstage")).error, /settings changed/);
   assert.equal(f.dot("diff", "--cached", "--name-only"), "private");
+});
+
+test("a commit search reads an external worktree with its own Git directory", async t => {
+  const { settings, external, panel, refresh, dot, cx, settle } = fixture(t);
+  dot("commit", "-am", "Change the profile");
+  assert.equal(await settings.save(external), null);
+  await refresh();
+  Object.assign(panel, { term: "initial", scroll: { scroll_to_item() {} } });
+  panel.look(cx);
+  await settle();
+  assert.deepEqual(panel.listing.commits.map(c => c.subject), ["Initial"]);
 });
 
 test("a bare directory inside its mapped project still opens the Worktrees menu", async t => {
