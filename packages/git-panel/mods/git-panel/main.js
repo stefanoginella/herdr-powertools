@@ -472,6 +472,9 @@ export default class GitPanel extends View {
       if (this.again) { this.again = false; this.stale = true; }
       cx.notify();
       if (this.key() === context) this.watch(cx);
+      // A repository just shown in Releases is asked of GitHub now, not after the next tick's back-off.
+      // Once: `hubAt` is 0 only until it was asked (reset(), another remote).
+      if (this.key() === context && this.view === "releases" && !this.hub && !this.hubAt) this.readHub(cx);
     });
   }
 
@@ -698,12 +701,17 @@ export default class GitPanel extends View {
     if (this.hubBusy || !this.root) return;
     const root = this.repo?.gitDir ?? this.root, on = this.on, remotes = this.remoteKey;
     this.hubBusy = true; this.hubAt = Date.now();
+    const same = () => (this.repo?.gitDir ?? this.root) === root && (this.on ?? null) === (on ?? null) && this.remoteKey === remotes;
     cx.spawn(async (cx) => {
       try {
         // Which project it is, read again when the remotes changed.
         const repo = this.hubRoot === root && this.hubRemotes === remotes && this.hub?.repo ? this.hub.repo : await repoAt(root, on);
-        const data = repo ? await forgeOf(repo.forge).read(root, on, repo) : {};
-        if ((this.repo?.gitDir ?? this.root) === root && (this.on ?? null) === (on ?? null) && this.remoteKey === remotes) { this.hub = { repo, ...data }; this.hubRoot = root; this.hubRemotes = remotes; cx.notify(); }
+        // A repository with nothing read of GitHub yet has its releases as soon as they are in: the
+        // Releases view would otherwise wait for the pull requests and their checks. Its marks come
+        // with the rest.
+        const early = (part) => { if (!this.hub && same()) { this.hub = { repo, prs: [], runs: {}, running: false, ...part }; cx.notify(); } };
+        const data = repo ? await forgeOf(repo.forge).read(root, on, repo, early) : {};
+        if (same()) { this.hub = { repo, ...data }; this.hubRoot = root; this.hubRemotes = remotes; cx.notify(); }
       } catch { /* no marks */ }
       this.hubBusy = false;
     });

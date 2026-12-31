@@ -304,3 +304,70 @@ test("the view says when there are no releases to show, and why", () => {
   assert.ok(!drawn.has("git-rel-v2"), "no rows from a list that failed");
   assert.ok(says({ hub: { repo: REPO, releaseList: LIST, releasesCut: true } })[0].includes("Releases limited to the 3 newest"));
 });
+
+test("the release part of the GitHub read is handed over as soon as it is in, before the pull requests", async () => {
+  let answer;
+  const slow = new Promise((resolve) => { answer = resolve; });
+  const parts = [];
+  const exec = async (_command, args) => {
+    if (args[0] === "pr") { await slow; return { code: 0, stdout: "[]", stderr: "" }; }
+    return { code: 0, stdout: args[0] === "release" ? JSON.stringify(listed(2)) : "[]", stderr: "" };
+  };
+  const { read } = functionsFrom(at("./hub.js"), { exec, seconds: releases.seconds }, ["read"]);
+  const reading = read("/r", null, {}, (part) => parts.push(part));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  same(parts.map((p) => p.releaseList.map((r) => r.tag)), [["v2", "v1"]], "before the pull requests are in");
+  answer();
+  const out = await reading;
+  assert.equal(out.releaseList, parts[0].releaseList, "the same part, not a second read of it");
+  // An `early` that fails takes nothing from the whole answer.
+  const whole = await functionsFrom(at("./hub.js"), { exec: async (_c, args) => ({ code: 0, stdout: args[0] === "release" ? JSON.stringify(listed(1)) : "[]", stderr: "" }), seconds: releases.seconds }, ["read"])
+    .read("/r", null, {}, () => { throw new Error("no"); });
+  same(whole.releaseList.map((r) => r.tag), ["v1"]);
+});
+
+test("a repository with nothing read of GitHub shows its releases early, and one read before keeps its marks until the rest is in", async () => {
+  const { cx, settle } = events();
+  let finish;
+  const github = { WORDS: { name: "GitHub" }, links: {}, read: (_root, _on, _repo, early) => new Promise((resolve) => {
+    early({ releases: { v1: {} }, releaseList: [{ tag: "v1", title: "" }], releasesCut: false, releasesError: null });
+    finish = () => resolve({ prs: [{ number: 7 }], runs: {}, releases: { v1: {} }, releaseList: [{ tag: "v1", title: "" }], running: false });
+  }) };
+  const p = view(main, { forgeOf: () => github, repoAt: async () => REPO, ...canvas().host });
+  Object.assign(p, { root: "/repo", on: null, repo: null, remoteKey: "k", hub: null, hubAt: 0, hubBusy: false });
+  p.readHub(cx);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  same([p.hub?.releaseList?.length, p.hub?.prs, p.hubBusy], [1, [], true]);
+  finish(); await settle();
+  same([p.hub.prs.length, p.hubBusy], [1, false]);
+  // Read again a minute later: the pull requests shown stay until the new answer is whole.
+  const was = p.hub;
+  p.readHub(cx);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(p.hub, was);
+  finish(); await settle();
+  assert.notEqual(p.hub, was);
+  // Another repository by then: neither part is shown for it.
+  p.hub = null;
+  p.readHub(cx);
+  p.root = "/other";
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  finish(); await settle();
+  assert.equal(p.hub, null);
+});
+
+test("in Releases a repository just read is asked of GitHub at once, and only once", async () => {
+  const asked = [];
+  const run = async (more) => {
+    const { cx, settle } = events();
+    const p = view(main, canvas().host);
+    Object.assign(p, { view: "releases", hub: null, hubAt: 0, context: "k", tasks: [], ...more });
+    Object.assign(p, { where: () => ({ cwd: "/repo", on: null }), key: () => "k", read: async () => {}, watch() {}, readHub: () => asked.push(p.view) });
+    p.refresh(cx); await settle();
+  };
+  await run({});
+  await run({ view: "graph" });
+  await run({ hubAt: 1 });
+  await run({ hub: { repo: REPO } });
+  same(asked, ["releases"]);
+});

@@ -123,14 +123,18 @@ function failedCheck(check) {
 // `releaseList`: the same releases in GitHub's order, newest first, for the Releases view: [{ tag, title,
 // latest, pre, draft, time }]. `releasesCut`: there may be more than MOST. `releasesError`: why the list
 // could not be read, which only the Releases view says: the marks just go.
-export async function read(cwd, on, repo) {
+// `early(part)`, when given, has that release part as soon as it is in, before the rest: the release
+// list takes under a second, and the pull requests with their checks several.
+export async function read(cwd, on, repo, early) {
   const quiet = (p) => p.catch(() => []);
   const [prs, runs, releases] = await Promise.all([
     quiet(json(["pr", "list", "--state", "open", "--limit", String(MOST), "--json", "number,title,headRefName,headRefOid,isDraft,isCrossRepository,headRepositoryOwner,headRepository,url,statusCheckRollup"], cwd, on)),
     quiet(json(["run", "list", "--limit", String(MOST), "--json", "databaseId,headSha,status,conclusion,workflowName,url"], cwd, on)),
-    json(["release", "list", "--limit", String(MOST), "--json", RELEASES], cwd, on).catch((e) => ({ error: String(e?.message ?? e) })),
+    json(["release", "list", "--limit", String(MOST), "--json", RELEASES], cwd, on)
+      .then(releasePart, (e) => ({ ...releasePart(null), releasesError: String(e?.message ?? e) }))
+      .then((part) => { try { early?.(part); } catch { /* the whole answer still comes */ } return part; }),
   ]);
-  const out = { prs: [], runs: {}, releases: {}, releaseList: [], releasesCut: false, releasesError: releases?.error ?? null, running: false };
+  const out = { prs: [], runs: {}, ...releases, running: false };
   for (const p of prs ?? []) {
     let checks = null, failure = null;
     for (const c of p.statusCheckRollup ?? []) {
@@ -156,7 +160,14 @@ export async function read(cwd, on, repo) {
     // The worst run of a commit is the one worth opening.
     if (!was || worse(was.state, s) !== was.state) out.runs[r.headSha] = { state: s, url: r.url, name: r.workflowName, id: r.databaseId };
   }
-  const list = Array.isArray(releases) ? releases.filter((r) => typeof r?.tagName === "string" && r.tagName) : [];
+  return out;
+}
+
+// The part of read()'s answer that `gh release list` gives: { releases, releaseList, releasesCut,
+// releasesError } (see read()).
+function releasePart(answer) {
+  const out = { releases: {}, releaseList: [], releasesCut: false, releasesError: null };
+  const list = Array.isArray(answer) ? answer.filter((r) => typeof r?.tagName === "string" && r.tagName) : [];
   for (const r of list) {
     const marks = { latest: Boolean(r.isLatest), pre: Boolean(r.isPrerelease), draft: Boolean(r.isDraft) };
     out.releases[r.tagName] = marks;
