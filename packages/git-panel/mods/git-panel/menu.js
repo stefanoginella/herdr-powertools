@@ -8,6 +8,8 @@
 //   "branch": { name, sha, upstream, remote, remoteBranch, ahead, behind, gone, pr? }
 //   "remote": { name ("origin/x"), sha, remote, short, local }   local: a local branch has that name
 //   "tag":    { name, sha, release? }
+//   "release": { name (its tag), title, sha?, url? }  a row of the Releases view; sha: the tag's commit here,
+//                                               null when the clone has no such tag; url: its page
 //   "stash":  { ref, sha, subject }
 //   "file":   { path, mark, untracked, staged, work, both, untrackedOnly }  untracked: git doesn't have it yet;
 //                                               work: an uncommitted one (else a commit's);
@@ -183,6 +185,13 @@ function rows(m) {
         request: { ...at, op: "tag-delete", name: m.name, expect: { refs: [[`refs/tags/${m.name}^{commit}`, m.sha]] } },
       }),
     });
+  } else if (m.kind === "release") {
+    // Read only: nothing here makes, changes or publishes a release. A tag this clone doesn't have
+    // has no commit to show.
+    out.push({ section: m.title || m.name });
+    if (m.sha) out.push(inGraph());
+    out.push(copy("Copy tag name", m.name));
+    if (m.url) out.push(web(`Open release on ${WORDS.name}`, m.url, true));
   } else if (m.kind === "stash") {
     const same = { refs: [[m.ref, m.sha]] };
     out.push({ section: m.subject || m.ref });

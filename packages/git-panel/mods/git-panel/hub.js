@@ -7,9 +7,12 @@
 
 import { exec } from "herdr";
 import { sh } from "./sh.js";
+import { seconds } from "./releases.js";
 
 const TIMEOUT = 20000;
 const MOST = 60;
+// What one `gh release list` reads: the tags' marks, and the rows of the Releases view.
+const RELEASES = "tagName,name,isLatest,isPrerelease,isDraft,publishedAt,createdAt";
 
 // What the panel, its menu and the failure window call things, and where they are on the web.
 // gitlab.js has the same for GitLab.
@@ -115,16 +118,19 @@ function failedCheck(check) {
 }
 
 // { prs: [{ branch, oid, cross, number, title, url, draft, checks, failure }], runs: { sha: { state, url, name, id } },
-// releases: { tag: { latest, pre, draft } }, running }. A part that could not be read is empty.
-// `running`: a workflow is under way, so it is worth looking again soon.
+// releases: { tag: { latest, pre, draft } }, releaseList, releasesCut, releasesError, running }. A part that
+// could not be read is empty. `running`: a workflow is under way, so it is worth looking again soon.
+// `releaseList`: the same releases in GitHub's order, newest first, for the Releases view: [{ tag, title,
+// latest, pre, draft, time }]. `releasesCut`: there may be more than MOST. `releasesError`: why the list
+// could not be read, which only the Releases view says: the marks just go.
 export async function read(cwd, on, repo) {
   const quiet = (p) => p.catch(() => []);
   const [prs, runs, releases] = await Promise.all([
     quiet(json(["pr", "list", "--state", "open", "--limit", String(MOST), "--json", "number,title,headRefName,headRefOid,isDraft,isCrossRepository,headRepositoryOwner,headRepository,url,statusCheckRollup"], cwd, on)),
     quiet(json(["run", "list", "--limit", String(MOST), "--json", "databaseId,headSha,status,conclusion,workflowName,url"], cwd, on)),
-    quiet(json(["release", "list", "--limit", String(MOST), "--json", "tagName,isLatest,isPrerelease,isDraft"], cwd, on)),
+    json(["release", "list", "--limit", String(MOST), "--json", RELEASES], cwd, on).catch((e) => ({ error: String(e?.message ?? e) })),
   ]);
-  const out = { prs: [], runs: {}, releases: {}, running: false };
+  const out = { prs: [], runs: {}, releases: {}, releaseList: [], releasesCut: false, releasesError: releases?.error ?? null, running: false };
   for (const p of prs ?? []) {
     let checks = null, failure = null;
     for (const c of p.statusCheckRollup ?? []) {
@@ -150,6 +156,28 @@ export async function read(cwd, on, repo) {
     // The worst run of a commit is the one worth opening.
     if (!was || worse(was.state, s) !== was.state) out.runs[r.headSha] = { state: s, url: r.url, name: r.workflowName, id: r.databaseId };
   }
-  for (const r of releases ?? []) out.releases[r.tagName] = { latest: Boolean(r.isLatest), pre: Boolean(r.isPrerelease), draft: Boolean(r.isDraft) };
+  const list = Array.isArray(releases) ? releases.filter((r) => typeof r?.tagName === "string" && r.tagName) : [];
+  for (const r of list) {
+    const marks = { latest: Boolean(r.isLatest), pre: Boolean(r.isPrerelease), draft: Boolean(r.isDraft) };
+    out.releases[r.tagName] = marks;
+    // A draft is not published: its date is when it was made.
+    out.releaseList.push({ tag: r.tagName, title: typeof r.name === "string" ? r.name : "", ...marks, time: seconds(r.publishedAt || r.createdAt) });
+  }
+  out.releasesCut = list.length >= MOST;
   return out;
+}
+
+// One release's notes and assets, read when its row in the Releases view is unfolded, and only then:
+// { body, url, assets: [{ name, size, downloads }] }. `url` is GitHub's own, which a draft needs: its
+// page is not under its tag. Asked of the repository the list was read from (`repo`, from repo()), by
+// its server and name, and the tag comes after `--`: it is a name, never an option.
+export async function release(tag, cwd, on, repo) {
+  const host = /^https:\/\/([^/]+)/.exec(repo?.url ?? "")?.[1];
+  if (!host || !repo?.name) throw new Error("No GitHub repository");
+  const r = await json(["release", "view", "--repo", `${host}/${repo.name}`, "--json", "body,url,assets", "--", tag], cwd, on);
+  return {
+    body: typeof r?.body === "string" ? r.body : "",
+    url: /^https:\/\//.test(r?.url ?? "") ? r.url : null,
+    assets: (Array.isArray(r?.assets) ? r.assets : []).map((a) => ({ name: String(a?.name ?? ""), size: Number(a?.size) || 0, downloads: Number(a?.downloadCount) || 0 })),
+  };
 }
