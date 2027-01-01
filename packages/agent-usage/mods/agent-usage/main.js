@@ -14,7 +14,7 @@
 //   palette()   one color a project, the same everywhere on the page
 //   reading()   the verdict, the rulers (one per limit) and the limit in focus
 //   headline()  one forecast per weekly or monthly limit, under the rulers
-//   rulers(), ruler(): one budget ruler a limit, all alike; 5 hours first, then week or month
+//   rulers(), ruler(): one budget ruler per limit, grouped by subscription
 //   fit()       the layout for the dialog's size: charts side by side or tabbed, three lower
 //               columns or two, the year in one row or two, and the heights
 //   charts()    one column per limit (Claude, Codex, then Copilot's month), or one with a switch
@@ -116,9 +116,8 @@ const HEAD_H = 44;
 const HEADLINE_H = 64, STACKED_HEADLINE_H = 112, STACKED_NOTE_H = 52, HEADLINE_ROOM = 30;
 // A ruler: its name row, the bar, the ruler under it; the space between two.
 const NAME_H = 24, BAR_H = 20, TICKS_H = 14, RULER_GAP = 8;
-// Short limits come first, then the week or month. A section heading sits above each group.
-const SECTION_H = 29, FORECAST_CAPTION_H = 29, CODEX_CONTROLS_H = 22;
-// Limits of the same length share a row two by two while each ruler has PAIR_MIN px.
+const FORECAST_CAPTION_H = 29, CODEX_CONTROLS_H = 22;
+// Two limits share a row while each ruler has PAIR_MIN px.
 const PAIR_GAP = 36, PAIR_MIN = 520;
 const RULER_H = NAME_H + 3 + BAR_H + 3 + TICKS_H;
 // The chart row: a chart's least and most height, the gap between two charts, a chart's title.
@@ -499,7 +498,7 @@ export default class Usage extends View {
     this.sizes = {};        // each agent's chart size, px at zoom 1
     this.dims = null;       // the dialog's size, px at zoom 1 (fit())
     this.folds = {};        // the folded model groups and machines, by id: kept in the snapshot's file
-    this.rulerW = null;     // a ruler's bar width, px at zoom 1
+    this.rulerW = null;     // full row width, px at zoom 1
     this.links = new Map(); // project key → space id
     this.linkSig = null;
     this.paint = null;      // palette(): { key, colors }
@@ -542,6 +541,7 @@ export default class Usage extends View {
         if (!this.currentMode()) continue;
         if (c === "settings" || c === "providers") this.openSettings();
         else if (c === "names") this.flipNames();
+        else if (c === "emails") setShared(HIDE_CODEX_EMAILS, shared(HIDE_CODEX_EMAILS) !== true);
         else if (this.simple) {
           if (c === "refresh") this.refreshLimits(cx);
         } else if (c === "refresh") await this.collect(cx);
@@ -1080,9 +1080,8 @@ export default class Usage extends View {
   // project has the same one here as its space has in the sidebar.
   hidden() { return shared("names.hidden") === true; }
   flipNames() { setShared("names.hidden", !this.hidden()); }
-  // Codex emails stay visible until this toggle hides them. Hide names conceals them too.
+  // Hide names and the Emails preference in Subscriptions both apply to Codex addresses.
   emailsHidden() { return this.hidden() || shared(HIDE_CODEX_EMAILS) === true; }
-  flipEmails() { setShared(HIDE_CODEX_EMAILS, shared(HIDE_CODEX_EMAILS) !== true); }
   codexEmail(id) {
     if (!codexAccountRow(id) || this.emailsHidden()) return null;
     const acct = this.codexRowAcct(id);
@@ -1307,17 +1306,16 @@ export default class Usage extends View {
       if (b) rulers.push({ id: `codex-${x.windowMinutes}`, agent: "codex", week: false, name: `${displayName("codex", weeks.codex)} ${x.windowMinutes === 300 ? "5 hours" : dur(x.windowMinutes * 60_000)}`, plan: null, block: b, windowMs: x.windowMinutes * 60_000 });
     }
     const visible = id => prefs.hidden[id.startsWith("agy:") ? "agy" : id] !== true;
-    // Claude and a Codex account keep their five-hour row while no window runs (idleFive()), so that every
-    // account has one. The next window starts with the next reply. With no other limit left, the account
-    // waits for a reading.
+    // Keep a reported five-hour limit after it resets while another limit still runs.
     for (const agent of ids) {
       const five = 5 * HOUR_MS;
       if ((!codexAccountRow(agent) && agent !== "claude") || !(resets.get(agent) > wallTime) || rulers.some(r => r.agent === agent && r.windowMs === five)) continue;
       const week = weeks[agent]?.end > wallTime;
       const idle = [weeks[agent]?.fiveHour, ...(agent === "codex" ? slots.filter(x => x?.windowMinutes === 300) : [])]
         .filter(w => idleFive(agent, w, week, wallTime));
-      const ended = Math.max(0, ...idle.map(w => w?.resets ?? 0)) || null;
-      if (idle.length) rulers.push({ id: `${agent}-short`, agent, week: false, name: `${displayName(agent, weeks[agent])} 5 hours`, plan: null, block: { pct: 0, level: "ok" }, idle: true, ended, windowMs: five });
+      if (!idle.length) continue;
+      const ended = Math.max(...idle.map(w => w.resets));
+      rulers.push({ id: `${agent}-short`, agent, week: false, name: `${displayName(agent, weeks[agent])} 5 hours`, plan: null, block: { pct: 0, level: "ok" }, idle: true, ended, windowMs: five });
     }
     const displayed = rulers.filter(r => visible(r.agent));
     const waiting = ids.filter(id => visible(id) && resets.get(id) <= wallTime);
@@ -1441,34 +1439,47 @@ export default class Usage extends View {
     setShared(SIDEBAR_HIDDEN, withSidebarHidden(shared(SIDEBAR_HIDDEN), id, this.codexRowAcct(id), this.snap?.quotas ?? [], true));
   }
 
-  codexAccountControls(t, id) {
+  // Count each dashboard account once, including accounts waiting for a reading.
+  // A lone account can still need a sign-in or a way back into the sidebar.
+  codexActions(id) {
     if (!codexAccountRow(id)) return null;
-    const prefs = quotaPrefs(shared);
+    const { rulers, waiting } = this.reading();
     const acct = this.codexRowAcct(id), quotas = this.snap?.quotas ?? [];
-    const primary = this.primaryCodex() === id;
-    const hidden = sidebarHides(prefs.sidebarHidden, id, acct, quotas);
+    const other = key => key !== id && codexAccountRow(key) && (!acct || this.codexRowAcct(key) !== acct);
+    const multiple = rulers.some(r => other(r.agent)) || waiting.some(other);
+    const hidden = sidebarHides(quotaPrefs(shared).sidebarHidden, id, acct, quotas);
+    const signedIn = this.signedInCodex(id);
+    const switchable = !signedIn && acct && canSwitchTo(acct, quotas);
+    if (!multiple && !hidden && !switchable) return null;
+    return { multiple, hidden, signedIn, switchable };
+  }
+
+  codexAccountControls(t, id) {
+    const actions = this.codexActions(id);
+    if (!actions) return null;
+    const { multiple, hidden, signedIn, switchable } = actions;
+    const primary = multiple && this.primaryCodex() === id;
     const chip = (key, label, action, on = false) => C.control(t, key, (cx) => { cx.stop_propagation(); action(cx); }, {
       name: label, hover: (st) => st.bg(t.hover).text_color(t.foreground),
     }).flex_none().px(6).py(1).rounded(4).text_size(11).cursor_pointer()
       .text_color(on ? t.foreground : t.muted).bg(on ? t.raised : "#00000000")
       .child(label);
-    const signedIn = this.signedInCodex(id);
     const switching = this.switchBusy === id;
     const switchLabel = signedIn ? "Signed in" : switching ? "Switching…" : "Use this account";
     return h_flex().flex_none().gap(6).items_center()
-      .when(signedIn || Boolean(acct && canSwitchTo(acct, quotas)), (el) => el.child(chip(`usage-switch-${id}`, switchLabel, (cx) => {
+      .when(Boolean(switchable || (multiple && signedIn)), (el) => el.child(chip(`usage-switch-${id}`, switchLabel, (cx) => {
         if (!signedIn && !switching) cx.spawn(async (cx) => this.useCodexAccount(id, cx));
       }, signedIn).tooltip(signedIn ? "Codex is signed in to this account" : "Make this the Codex account on this computer")))
-      .child(chip(`usage-primary-${id}`, primary ? "Primary" : "Set primary", () => this.setCodexPrimary(id), primary))
-      .child(chip(`usage-sidebar-${id}`, hidden ? "Show in sidebar" : "Hide in sidebar",
-        () => hidden ? this.showInSidebar(id) : this.hideFromSidebar(id), hidden));
+      .when(multiple, el => el.child(chip(`usage-primary-${id}`, primary ? "Primary" : "Set primary", () => this.setCodexPrimary(id), primary)))
+      .when(multiple || hidden, el => el.child(chip(`usage-sidebar-${id}`, hidden ? "Show in sidebar" : "Hide in sidebar",
+        () => hidden ? this.showInSidebar(id) : this.hideFromSidebar(id), hidden)));
   }
 
   // The ruler of a Codex account that has its controls: its week, or its first one without a week.
   hasAccountControls(r) {
     if (!codexAccountRow(r.agent)) return false;
     const own = this.reading().rulers.filter((x) => x.agent === r.agent);
-    return r === (own.find((x) => x.week) ?? own[0]);
+    return r === (own.find((x) => x.week) ?? own[0]) && Boolean(this.codexActions(r.agent));
   }
 
   // How old Claude's reading is (or another agent's), in ms (null without one).
@@ -1514,11 +1525,10 @@ export default class Usage extends View {
     el.child(C.tool(t, "usage-settings-button", "Settings…", () => this.openSettings(), { icon: C.chrome("settings"), tip: "Agent Usage settings" }));
     const hidden = this.hidden(), names = hidden ? "Show names" : "Hide names";
     el.child(C.tool(t, "usage-names", names, () => this.flipNames(), { on: hidden, tip: names + " (H)", name: "Hide names" }));
-    const emailsOff = shared(HIDE_CODEX_EMAILS) === true, emails = emailsOff ? "Show emails" : "Hide emails";
-    el.child(C.tool(t, "usage-emails", emails, () => this.flipEmails(), { on: emailsOff || hidden, tip: emails, name: "Hide emails" }));
     const progress = this.waiting ? `waiting for ${this.waiting} ${this.waiting === 1 ? "machine" : "machines"}…` : "";
     const age = s ? `updated ${ago(s.at, now)}` : this.busy ? "reading…" : "";
-    el.child(div().text_size(LABEL).text_color(t.muted).child(this.partial ? `Partial · ${progress || "updating…"}` : progress || age))
+    const status = this.partial ? `Partial · ${progress || "updating…"}` : progress || age;
+    el.child(div().min_w(0).truncate().text_size(LABEL).text_color(t.muted).child(s ? `${status} · Local time, ${zone(now)}` : status))
       .child(C.icon(t, "usage-refresh", "mods/agent-usage/refresh.svg", "Refresh (R)", (cx) => { cx.spawn(async (cx) => this.collect(cx)); },
         { spin: this.busy, still: this.busy }).ml(-8));
     // Closes the dialog, as Escape does once no project filter is on.
@@ -1532,7 +1542,7 @@ export default class Usage extends View {
 
   headline(t, lay) {
     const rank = new Map();
-    for (const r of this.orderedRulers().longer) if (!rank.has(r.agent)) rank.set(r.agent, rank.size);
+    for (const group of this.rulerGroups()) rank.set(group[0].agent, rank.size);
     const notes = this.reading().verdicts.slice().sort((a, b) => (rank.get(a.agent) ?? 99) - (rank.get(b.agent) ?? 99));
     const row = (lay.stackNotes ? v_flex() : h_flex()).flex_none().min_h(Math.max(0, lay.headlineH - FORECAST_CAPTION_H))
       .px(PAD).pt(2).pb(12).gap(lay.stackNotes ? 8 : CHART_GAP)
@@ -1577,104 +1587,64 @@ export default class Usage extends View {
     }
     const W = this.rulerW;
     const half = W ? (W - PAIR_GAP) / 2 : null;
-    const paired = Boolean(half) && (half >= PAIR_MIN);
-    let drawn = 0;
-    for (const section of this.rulerSections(W)) {
-      el.child(h_flex().h(SECTION_H).flex_none().mt(drawn ? 8 : 2).px(2).pb(8).items_center().gap(10)
-        .child(div().flex_none().text_size(BODY).font_semibold().text_color(t.muted).child(section.title))
-        .child(div().flex_1().h(1).bg(t.border))
-        .when(!drawn, (d) => d.child(div().flex_none().text_size(LABEL).text_color(t.muted).child(`Local time, ${zone(Date.now())}`))));
-      section.rows.forEach((row, i) => {
-        const block = (r, width, quiet = false) => {
-          const col = v_flex().flex_none().child(this.ruler(t, r, width, quiet));
-          // Half-width Codex rows have no room for the account actions beside the percentage.
-          if (this.hasAccountControls(r)) col.child(this.codexAccountControls(t, r.agent).mt(4).h(CODEX_CONTROLS_H));
-          return col;
-        };
-        let line;
-        if (row.length === 1) line = block(row[0], paired ? half : W);
-        else {
-          // One reading's age is said once a row: Copilot Free's two balances come from one reading.
-          const said = (r) => (r.balance ? ago(r.balance.at, Date.now()) : null);
-          const once = said(row[0]) !== null && said(row[0]) === said(row[1]);
-          line = h_flex().flex_none().items_start()
-            .child(block(row[0], half))
-            .child(block(row[1], half, once).ml(PAIR_GAP - 1)); // the border of its control
-        }
-        el.child(line.when(i > 0 || drawn > 0, (d) => d.mt(RULER_GAP)));
-        drawn++;
-      });
-    }
+    const block = (r, width, quiet = false) => {
+      const col = v_flex().flex_none().child(this.ruler(t, r, width, quiet));
+      if (this.hasAccountControls(r)) col.child(this.codexAccountControls(t, r.agent).mt(4).h(CODEX_CONTROLS_H));
+      return col;
+    };
+    this.rulerRows(W).forEach(([first, second], i) => {
+      let line;
+      if (!second) line = block(first, W);
+      else {
+        // Copilot Free reports both balances together. Show their age once.
+        const now = Date.now();
+        const once = first.balance && second.balance && ago(first.balance.at, now) === ago(second.balance.at, now);
+        line = h_flex().flex_none().items_start()
+          .child(block(first, half))
+          .child(block(second, half, once).ml(PAIR_GAP - 1)); // the border of its control
+      }
+      el.child(line.when(i > 0, d => d.mt(RULER_GAP)));
+    });
     for (const agent of waiting) {
       el.child(this.quotaRow(t, agent, "Awaiting reading"));
-      if (codexAccountRow(agent)) el.child(this.codexAccountControls(t, agent).mt(4).h(CODEX_CONTROLS_H));
+      const controls = this.codexAccountControls(t, agent);
+      if (controls) el.child(controls.mt(4).h(CODEX_CONTROLS_H));
     }
     if (this.switchError) el.child(div().pt(6).text_size(BODY).text_color(t.ansi1).child(this.switchError));
     else if (this.switchNote) el.child(div().pt(6).text_size(BODY).text_color(t.muted).child(this.switchNote));
     return el;
   }
 
-  // Five-hour and other short limits first, then the week or month. Codex accounts stay together,
-  // as in the sidebar. Two rulers share a row while each has PAIR_MIN px.
-  shortLimit(r) {
-    return !r.week && !r.headline && !r.balance;
-  }
-
-  orderedRulers() {
-    const rulers = this.reading().rulers;
-    const agents = [];
-    for (const r of rulers) if (!agents.includes(r.agent)) agents.push(r.agent);
-    const first = agents.findIndex((id) => codexAccountRow(id));
-    if (first >= 0) {
-      const codex = agents.filter((id) => codexAccountRow(id));
-      const rest = agents.filter((id) => !codexAccountRow(id));
-      rest.splice(first, 0, ...codex);
-      agents.splice(0, agents.length, ...rest);
+  // Keep each subscription together, with saved Codex accounts beside the main one in the list.
+  rulerGroups() {
+    const groups = new Map();
+    for (const r of this.reading().rulers) {
+      if (!groups.has(r.agent)) groups.set(r.agent, []);
+      groups.get(r.agent).push(r);
     }
-    const rank = new Map(agents.map((id, i) => [id, i]));
-    const byAgent = (a, b) => (rank.get(a.agent) ?? 99) - (rank.get(b.agent) ?? 99) || rulers.indexOf(a) - rulers.indexOf(b);
-    return {
-      shorts: rulers.filter((r) => this.shortLimit(r)).sort(byAgent),
-      longer: rulers.filter((r) => !this.shortLimit(r)).sort(byAgent),
-    };
-  }
-
-  // Pair two rulers on a row. Two Codex accounts stay on one row; Chat stays with Completions.
-  pairRulers(list, step) {
-    if (step !== 2) return list.map((r) => [r]);
-    const pair = (items) => {
-      const rows = [];
-      const together = (i) => Boolean(items[i]?.balance && items[i + 1]?.balance) && items[i].agent === items[i + 1].agent;
-      for (let i = 0; i < items.length;) {
-        const n = together(i + 1) && !together(i) ? 1 : 2;
-        rows.push(items.slice(i, i + n));
-        i += n;
-      }
-      return rows;
-    };
-    const first = list.findIndex((r) => codexAccountRow(r.agent));
-    const codex = list.filter((r) => codexAccountRow(r.agent));
-    if (first < 0 || new Set(codex.map((r) => r.agent)).size < 2) return pair(list);
-    const before = list.slice(0, first);
-    const after = list.slice(first).filter((r) => !codexAccountRow(r.agent));
-    // An odd leftover before Codex can take the next odd leftover after it, without splitting Chat from Completions.
-    if (before.length % 2 === 1 && after.length % 2 === 1 && !after[0].balance) before.push(after.shift());
-    return [...pair(before), ...pair(codex), ...pair(after)];
-  }
-
-  rulerSections(W) {
-    const { shorts, longer } = this.orderedRulers();
-    const width = W ?? (this.dims?.width ?? 1280) - 2 * PAD;
-    const step = (width - PAIR_GAP) / 2 >= PAIR_MIN ? 2 : 1;
-    const onlyFive = shorts.every((r) => (r.windowMs ?? 5 * HOUR_MS) === 5 * HOUR_MS);
-    return [
-      shorts.length ? { title: onlyFive ? "5 hours" : "Short limits", rows: this.pairRulers(shorts, step) } : null,
-      longer.length ? { title: "Week and month", rows: this.pairRulers(longer, step) } : null,
-    ].filter(Boolean);
+    const ids = [...groups.keys()];
+    const first = ids.findIndex(codexAccountRow);
+    const order = ids.filter(id => !codexAccountRow(id));
+    if (first >= 0) order.splice(first, 0, ...ids.filter(codexAccountRow));
+    return order.map(id => groups.get(id));
   }
 
   rulerRows(W) {
-    return this.rulerSections(W).flatMap((section) => section.rows);
+    const width = W ?? (this.dims?.width ?? 1280) - 2 * PAD;
+    const step = (width - PAIR_GAP) / 2 >= PAIR_MIN ? 2 : 1;
+    const rows = [];
+    for (const group of this.rulerGroups()) {
+      // Short limits precede the week or month. Chat and Completions stay together.
+      const limits = group.filter(r => !r.balance);
+      limits.sort((a, b) => (a.windowMs ?? WEEK_MS) - (b.windowMs ?? WEEK_MS));
+      // With an extra short window, keep the longest short window beside the week.
+      if (step === 2 && limits.length > 2 && limits.length % 2) rows.push([limits.shift()]);
+      const balances = group.filter(r => r.balance);
+      for (const list of [limits, balances]) {
+        for (let i = 0; i < list.length; i += step) rows.push(list.slice(i, i + step));
+      }
+    }
+    return rows;
   }
 
   quotaRow(t, agent, text, label = displayName(agent, this.reading().weeks[agent])) {
@@ -1682,10 +1652,9 @@ export default class Usage extends View {
       .child(agentIcon(agent, 15)).child(label).child(div().text_color(t.muted).child(text));
   }
 
-  // No five-hour window runs: nothing is used until the account's next reply starts one. `ended`: when the
-  // last one did, null when the reading doesn't say.
+  // The account's last five-hour window ended at `ended`.
   idleRuler(t, r, W) {
-    const email = this.codexEmail(r.agent), reset = r.ended ? `reset ${stamp(r.ended)}` : "not running", next = "starts with the next reply";
+    const email = this.codexEmail(r.agent), reset = `reset ${stamp(r.ended)}`, next = "starts with the next reply";
     const row1 = h_flex().h(NAME_H).flex_none().gap(10).items_center().overflow_hidden().text_color(t.foreground)
       .when(Boolean(W), (d) => d.w(W))
       .child(h_flex().flex_none().gap(7).items_center().child(agentIcon(r.agent, 15))
@@ -1757,7 +1726,11 @@ export default class Usage extends View {
     const endWords = !out && !dryTime && p && !r.headline ? `ends at ${Math.round(p.projected)}%` : null;
     const hatchW = x(end) - x(b.pct);
     const dryInside = dryWords && hatchW >= textW(dryWords, LABEL) + 16;
-    const endInside = endWords && (W ?? 0) - x(end) >= textW(endWords, LABEL) + 10;
+    // Keep the pace marker clear of the projection label on a short bar.
+    const endWidth = endWords ? textW(endWords, LABEL) + 10 : 0;
+    const marker = x(b.even);
+    const endLeft = marker > x(end) && marker < x(end) + endWidth ? marker : x(end);
+    const endInside = endWords && (W ?? 0) - endLeft >= endWidth;
     if (dryWords && !dryInside) row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : tone).child(dryWords));
     if (endWords && !endInside && W) row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(t.muted).child(endWords));
     const until = `${out ? "until" : "resets"} ${stamp(b.resets)}`;
@@ -1820,11 +1793,11 @@ export default class Usage extends View {
       }
     }
     if (endInside) {
-      bar.child(div().absolute().left(x(end) + 6).top(0).h(BAR_H).flex().items_center()
+      bar.child(div().absolute().left(endLeft + 6).top(0).h(BAR_H).flex().items_center()
         .text_size(LABEL).text_color(t.muted).whitespace_nowrap().child(endWords));
     }
     // Where today is: the even pace.
-    bar.child(div().absolute().left(x(b.even) - 1).top(-3).w(2).h(BAR_H + 6).bg(dim ? t.dim : t.foreground));
+    bar.child(div().absolute().left(marker - 1).top(-3).w(2).h(BAR_H + 6).bg(dim ? t.dim : t.foreground));
     // The hovered segment's chip, above the bar.
     if (this.hoverRuler === r.id && this.hoverProject && r.week) {
       const k = this.hoverProject;
@@ -1985,7 +1958,7 @@ export default class Usage extends View {
     const list = this.weekly();
     const shown = lay.wide ? list : [list.includes(this.focused()) ? this.focused() : list[0]];
     const tabs = !lay.wide && list.length > 1;
-    shown.forEach((agent, i) => row.child(this.column(t, agent, lay, tabs, i === shown.length - 1)));
+    for (const agent of shown) row.child(this.column(t, agent, lay, tabs));
     const activity = h_flex().flex_none().gap(CHART_GAP).items_start();
     for (const [agent, span] of activityColumns(shown)) {
       // Include the gaps between the charts this list covers.
@@ -1994,19 +1967,10 @@ export default class Usage extends View {
     return v_flex().flex_none().mt(14).mb(12).px(PAD).child(row).child(activity);
   }
 
-  // The last chart carries the note on breaks.
-  column(t, agent, lay, tabs, last) {
-    const title = h_flex().flex_none().h(tabs ? SEGMENTED_H : CHART_TITLE).mb(6).gap(8).items_center()
+  column(t, agent, lay, tabs) {
+    const title = h_flex().flex_none().h(tabs ? SEGMENTED_H : CHART_TITLE).mb(6).items_center()
       .child(tabs ? this.switcher(t) : h_flex().min_w(0).gap(7).items_center().text_size(BODY).font_semibold()
-        .child(agentIcon(agent, 14)).child(div().min_w(0).truncate().child(windowName(agent, this.reading().weeks[agent]))))
-      .child(div().flex_1());
-    if (last) {
-      const w = this.reading().weeks[agent];
-      const hint = w.scheduleKey ? "Shaded hours are breaks" : "shaded: 00–08, not counted";
-      if (w.even.some((point, i) => i && point[1] === w.even[i - 1][1])) {
-        title.child(div().text_size(LABEL).text_color(t.dim).whitespace_nowrap().child(hint));
-      }
-    }
+        .child(agentIcon(agent, 14)).child(div().min_w(0).truncate().child(windowName(agent, this.reading().weeks[agent]))));
     return v_flex().flex_1().min_w(0)
       .child(title)
       .child(this.week(t, agent, lay.chart));
@@ -2901,11 +2865,11 @@ export default class Usage extends View {
   fit(rv) {
     const W = this.dims?.width ?? 1280, H = this.dims?.height ?? 1040;
     const clamp = (v, a, b) => Math.max(a, Math.min(b, Math.round(v)));
-    const sections = this.rulerSections(W - 2 * PAD);
-    const n = sections.reduce((sum, section) => sum + section.rows.length, 0);
-    const waitingH = this.reading().waiting.reduce((sum, id) => sum + NAME_H + (codexAccountRow(id) ? CODEX_CONTROLS_H + 4 : 0), 0);
-    const codexRows = sections.reduce((sum, section) => sum + section.rows.filter((row) => row.some((r) => this.hasAccountControls(r))).length, 0);
-    const rulersH = n ? n * RULER_H + (n - 1) * RULER_GAP + sections.length * (SECTION_H + 2) + Math.max(0, sections.length - 1) * 8 + codexRows * (CODEX_CONTROLS_H + 4) + waitingH : waitingH || NAME_H + 12;
+    const rows = this.rulerRows(W - 2 * PAD);
+    const n = rows.length;
+    const waitingH = this.reading().waiting.reduce((sum, id) => sum + NAME_H + (this.codexActions(id) ? CODEX_CONTROLS_H + 4 : 0), 0);
+    const codexRows = rows.filter(row => row.some(r => this.hasAccountControls(r))).length;
+    const rulersH = n ? n * RULER_H + (n - 1) * RULER_GAP + codexRows * (CODEX_CONTROLS_H + 4) + waitingH : waitingH || NAME_H + 12;
     const earlier = this.earlierGroups().length + this.earlierMonths().length > 0;
     const yearOne = W >= YEAR_ONE_ROW;
     const inner = W - 2 * PAD;

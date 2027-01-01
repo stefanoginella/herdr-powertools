@@ -306,7 +306,7 @@ s_usage() {
   h layout.show '{"id":"sidebar"}'; widget_grown
   # Let the dashboard save its first scan. Fold the model groups in that snapshot
   # so every agent's logo and total fit above Machines.
-  zoom 1.025; usage_open; h overlay.close; nap 0.8
+  zoom 0.98; usage_open; h overlay.close; nap 0.8
   py - "$HOME/.local/state/herdr-usage/view.json" <<'P' || exit 1
 import json, sys
 path = sys.argv[1]

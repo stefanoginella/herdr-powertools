@@ -718,22 +718,27 @@ export default class Glance {
       .when(tickH > 0 && x.even != null, (d) => d.child(div().absolute().left(`${Math.max(0, Math.min(100, x.even))}%`).top(-1).w(2).h(h + 2).ml(-1).rounded(1).bg(x.old ? t.dim : t.foreground)));
   }
 
-  figures(t, x, width, compact = false) {
-    if (compact) {
-      return div().w(38).flex_none().text_right().whitespace_nowrap().font_family(MONO()).text_size(12).font_semibold()
-        .text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`);
-    }
-    const pad = (n) => String(n).padStart(2, " ");
-    const shortPct = x.fivePct ?? x.shortPct;
-    const shortUnit = x.fivePct != null ? "5h" : x.shortUnit;
-    const five = shortPct != null ? `${pad(shortPct)}% ${shortUnit}`
-      : x.weekPct != null && x.monthPct != null ? `${pad(x.monthPct)}% M` : "     ";
-    const rest = x.weekPct != null ? `${pad(x.weekPct)}% W`
-      : x.monthPct != null ? `${pad(x.monthPct)}% M`
-      : shortPct == null ? (x.figures ?? `${x.pct}%`) : "    ";
-    const text = shortPct != null || x.weekPct != null || x.monthPct != null ? `${five} ${rest}` : rest;
-    return div().w(width < 240 ? 96 : 100).flex_none().text_right().whitespace_nowrap().font_family(MONO()).text_size(12).font_semibold()
-      .text_color(x.old ? t.dim : t.foreground).child(text);
+  // Share one width across the bars. Reserve a second column only when a row shows two limits.
+  figureLayout(rows, compact) {
+    const readings = rows.filter(x => !x.reset && !x.login);
+    if (compact) return { width: 38, text: x => `${x.pct}%` };
+    const paired = readings.some(x => x.weekPct != null && (x.fivePct ?? x.shortPct ?? x.monthPct) != null);
+    const rightWidth = readings.some(x => x.weekPct >= 100 || x.monthPct >= 100) ? 6 : 5;
+    const text = x => {
+      const short = x.fivePct ?? x.shortPct;
+      const month = x.monthPct != null ? `${x.monthPct}% M` : "";
+      const week = x.weekPct != null ? `${x.weekPct}% W` : "";
+      const left = short != null ? `${short}% ${x.fivePct != null ? "5h" : x.shortUnit}` : week ? month : "";
+      if (paired && left) return `${left} ${week.padStart(rightWidth)}`;
+      return left || week || month || `${x.pct}%`;
+    };
+    // Allow eight pixels per character in the configured 12 px terminal font.
+    return { width: 8 * Math.max(5, ...readings.map(x => text(x).length)), text };
+  }
+
+  figures(t, x, layout) {
+    return div().w(layout.width).flex_none().text_right().whitespace_nowrap().font_family(MONO()).text_size(12).font_semibold()
+      .text_color(x.old ? t.dim : t.foreground).child(layout.text(x));
   }
 
   tip(x) {
@@ -769,6 +774,7 @@ export default class Glance {
         cx.notify();
       });
     const compact = Number.isFinite(width) && width < 220;
+    const figures = this.figureLayout(rows, compact);
     if (rows.length === 1) {
       const x = rows[0];
       const row = preview(v_flex().gap(4), x);
@@ -776,7 +782,7 @@ export default class Glance {
         .child(agentIcon(x.agent, 12))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.weekly ? `${x.label} week` : x.month ? `${x.label} month` : x.label))
         .when(Boolean(x.login), (d) => d.child(this.loginButton(t)))
-        .when(!x.reset && !x.login, (d) => d.child(this.figures(t, x, width, compact))));
+        .when(!x.reset && !x.login, (d) => d.child(this.figures(t, x, figures))));
       if (!x.reset && !x.login) row.child(this.track(t, x, 6, 8));
       el.child(row);
     } else {
@@ -786,7 +792,7 @@ export default class Glance {
       const avail = Number.isFinite(width) ? Math.max(0, width - 32) : Infinity;
       const longest = Math.max(...rows.map((x) => x.label.length));
       const gap = width < 240 ? 6 : 10;
-      const figuresW = compact ? 38 : width < 240 ? 96 : 100;
+      const figuresW = figures.width;
       const barMin = compact ? 28 : 24;
       const wantName = Math.max(width < 210 ? 56 : 68, 17 + Math.ceil(longest * 11.5 * 0.5));
       const nameCap = Number.isFinite(avail) ? Math.max(0, Math.min(Math.round(avail * (compact ? 0.42 : 0.36)), avail - figuresW - gap * 2 - barMin)) : 80;
@@ -801,7 +807,7 @@ export default class Glance {
           .when(Boolean(x.reset), (d) => d.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(x.words)))
           .when(Boolean(x.login), (d) => d.child(div().flex_1()).child(this.loginButton(t)))
           .when(!x.reset && !x.login, (d) => d.child(this.track(t, x, 6, 8, barW)))
-          .when(!x.reset && !x.login, (d) => d.child(this.figures(t, x, width, compact)));
+          .when(!x.reset && !x.login, (d) => d.child(this.figures(t, x, figures)));
         list.child(row);
       }
       if (list !== el) el.child(list);

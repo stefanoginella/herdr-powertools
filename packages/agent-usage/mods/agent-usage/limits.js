@@ -339,11 +339,9 @@ function besideCodex(rows) {
   return grouped;
 }
 
-// Whether an account's five-hour window is known not to run: nothing is used until its next reply starts one.
-// Of a Codex account, one that has ended. Claude Code leaves the window out while none runs, so beside a live
-// week (`week`) none at all says the same.
+// Only a reported five-hour window can be idle. Some Claude plans have a weekly limit alone.
 export function idleFive(id, five, week, now) {
-  if (five?.pct == null) return id === "claude" && !five && week;
+  if (five?.pct == null) return false;
   return (id === "claude" ? week : codexAccountRow(id)) && (five.windowMs ?? 5 * HOUR_MS) === 5 * HOUR_MS && five.resets > 0 && five.resets <= now;
 }
 

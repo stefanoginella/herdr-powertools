@@ -939,6 +939,29 @@ test("a cancelled poll that ends late leaves the login a newer poll found", asyn
   assert.equal(mod.codexLoginAcct, acctB);
 });
 
+test("the sidebar reserves a second column only when a visible row needs it", () => {
+  const { mod } = widget({});
+  const weekly = { weekPct: 68, pct: 68 }, small = { weekPct: 6, pct: 6 };
+  const monthly = { monthPct: 100 }, short = { fivePct: 0 };
+  const both = { ...weekly, fivePct: 0 };
+  const single = mod.figureLayout([weekly, small, { ...both, reset: true }, { login: true }], false);
+  assert.equal(single.width, 40);
+  assert.equal(single.text(weekly), "68% W");
+  assert.equal(single.text(small), "6% W");
+  assert.equal(mod.figureLayout([monthly, weekly], false).width, 48);
+  assert.equal(mod.figureLayout([short, weekly], false).text(short), "0% 5h");
+  const pair = mod.figureLayout([both, small, short], false);
+  assert.equal(pair.text(both), "0% 5h 68% W");
+  assert.equal(pair.text(small), "6% W");
+  assert.equal(pair.text(short).length, pair.text(both).length);
+  const full = { monthPct: 100, weekPct: 100 };
+  const mixed = mod.figureLayout([full, both], false);
+  assert.equal(mixed.text(full), "100% M 100% W");
+  assert.equal(mixed.text(both), "0% 5h  68% W");
+  assert.ok(mixed.width >= 100);
+  assert.equal(mod.figureLayout([both], true).text(both), "68%");
+});
+
 test("rail shows only urgent percentage while tooltip keeps both window figures, and narrow rows stay within width", () => {
   const now = Date.now(), resets = now + WEEK_MS;
   const rows = [
@@ -988,7 +1011,7 @@ test("rail shows only urgent percentage while tooltip keeps both window figures,
 
   // Narrow expanded sidebar widths (160 px and 200 px) never exceed width - 32.
   const t = new Proxy({}, { get: (_, k) => String(k) });
-  for (const w of [160, 200, 220, 260]) {
+  for (const w of [160, 200, 220, 260, 340]) {
     width = w;
     const tree = mod.side(t, rows, w);
     const findRow = (n) => {
@@ -1007,5 +1030,12 @@ test("rail shows only urgent percentage while tooltip keeps both window figures,
     // Normal sidebar figures use 12 px.
     const figNode = rowNode.calls.filter(c => c[0] === "child").at(-1)[1];
     assert.equal(figNode.calls.find(c => c[0] === "text_size")?.[1], 12);
+    if (w === 340) {
+      const single = rows.map(x => ({ ...x, fivePct: null, figures: `${x.weekPct}% W` }));
+      const row = findRow(mod.side(t, single, w));
+      const widths = row.calls.filter(c => c[0] === "child").map(c => c[1].calls.find(x => x[0] === "w")[1]);
+      assert.equal(widths[2], 40);
+      assert.equal(widths[1] - childWidths[1], childWidths[2] - widths[2]);
+    }
   }
 });

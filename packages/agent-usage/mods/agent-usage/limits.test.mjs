@@ -328,11 +328,13 @@ test("a Codex account keeps its five-hour figure after that window has ended, as
   assert.deepEqual(rows(null, { week }), ["25% W", "0% 5h, 40% W"]);
 });
 
-test("Claude's five-hour figure is 0% while no window runs, also when its reading leaves the window out", () => {
+test("Claude shows a five-hour figure only for a reported window", () => {
   const week = { pct: 25, resets, at: now }, five = (fiveHour, more) => L.widgetRows({ ...week, fiveHour, ...more }, null, now).map(r => r.figures);
   assert.deepEqual(five({ pct: 60, resets: now + H }), ["60% 5h, 25% W"]);
   assert.deepEqual(five({ pct: 60, resets: now - H }), ["0% 5h, 25% W"]);
-  assert.deepEqual(five(null), ["0% 5h, 25% W"]);
+  assert.deepEqual(five({ pct: 0, resets: now + H }), ["0% 5h, 25% W"]);
+  assert.deepEqual(five(null), ["25% W"]);
+  assert.deepEqual(five(undefined), ["25% W"]);
   // Without a live week nothing is known: the account waits for a reading.
   assert.deepEqual(L.widgetRows({ ...week, resets: now - H, fiveHour: null }, null, now).map(r => r.words), ["Awaiting reading"]);
   assert.equal(L.idleFive("agy:gemini", null, true, now), false);

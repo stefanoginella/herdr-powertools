@@ -209,19 +209,30 @@ test("a joined week ends at the earlier reset: the built-in trail stays in the c
   assert.deepEqual([next.time, next.view.pct, next.view.end, next.view.source], [now + HOUR_MS, 59, now + 2 * HOUR_MS, "Cache"]);
 });
 
-test("Claude keeps its five-hour row while no window runs", () => {
+test("Claude pairs a reported five-hour limit with its week and leaves a lone week alone", () => {
   const week = { pct: 59, resets: now + 24 * HOUR_MS }, over = now - HOUR_MS;
-  const row = fiveHour => {
+  const rows = (fiveHour, width = 1200) => {
     const mod = panel({}), data = { rows: [], claude: { at: now, week, fiveHour } };
     mod.snap = JSON.parse(JSON.stringify({ at: now, weeks: { claude: reduce.weekView(data, now) } }));
-    const five = mod.reading().rulers.filter(r => r.windowMs === 5 * HOUR_MS);
-    assert.equal(five.length, 1);
-    return [five[0].block.pct, Boolean(five[0].idle), five[0].ended ?? null];
+    return Array.from(mod.rulerRows(width), row => Array.from(row, r => [r.id, r.block.pct, r.ended ?? null]));
   };
-  assert.deepEqual(row({ pct: 4, resets: now + HOUR_MS }), [4, false, null]);
-  assert.deepEqual(row({ pct: 88, resets: over }), [0, true, over]);
-  // Claude Code leaves the window out of its statusline while none runs.
-  assert.deepEqual(row(null), [0, true, null]);
+  const live = { pct: 4, resets: now + HOUR_MS }, weekly = ["claude-week", 59, null];
+  assert.deepEqual(rows(live), [[["claude-short", 4, null], weekly]]);
+  assert.deepEqual(rows(live, 900), [[["claude-short", 4, null]], [weekly]]);
+  assert.deepEqual(rows({ pct: 88, resets: over }), [[["claude-short", 0, over], weekly]]);
+  assert.deepEqual(rows(null), [[weekly]]);
+});
+
+test("each Claude subscription keeps its own pair alongside other agents and short-only readings", () => {
+  const mod = panel({});
+  const week = agent => ({ agent, week: true, id: agent + "-week" });
+  const five = agent => ({ agent, windowMs: 5 * HOUR_MS, id: agent + "-short" });
+  const work = "q:claude:pi:work", other = "q:claude:pi:other";
+  mod.reading = () => ({ rulers: [week("claude"), week("codex"), week(work), five(work), five("claude"), five(other)] });
+  assert.deepEqual(Array.from(mod.rulerRows(1200), row => Array.from(row, r => r.id)), [
+    ["claude-short", "claude-week"], ["codex-week"],
+    [work + "-short", work + "-week"], [other + "-short"],
+  ]);
 });
 
 test("a linked reading of another window starts that window, with the projects since its start", () => {
@@ -382,20 +393,20 @@ test("online permissions are independent, revocable and gated by the agent on ev
 test("a Codex account keeps its five-hour row after that window has ended", async () => {
   const acctA = acct(1), acctB = acct(2), week = { pct: 25, resets }, ended = now - HOUR_MS;
   const saved = (account, acct, more) => ({ v: 1, source: "vscode", provider: "codex", account, label: "Codex · " + account, acct, at: now - 2 * HOUR_MS, week, ...more });
-  const shorts = async (codex, ...quotas) => {
+  const rows = async (codex, ...quotas) => {
     const doc = { rows: [], quotas, codexLogin: { acct: acctA, since: null }, limits: { codex: { at: now, acct: acctA, week: { ...week, trail: [[now, 25]], samples: [[now, 25]] }, ...codex } } };
     const mod = panel({}, { checking: () => false, settings: () => ({}), sh: async () => ({ code: 0, stdout: JSON.stringify(doc) }), exec: async () => ({ code: 0, stdout: JSON.stringify(doc) }) });
     await mod.collect(events().cx);
-    const section = mod.rulerSections(1200)[0];
-    return section.title !== "5 hours" ? null : Array.from(section.rows, row => Array.from(row, r => [r.agent, r.block.pct, r.ended ?? null]));
+    return Array.from(mod.rulerRows(1200), row => Array.from(row, r => [r.agent, r.block.pct, r.ended ?? null]));
   };
   const live = { primary: { pct: 60, windowMinutes: 300, resets: now + HOUR_MS } }, over = { primary: { pct: 60, windowMinutes: 300, resets: ended } };
   const b = saved("work", acctB, { fiveHour: { pct: 88, resets: ended } }), id = quotaId(b);
-  assert.deepEqual(await shorts(live, b), [[["codex", 60, null], [id, 0, ended]]]);
-  assert.deepEqual(await shorts(over, b), [[["codex", 0, ended], [id, 0, ended]]]);
-  // One that never had a five-hour window has no row for it, and one with nothing left waits for a reading.
-  assert.deepEqual(await shorts(live, saved("work", acctB)), [[["codex", 60, null]]]);
-  assert.deepEqual(await shorts(live, saved("work", acctB, { week: { pct: 25, resets: ended }, fiveHour: { pct: 88, resets: ended } })), [[["codex", 60, null]]]);
+  const mainWeek = ["codex", 25, null], otherWeek = [id, 25, null];
+  assert.deepEqual(await rows(live, b), [[["codex", 60, null], mainWeek], [[id, 0, ended], otherWeek]]);
+  assert.deepEqual(await rows(over, b), [[["codex", 0, ended], mainWeek], [[id, 0, ended], otherWeek]]);
+  // An account without a short reading has its week alone. An expired account waits for a reading.
+  assert.deepEqual(await rows(live, saved("work", acctB)), [[["codex", 60, null], mainWeek], [otherWeek]]);
+  assert.deepEqual(await rows(live, saved("work", acctB, { week: { pct: 25, resets: ended }, fiveHour: { pct: 88, resets: ended } })), [[["codex", 60, null], mainWeek]]);
 });
 
 test("a saved account marked Primary is the chart's while the signed-in one has no reading", async () => {
@@ -2146,7 +2157,7 @@ test("withCodexLogin seeds absent readings but never stamps an existing anonymou
   assert.deepEqual(separate.map(r => [r.id, r.week.pct]), [["codex", 80], [quotaId(savedA), 10]]);
 });
 
-test("Settings separates local codexLogin from remote quota acct, honors Hide emails, switches in WSL, and updates controls on switch", async () => {
+test("Settings separates local codexLogin from remote quota acct, honors the Emails preference, switches in WSL, and updates controls on switch", async () => {
   const acctA = acct(1), acctB = acct(2);
   const qA = { v: 1, source: "vscode", provider: "codex", account: "personal-111111", label: "Codex · Personal", email: "personal@example.com", acct: acctA, at: now, week: { pct: 10, resets } };
   const qB = { v: 1, source: "vscode", provider: "codex", account: "work-222222", label: "Codex · Work", email: "work@example.com", acct: acctB, at: now, week: { pct: 40, resets } };
@@ -2222,6 +2233,39 @@ test("Settings separates local codexLogin from remote quota acct, honors Hide em
   assert.equal(subscriptions.settingsSources(key => late[key]).codexLogin, acctB);
 });
 
+test("one Codex account only offers actions to sign in or restore its sidebar row", async () => {
+  const a = acct(1), week = { pct: 25, resets };
+  const saved = { v: 1, source: "vscode", provider: "codex", account: "work", acct: a, at: now, week };
+  const doc = { rows: [], quotas: [saved], codexLogin: { acct: a, since: null },
+    limits: { codex: { at: now, acct: a, week, primary: { pct: 12, windowMinutes: 300, resets: now + HOUR_MS } } } };
+  const state = {}, labels = [];
+  const node = new Proxy({}, { get: (_, k) => (...args) => {
+    if (k === "when" && args[0]) args[1](node);
+    return node;
+  } });
+  const mod = panel(state, { exec: async () => ({ code: 0, stdout: JSON.stringify(doc) }), h_flex: () => node,
+    C: { control: (_t, _id, _action, options) => { labels.push(options.name); return node; } } });
+  const controls = () => {
+    labels.length = 0;
+    mod.codexAccountControls({}, "codex");
+    return [...labels];
+  };
+  await mod.collect(events().cx);
+  assert.equal(mod.reading().rulers.length, 2);
+  assert.equal(mod.reading().rulers.some(r => mod.hasAccountControls(r)), false);
+  assert.deepEqual(controls(), []);
+  mod.hideFromSidebar("codex");
+  assert.deepEqual(controls(), ["Show in sidebar"]);
+  assert.deepEqual(Array.from(mod.reading().rulers.filter(r => mod.hasAccountControls(r)), r => r.id), ["codex-week"]);
+  mod.localCodexLogin = () => null;
+  assert.deepEqual(controls(), ["Use this account", "Show in sidebar"]);
+  mod.showInSidebar("codex");
+  assert.deepEqual(controls(), ["Use this account"]);
+  doc.quotas = [];
+  await mod.collect(events().cx);
+  assert.deepEqual(controls(), []);
+});
+
 test("a Codex row has its controls without a week, while it waits, and offers only a switch that can work", async () => {
   const acctA = acct(1), acctB = acct(2), acctC = acct(3);
   const saved = (account, a, windows) => ({ v: 1, source: "vscode", provider: "codex", account, label: "Codex · " + account, acct: a, at: now, ...windows });
@@ -2244,15 +2288,22 @@ test("a Codex row has its controls without a week, while it waits, and offers on
   assert.notEqual(chips(quotaId(omp)), "Use this account");
 });
 
-test("ruler pairs keep two Codex accounts together, and Copilot's Chat with its Completions", () => {
-  const mod = panel({}), balance = {};
-  const ruler = (agent, more) => ({ agent, ...more }), claude = ruler("claude"), codex = ruler("codex"), work = ruler("q:codex:vscode:work"), mistral = ruler("mistral");
-  const chat = ruler("copilot", { balance }), completions = ruler("copilot", { balance });
-  const pairs = list => Array.from(mod.pairRulers(list, 2), row => Array.from(row, r => list.indexOf(r)));
-  assert.deepEqual(pairs([claude, codex, work, chat, completions, mistral]), [[0], [1, 2], [3, 4], [5]]);
-  assert.deepEqual(pairs([claude, codex, work, mistral]), [[0, 3], [1, 2]]);
-  assert.deepEqual(pairs([claude, chat, completions]), [[0], [1, 2]]);
-  assert.deepEqual(pairs([claude, codex, chat, completions]), [[0, 1], [2, 3]]);
+test("each subscription has its own rows and Copilot Free balances stay together", () => {
+  const mod = panel({});
+  const week = agent => ({ agent, week: true, id: agent + "-week" });
+  const short = hours => ({ agent: "codex", windowMs: hours * HOUR_MS, id: hours + "h" });
+  const work = "q:codex:vscode:work";
+  const month = { agent: "copilot", week: true, id: "month" };
+  const chat = { agent: "copilot", balance: {}, id: "chat" };
+  const completions = { agent: "copilot", balance: {}, id: "completions" };
+  const rulers = [week("claude"), week("codex"), month, week(work), short(6), chat, completions];
+  mod.reading = () => ({ rulers });
+  const rows = width => Array.from(mod.rulerRows(width), row => Array.from(row, r => r.id));
+  const wide = [["claude-week"], ["6h", "codex-week"], [work + "-week"], ["month"], ["chat", "completions"]];
+  assert.deepEqual(rows(1076), wide);
+  assert.deepEqual(rows(1075), wide.flat().map(id => [id]));
+  rulers.push(short(1));
+  assert.deepEqual(rows(1200), [wide[0], ["1h"], ...wide.slice(1)]);
 });
 
 test("dashboard Hide names immediately masks saved Codex account labels and switch keeps readings separate from local login", async () => {
