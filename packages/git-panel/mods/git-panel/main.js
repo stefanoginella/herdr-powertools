@@ -6,6 +6,8 @@
 //               something in it moved (`stamp`)
 //   graph()     the list of commits; cell() draws one row's lines; near its end (nearEnd())
 //               the next page of the log is read by itself (loadMore())
+//   search()    the field of the graph: finds commits by their message or their ID in the whole
+//               history (commit-search.js), and shows them in the graph's place (listing)
 //   refs()      the other view: branches, stashes, remotes and tags in sections (refs.js
 //               orders, filters and caps them), with a filter above and buttons on a row
 //   detail()    what is selected: the uncommitted files, a commit's, a stash's, or what
@@ -22,6 +24,7 @@ import { v_flex, h_flex, TextareaState, Textarea, InputState, ScrollHandle, Scro
 import { spaces, panes, focused, exec, pickFiles, readTextFile, watchFolder, theme, settings, props, openOverlay, nextCommand, run, shared, setShared, layout, checking, keys, window as app } from "herdr";
 import Menu, { any, height } from "./menu.js";
 import Naming from "./naming.js";
+import { findCommits } from "./commit-search.js";
 import BranchPicker, { missingUpstreamBadge } from "./review-base.js";
 import Confirm from "./confirm.js";
 import Failure from "./failure.js";
@@ -59,6 +62,9 @@ const ROW = 26, LANE = 12, PAD = 9, LANES = 9;
 const AVATAR = 16, AGO = 30;
 // About the room a Refs row's buttons take: one with a word on it, and the menu's.
 const ACTS = 100;
+// The row of the branch, about: what it takes without the branch's name and the field, what
+// "Upstream missing" takes, and the least the field needs to show what it is for.
+const HEAD_KEPT = 190, HEAD_GONE = 95, FINDER_LEAST = 230;
 // The key of the row for what is not committed yet.
 const WORK = "WORK";
 // Commits read at first, and more with each "Load more".
@@ -77,6 +83,8 @@ const HUB_EVERY = 60000, HUB_RUNNING = 15000, HUB_AGAIN = 600000;
 const NOTE_FOR = 5000;
 // While an arrow key is held in the graph, a commit is read once the key has stayed on it this long.
 const PASSING = 150;
+// How long the search field is left alone before Git is asked: a word is not searched at each letter.
+const SEARCH_AFTER = 250;
 // What `error` says when nothing failed: there is only no repository to show.
 const NO_FOLDER = "No folder", NO_REPO = "Not a Git repository";
 // How deep repositories are looked for under the pane's folder, and how long what was found is
@@ -271,6 +279,10 @@ export default class GitPanel extends View {
     this.find.on("change", (_e, cx) => { this.query = this.find.value(); this.all = {}; cx.notify(); });
     this.given = typeof p?.filter === "string" ? p.filter : "";
     this.filter(this.given);
+    this.seek = InputState.new({ placeholder: "Search commits by message or ID" });
+    this.seek.on("change", (_e, cx) => { this.search(this.seek.value(), cx); cx.notify(); });
+    this.seek.on("submit", (_e, cx) => { this.enter(); cx.notify(); });
+    this.term = "";
     this.reset();
     if (typeof p?.hot === "string") this.hot = p.hot;
     if (checking()) return;
@@ -371,7 +383,13 @@ export default class GitPanel extends View {
     this.merged = new Map();
     this.stats = { staged: {}, unstaged: {} };
     this.commits = []; this.rows = []; this.width = 1; this.index = new Map(); this.pills = new Map();
-    this.limit = PAGE; this.more = false; this.paged = null; this.stamp = null;
+    // What the search found, and the commits it knows that the graph may not have read. What is typed
+    // stays, and read() searches again.
+    this.hits = null; this.known = new Map(); this.looking = false; this.entering = false;
+    this.lookTurn = (this.lookTurn ?? 0) + 1;
+    // The comparisons that pair() had the wrong way round, as `from..to`.
+    this.turned = new Set();
+    this.limit = PAGE; this.more = false; this.paged = null; this.stamp = null; this.reaching = null;
     this.sel = null; this.details = new Map(); this.empty = null; this.offer = null; this.wanted = null;
     this.job = null;
     this.error = null; this.note = null; this.busy = null; this.stale = true; this.last = 0;
@@ -505,7 +523,7 @@ export default class GitPanel extends View {
     // `reset()`: that runs for every other folder of the same repository too, and a `cd` in a
     // terminal would empty what was typed. A test window's filter (`given`) comes back.
     const listed = this.draftId(on, at.root, repo);
-    if (listed !== this.listed) { this.listed = listed; this.filter(this.given ?? ""); }
+    if (listed !== this.listed) { this.listed = listed; this.filter(this.given ?? ""); if (this.term) this.endSearch(); }
     this.root = at.root; this.on = on; this.common = at.common; this.state = at.state; this.error = null;
     this.repo = repo; this.places = places;
     this.showDraft(listed);
@@ -523,17 +541,20 @@ export default class GitPanel extends View {
       this.merged = merged?.code === 0 ? git.parseMerged(merged.stdout) : new Map();
       this.history(log.code === 0 ? git.parseLog(log.stdout) : [], dirty, limit);
       this.stamp = stamp;
+      if (this.term) this.spawn(async (cx) => { if (this.term) this.look(cx); });
     }
     // What was selected may be gone: a commit rewritten, the last change committed.
     if (this.offer && this.offer.branch !== st.branch) this.offer = null;
     if (this.sel?.kind === "work" && !dirty && !this.offer) this.sel = null;
     // Of two commits compared, the one still there stays selected by itself.
-    if (this.sel?.kind === "commit" && this.sel.other && !this.index.has(this.sel.other)) this.sel = { kind: "commit", sha: this.sel.sha };
-    if (this.sel?.kind === "commit" && !this.index.has(this.sel.sha)) this.sel = this.sel.other ? { kind: "commit", sha: this.sel.other } : null;
+    if (this.sel?.kind === "commit" && this.sel.other && !this.commitAt(this.sel.other)) this.sel = { kind: "commit", sha: this.sel.sha };
+    if (this.sel?.kind === "commit" && !this.commitAt(this.sel.sha)) this.sel = this.sel.other ? { kind: "commit", sha: this.sel.other } : null;
     if (this.sel?.kind === "stash" && !this.stashes.some((s) => s.sha === this.sel.sha)) this.sel = null;
     if (!this.sel) this.sel = dirty ? { kind: "work" } : st.oid && this.index.has(st.oid) ? { kind: "commit", sha: st.oid } : null;
     if (this.sel?.kind === "commit") this.load(this.sel.sha);
     this.between();
+    const row = this.reaching && this.reaching === this.sel && !this.term ? this.graphAt() : undefined;
+    if (row !== undefined) this.center(row);
   }
 
   // The repositories there are to choose from, for the folder the pane is in: the one it is
@@ -609,8 +630,14 @@ export default class GitPanel extends View {
     this.paged = limit;
     if (dirty && head) commits.unshift({ sha: WORK, parents: [head], loose: true, subject: "Uncommitted changes", time: 0, author: "" });
     const placed = lanes(commits);
+    const index = new Map(commits.map((c, i) => [c.sha, i]));
+    // A commit that left the graph, as an amended one does, is not kept for having been found. One that
+    // new commits pushed off a full page is: it was below the rows that are still there.
+    const left = [...this.known?.keys() ?? []].filter((sha) => this.index.has(sha) && !index.has(sha));
+    const last = left.length && this.more ? this.commits.reduce((at, c, i) => (index.has(c.sha) ? i : at), -1) : -1;
+    for (const sha of left) if (last < 0 || this.index.get(sha) < last) this.known.delete(sha);
     this.commits = commits; this.rows = placed.rows; this.width = Math.max(1, Math.min(placed.width, LANES));
-    this.index = new Map(commits.map((c, i) => [c.sha, i]));
+    this.index = index;
     // What points at each commit: a local branch and its remote one in the same place are one.
     const pills = new Map(), add = (sha, pill) => { if (!pills.has(sha)) pills.set(sha, []); pills.get(sha).push(pill); };
     const synced = new Set();
@@ -638,7 +665,7 @@ export default class GitPanel extends View {
     const ask = (args) => exec("git", [...(repo ? gitArgs(repo, root, on) : []), ...git.READ, ...args], { cwd: root, on });
     this.spawn(async (cx) => {
       try {
-        const parents = base ? [base] : stash ? [`${sha}^1`] : this.commits[this.index.get(sha)]?.parents ?? [];
+        const parents = base ? [base] : stash ? [`${sha}^1`] : this.commitAt(sha)?.parents ?? [];
         let from = parents[0];
         if (!from) {
           // A first commit is compared with nothing: git's empty tree.
@@ -652,6 +679,17 @@ export default class GitPanel extends View {
           base ? ask(["merge-base", "--is-ancestor", base, sha]) : null,
         ]);
         if (base && names.code !== 0) throw new Error(names.stderr.trim() || "git diff failed");
+        // The dates put the newer one first (pair()): the comparison is read again the other way round.
+        if (line?.code === 1 && !(this.index.has(base) && this.index.has(sha)) && (await ask(["merge-base", "--is-ancestor", sha, base])).code === 0) {
+          this.turned.add(key);
+          this.details.delete(key);
+          const turned = `${sha}..${base}`;
+          if (this.wanted?.key === key) this.wanted.key = turned;
+          this.between();
+          if (this.wanted?.key === turned && this.details.get(turned)?.loading === false) this.first();
+          cx.notify();
+          return;
+        }
         // Git answers 1 when the older commit is not behind the newer one: the two are on
         // separate lines of history, and the diff also undoes what only the older one has.
         entry.apart = line?.code === 1;
@@ -775,7 +813,7 @@ export default class GitPanel extends View {
       // With the commit that was selected when the menu opened, if both are still shown. The
       // menu's choice is a command, where a click on a row only selects: Git Diff opens on
       // the first file that differs, in the tab the menu was opened in.
-      if (!this.index.has(r.sha) || !this.index.has(r.with) || r.sha === r.with) return;
+      if (!this.commitAt(r.sha) || !this.commitAt(r.with) || r.sha === r.with) return;
       this.pick({ kind: "commit", sha: r.with, other: r.sha });
       const p = this.pair();
       this.wanted = { key: `${p.from.sha}..${p.to.sha}`, tab: r.tab ?? null };
@@ -1116,9 +1154,98 @@ export default class GitPanel extends View {
     if (sel.kind === "commit") {
       this.load(sel.sha);
       this.between();
-      const at = this.index.get(sel.sha);
+      const at = this.listing.index.get(sel.sha);
       if (reveal && at !== undefined) this.center(at);
     } else if (sel.kind === "stash") this.load(sel.sha, true);
+  }
+
+  // ---- the search
+
+  // What the list shows, { commits, rows, index, width }: the graph, or what the search found. The
+  // graph stays until the first answer is there.
+  get listing() { return this.term && this.hits ? this.hits : this; }
+
+  // A commit of the graph, or one that only the search knows.
+  commitAt(sha) { return this.commits[this.index.get(sha)] ?? this.known?.get(sha); }
+
+  // `text` is in the field.
+  search(text, cx) {
+    const term = text.trim();
+    if (term === this.term) return;
+    const found = this.hits, turn = ++this.lookTurn;
+    this.term = term;
+    this.looking = Boolean(term);
+    this.entering = false;
+    if (term) { cx.timer.after(SEARCH_AFTER, (cx) => { if (this.lookTurn === turn) this.look(cx); }); return; }
+    this.hits = null;
+    if (!found) return;
+    // The graph is back: at the commit that was selected.
+    const at = this.graphAt();
+    if (at !== undefined) this.center(at);
+    else if (this.sel?.kind === "commit") this.reach();
+  }
+
+  // Has the graph read as many pages as it takes to show the commit selected. read() then scrolls to it,
+  // unless the graph was scrolled to another one meanwhile (center()).
+  reach() {
+    const { sel, root, on, repo } = this, head = Boolean(this.status.oid);
+    this.reaching = sel;
+    this.spawn(async (cx) => {
+      let at, error;
+      try {
+        // The order of the graph's own log, of which only the IDs are asked for.
+        const r = await exec("git", [...(repo ? gitArgs(repo, root, on) : []), ...git.READ, ...git.logArgs(MOST, head), "--format=%H"], { cwd: root, on });
+        if (r.code !== 0) throw new Error(r.stderr.trim() || "git log failed");
+        at = r.stdout.split("\0").indexOf(sel.other ?? sel.sha);
+      } catch (e) { error = String(e?.message ?? e); }
+      if (this.reaching !== sel || this.sel !== sel || this.term) return;
+      if (at >= 0) {
+        this.limit = Math.max(this.limit, Math.ceil((at + 1) / PAGE) * PAGE);
+        this.refresh(cx);
+      } else {
+        this.reaching = null;
+        if (error) this.note = { error, at: Date.now() };
+        else this.say(`That commit is not among the newest ${MOST} of the branches and tags`);
+      }
+      cx.notify();
+    });
+  }
+
+  // Empties the field, which says nothing of a value it was given.
+  endSearch() {
+    if (this.seek.value()) this.seek.set_value("");
+    this.search("");
+  }
+
+  // Asks Git, also again when the repository changed. What was found before stays until the answer is there.
+  look(cx) {
+    const { term, root, on, repo } = this, head = Boolean(this.status.oid), turn = ++this.lookTurn;
+    this.looking = true;
+    cx.spawn(async (cx) => {
+      let found;
+      try { found = await findCommits((args) => exec("git", [...(repo ? gitArgs(repo, root, on) : []), ...git.READ, ...args], { cwd: root, on }), term, head); }
+      catch (e) { found = { commits: [], error: String(e?.message ?? e) }; }
+      if (this.lookTurn !== turn) return;
+      const { commits } = found, again = this.hits?.term === term;
+      // The commit selected is still shown below when this search did not find it.
+      const kept = [this.sel?.sha, this.sel?.other].map((sha) => this.commitAt(sha)).filter(Boolean);
+      this.known = new Map([...kept, ...commits].map((c) => [c.sha, c]));
+      this.hits = { ...found, term, width: 1, rows: commits.map(() => ({ lane: 0, color: 0, lines: [] })), index: new Map(commits.map((c, i) => [c.sha, i])) };
+      this.looking = false;
+      if (!again) this.scroll.scroll_to_item(0);
+      if (this.entering && C.hasKeyboard(this.seek)) this.enter();
+      this.entering = false;
+      cx.notify();
+    });
+  }
+
+  // Enter in the field: the keyboard goes to the first commit found, once there is an answer.
+  enter() {
+    if (this.looking) { this.entering = true; return; }
+    const first = this.term && this.hits?.commits[0];
+    if (!first) return;
+    this.pick({ kind: "commit", sha: first.sha }, true);
+    this.handle.focus();
   }
 
   // ---- the keyboard
@@ -1162,22 +1289,23 @@ export default class GitPanel extends View {
   // The row of the graph that is selected: of two compared commits, the one that was added.
   graphAt() {
     const s = this.sel;
-    return this.index.get(s?.kind === "work" ? WORK : s?.other ?? s?.sha);
+    return this.listing.index.get(s?.kind === "work" ? WORK : s?.other ?? s?.sha);
   }
 
   // Selects the commit above or below, as a click on its row does. Each commit read starts git
   // several times, so while the key is held only the one it stays on is read.
   graphKey(e, cx) {
+    const { commits } = this.listing;
     if (e.key === "m") {
       const at = this.graphAt();
       if (at === undefined) return false;
       this.scroll.scroll_to_item(at);
-      if (!e.is_held) this.rowMenu(this.commits[at].sha, this.pills.get(this.commits[at].sha), true);
+      if (!e.is_held) this.rowMenu(commits[at].sha, this.pills.get(commits[at].sha), true);
       return true;
     }
-    const by = e.key === "down" ? 1 : e.key === "up" ? -1 : 0, n = this.commits.length;
+    const by = e.key === "down" ? 1 : e.key === "up" ? -1 : 0, n = commits.length;
     if (!by || !n) return false;
-    const at = this.graphAt(), to = at === undefined ? 0 : Math.max(0, Math.min(n - 1, at + by)), { sha } = this.commits[to];
+    const at = this.graphAt(), to = at === undefined ? 0 : Math.max(0, Math.min(n - 1, at + by)), { sha } = commits[to];
     const sel = sha === WORK ? { kind: "work" } : { kind: "commit", sha };
     if (!e.is_held) this.pick(sel);
     else {
@@ -1241,7 +1369,7 @@ export default class GitPanel extends View {
   // it is a plain click.
   compare(sha) {
     const s = this.sel;
-    if (s?.kind !== "commit" || s.sha === sha || !this.index.has(sha)) this.pick({ kind: "commit", sha });
+    if (s?.kind !== "commit" || s.sha === sha || !this.commitAt(sha)) this.pick({ kind: "commit", sha });
     else this.pick({ kind: "commit", sha: s.sha, other: sha });
   }
 
@@ -1252,9 +1380,14 @@ export default class GitPanel extends View {
   pair() {
     const s = this.sel;
     if (s?.kind !== "commit" || !s.other) return null;
+    const one = this.commitAt(s.sha), two = this.commitAt(s.other);
+    if (!one || !two || one === two) return null;
     const a = this.index.get(s.sha), b = this.index.get(s.other);
-    if (a === undefined || b === undefined || a === b) return null;
-    return { from: this.commits[Math.max(a, b)], to: this.commits[Math.min(a, b)] };
+    if (a !== undefined && b !== undefined) return a > b ? { from: one, to: two } : { from: two, to: one };
+    // A commit that the graph has not read has no row there. Then the dates say which one is older,
+    // until load() has asked git: a rebased commit keeps its author date, which can be before its parent's.
+    const [from, to] = [one, two].sort((x, y) => x.time - y.time || (x.sha < y.sha ? -1 : 1));
+    return this.turned.has(`${from.sha}..${to.sha}`) ? { from: to, to: from } : { from, to };
   }
 
   // Reads what the two commits compared differ by, once.
@@ -1283,7 +1416,8 @@ export default class GitPanel extends View {
   // Scrolls the graph to a commit and leaves the selection as it is: for the two commits of
   // a comparison, which can be far apart.
   reveal(sha) {
-    const at = this.index.get(sha);
+    if (this.index.has(sha) && !this.listing.index.has(sha)) this.endSearch();
+    const at = this.listing.index.get(sha);
     if (at === undefined) return;
     if (this.view !== "graph") this.setView("graph");
     this.center(at);
@@ -1294,6 +1428,7 @@ export default class GitPanel extends View {
   center(at) {
     this.scroll.scroll_to_item(at, "center");
     this.centered = true;
+    this.reaching = null;
   }
 
   // Selects the commit a branch or a tag leads to. `graph`: and goes to it in the graph. A
@@ -1308,6 +1443,7 @@ export default class GitPanel extends View {
     }
     if (graph) this.setView("graph");
     this.pick({ kind: "commit", sha }, true);
+    if (graph && this.term) this.endSearch();
   }
 
   // Whether the graph is shown scrolled to within a screen of its end. The handle tells of the
@@ -1323,7 +1459,7 @@ export default class GitPanel extends View {
   // The next page of the log, once: not again until a read has brought this one (`paged`), and
   // nothing when the log was read whole.
   loadMore(cx) {
-    if (!this.more || this.paged !== this.limit || this.limit >= MOST) return;
+    if (this.listing !== this || !this.more || this.paged !== this.limit || this.limit >= MOST) return;
     this.limit = Math.min(MOST, this.limit + PAGE);
     this.stale = true;
     this.refresh(cx);
@@ -1391,11 +1527,11 @@ export default class GitPanel extends View {
   // points at the commit, in the list the row is from.
   rowMenu(sha, pills, refocus) {
     if (sha === WORK) return this.menu({ kind: "work", staged: this.status.staged.length, unstaged: this.status.unstaged.length }, refocus);
-    const c = this.commits[this.index.get(sha)];
+    const c = this.commitAt(sha);
     if (!c) return;
     const branches = (pills ?? []).filter(branchPill).map((p) => p.name);
     // The commit selected, when it is another one: the menu offers to compare the two.
-    const selected = this.sel?.kind === "commit" && this.sel.sha !== sha && this.index.has(this.sel.sha) ? this.sel.sha : null;
+    const selected = this.sel?.kind === "commit" && this.sel.sha !== sha && this.commitAt(this.sel.sha) ? this.sel.sha : null;
     this.menu({ kind: "commit", sha, subject: c.subject, branches, switches: this.switches(pills ?? []), selected, run: this.hub?.runs?.[sha] ?? null }, refocus);
   }
 
@@ -1433,7 +1569,7 @@ export default class GitPanel extends View {
       const stash = this.stashes.find((x) => x.sha === s.sha);
       source = { kind: "stash", sha: s.sha, title: stash?.subject ?? "Stash", sub: stash?.ref ?? "" };
     } else {
-      const c = this.commits[this.index.get(s.sha)];
+      const c = this.commitAt(s.sha);
       if (!c) return;
       source = { kind: "commit", sha: c.sha, parent: c.parents[0] ?? null, title: c.subject, sub: `${short(c.sha)} · ${c.author} · ${git.when(c.time)}` };
     }
@@ -1493,7 +1629,7 @@ export default class GitPanel extends View {
   cell(row, commit, t, head) {
     const x = (lane) => PAD + Math.min(lane, LANES - 1) * LANE, ys = [0, ROW / 2, ROW];
     const color = this.color(t, row.color), cx = x(row.lane);
-    const el = div().relative().w(PAD * 2 + (this.width - 1) * LANE).h(ROW).flex_none();
+    const el = div().relative().w(PAD * 2 + (this.listing.width - 1) * LANE).h(ROW).flex_none();
     for (const [a, ay, b, by, c, loose] of row.lines) {
       el.child(window.paint_path(this.path(x(a), ys[ay], x(b), ys[by], loose ? 1 : 0), this.color(t, c)).absolute().top(0).left(0).size_full());
     }
@@ -1558,8 +1694,14 @@ export default class GitPanel extends View {
   graph(t) {
     // A previous list can ask for its rows while a checkout jump loads a shorter history.
     // Its count, keys and lane geometry must all come from the same read.
-    const commits = this.commits, rows = this.rows, pills = this.pills, n = commits.length, root = this.root, on = this.on;
+    const { commits, rows } = this.listing, pills = this.pills, n = commits.length, root = this.root, on = this.on;
     const pair = this.pair(), end = (sha) => (!pair ? null : sha === pair.from.sha ? "from" : sha === pair.to.sha ? "to" : null);
+    const searching = Boolean(this.term) && this.hits?.term !== this.term;
+    if (!n && this.listing !== this) {
+      const { error } = this.hits;
+      return div().flex_1().min_h(0).p(6).child(searching ? C.message(t, "Searching…")
+        : C.message(t, error ? `Couldn't search the commits: ${error}` : "No commits match", Boolean(error)));
+    }
     if (!n) return this.blank(t, "No commits yet");
     // The keyboard came to the graph by a key: the row it is on is brought in sight.
     const keys = this.handle.is_focused(), at = this.graphAt();
@@ -1586,7 +1728,7 @@ export default class GitPanel extends View {
           .on_item_click((sha, cx) => {
             const adding = this.adding;
             this.adding = false;
-            if (root !== this.root || on !== this.on || !this.index.has(sha) && sha !== WORK) return;
+            if (root !== this.root || on !== this.on || !this.commitAt(sha) && sha !== WORK) return;
             if (sha === WORK) this.pick({ kind: "work" });
             else if (adding) this.compare(sha);
             else this.pick({ kind: "commit", sha });
@@ -1596,7 +1738,9 @@ export default class GitPanel extends View {
             if (root === this.root && on === this.on) this.rowMenu(sha, pills.get(sha));
           }))
         .child(Scrollbar.vertical("git-panel").viewport_from_layout().absolute().inset_0()))
-      .when(this.more, (el) => el.child(h_flex().id("git-more").flex_none().h(26).px(12).items_center().border_t(1).border_color(t.border).text_size(11).text_color(t.muted).cursor_pointer()
+      .when(Boolean(this.term), (el) => el.child(h_flex().flex_none().h(26).px(12).items_center().border_t(1).border_color(t.border).text_size(11).text_color(t.muted)
+        .child(searching ? "Searching…" : this.hits.more ? `The first ${n} commits found` : n === 1 ? "1 commit found" : `${n} commits found`)))
+      .when(this.more && !this.term, (el) => el.child(h_flex().id("git-more").flex_none().h(26).px(12).items_center().border_t(1).border_color(t.border).text_size(11).text_color(t.muted).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.loadMore(cx))
         .child(this.paged === this.limit ? `${n} commits shown · Load more` : `${n} commits shown · Loading more…`)));
   }
@@ -1618,15 +1762,21 @@ export default class GitPanel extends View {
   // Only external worktrees ask for confirmation before these actions.
   changeLabel(text) { return this.repo?.root ? text + "…" : text; }
 
+  // The branch HEAD is on, or what is said in its place.
+  branchName() {
+    const { branch, oid } = this.status;
+    return branch ?? (oid ? `detached at ${short(oid)}` : this.root ? "no commits yet" : "");
+  }
+
   head(t) {
     const st = this.status, h = this.current(), to = this.pushTarget();
     const note = this.note;
     const name = this.root ? base(this.repo?.project ?? this.root) : "";
     const survey = !this.repo && this.surveys.get(this.folder()), repos = survey?.repos ?? [], many = Boolean(this.root) && repos.length > 1;
     const states = many ? this.states(survey) : {}, strip = many && repos.length <= STRIP_MOST;
-    const branch = st.branch ?? (st.oid ? `detached at ${short(st.oid)}` : this.root ? "no commits yet" : "");
+    const branch = this.branchName();
     const pull = h?.upstream ? this.changeLabel(`Pull from ${h.upstream} (fast-forward only)`) : "No upstream branch to pull from", push = to ? `Push to ${to.label}` : "No remote to push to";
-    const bare = this.bare;
+    const { bare, beside } = this;
     return v_flex().flex_none().when(!bare, (e) => e.border_b(1).border_color(t.border))
       .child(h_flex().id("git-head").h(bare ? 32 : 42).pl(14).pr(8).gap(2).items_center()
         .on_mouse_down("right", () => this.menu({ kind: "repo", name }))
@@ -1643,12 +1793,13 @@ export default class GitPanel extends View {
           .child(this.button(t, "git-push", ICON("up"), push, (cx) => this.push(cx),
             { off: !to, label: st.ahead ? String(st.ahead) : null, name: push, spin: this.busy === "push" }))))
       .when(strip, (e) => e.child(h_flex().flex_wrap().px(12).pb(6).gap(4).children(repos.map((r, i) => this.chip(t, r, i, states[r.root])))))
-      .when(Boolean(this.root), (e) => e.child(h_flex().h(32).px(12).pb(6).gap(8).items_center()
-        .child(h_flex().flex_1().min_w(0).gap(5).items_center()
+      .when(Boolean(this.root), (e) => e.child(h_flex().h(beside ? 34 : 32).px(12).pb(6).gap(8).items_center()
+        .child(h_flex().when(!beside, (x) => x.flex_1()).min_w(0).gap(5).items_center()
           .child(this.storageOnly
             ? C.dropdown(t, "git-worktrees", "Worktrees", () => this.branches(), { icon: CHROME("folder"), tip: "Open or create a worktree" })
             : C.dropdown(t, "git-branch-picker-button", branch, () => this.branches(), { icon: CHROME("git-branch"), tip: "Switch branch…" }))
           .when(Boolean(h?.gone), (x) => x.child(missingUpstreamBadge(t, h))))
+        .when(beside, (x) => x.child(div().flex_1().min_w(0).child(this.finder(t))))
         .child(C.segmented(t, "git-view", [["graph", "Graph"], ["refs", "Refs"]], this.view, (view) => this.setView(view), { place: "panel" }))))
       .when(Boolean(this.state), (e) => e.child(div().px(14).py(5).text_size(12).bg(t.blocked + "22").text_color(t.foreground).child(`${this.state} in progress: finish or abort it in a terminal. Actions wait until then.`)))
       .when(Boolean(note), (e) => e.child(h_flex().id("git-note").px(14).py(5).gap(8).items_start().text_size(12)
@@ -1722,10 +1873,16 @@ export default class GitPanel extends View {
       .when(Boolean(pr.checks), (e) => e.child(div().w(6).h(6).rounded(3).bg(checkColor(t, pr.checks))));
   }
 
-  // The Refs view's filter: it stays above the list, which scrolls under it.
+  // The Refs view's filter, or the graph's search.
   finder(t) {
-    return h_flex().flex_none().px(12).pt(this.bare ? 0 : 8).pb(6)
-      .child(C.filter(t, this.find, { clear: () => this.filter("") }));
+    return this.view === "refs" ? C.filter(t, this.find, { clear: () => this.filter("") }) : C.filter(t, this.seek, { clear: () => this.endSearch() });
+  }
+
+  // Whether a panel `wide` px wide has room for the field beside the branch, whose name is not cut for
+  // it. Else it has a row of its own above the list. The name's width is guessed from the number of letters.
+  fits(wide) {
+    const name = this.storageOnly ? "Worktrees" : this.branchName();
+    return wide - HEAD_KEPT - name.length * 6.5 - (this.current()?.gone ? HEAD_GONE : 0) >= FINDER_LEAST;
   }
 
   // The dialog that names a new branch, worktree or tag (naming.js).
@@ -1735,8 +1892,6 @@ export default class GitPanel extends View {
 
   refs(t) {
     const st = this.status, filtering = Boolean(this.query.trim());
-    // Built first, since Tab goes through the controls in the order they are built.
-    const finder = this.finder(t);
     const list = sections(
       { heads: this.heads, remotes: this.remotes, remoteNames: this.remoteNames, tags: this.tags, stashes: this.stashes, branch: st.branch, head: st.oid, merged: this.merged },
       { query: this.query, folded: this.folded, all: this.all });
@@ -1847,7 +2002,6 @@ export default class GitPanel extends View {
     // The mouse's back button goes back to the graph.
     return v_flex().id("git-refs-view").flex_1().min_h(0)
       .on_mouse_down("back", (_e, cx) => { this.setView("graph"); cx.notify(); })
-      .child(finder)
       .child(div().flex_1().min_h(0).relative()
         .child(v_flex().id("git-refs").absolute().inset_0().overflow_y_scroll().track_scroll(keys.scroll).px(6).pb(6).children(out))
         .child(Scrollbar.vertical("git-refs").absolute().inset_0()));
@@ -2025,7 +2179,7 @@ export default class GitPanel extends View {
     }
     const pair = this.pair();
     if (pair) return this.changed(t, `${pair.from.sha}..${pair.to.sha}`, (d) => this.compared(t, pair, d));
-    const c = this.commits[this.index.get(s.sha)];
+    const c = this.commitAt(s.sha);
     if (!c) return div();
     const runInfo = this.hub?.runs?.[c.sha];
     return this.changed(t, c.sha, (d) => {
@@ -2131,6 +2285,7 @@ export default class GitPanel extends View {
     // The size comes in the window's pixels: at a zoom, more of them than the panel's own.
     const zoom = Number(settings()?.zoom) || 1, tall = (this.size?.height ?? 700) / zoom;
     const lower = this.lower(tall);
+    this.beside = this.fits((this.size?.width ?? 0) / zoom);
     // Bare in the sheet, as Herdr's own Changes: no frame of its own, a 32 px header with no
     // line. A window (`props().overlay`, a pinned folder) is never in the sheet; `props().bare`
     // says so outright.
@@ -2162,6 +2317,9 @@ export default class GitPanel extends View {
         else if (e.key === "escape" && C.hasKeyboard(this.find)) {
           if (this.query) this.filter(""); else this.handle.focus();
           cx.stop_propagation(); cx.notify();
+        } else if (e.key === "escape" && C.hasKeyboard(this.seek)) {
+          if (this.seek.value()) this.endSearch(); else this.handle.focus();
+          cx.stop_propagation(); cx.notify();
         } else if (this.listKey(e, cx)) { cx.stop_propagation(); cx.notify(); }
       })
       .when(Boolean(this.dragging), (e) => e
@@ -2170,6 +2328,7 @@ export default class GitPanel extends View {
       .child(this.head(t));
     if (!this.root) el.child(this.blank(t, NO_FOLDER));
     else el
+      .when(!this.beside, (e) => e.child(h_flex().flex_none().px(12).pt(bare ? 0 : 8).pb(6).child(this.finder(t))))
       .child(this.view === "refs" ? this.refs(t) : this.graph(t))
       .when(Boolean(under), (e) => e
         .child(div().flex_none().relative().h(lower).border_t(1).border_color(this.dragging ? t.accent : t.border)
