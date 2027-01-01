@@ -22,6 +22,7 @@ function editorTabs(host = {}) {
     ScrollHandle: { new: () => ({ offset: () => ({ x: 0, y: 0 }), viewport_size: () => ({ width: 0, height: 0 }), release() {} }) },
     edit: { markdownLinks: () => null, tabGap, tabEdge, tabSlot, moveTab },
     settings: () => ({ zoom: 1 }),
+    app: () => null,
     shared: () => null,
     notify: note => notes.push(note.title),
     ...host,
@@ -654,6 +655,52 @@ test("the Wrap button says what a click does, with its key at the end", () => {
   assert.deepEqual(wrap(), ["Wrap long lines (alt-z)", false]);
 });
 
+test("Reveal in Finder selects the clicked local file on macOS and keeps the active tab", async () => {
+  let platform = "macos", menu;
+  const calls = [];
+  const { editor, open, notes } = editorTabs({
+    app: () => ({ platform }),
+    openOverlay: overlay => { menu = overlay.props.tabMenu; },
+    exec: async (command, args) => { calls.push([command, ...args]); return { code: 0 }; },
+  });
+  const { cx, settle } = events();
+  const file = open("/project/my note's [1].md"), active = open("/other");
+  editor.openTabMenu(file);
+  const [action, , enabled] = menu.items.find(([, label]) => label === "Reveal in Finder");
+  assert.equal(enabled, true);
+  editor.tabAction(action, editor.docs.find(d => d.n === menu.tab), cx);
+  await settle();
+  assert.deepEqual(calls, [["open", "-R", file.path]]);
+  assert.equal(editor.doc(), active);
+  assert.deepEqual(notes, []);
+
+  const remote = open(file.path, false, "remote");
+  for (const [system, doc] of [["macos", remote], ["windows", file], ["linux", file]]) {
+    platform = system;
+    editor.openTabMenu(doc);
+    assert.equal(menu.items.some(([name]) => name === action), false);
+    editor.tabAction(action, doc, cx);
+  }
+  await settle();
+  assert.equal(calls.length, 1);
+});
+
+test("Reveal in Finder reports errors for the source of a Markdown preview", async () => {
+  const { editor, open, notes } = editorTabs({
+    app: () => ({ platform: "macos" }),
+    exec: async () => ({ code: 1, stderr: "File missing" }),
+  });
+  const { cx, settle } = events();
+  const file = open("/project/note.md");
+  file.state = { release() {} };
+  editor.previewAside(file, cx);
+  editor.command("other-side", cx);
+  assert.equal(editor.doc().of, file);
+  editor.command("reveal-in-finder", cx);
+  await settle();
+  assert.deepEqual(notes, ["Couldn't reveal the file in Finder"]);
+});
+
 test("a tab's menu opens the file's history in the diff pane, named as git has the file", async () => {
   const overlays = [], sent = [], commands = [], calls = [];
   let panesNow = [{ pane: "editor", tab: "tab", mod: "file-editor" }];
@@ -718,7 +765,7 @@ test("a row of a tab's menu shows the key of the command that does the same", ()
   const bind = (name, keys) => ({ section: "mod:file-editor", action: `file-editor.${name}`, keys });
   let reads = 0;
   const { editor } = editorTabs({
-    v_flex: element, h_flex: element, div: element, svg: element, theme: () => ({}), props: () => ({}), focused: () => null,
+    v_flex: element, Button: { new: id => element().id(id) }, div: element, svg: element, theme: () => ({}), props: () => ({}), focused: () => null,
     keys: () => { reads++; return [bind("close", "ctrl-w"), bind("split-right", "ctrl-\\"), bind("preview-aside", "f8"), bind("copy-path", "f9")]; },
     formatShortcut: keys => keys, app: () => null,
   });

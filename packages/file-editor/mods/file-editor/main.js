@@ -37,7 +37,7 @@
 // bold, italic, code, strike, link, bullets, numbers, tasks, comment,
 // line-up, line-down, duplicate, next-same, next-change, prev-change, search-project.
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, InputState, TextareaState, Textarea, TextView, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Scrollbar } from "gpui-base";
+import { v_flex, h_flex, Button, Editor, EditorState, InputState, TextareaState, Textarea, TextView, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Scrollbar } from "gpui-base";
 import { props, shared, setShared, readTextFile, writeTextFile, exec, theme, settings, nextCommand, notify, keys, checking, panes, focused, layout, run, openOverlay, closeOverlay, appHome, window as app } from "herdr";
 import { needsGit as nativeWindows } from "./sh.js";
 import * as edit from "./edit.js";
@@ -68,7 +68,9 @@ const MENU_ICONS = {
   "Close": "mods/workspace-chrome/x.svg", "Pin": "mods/workspace-chrome/pin.svg", "Unpin": "mods/workspace-chrome/pin-off.svg",
   "Split right": "mods/workspace-chrome/panel-right.svg", "Split down": "mods/workspace-chrome/panel-bottom.svg",
   "Copy path": `mods/${MOD}/copy.svg`, "Copy relative path": `mods/${MOD}/copy.svg`, "Open history": "mods/workspace-chrome/clock.svg",
+  "Reveal in Finder": "mods/workspace-chrome/folder.svg",
 };
+const canRevealInFinder = d => !d.on && d.path?.startsWith("/") && app()?.platform === "macos";
 const MENU_GROUPS = new Set(["split-right", "preview-aside", "copy-path"]);
 // The height of an item, and of the line over a group with the room around it.
 const MENU_ROW = 31, MENU_LINE = 9;
@@ -1209,6 +1211,19 @@ export default class FileEditor extends View {
 
   tabAction(action, d, cx) {
     if (!d) return;
+    if (action === "reveal-in-finder") {
+      const src = d.of ?? d;
+      if (!canRevealInFinder(src)) return;
+      const { path } = src;
+      return cx.spawn(async () => {
+        try {
+          const result = await exec("open", ["-R", path]);
+          if (result.code !== 0) throw new Error(result.stderr.trim() || path);
+        } catch (e) {
+          notify({ title: "Couldn't reveal the file in Finder", body: String(e.message ?? e), level: "error" });
+        }
+      });
+    }
     // What it asks, it asks on the tab's side: the keyboard goes there.
     this.enter(d.side);
     if (action === "split-right" || action === "split-down") return this.send(d, action === "split-down" ? "down" : "right", cx);
@@ -1441,7 +1456,7 @@ export default class FileEditor extends View {
       else if (f.open) this.closeFind();
       return;
     }
-    if (name === "toggle-pin" || name === "history" || Object.hasOwn(TAB_ACTIONS, name)) return this.tabAction(name, d, cx);
+    if (name === "toggle-pin" || name === "history" || name === "reveal-in-finder" || Object.hasOwn(TAB_ACTIONS, name)) return this.tabAction(name, d, cx);
     if (name === "next-change") return this.change(1, null, cx);
     if (name === "prev-change") return this.change(-1, null, cx);
     if (name === "search-project") {
@@ -1660,6 +1675,7 @@ export default class FileEditor extends View {
     else if (src.markdown && src.state) items.push(["preview-aside", "Preview to the side", true]);
     const file = { tab: this.tab, path: src.path, name: src.name, on: src.on, moved: shared(MOVED)?.at ?? null };
     items.push(["copy-path", "Copy path", true], ["copy-relative-path", "Copy relative path", false]);
+    if (canRevealInFinder(src)) items.push(["reveal-in-finder", "Reveal in Finder", true]);
     if (this.diffThere && src.path) items.push(["history", "Open history", true]);
     const groups = items.filter(([name]) => MENU_GROUPS.has(name)).length;
     // 12: the menu's padding, and the border Herdr draws inside this height. The width holds "Close
@@ -1700,7 +1716,8 @@ export default class FileEditor extends View {
         const key = name.startsWith("copy-") ? null : keyOf(name, bound);
         return v_flex().flex_none()
           .when(MENU_GROUPS.has(name), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
-          .child(h_flex().id(`fe-menu-${name}`).h(MENU_ROW).px(8).gap(9).items_center().rounded(7).text_color(t.foreground)
+          .child(Button.new(`fe-menu-${name}`).role("menu_item").accessibility_label(label).tab_stop(false).disabled(!can)
+            .flex().h(MENU_ROW).px(8).gap(9).items_center().rounded(7).text_color(t.foreground)
             .when(i === this.menuAt, el => el.bg(t.selected))
             .when(can, el => el.cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => choose(name, cx)))
             .when(!can, el => el.opacity(0.4))
