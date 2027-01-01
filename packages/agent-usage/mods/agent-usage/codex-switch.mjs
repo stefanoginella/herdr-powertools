@@ -38,9 +38,15 @@ function rejectUnknownArgs(argv) {
 // { text }, { absent: true } when there is no such file, or { failed: true } for one that can't be read.
 function readFile(file, { follow = false, maxBytes = 8_000_000 } = {}) {
   try {
-    const st = follow ? fs.statSync(file) : fs.lstatSync(file);
-    if (!st.isFile() || st.size > maxBytes) return { failed: true };
-    return { text: fs.readFileSync(file, "utf8"), at: st.mtimeMs };
+    const before = follow ? null : fs.lstatSync(file);
+    if (before && !before.isFile()) return { failed: true };
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) |
+      (follow ? 0 : fs.constants.O_NOFOLLOW || 0));
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.size > maxBytes || (before && (before.dev !== st.dev || before.ino !== st.ino))) return { failed: true };
+      return { text: fs.readFileSync(fd, "utf8"), at: st.mtimeMs };
+    } finally { fs.closeSync(fd); }
   } catch (error) {
     // A link to nothing is not an absent file.
     if (error?.code !== "ENOENT" || (follow && fs.lstatSync(file, { throwIfNoEntry: false }))) return { failed: true };
@@ -87,16 +93,31 @@ function tokensOf(doc) {
   return { id, access, refresh, accountId };
 }
 
-function writeAtomic(file, text) {
+// Codex and the account manager do not take our lock. Check again after staging each write.
+function unchanged(file, expected) {
+  const now = readFile(file);
+  return !expected.failed && !now.failed && expected.text === now.text && expected.absent === now.absent;
+}
+
+function writeAtomic(file, text, expected, ready) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.tmp.${process.pid}.${randomBytes(4).toString("hex")}`);
+  const fd = fs.openSync(tmp, "wx", 0o600);
+  let moved = false;
   try {
-    fs.writeFileSync(tmp, text, { flag: "wx", mode: 0o600 });
-    fs.renameSync(tmp, file);
-  } catch (error) {
-    // It can hold a sign-in: leave none behind.
-    try { fs.rmSync(tmp, { force: true }); } catch {}
-    throw error;
+    try { fs.writeFileSync(fd, text); } finally { fs.closeSync(fd); }
+    if (ready && !ready()) return false;
+    if (expected?.absent) {
+      // Publish only if the name is still free.
+      fs.linkSync(tmp, file);
+    } else {
+      if (expected && !unchanged(file, expected)) return false;
+      fs.renameSync(tmp, file);
+      moved = true;
+    }
+    return true;
+  } finally {
+    if (!moved) try { fs.rmSync(tmp, { force: true }); } catch {}
   }
 }
 
@@ -184,6 +205,17 @@ function keepSignIn(codexDir, text, index, mirrorDir) {
   writeAtomic(path.join(codexDir, `auth.backup-${stamp}-${randomBytes(4).toString("hex")}.json`), text);
 }
 
+// A tab keeps its original login across later switches. Remember transitions between
+// polls and explicit restarts without saving a chat ID, address or credential.
+export function rememberSwitch(acct, { home = os.homedir(), at = Date.now(), chat, previous } = {}) {
+  const file = path.join(home, ".local", "state", "herdr-usage", "codex-switches.json");
+  const history = readJson(file);
+  const event = { at, acct };
+  if (chat) event.thread = createHash("sha256").update(`agent-usage-account:codex-tab:${chat}`).digest("hex");
+  if (previous) event.previous = accountDigest(previous);
+  writeAtomic(file, JSON.stringify([...(Array.isArray(history) ? history.slice(-63) : []), event]));
+}
+
 export async function switchCodexAccount(digest, { home = os.homedir(), customHome = false, codexHome = customHome ? null : process.env.CODEX_HOME } = {}) {
   if (!DIGEST.test(digest ?? "")) return { ok: false, error: "That Codex account is not saved." };
   const codexDir = path.join(home, ".codex");
@@ -193,7 +225,8 @@ export async function switchCodexAccount(digest, { home = os.homedir(), customHo
   }
   return withSwitchLock(codexDir, () => {
     const indexPath = vscodeIndex(home, customHome);
-    const index = readJson(indexPath);
+    const originalIndex = readFile(indexPath);
+    const index = parse(originalIndex.text ?? "");
     const account = (Array.isArray(index?.accounts) ? index.accounts : []).find((item) =>
       typeof item?.accountId === "string" && item.accountId && accountDigest(item.accountId) === digest);
     if (!account || typeof account.id !== "string" || !SAFE_ID.test(account.id)) {
@@ -203,6 +236,8 @@ export async function switchCodexAccount(digest, { home = os.homedir(), customHo
     if (wrongStore) return { ok: false, error: wrongStore };
     const accountsRoot = path.join(aideckRoot(home, customHome), "accounts", "codex");
     const mirrorDir = path.join(accountsRoot, "accounts");
+    const currentPath = path.join(accountsRoot, "current.json");
+    const originalCurrent = readFile(currentPath);
     const authPath = path.join(codexDir, "auth.json");
     // Not a link either: the rename below would replace the link, not the file it names.
     const signIn = readFile(authPath);
@@ -222,19 +257,30 @@ export async function switchCodexAccount(digest, { home = os.homedir(), customHo
     } catch {
       return { ok: false, error: "Could not back up the current Codex sign-in before switching." };
     }
-    writeAtomic(authPath, JSON.stringify({
+    const published = writeAtomic(authPath, JSON.stringify({
       OPENAI_API_KEY: null,
       tokens: { id_token: tokens.id, access_token: tokens.access, refresh_token: tokens.refresh, account_id: tokens.accountId },
       last_refresh: new Date().toISOString(),
-    }, null, 2));
+    }, null, 2), signIn, () => !storeError(codexDir) && unchanged(indexPath, originalIndex));
+    if (!published) return { ok: false, error: "The sign-in or account list changed. Check the current login and try again." };
+    try { rememberSwitch(digest, { home, at: fs.statSync(authPath).ctimeMs, previous: currentId }); } catch {}
     index.currentAccountId = account.id;
     for (const item of index.accounts) if (item && typeof item === "object") item.isActive = item.id === account.id;
-    try { writeAtomic(indexPath, JSON.stringify(index, null, 2)); } catch {}
-    if (fs.existsSync(accountsRoot)) {
-      try { writeAtomic(path.join(accountsRoot, "current.json"), JSON.stringify({ id: account.id, updated_at: Date.now() }, null, 2)); } catch {}
-    }
+    // A changed manager file belongs to the newer writer. The login has already switched.
+    try {
+      if (writeAtomic(indexPath, JSON.stringify(index, null, 2), originalIndex) && fs.existsSync(accountsRoot)) {
+        writeAtomic(currentPath, JSON.stringify({ id: account.id, updated_at: Date.now() }, null, 2), originalCurrent);
+      }
+    } catch {}
     return { ok: true };
   });
+}
+
+export function signedInAs(digest, home = os.homedir()) {
+  const dir = path.join(home, ".codex");
+  const current = readJson(path.join(dir, "auth.json"));
+  const id = current?.tokens?.account_id;
+  return !storeError(dir) && !hasApiKey(current) && typeof id === "string" && accountDigest(id) === digest;
 }
 
 async function main() {

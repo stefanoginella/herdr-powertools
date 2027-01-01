@@ -45,7 +45,7 @@ const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
 const CODEX_SESSIONS = () => `${home()}/.codex/sessions`;
 const SIDE_ID = "usage-side", SIDE_H = 62, SIDE_H3 = 84, MAX_ROWS = 6;
 const AUTO_HEIGHT = "usage-side.autoHeight";
-const heightFor = rows => rows < 3 ? SIDE_H : SIDE_H3 + (Math.min(MAX_ROWS, rows) - 3) * 20;
+const heightFor = rows => rows < 3 ? SIDE_H : SIDE_H3 + (Math.min(MAX_ROWS, rows) - 3) * 22;
 export const DASHBOARD_LIMITS = "agent-usage.limits";
 const TICK = 60_000;
 const SLOW_POLL = 5 * 60_000;
@@ -60,6 +60,9 @@ for d in $(ls -d [0-9]*/[0-9]*/[0-9]* 2>/dev/null | sort | tail -n 2); do
 done
 [ $# -gt 0 ] || exit 0
 f=$(ls -1t "$@" | head -n 1)
+printf 'started:'
+head -c 512 "$f" | head -n 1 | cut -d '"' -f 4 | tr -cd '0-9T:Z.+-'
+printf '\\n'
 tail -c 524288 "$f" | grep '"rate_limits":{' | tail -n 8`;
 const MONO = () => settings()?.font_family ?? "JetBrains Mono";
 function find(node, id) {
@@ -506,7 +509,12 @@ export default class Glance {
   async readCodexFile() {
     try {
       const r = await sh(["-c", CODEX_READ, "sh", CODEX_SESSIONS()], { timeout: 5000 });
-      if (r.code === 0 && r.stdout.trim()) return codexLast(r.stdout);
+      if (r.code === 0 && r.stdout.trim()) {
+        const file = codexLast(r.stdout);
+        const header = r.stdout.match(/^started:([^\r\n]*)/);
+        if (file && header) file.started = Date.parse(header[1]);
+        return file;
+      }
     } catch {}
     return null;
   }
@@ -524,7 +532,8 @@ export default class Glance {
       try { snap = snapshotCodex(JSON.parse(await readTextFile(SNAPSHOT()) ?? "null")); } catch {}
     }
     if (!usageOn() || id !== this.pollId) return null;
-    if (file && login?.since != null && !(file.at >= login.since)) file = null;
+    // An older chat may still use the previous login. The full scan knows about explicit reopens.
+    if (file && login?.since != null && (!(file.at >= login.since) || !((file.started ?? file.at) >= login.since))) file = null;
     const fileAcct = file && typeof login?.acct === "string" ? login.acct : null;
     const differ = (x, y) => Boolean(x && y && x !== y);
     // Another account's reading from before the switch to this login leaves the row to the login's
@@ -717,7 +726,8 @@ export default class Glance {
     const pad = (n) => String(n).padStart(2, " ");
     const shortPct = x.fivePct ?? x.shortPct;
     const shortUnit = x.fivePct != null ? "5h" : x.shortUnit;
-    const five = shortPct != null ? `${pad(shortPct)}% ${shortUnit}` : "     ";
+    const five = shortPct != null ? `${pad(shortPct)}% ${shortUnit}`
+      : x.weekPct != null && x.monthPct != null ? `${pad(x.monthPct)}% M` : "     ";
     const rest = x.weekPct != null ? `${pad(x.weekPct)}% W`
       : x.monthPct != null ? `${pad(x.monthPct)}% M`
       : shortPct == null ? (x.figures ?? `${x.pct}%`) : "    ";
@@ -770,8 +780,8 @@ export default class Glance {
       if (!x.reset && !x.login) row.child(this.track(t, x, 6, 8));
       el.child(row);
     } else {
-      // With a "Log in" row the block still fits in SIDE_H.
-      el.gap(rows.some((x) => x.login) ? 4 : 5);
+      // Each row and the refresh control need 20 px, with one gap per reading.
+      el.gap(1);
       // Keep the fixed columns and bar within the available row width at every sidebar size.
       const avail = Number.isFinite(width) ? Math.max(0, width - 32) : Infinity;
       const longest = Math.max(...rows.map((x) => x.label.length));
@@ -782,7 +792,7 @@ export default class Glance {
       const nameCap = Number.isFinite(avail) ? Math.max(0, Math.min(Math.round(avail * (compact ? 0.42 : 0.36)), avail - figuresW - gap * 2 - barMin)) : 80;
       const nameW = Math.min(nameCap, wantName);
       const barW = Number.isFinite(avail) ? Math.max(0, avail - nameW - figuresW - gap * 2) : 48;
-      const list = this.scrollRows(rows) ? v_flex().id("usage-scroll").flex_1().min_h(0).gap(5).overflow_y_scroll() : el;
+      const list = this.scrollRows(rows) ? v_flex().id("usage-scroll").flex_1().min_h(0).gap(1).overflow_y_scroll() : el;
       for (const x of rows) {
         const row = preview(h_flex().h(20).flex_none().gap(gap).items_center(), x);
         row.child(h_flex().w(nameW).flex_none().gap(5).items_center()

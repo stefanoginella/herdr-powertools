@@ -28,6 +28,3 @@ export function codexAccounts() {
   const names = list.map(a => a.name);
   return list.map((a, i) => ({ ...a, name: !a.name || (!a.email && names.indexOf(a.name) !== names.lastIndexOf(a.name)) ? `${a.name || "Account"} ${i + 1}` : a.name }));
 }
-
-// "Personal (me@example.com)": what a notification calls an account.
-export const fullName = a => a.email ? `${a.name} (${a.email})` : a.name;

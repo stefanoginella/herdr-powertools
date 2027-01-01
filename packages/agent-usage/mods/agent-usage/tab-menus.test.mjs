@@ -12,11 +12,11 @@ function setup({ state = {}, status = "idle", labels = {}, found = {}, agents = 
   const store = { "agent-usage.limits": { at: 1, quotas, codexLogin: "a" }, ...state };
   const log = { runs: [], notes: [], copied: [], closed: 0, rows: [] };
   const shared = key => store[key], setShared = (key, value) => { store[key] = value; };
-  const element = () => { const el = new Proxy({}, { get: (_, name) => name === "then" ? undefined : () => el }); return el; };
+  const element = () => { const el = new Proxy({}, { get: (_, name) => name === "then" ? undefined : name === "on_key_down" ? fn => { log.key = fn; return el; } : () => el }); return el; };
   const agentsHost = load("./usage-agents.js", {}, ["agentOn", "CLAUDE_QUOTA_NETWORK", "MISTRAL_QUOTA_NETWORK", "CODEX_QUOTA_NETWORK", "AGY_QUOTA_NETWORK", "COPILOT_QUOTA_NETWORK", "OMP_QUOTAS", "OMP_QUOTA_NETWORK", "ACCOUNT_NAMES", "agentOf", "QUOTA_AGENTS"]);
   const alias = load("./alias.js", {}, ["project", "machine"]);
   const subscriptions = load("./subscriptions.js", { ...agentsHost, ...alias, readSchedule: () => null }, ["settingsSources", "quotaPrefs", "quotaId", "accountReader", "accountName", "sidebarHides", "sourceGroups", "HIDE_CODEX_EMAILS", "CODEX_REQUEST", "codexBusy", "CODEX_WAIT"]);
-  const accounts = load("./codex-accounts.js", { ...subscriptions, ...alias, shared, setShared }, ["codexAccounts", "askCodex", "fullName", "CODEX_LABEL"]);
+  const accounts = load("./codex-accounts.js", { ...subscriptions, ...alias, shared, setShared }, ["codexAccounts", "askCodex", "CODEX_LABEL"]);
   // A control as a row draws it: what a screen reader hears, and whether Tab stops at it.
   const C = { control: (_t, id, action, o) => { const row = { id, action, ...o }, el = element(); log.rows.push(row); return new Proxy({}, { get: (_, name) => name === "tab_stop" ? value => { row.tab = value; return el; } : () => el }); } };
   const menus = load("./tab-menus.js", {
@@ -41,8 +41,12 @@ test("a Codex tab lists the accounts and marks the one it runs on; a choice asks
   menu.choose(menu.items({}).find(i => i.on), s.cx);
   assert.equal(s.store["agent-usage.codexRequest"], undefined, "the current account does nothing");
   menu.choose(menu.items({}).find(i => i.detail === "personal@example.com"), s.cx);
+  assert.equal(s.store["agent-usage.codexRequest"], undefined);
+  assert.equal(menu.selected, "cancel");
+  assert.match(menu.items({})[0].heading, /unsent text/);
+  menu.choose(menu.items({})[1], s.cx);
   const { at, ...request } = plain(s.store["agent-usage.codexRequest"]);
-  assert.deepEqual(request, { acct: "a", name: "Personal (personal@example.com)", terminal: "t1" });
+  assert.deepEqual(request, { acct: "a", terminal: "t1" });
   assert.ok(Number.isFinite(at));
   assert.deepEqual(s.rows(await s.tab(false)), [], "another agent's tab has no accounts");
 });
@@ -105,14 +109,14 @@ test("Copy session ID copies the reference, and says when there is none", async 
 test("the + menu starts the signed-in account as usual and asks for another one", async () => {
   const agents = [{ key: "claude", name: "Claude", installed: true, run: ["claude"] }, { key: "codex", name: "Codex", installed: true, run: ["codex"] }, { key: "x", name: "X", installed: false, run: ["x"] }];
   const s = setup({ agents }), menu = await s.fresh(), items = menu.items({});
-  assert.deepEqual(plain(items.map(i => i.id)), ["terminal", "agent-claude", "agent-codex", "account-0", "account-1", "account-2", "agent-x", "space", "worktree", "worktree-open"]);
+  assert.deepEqual(plain(items.map(i => i.id)), ["terminal", "agent-claude", "agent-codex", "account-a", "account-b", "account-c", "agent-x", "space", "worktree", "worktree-open"]);
   menu.choose(items[3], s.cx);
   menu.key({ key: "2" }, items, s.cx);
   menu.key({ key: "3" }, items, s.cx);
   assert.deepEqual(plain(s.log.runs), [["tab.new", { space: "s1", argv: ["codex"] }], ["tab.new", { space: "s1", argv: ["codex"] }]]);
   menu.choose(items[4], s.cx);
   const { at, ...request } = plain(s.store["agent-usage.codexRequest"]);
-  assert.deepEqual(request, { acct: "b", name: "Work (work@example.com)", space: "s1", argv: ["codex"] });
+  assert.deepEqual(request, { acct: "b", space: "s1", argv: ["codex"] });
   const remote = setup({ agents, space: { id: "s2", active: true, machine: "vps" } });
   assert.deepEqual(remote.rows(await remote.fresh()), [], "another machine has its own login");
 });
@@ -139,7 +143,7 @@ test("no account starts while another tab changes the login, also when the chang
     assert.deepEqual(s.rows(await s.fresh()).map(r => r[3]), [true, true, true]);
   }
   for (const n of [0, 1]) {
-    const s = setup({ agents: CODEX }), menu = await s.fresh(), item = menu.items({}).find(i => i.id === `account-${n}`);
+    const s = setup({ agents: CODEX }), menu = await s.fresh(), item = menu.items({}).find(i => i.id === `account-${n ? "b" : "a"}`);
     s.store["agent-usage.codexBusy"] = { terminal: "t9", at: Date.now() };
     menu.choose(item, s.cx);
     assert.deepEqual([s.log.runs, s.store["agent-usage.codexRequest"], s.log.notes[0].level], [[], undefined, "warning"]);
@@ -150,7 +154,39 @@ test("a row that does something has a name and a role, and leaves the keyboard t
   const s = setup({ found: { acct: "b" } });
   await s.tab();
   const rows = Object.fromEntries(s.log.rows.map(row => [row.id, row]));
-  assert.deepEqual(Object.keys(rows), ["menu-rename", "menu-new", "menu-session", "menu-account-0", "menu-account-1", "menu-account-2", "menu-close"]);
+  assert.deepEqual(Object.keys(rows), ["menu-rename", "menu-new", "menu-session", "menu-account-a", "menu-account-b", "menu-account-c", "menu-close"]);
   assert.ok(Object.values(rows).every(row => row.name && row.role === "menu_item" && row.tab === false));
-  assert.deepEqual([rows["menu-account-1"].name, Boolean(rows["menu-account-1"].action)], ["Work, work@example.com, current", false]);
+  assert.deepEqual([rows["menu-account-b"].name, Boolean(rows["menu-account-b"].action)], ["Work, work@example.com, current", false]);
+});
+
+test("loading accounts keeps New space selected", async () => {
+  const s = setup(), menu = await s.fresh();
+  s.log.key({ key: "down" }, s.cx);
+  assert.equal(menu.selected, "space");
+  menu.agents = CODEX;
+  menu.render();
+  s.log.key({ key: "enter" }, s.cx);
+  assert.deepEqual(plain(s.log.runs), [["space.new"]]);
+  assert.equal(s.store["agent-usage.codexRequest"], undefined);
+});
+
+test("cancel is the default when reopening a chat and a busy tab cannot confirm", async () => {
+  const s = setup({ found: { acct: "a" } }), menu = await s.tab();
+  menu.choose(menu.items({}).find(i => i.id === "account-b"), s.cx);
+  menu.render();
+  for (const row of s.log.rows.slice(-2)) assert.match(row.name, /unsent text/);
+  s.store["agent-usage.codexBusy"] = { at: Date.now() };
+  menu.choose(menu.items({})[1], s.cx);
+  assert.equal(s.log.closed, 0);
+  s.log.key({ key: "enter" }, s.cx);
+  assert.equal(s.log.closed, 1);
+  assert.equal(s.store["agent-usage.codexRequest"], undefined);
+});
+
+test("Enter follows the last arrow key even before the next draw", async () => {
+  const s = setup();
+  await s.fresh();
+  s.log.key({ key: "down" }, s.cx);
+  s.log.key({ key: "enter" }, s.cx);
+  assert.deepEqual(plain(s.log.runs), [["space.new"]]);
 });

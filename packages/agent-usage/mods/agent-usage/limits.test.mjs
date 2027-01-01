@@ -360,3 +360,13 @@ test("widget figures use the selected Copilot Free balance and preserve non-five
   assert.equal(codexRow.shortUnit, "1h");
   assert.equal(codexRow.figures, "70% 1h");
 });
+
+test('the expanded sidebar includes the monthly figure when it drives the Vibe bar', () => {
+  const vibe = { pct: 100, resets: now + 5 * DAY, start: now - 25 * DAY, at: now,
+    week: { pct: 8, resets: now + 4 * DAY, at: now } };
+  const rows = L.widgetRows(null, null, now, null, null, [], { mistralOnline: true }, [], vibe);
+  const row = rows.find(r => r.agent === 'mistral');
+  assert.equal(row.pct, 100);
+  assert.match(row.figures, /100% M/);
+  assert.match(row.figures, /8% W/);
+});

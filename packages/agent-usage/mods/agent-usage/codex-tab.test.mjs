@@ -133,3 +133,47 @@ test("a slow answer counts as time too, and one that fails is asked again", asyn
   assert.ok(ms <= 20_300 && asked < 15, `${ms} ms, ${asked} questions`);
   assert.ok(limits.every(left => left > 0 && left < 20_000) && limits.at(-1) < 2000);
 });
+
+test("a compact restriction survives restart and prompt text never becomes an option", () => {
+  assert.deepEqual(startOptions(["codex", "-sread-only", "--", "--search"]), ["--no-daemon", "-s", "read-only"]);
+});
+
+test("a tab with its own credential store cannot change the local login", async () => {
+  const f = fake();
+  const hc = async args => {
+    const result = await f.hc(args);
+    if (args[0] !== "get") return result;
+    const info = JSON.parse(result);
+    info.foreground.argv.push("-c", 'cli_auth_credentials_store="keyring"');
+    return JSON.stringify(info);
+  };
+  let changed = false;
+  await assert.rejects(reopen({ ...f, hc, terminal: "t7", acct: "b", change: async () => { changed = true; } }));
+  assert.equal(changed, false);
+  assert.equal(f.calls.some(c => /^(keys|send|label)/.test(c)), false);
+});
+
+test("the script deadline also ends startup polling when every request fails", async () => {
+  let ms = 75000, calls = 0;
+  await assert.rejects(open({
+    space: "s1", argv: ["codex"], acct: "a", change: async () => {}, deadline: 80000,
+    clock: () => ms, wait: async delay => { ms += delay; }, app: async () => '{"terminal":"t9"}',
+    hc: async () => { calls++; throw new Error("unavailable"); },
+  }));
+  assert.ok(calls > 0);
+  assert.ok(ms <= 80000);
+});
+
+test("unsupported launch settings stop before the switch", () => {
+  for (const option of [["--profile", "other"], ["--remote", "local"], ["--config=cli_auth_credentials_store='auto'"], ["-ccli_auth_credentials_store='keyring'"], ["--unknown"]]) {
+    assert.throws(() => startOptions(["codex", ...option]), /custom startup/);
+  }
+  assert.deepEqual(startOptions(["codex", "--sandbox=read-only", "-a=never", "--", "--search"]), ["--no-daemon", "--sandbox", "read-only", "-a", "never"]);
+});
+
+test("a login change during restart leaves the new process unlabelled", async () => {
+  const f = fake();
+  let checks = 0;
+  await assert.rejects(reopen({ ...f, terminal: "t7", acct: "b", change: async () => {}, verify: () => ++checks === 1 }), /confirm the login/);
+  assert.equal(f.calls.some(c => c.startsWith("label ")), false);
+});

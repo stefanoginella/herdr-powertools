@@ -22,7 +22,7 @@ test("a request runs once, and the new sign-in shows at once", async () => {
   assert.deepEqual(plain(s.calls), [["node", ["/home/mods/agent-usage/codex-tab.mjs", "--acct", "b", "--terminal", "t1"], { timeout: 90000 }]]);
   assert.equal(s.store["agent-usage.pollSources"].codexLogin, "b");
   assert.deepEqual(plain(s.store["agent-usage.pollSources"].quotas), [1]);
-  assert.deepEqual([s.store["agent-usage.codexRequest"], s.store["agent-usage.codexBusy"], s.view.codexBusy, s.notes[0].title], [null, null, false, "Codex now uses Work"]);
+  assert.deepEqual([s.store["agent-usage.codexRequest"], s.store["agent-usage.codexBusy"], s.view.codexBusy, s.notes[0].title], [null, null, false, "Codex reopened"]);
 });
 
 test("a new tab passes its space and command", async () => {
@@ -55,4 +55,15 @@ test("a switch counts from now, also when the poll already named the account", a
   const s = setup({ acct: "a", terminal: "t1", at: Date.now() }, { ok: true, switched: true });
   await s.go();
   assert.ok(s.store["agent-usage.pollSources"].codexLoginAt > 0);
+});
+
+test("a delayed account notification never contains a name or email", async () => {
+  for (const key of ["names.hidden", "agent-usage.hideCodexEmails"]) {
+    const s = setup({ acct: "b", name: "Work (work@example.com)", terminal: "t1", at: Date.now() }, { ok: true, switched: true });
+    const push = s.calls.push.bind(s.calls);
+    s.calls.push = call => { s.store[key] = true; return push(call); };
+    await s.go();
+    assert.equal(s.notes[0].level, "success");
+    assert.doesNotMatch(JSON.stringify(s.notes), /Work|@example/);
+  }
 });

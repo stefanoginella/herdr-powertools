@@ -2470,3 +2470,47 @@ test('plugin evals: evals.json keeps a trace\'s tokens after it is gone, and an 
   assert.equal(JSON.parse(fs.readFileSync(cfile, 'utf8')).v, 1);
   assert.ok(!fs.readdirSync(state).some((f) => f.includes('corrupt')));
 });
+
+test('a late reply from an older tab never enters the new Codex account history', t => {
+  const { h, full, poll, kept } = codexLateHome(t);
+  const one = h.signIn('made-up-1');
+  h.rollout('personal', 45, one - 3600000);
+  full(one + 1);
+  const two = Math.ceil(h.signIn('made-up-2'));
+  poll(two + 1);
+  h.rollout('work', 8, two + 100);
+  const olderTab = path.join(h.home, '.codex', 'sessions', '2026', '12', '20', 'rollout-personal.jsonl');
+  const later = two + 3000;
+  const limit = { used_percent: 67, window_minutes: 10080, resets_at: Math.floor((later + 3 * 86400000) / 1000) };
+  fs.appendFileSync(olderTab, jl(tokenCount(new Date(later).toISOString(), null, null, { primary: limit, secondary: null, plan_type: 'pro' })));
+  const result = full(later + 60000);
+  assert.equal(result.acct, h.digest('made-up-2'));
+  assert.equal(result.week.pct, 8);
+  assert.deepEqual(kept().now, [8]);
+});
+
+test('switches between polls and explicit reopens change only the intended Codex readings', async t => {
+  const { rememberSwitch } = await import('./codex-switch.mjs');
+  const { h, full, kept } = codexLateHome(t);
+  const a = 'made-up-1', b = 'made-up-2';
+  const one = h.signIn(a);
+  h.rollout('personal', 12, one - 3600000);
+  full(one + 1);
+  const two = h.signIn(b);
+  rememberSwitch(h.digest(b), { home: h.home, at: two, previous: a });
+  h.rollout('work', 37, Math.ceil(two) + 1);
+  const three = h.signIn(a);
+  rememberSwitch(h.digest(a), { home: h.home, at: three, previous: b });
+  const at = Math.ceil(three) + 500;
+  h.rollout('back', 18, at);
+  assert.equal(full(at + 1).week.pct, 18);
+  assert.deepEqual(kept().others[h.digest(b)], [37]);
+  rememberSwitch(h.digest(a), { home: h.home, at: at + 100, chat: 'work' });
+  const file = path.join(h.home, '.codex', 'sessions', '2026', '12', '20', 'rollout-work.jsonl');
+  const limit = { used_percent: 28, window_minutes: 10080, resets_at: Math.floor((at + 3 * 86400000) / 1000) };
+  fs.appendFileSync(file, jl(tokenCount(new Date(at + 1000).toISOString(), null, null, { primary: limit, secondary: null })));
+  assert.equal(full(at + 2000).week.pct, 28);
+  assert.deepEqual(kept().others[h.digest(b)], [37]);
+  const history = fs.readFileSync(path.join(h.home, '.local', 'state', 'herdr-usage', 'codex-switches.json'), 'utf8');
+  assert.doesNotMatch(history, /made-up|work/);
+});

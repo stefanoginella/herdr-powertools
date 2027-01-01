@@ -24,7 +24,7 @@ export function codexRequest(view, cx) {
       const at = Date.now(), poll = shared("agent-usage.pollSources") ?? {};
       if (doc.switched) setShared("agent-usage.pollSources", { ...poll, codexLogin: ask.acct, codexLoginAt: at, codexSwitchAt: at });
       if (!doc.ok) throw new Error(doc.error ?? "Couldn’t change the Codex account.");
-      if (ask.terminal) notify({ title: `Codex now uses ${ask.name}`, body: doc.fresh ? "There was no chat to reopen, so a new one started." : "The same chat is open again.", level: "success" });
+      if (ask.terminal) notify({ title: "Codex reopened", body: doc.fresh ? "There was no chat to reopen, so a new one started." : "The same chat is open again.", level: "success" });
     } catch (error) {
       notify({ title: "Codex account", body: String(error?.message ?? error), level: "error", timeout: 12_000 });
     } finally {

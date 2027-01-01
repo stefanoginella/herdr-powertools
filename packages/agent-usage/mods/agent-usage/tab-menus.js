@@ -8,7 +8,7 @@ import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run, closeOverlay, openOverlay, theme, terminals, spaces, panes, knownAgents, shared, setShared, notify, checking } from "herdr";
 import { runLocalScript } from "./local-run.js";
-import { codexAccounts, askCodex, fullName, CODEX_LABEL } from "./codex-accounts.js";
+import { codexAccounts, askCodex, CODEX_LABEL } from "./codex-accounts.js";
 import { codexBusy, CODEX_WAIT } from "./subscriptions.js";
 import * as C from "./controls.js";
 
@@ -22,7 +22,7 @@ const whenFree = act => cx => codexBusy(shared) ? notify({ title: "Codex account
 class Menu {
   init(p, cx) {
     this.menu = p;
-    this.at = 0;
+    this.selected = null;
     this.handle = cx.focus_handle();
     this.handle.focus();
   }
@@ -35,21 +35,21 @@ class Menu {
 
   // A choice, and the account in use, is a control: a screen reader hears it. The menu keeps the keyboard,
   // so no row is a tab stop, or Enter would run the row Tab went to and not the marked one.
-  line(t, item, i) {
-    const name = [item.label, item.detail, item.on && "current"].filter(Boolean).join(", ");
+  line(t, item) {
+    const name = [item.label, item.detail, item.on && "current", item.warning].filter(Boolean).join(", ");
     const el = item.act || item.on
       ? C.control(t, `menu-${item.id}`, item.act && (cx => this.choose(item, cx)), { name, role: "menu_item", off: item.off, hover: s => s.bg(t.hover) }).tab_stop(false).justify_start()
       : h_flex().id(`menu-${item.id}`).opacity(item.off ? 0.4 : 1);
     return el.w_full().h(31).px(8).gap(9).rounded(7).items_center().text_color(t.foreground)
-      .when(i === this.at, el => el.bg(t.selected))
+      .when(item.id === this.selected, el => el.bg(t.selected))
       .when(!item.act, el => el.cursor_default());
   }
 
-  row(t, item, i) {
+  row(t, item) {
     return v_flex().flex_none()
       .when(Boolean(item.line), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
-      .when(Boolean(item.heading), el => el.child(div().px(8).pt(3).pb(4).text_size(11).text_color(t.dim).child(item.heading ?? "")))
-      .child(this.line(t, item, i)
+      .when(Boolean(item.heading), el => el.child(div().px(8).pt(3).pb(4).text_size(11).text_color(item.warning ? t.foreground : t.dim).child(item.heading ?? "")))
+      .child(this.line(t, item)
         .child(item.icon ?? div().size(14).flex_none())
         .child(div().flex_none().max_w(160).truncate().child(item.label))
         .when(Boolean(item.on), el => el.child(div().flex_none().text_color(t.muted).child("(current)")))
@@ -60,16 +60,25 @@ class Menu {
 
   render() {
     const t = theme(), list = this.items(t);
+    // Installed agents and accounts can arrive while a different row is selected.
+    if (this.selected === null) this.selected = list[0]?.id;
     return v_flex().id("tab-menu").track_focus(this.handle).w_full().min_h(0).max_h(500).overflow_y_scrollbar().p(5).bg(t.popover).text_size(12.8)
       .on_key_down((e, cx) => {
+        const at = list.findIndex(item => item.id === this.selected);
         const step = e.key === "down" ? 1 : e.key === "up" ? list.length - 1 : 0;
-        if (step) { do this.at = (this.at + step) % list.length; while (!list[this.at].act || list[this.at].off); }
-        else if (e.key === "enter") this.choose(list[this.at], cx);
+        if (step) {
+          let i = at < 0 && e.key === "up" ? 0 : at;
+          for (let n = 0; n < list.length; n++) {
+            i = (i + step) % list.length;
+            if (list[i].act && !list[i].off) { this.selected = list[i].id; break; }
+          }
+        }
+        else if (e.key === "enter") this.choose(list[at], cx);
         else if (e.key === "escape") closeOverlay(this.menu.overlay);
         else if (!this.key?.(e, list, cx)) return;
         cx.notify();
       })
-      .children(list.map((item, i) => this.row(t, item, i)));
+      .children(list.map(item => this.row(t, item)));
   }
 }
 
@@ -103,15 +112,29 @@ export class TabMenu extends Menu {
     const on = this.found?.acct !== undefined ? this.found.acct : term?.labels?.[CODEX_LABEL];
     // An account hidden in the settings stays out, unless this chat runs on it.
     const accounts = codex ? codexAccounts().filter(a => !a.hidden || a.acct === on) : [];
+    if (this.pending) {
+      const account = accounts.find(a => a.acct === this.pending);
+      const warning = "Reopening clears any unsent text";
+      return [
+        { id: "cancel", label: "Cancel", heading: warning, warning, act: () => {} },
+        { id: "confirm", label: "Reopen chat", warning, detail: account?.name, off: !account || busy || !term || account.acct === on,
+          act: whenFree(() => askCodex({ acct: account.acct, terminal })) },
+      ];
+    }
     return [
       { id: "rename", label: "Rename…", icon: icon(t, chrome("square-pen")), act: () => run("tab.rename", { id }) },
       { id: "new", label: "New tab", icon: icon(t, chrome("plus")), act: () => run("tab.new", { space }) },
       { id: "session", label: "Copy session ID", icon: icon(t, "mods/agent-usage/copy.svg"), stays: true,
         detail: this.found ? this.found.id?.slice(0, 8) ?? "Not found" : "Looking…", act: cx => this.copy(cx) },
       ...accounts.map((a, i) => ({
-        id: `account-${i}`, label: a.name, detail: a.email, on: a.acct === on, off: busy && a.acct !== on, line: i === 0,
+        id: `account-${a.acct}`, label: a.name, detail: a.email, on: a.acct === on, off: busy && a.acct !== on, line: i === 0,
         heading: i ? null : busy ? "Codex account · wait until Codex finishes" : "Reopen this chat with account",
-        act: a.acct === on ? null : whenFree(() => askCodex({ acct: a.acct, name: fullName(a), terminal })),
+        stays: true,
+        act: a.acct === on ? null : whenFree(cx => {
+          this.pending = a.acct;
+          this.selected = "cancel";
+          cx.notify();
+        }),
       })),
       { id: "close", label: "Close", icon: icon(t, chrome("x")), line: true, act: () => run("tab.close", { id }) },
     ];
@@ -153,10 +176,10 @@ export class NewTabMenu extends Menu {
     const agents = choices.flatMap((a, i) => [
       { id: `agent-${a.key}`, label: a.name, icon: a.tint ? svg(a.icon).size(14).flex_none().text_color(t.foreground) : image(a.icon).size(14).flex_none(),
         hint: a.installed ? (i < 9 ? String(i + 1) : "") : "not installed", number: i + 1, off: !a.installed, act: () => start(a.run) },
-      ...(a.key === "codex" && a.installed && accounts.some(x => !x.signedIn) ? accounts.map((account, n) => ({
-        id: `account-${n}`, label: account.name, detail: account.email, on: account.signedIn, off: busy,
+      ...(a.key === "codex" && a.installed && accounts.some(x => !x.signedIn) ? accounts.map(account => ({
+        id: `account-${account.acct}`, label: account.name, detail: account.email, on: account.signedIn, off: busy,
         // The signed-in account needs no switch: its tab opens like any other.
-        act: whenFree(() => account.signedIn ? start(a.run) : askCodex({ acct: account.acct, name: fullName(account), space: space?.id, argv: a.run })),
+        act: whenFree(() => account.signedIn ? start(a.run) : askCodex({ acct: account.acct, space: space?.id, argv: a.run })),
       })) : []),
     ]);
     if (this.failed || !this.agents.length) agents.push({ id: "none", label: this.failed ? "Couldn’t check installed agents" : "Checking installed agents…", off: true });

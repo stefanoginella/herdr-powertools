@@ -241,3 +241,39 @@ test("overlapping switches leave the sign-in and the manager's files on one acco
   assert.equal(read(home, ".ai_deck", "accounts", "codex", "current.json").id, id);
   assert.deepEqual(fs.readdirSync(path.join(home, ".codex")), ["auth.json"]);
 });
+
+test("a sign-in renewed while preparing a switch is preserved", async t => {
+  const { home } = fixture(t);
+  const auth = path.join(home, ".codex", "auth.json");
+  const latest = JSON.parse(fs.readFileSync(auth, "utf8"));
+  latest.tokens.refresh_token = "new-test-value";
+  const open = fs.openSync;
+  let renewed = false;
+  t.mock.method(fs, "openSync", (file, ...args) => {
+    const result = open(file, ...args);
+    if (!renewed && path.basename(file).startsWith(".auth.json.tmp.")) {
+      renewed = true;
+      fs.writeFileSync(auth, JSON.stringify(latest));
+    }
+    return result;
+  });
+  const result = await switchCodexAccount(digest("acct-work"), { home, customHome: true });
+  assert.equal(renewed, true);
+  assert.equal(result.ok, false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(auth, "utf8")), latest);
+});
+
+test("a manager edit during a switch is left intact", async t => {
+  const { home, dir } = fixture(t);
+  const index = path.join(dir, "accounts-index.json");
+  const updated = JSON.parse(fs.readFileSync(index, "utf8"));
+  updated.accounts.push({ id: "another" });
+  const open = fs.openSync;
+  t.mock.method(fs, "openSync", (file, ...args) => {
+    const result = open(file, ...args);
+    if (path.basename(file).startsWith(".accounts-index.json.tmp.")) fs.writeFileSync(index, JSON.stringify(updated));
+    return result;
+  });
+  assert.equal((await switchCodexAccount(digest("acct-work"), { home, customHome: true })).ok, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(index, "utf8")), updated);
+});

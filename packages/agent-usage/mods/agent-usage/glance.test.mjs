@@ -206,9 +206,10 @@ test("the sidebar scrolls past six readings, remembers automatic heights and res
   const host = { layout: () => block, run: (_cmd, { px }) => { block.size.px = px; },
     localStorage: { setItem: (k, v) => store.set(k, v), getItem: k => store.get(k), removeItem: k => store.delete(k) } };
   const { mod } = widget({}, host);
-  for (const [rows, height] of [[3, 84], [4, 104], [5, 124], [6, 144], [9, 144]]) {
+  for (const [rows, height] of [[3, 84], [4, 106], [5, 128], [6, 150], [9, 150]]) {
     mod.fitBlock(rows);
     assert.equal(block.size.px, height);
+    assert.ok(height >= Math.min(rows, 6) * 21 + 20);
     assert.equal(mod.scrollRows(Array(rows)), rows > 6);
   }
   widget({}, host).mod.fitBlock(2);
@@ -715,6 +716,8 @@ test("after a Codex login switch the session file's reading is the new login's, 
     { codex: [5, acct(2)], rows: { codex: 5, [quotaId(file1)]: 81 } });
   // The session's reading is from before the switch: account 1's, left out. The collection's stands.
   assert.deepEqual((await look({ acct: acct(2), since: now - 30_000 }, line(now - 60_000, 5))).codex, [80, acct(1)]);
+  const older = "started:" + new Date(now - 360_000).toISOString() + "\n" + line(now - 60_000, 67);
+  assert.deepEqual((await look({ acct: acct(2), since: now - 120_000 }, older)).codex, [80, acct(1)]);
   // No login from the limits step: the session's reading names no account, and the lower one is
   // held against the collection's, as before.
   assert.deepEqual((await look(null, line(now - 60_000, 5))).codex, [80, acct(1)]);

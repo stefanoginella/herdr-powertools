@@ -739,6 +739,51 @@ function codexLogin(home) {
   try { return { acct, at: fs.statSync(file).ctimeMs }; } catch { return null; }
 }
 
+// Replay switches the widget missed, including a switch away and back between polls.
+// An old event must never override a later sign-in made outside Power Tools.
+function codexSwitches(home) {
+  const events = readJson(path.join(home, '.local', 'state', 'herdr-usage', 'codex-switches.json'));
+  return Array.isArray(events) ? events.slice(-64).filter(e => e && Number.isFinite(e.at)
+    && ACCT.test(e.acct) && (!e.thread || ACCT.test(e.thread))) : [];
+}
+
+function syncCodexAccount(l, login, events) {
+  if (!login) return false;
+  let changed = false;
+  for (const e of events) {
+    if (e.thread || e.at <= (l.codexSince ?? 0) || e.at > login.at) continue;
+    if (l.codexAcct === undefined && ACCT.test(e.previous)) l.codexAcct = e.previous;
+    if (e.previous !== l.codexAcct) continue;
+    if (codexAccount(l, e)) changed = true;
+  }
+  return codexAccount(l, login) || changed;
+}
+
+// The original tab can keep replying after another tab changes the login.
+// A confirmed reopen moves only later readings of that chat to its new account.
+function nameCodexReadings(l, readings, events) {
+  const past = codexPast(l);
+  const resumed = new Map(), keys = new Map();
+  for (const e of events) if (e.thread) {
+    if (!resumed.has(e.thread)) resumed.set(e.thread, []);
+    resumed.get(e.thread).push(e);
+  }
+  for (const x of readings) {
+    if (!x.host) continue;
+    if (resumed.size && typeof x.thread === 'string') {
+      if (!keys.has(x.thread)) keys.set(x.thread, accountDigest('codex-tab', x.thread));
+      const event = resumed.get(keys.get(x.thread))?.findLast(e => e.at <= x.ts);
+      if (event) { x.acct = event.acct; continue; }
+    }
+    const start = Number.isFinite(x.started) ? x.started : x.ts;
+    if (start < l.codexSince) {
+      x.acct = past.findLast(([, from, to]) => start >= (from ?? -Infinity) && start < to)?.[0];
+      // The old interval may have fallen out of the bounded history.
+      if (!x.acct) x.unassigned = true;
+    }
+  }
+}
+
 // The account the Codex history in limits.json is of (`codexAcct`), and since when (`codexSince`).
 // A host login of another account is a switch: the weeks are kept under the account they are of
 // (`codexOthers`: { digest: { at, weeks } }, at the switch's time), the new one's come back, and a
@@ -2506,7 +2551,13 @@ class Collector {
     const st = this.codexFile(src, file);
     const p = o.payload;
     if (!p || typeof p !== 'object') return;
-    if (o.type === 'session_meta') { if (!st.meta) st.meta = p; return; }
+    if (o.type === 'session_meta') {
+      if (!st.meta) {
+        st.meta = p;
+        st.started = Date.parse(o.timestamp ?? p.timestamp);
+      }
+      return;
+    }
     if (o.type === 'turn_context') { if (typeof p.model === 'string' && p.model) st.model = p.model; return; }
     if (o.type !== 'event_msg' || p.type !== 'token_count') return;
     const ts = Date.parse(o.timestamp);
@@ -3463,7 +3514,8 @@ function finish(col, sources, home, now, evals = null, cpCache = [], openCode = 
     for (const st of xfiles) for (const l of st.limits) {
       const [, file, host, acct] = firstFile.get(l.fp);
       if (file !== st.file || l.copy || codexOwnLimit(l.rl)) continue;
-      codexReadings.push({ ts: l.ts, rl: l.rl, host, ...(!host && acct && { acct }) });
+      codexReadings.push({ ts: l.ts, rl: l.rl, host, ...(host
+        ? { started: st.started, thread: st.meta?.id } : acct && { acct }) });
     }
   }
   const { codexLimits, codexNewest, codexWindows } = codexResult(codexReadings, now);
@@ -3820,7 +3872,7 @@ function claudeStep(prev, obs) {
 
 // Which readings are of the account `acct`: a dev container's by the account it was signed in to
 // then, a host transcript's by its time, since the switch to it (`since`).
-const codexOwn = (acct, since) => (x) => (x.acct ? x.acct === acct : x.host && x.ts >= (since ?? -Infinity));
+const codexOwn = (acct, since) => (x) => (x.acct ? x.acct === acct : x.host && !x.unassigned && x.ts >= (since ?? -Infinity));
 
 // Codex's limits of its transcripts' readings (`readings`: { ts, rl, host, acct }). The newest is
 // the reading; every reading of the weekly window, grouped by its reset (codexWindows), is that
@@ -3892,7 +3944,7 @@ function codexLate(l, readings, now) {
     const weeks = acct === l.codexAcct ? l.codexWeeks : plain(l.codexOthers)[acct]?.weeks;
     if (!weeks || typeof weeks !== 'object') continue; // no longer among those kept
     const theirs = readings.filter((x) => (x.acct ? x.acct === acct
-      : x.host && past.some(([a, from, to]) => a === acct && x.ts >= (from ?? -Infinity) && x.ts < to)));
+      : x.host && !x.unassigned && past.some(([a, from, to]) => a === acct && x.ts >= (from ?? -Infinity) && x.ts < to)));
     const result = codexResult(theirs, now), last = acct !== l.codexAcct && codexLast(result.codexLimits);
     if (joinCodexWeeks(weeks, result.codexWindows, now).changed) changed = true;
     if (last && !(l.codexOthers[acct].last?.at >= last.at)) { l.codexOthers[acct].last = last; changed = true; }
@@ -4780,12 +4832,16 @@ function history(stateDir, res, limits, codex, now, copilot, agy, localQuotas, c
     const l = readState(lfile, () => ({ v: STATE_V, claudeWeeks: {}, codexWeeks: {} }));
     // Read under the lock: a login read before it could undo a newer poll's switch.
     const login = codexHome ? codexLogin(codexHome) : null;
-    let lchanged = codexAccount(l, login);
+    const events = login ? codexSwitches(codexHome) : [];
+    let lchanged = syncCodexAccount(l, login, events);
+    if (login) nameCodexReadings(l, res.codexReadings, events);
     codexLoginOut = login ? { acct: login.acct, since: codexFrom(l, login) } : null;
     if (codexLate(l, res.codexReadings, now)) lchanged = true;
     // Readings from before the switch are the account's before, but a container's own by name.
     const own = codexOwn(l.codexAcct, l.codexSince);
-    const since = res.codexReadings.filter((x) => own(x) || x.ts >= (l.codexSince ?? -Infinity));
+    const since = res.codexReadings.filter(x => x.host
+      ? !x.unassigned && (!l.codexAcct || own(x))
+      : own(x) || x.ts >= (l.codexSince ?? -Infinity));
     if (since.length < res.codexReadings.length) {
       Object.assign(res, codexResult(since, now), { codexReadings: since });
       codex = res.codexLimits;
@@ -4951,7 +5007,7 @@ async function main(argv) {
           const lfile = path.join(stateDir, 'limits.json');
           const l = readState(lfile, () => ({ v: STATE_V, claudeWeeks: {}, codexWeeks: {} }));
           if (login) login = codexLogin(home); // under the lock: see history()
-          const switched = codexAccount(l, login); // first: the account left is read from `codexOthers`
+          const switched = syncCodexAccount(l, login, login ? codexSwitches(home) : []); // first: the account left is read from `codexOthers`
           const { quotas = [], quotasAt = now } = localQuotas(l.codexOthers);
           if (!limits && !agyLim && !quotas.length && !login) return;
           const claude = limits && claudeWeek(l, limits);
@@ -5022,6 +5078,14 @@ async function main(argv) {
   if (codex) {
     // Without state, no switch is recorded (history() names the reading otherwise): the login's are
     // the readings since auth.json became what it is, and when the newest is one, only they count.
+    if (alone) {
+      const events = codexSwitches(home);
+      if (events.length) {
+        const temporary = {};
+        syncCodexAccount(temporary, alone, events);
+        nameCodexReadings(temporary, res.codexReadings, events);
+      }
+    }
     const own = alone && codexOwn(alone.acct, codexFrom(null, alone));
     const named = !!own && own(res.codexNewest);
     if (named && !res.codexReadings.every(own)) {

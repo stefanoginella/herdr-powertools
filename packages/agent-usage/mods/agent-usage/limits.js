@@ -359,10 +359,9 @@ function widgetFigureParts(q, now, fallback, selected = q) {
   const shortPct = fivePct ?? (otherShort ? live(otherShort) : null);
   const shortUnit = fivePct != null ? "5h" : otherShort ? dur(otherShort.windowMs) : null;
   const weekPct = live(q.week);
-  const monthPct = shortPct == null && weekPct == null && (q.monthly || q.id === "copilot") ? live(selected ?? q) : null;
-  const figures = shortPct != null || weekPct != null
-    ? [shortPct != null ? `${shortPct}% ${shortUnit}` : null, weekPct != null ? `${weekPct}% W` : null].filter(Boolean).join(", ")
-    : monthPct != null ? `${monthPct}% M` : `${fallback}%`;
+  const monthPct = shortPct == null && (q.monthly || q.id === "copilot") ? live(weekPct == null ? selected ?? q : q) : null;
+  const figures = [shortPct != null && `${shortPct}% ${shortUnit}`, monthPct != null && `${monthPct}% M`,
+    weekPct != null && `${weekPct}% W`].filter(Boolean).join(", ") || `${fallback}%`;
   return { figures, fivePct, ...(otherShort && { shortPct, shortUnit }), weekPct, monthPct };
 }
 
