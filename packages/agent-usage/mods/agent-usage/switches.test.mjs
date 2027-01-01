@@ -8,7 +8,7 @@ import { events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 import { AGENTS, AGENT_IDS, CLAUDE_QUOTA_NETWORK, COLLECT_DEVCONTAINERS, QUOTA_AGENTS, QUOTA_AGENT_IDS, agentKey, agentOf, agentsOn, quotaAgentsOn } from "./usage-agents.js";
 import * as reduce from "./reduce.js";
 import { HOUR_MS, WEEK_MS } from "./pace.js";
-import { byDanger, idleFive, limitBlock, verdict, widgetRows, widgetForecast } from "./limits.js";
+import { byDanger, idleFive, limitBlock, forecastDetail, widgetRows, widgetForecast } from "./limits.js";
 import * as rules from "./model-rules.js";
 import { beginCheck, beginClaudeCheck, hostName, ONLINE_CHECKS, mergeAgy, codexFiveHour, settingsSources, collectedAt, POLL_SOURCES, quotaPrefs, collectionKey, quotaFlags, subscriptionName, rowNames, visibleAgy, linkedViewAt, SIDEBAR_HIDDEN, CODEX_PRIMARY, codexAccountRow, withCodexLogin, codexRowAccts, codexKey, sidebarHides, withSidebarHidden, primaryRow, canSwitchTo } from "./subscriptions.js";
 
@@ -99,7 +99,7 @@ test("the open panel discards a superseded collection and refreshes the latest s
 test("the panel retires a known quota on reset and shows the new week's zero", () => {
   let now = Date.now();
   const reset = now + 60_000;
-  const mod = view(source("main.js"), { ...panel, byDanger, idleFive, limitBlock, verdict,
+  const mod = view(source("main.js"), { ...panel, byDanger, idleFive, limitBlock, forecastDetail,
     Date: class extends Date { static now() { return now; } } });
   mod.version = 1;
   mod.snap = { at: now, weeks: { codex: { pct: 54, end: reset } } };
@@ -119,16 +119,16 @@ test("an open panel retires each Copilot Free balance at its own reset", () => {
   const balance = resets => ({ pct: 25, remaining: 150, entitlement: 200, at: now,
     start: resets - 30 * 24 * HOUR_MS, resets });
   const free = { chat: balance(chatReset), completions: balance(completionsReset) };
-  const mod = view(source("main.js"), { ...panel, byDanger, idleFive, limitBlock, verdict,
+  const mod = view(source("main.js"), { ...panel, byDanger, idleFive, limitBlock, forecastDetail,
     Date: class extends Date { static now() { return now; } } });
   mod.version = 1;
   mod.snap = { at: now, weeks: { copilot: { at: now, none: true, free } } };
   assert.deepEqual(Array.from(mod.reading().rulers, r => r.name), ["Copilot Chat", "Copilot Completions"]);
-  assert.equal(mod.reading().verdicts[0].at, free.chat.at);
-  assert.deepEqual(Array.from(mod.reading().rulers, r => r.headline), [true, false]); // Only Chat has a forecast.
+  assert.equal(mod.reading().rulers[0].balance.at, free.chat.at);
+  assert.deepEqual(Array.from(mod.reading().rulers, r => Boolean(r.detail)), [true, false]); // Only Chat has a forecast.
   now = chatReset;
   assert.deepEqual(Array.from(mod.reading().rulers, r => r.name), ["Copilot Completions"]);
-  assert.equal(mod.reading().verdicts.length, 0);
+  assert.equal(mod.reading().rulers[0].detail, null);
   assert.equal(mod.reading().waiting.length, 0);
   now = completionsReset;
   assert.equal(mod.reading().rulers.length, 0);
@@ -439,7 +439,7 @@ test("changing agents wakes a stalled collection and discards the preview", asyn
 
 test("a price change during a preview discards its online views with its snapshot", async () => {
   const state = { [CLAUDE_QUOTA_NETWORK]: true };
-  const { mod, cx, settle, calls, shared } = dashboardScan(["stuck"], state, { host: { beginClaudeCheck, verdict } });
+  const { mod, cx, settle, calls, shared } = dashboardScan(["stuck"], state, { host: { beginClaudeCheck, forecastDetail } });
   const job = mod.collect(cx);
   const now = Date.now();
   calls[0].resolve({ code: 0, stdout: JSON.stringify({ rows: [],
@@ -488,7 +488,7 @@ test("a local failure keeps the last snapshot and releases refresh without waiti
 test("eight remote machines leave room for the Models list in the three-column dashboard", () => {
   const { mod } = dashboardScan([]);
   mod.dims = { width: 1280, height: 500 };
-  mod.reading = () => ({ waiting: [], rulers: [], weeks: {}, verdicts: [] });
+  mod.reading = () => ({ waiting: [], rulers: [], weeks: {} });
   mod.weekly = () => [];
   mod.snap = { machines: [] };
   const lower = mod.fit().lower;

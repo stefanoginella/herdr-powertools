@@ -5,7 +5,7 @@
     "heading_width": 482,
     "caption": "Manage agents, edit files, and review Git changes in one workspace.",
     "shots": [
-      {"picture": "usage", "crop": [73, 71, 1533, 706], "at": [588, 150], "width": 676},
+      {"picture": "usage", "crop": [73, 71, 1533, 729], "at": [588, 150], "width": 676},
       {"picture": "spaces-sidebar", "crop": [81, 146, 722, 601], "at": [570, 414], "width": 356},
       {"picture": "git-panel", "crop": [121, 71, 686, 615], "at": [920, 466], "width": 344}
     ]
@@ -20,7 +20,7 @@
   "agent-usage": {
     "caption": "Track usage and limits across coding agents.",
     "shots": [
-      {"crop": [73, 71, 1533, 706], "at": [550, 105], "width": 690},
+      {"crop": [73, 71, 1533, 729], "at": [550, 93], "width": 690},
       {"crop": [938, 851, 630, 358], "at": [706, 440], "width": 504}
     ]
   },

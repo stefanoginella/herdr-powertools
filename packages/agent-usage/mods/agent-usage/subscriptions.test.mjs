@@ -374,9 +374,11 @@ test("online permissions are independent, revocable and gated by the agent on ev
   assert.deepEqual(Array.from(mod.weekly()), ["agy:gemini", "agy:3p", id]);
   assert.equal(mod.reading().rulers.find(x => x.agent === "agy:gemini" && !x.week).block.pct, 10);
   assert.equal(mod.earlierGroups().length, 1);
-  const alerts = mod.reading().verdicts.filter(v => v.agent.startsWith("agy:"));
-  assert.match(alerts[0].one, /^Agy Gemini /);
-  assert.equal(alerts[1].one, "Agy Claude/GPT's week is dry.");
+  const alerts = mod.reading().rulers.filter(r => r.week && r.agent.startsWith("agy:"));
+  assert.match(alerts[0].name, /^Agy Gemini /);
+  assert.match(alerts[0].detail, /Up to|Slow to/);
+  assert.match(alerts[1].name, /^Agy Claude\/GPT /);
+  assert.match(alerts[1].detail, /^Resets in /);
   state[AGY_QUOTA_NETWORK] = false;
   assert.deepEqual(Array.from(mod.weekly()), [id]);
   assert.equal(mod.earlierGroups().length, 0);
@@ -692,7 +694,7 @@ test("linked Codex keeps the plan and all native limits of other durations", () 
     const { rulers } = mod.reading();
     assert.equal(rulers[0].plan, "Plus");
     assert.deepEqual(Array.from(rulers, r => r.block.pct), [42, 10, 100]);
-    assert.deepEqual(Array.from(rulers, r => Boolean(r.headline)), [true, false, false]);
+    assert.deepEqual(Array.from(rulers, r => Boolean(r.detail)), [true, false, false]);
     const [widget] = limits.widgetRows(null, { at: codex.at, shorts: [short, codex.secondary]
       .map(x => ({ ...x, windowMs: x.windowMinutes * 60000 })) }, now, null, null, [q], { links });
     assert.equal(widget.pct, 100);
@@ -945,7 +947,7 @@ test("no charts or forecast space with hidden or short-only limits, and one way 
   mod.snap = { at: now, weeks: { claude: reduce.weekView({ claude, rows: [] }, now) } };
   assert.equal(mod.reading().allHidden, true);
   assert.equal(mod.fit().chart, 0);
-  assert.equal(mod.fit().headlineH, 0);
+  assert.ok(mod.reading().rulers.every(r => !r.detail));
   mod.rulers({});
   assert.deepEqual(words, ["Limits hidden", "Manage subscriptions…"]);
   mod.openSettings = tab => { state.tab = tab; };
@@ -958,7 +960,7 @@ test("no charts or forecast space with hidden or short-only limits, and one way 
   assert.equal(mod.reading().allHidden, false);
   assert.equal(mod.reading().rulers.length, 1);
   assert.equal(mod.fit().chart, 0);
-  assert.equal(mod.fit().headlineH, 0);
+  assert.ok(mod.reading().rulers.every(r => !r.detail));
 });
 
 test("Agy keeps separate live windows and timestamps when another machine has only a partial reading", () => {
@@ -1088,8 +1090,8 @@ test("the dashboard follows newer Vibe polls until a fresher scan or an opt-out"
   assert.equal(mod.reading().weeks.mistral.pct, 18);
   assert.deepEqual(Array.from(mod.reading().rulers, r => [r.name, r.block.pct]),
     [["Mistral week", 100], ["Mistral month", 18]]);
-  assert.match(mod.reading().verdicts[0].one, /week is dry/);
-  assert.match(mod.reading().verdicts[1].one, /Mistral's month/);
+  assert.match(mod.reading().rulers[0].detail, /^Resets in /);
+  assert.match(mod.reading().rulers[1].detail, /Using /);
   assert.equal(mod.reading().expires, now + HOUR_MS);
   let snapshot;
   const { publishLimits } = functionsFrom(new URL("glance.js", import.meta.url), {
@@ -1307,7 +1309,7 @@ test("restored CLI forecasts use the current view time while native forecasts st
   }
 });
 
-test("a native week linked to a live CLI short window keeps the chart and headline on snapshot time", () => {
+test("a native week linked to a live CLI short window keeps the chart and forecast on snapshot time", () => {
   const at = now - 4 * HOUR_MS;
   const cli = { provider: "codex", source: "CLI", key: "login", at: now,
     fiveHour: { pct: 20, resets: now + 5 * HOUR_MS } };

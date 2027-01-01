@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { prepare, weekView, rangeView, burning, modelName, RANGES } from './reduce.js';
-import { widgetRows, limitRows, widgetForecast, verdict, limitBlock } from './limits.js';
+import { widgetRows, limitRows, widgetForecast, forecastDetail, limitBlock } from './limits.js';
 import { pace, usableMsBetween, MONTH_MAX_DAYS, WEEK_MS, USABLE_DAY_MS } from './pace.js';
 import { AGENTS, AGENT_IDS, QUOTA_AGENT_IDS, hasQuota, usesOtherRules, agentOn, agentsOn, agentKey } from './usage-agents.js';
 
@@ -999,13 +999,11 @@ test('pace over a month: the week\'s results unchanged, the month counted to its
   assert.ok(p.projected > 45 && p.projected < 70, String(p.projected));
 });
 
-test('the month\'s words: "Copilot\'s month is dry", using % a day over its days', () => {
+test('the monthly bar shows a reset countdown or average daily use', () => {
   const b = limitBlock(100, RESETS, RESETS - START, NOW);
-  assert.equal(verdict('Copilot', b, null, NOW).one, "Copilot's month is dry.");
+  assert.match(forecastDetail(b, null, NOW), /^Resets in /);
   const c = limitBlock(45.2, RESETS, RESETS - START, NOW);
-  assert.match(verdict('Copilot', c, null, NOW).two, /^Using \d+(\.\d)?% a day\./);
-  const w = limitBlock(40, NOW + 3 * DAY, WEEK_MS, NOW);
-  assert.equal(verdict('Claude', { ...w, pace: { state: 'out' } }, null, NOW).one, "Claude's week is dry.");
+  assert.match(forecastDetail(c, null, NOW), /^Using \d+(\.\d)?%\/day/);
 });
 
 test('the widget: Copilot\'s reading from the limits step, its row, old after 6 hours, all three will last', () => {

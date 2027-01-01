@@ -62,52 +62,43 @@ test('Codex in the widget: a lower reading is held, and believed ten minutes on'
   assert.equal(pick({ at: now, r: { pct: 2, resets: resets + 7 * DAY } }, snap), 2);
 });
 
-test('Claude and Codex each get the forecast for their own weekly ruler', () => {
-  for (const name of ['Claude', 'Codex']) {
-    const forecast = (pct, burst) => L.verdict(name, L.limitBlock(pct, resets, WEEK_MS, now), burst, now);
-    assert.match(forecast(20).one, new RegExp('^' + name + ' is heading for '));
-    assert.match(forecast(20).two, /Up to [\d.]+% would last/);
-    // From 85% on it is tight, and says so in words, not by its color alone.
-    assert.equal(forecast(38).one, name + ' is heading for 83%.');
-    assert.equal(forecast(39).one, name + ' is tight, heading for 86%.');
-    assert.match(forecast(45).two, /^Using [\d.]+% a day\. [\d.]+% would last\./);
-    assert.deepEqual(forecast(100), { one: name + "'s week is dry.", two: 'Resets 26-11-29 06:00, in 3d 19h.' });
+test('the weekly bar adds the daily budget, warning or reset countdown', () => {
+  const forecast = (pct, burst) => L.forecastDetail(L.limitBlock(pct, resets, WEEK_MS, now), burst, now);
+  assert.match(forecast(20), /^Using [\d.]+%\/day · Up to [\d.]+%\/day$/);
+  assert.doesNotMatch(forecast(38), /Tight/);
+  assert.match(forecast(39), /^Tight · Using /);
+  assert.equal(forecast(100), 'Resets in 3d 19h');
 
-    const b = L.limitBlock(70, resets, WEEK_MS, now);
-    const r = L.dryAt(b.pace.runsOutAt);
-    assert.equal(r % (30 * 60_000), 0);
-    assert.ok(Math.abs(r - b.pace.runsOutAt) <= 15 * 60_000);
-    assert.equal(forecast(70).one, name + ' runs ' + L.short(b, now) + '.');
-    assert.match(forecast(70).two, /before reset\. Using /);
-    const burst = burn({ pct: 70, resets, samples: [[now - H, 61]] }, now, now);
-    assert.equal(forecast(70, burst).one, forecast(70).one);
-    assert.match(forecast(70, burst).two, /Last hour 9%\/h, dry by 26-11-25 14:20 at/);
-  }
+  const b = L.limitBlock(70, resets, WEEK_MS, now);
+  const r = L.dryAt(b.pace.runsOutAt);
+  assert.equal(r % (30 * 60_000), 0);
+  assert.ok(Math.abs(r - b.pace.runsOutAt) <= 15 * 60_000);
+  assert.ok(forecast(70).startsWith(L.dur(resets - r) + ' early · Slow to '));
+  const burst = burn({ pct: 70, resets, samples: [[now - H, 61]] }, now, now);
+  assert.match(forecast(70, burst), /Last hour 9%\/h · If sustained, out by 14:20/);
+  assert.match(forecast(70), /Slow to [\d.]+%\/day/);
 });
 
-test('the week\'s first usable day: what was used counts as a whole day, and the second line says so', () => {
+test("the first usable day's note explains the minimum used for the forecast", () => {
   const sunday = new Date(2026, 10, 22, 13, 0).getTime(); // five usable hours into the week
   const b = L.limitBlock(8, resets, WEEK_MS, sunday);
   assert.ok(L.firstDay(resets, sunday));
   assert.ok(b.diff > 0); // over the ruler's even line,
   assert.equal(Math.round(b.pace.projected), 56); // yet 8% × 7: far from dry
-  assert.deepEqual(L.verdict('Claude', b, null, sunday), {
-    one: 'Claude is heading for 56%.',
-    two: "8% so far, counted as a whole day's use. Up to 13% would last.",
-  });
+  assert.equal(L.forecastDetail(b, null, sunday), "Day 1 estimate · Up to 13%/day");
   assert.equal(L.short(b, sunday), 'heading for 56%');
   // A usable day on, the week's real average.
   const monday = new Date(2026, 10, 23, 13, 0).getTime();
   assert.ok(!L.firstDay(resets, monday));
-  assert.match(L.verdict('Claude', L.limitBlock(8, resets, WEEK_MS, monday), null, monday).two, /^Using [\d.]+% a day\./);
+  assert.match(L.forecastDetail(L.limitBlock(8, resets, WEEK_MS, monday), null, monday), /^Using [\d.]+%\/day/);
 });
 
 test('a block: the even point, the words, the short words', () => {
   const b = L.limitBlock(61, resets, 7 * DAY, now);
   assert.ok(b.even > 40 && b.even < 50);
-  assert.equal(L.paceWords(b), `${b.diff} points over pace`);
-  assert.equal(L.paceWords({ diff: -36 }), '36 under pace');
-  assert.equal(L.paceWords({ diff: -1 }), 'on pace');
+  assert.equal(L.paceWords(b), `${b.diff} points over`);
+  assert.equal(L.paceWords({ diff: -36 }), '36 points under');
+  assert.equal(L.paceWords({ diff: -1 }), '1 point under');
   assert.equal(L.paceWords({ diff: 0 }), 'on pace');
   assert.match(L.short(b, now), /^dry 26-11-\d\d ~\d\d:(00|30)$/);
   assert.equal(L.short(L.limitBlock(100, resets, 7 * DAY, now), now), 'dry until 26-11-29 06:00');

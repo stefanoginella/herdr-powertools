@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_WEEK, readSchedule, validWeek } from "./forecast-schedule.js";
 import { activeTime, chartForecast, pace, HOUR_MS as H, WEEK_MS, MONTH_MAX_DAYS } from "./pace.js";
-import { limitBlock, limitRows, widgetRows, verdict } from "./limits.js";
+import { limitBlock, limitRows, widgetRows, forecastDetail } from "./limits.js";
 
 const at = (day, hour = 0, minute = 0) => new Date(2026, 0, day, hour, minute).getTime();
 const weekdays = Array.from({ length: 7 }, (_, i) => i < 5 ? [[540, 750], [810, 1080]] : []);
@@ -45,7 +45,7 @@ test("the first day and daily budget use an average active day, including shorte
   assert.equal(b.time.dayMs, 44 * H / 6);
   assert.equal(b.pace.projected, 60);
   assert.equal(b.pace.budgetPerDay, 15);
-  assert.match(verdict("Claude", b, null, at(5, 9)).two, /one active day/);
+  assert.match(forecastDetail(b, null, at(5, 9)), /Day 1/);
   const clipped = activeTime(at(5, 11), at(6, 10), undefined, week);
   assert.equal(clipped.total, 7 * H);
   assert.equal(clipped.after(at(5, 18), H), at(6, 10));

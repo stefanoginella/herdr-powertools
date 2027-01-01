@@ -49,7 +49,7 @@ function offsetEnd(start, end, offset) {
 }
 
 // Build the active parts of a window once. The same spans drive the elapsed
-// fraction, run-out time, budget, ruler ticks and chart. Clamp to the actual
+// fraction, run-out time, budget, time markers and chart. Clamp to the actual
 // window since resets need not fall on a day boundary.
 export function activeTime(from, to, maxDays = PACE_MAX_DAYS, schedule = null) {
   const spans = [];

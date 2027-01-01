@@ -12,8 +12,7 @@
 //   ensure()    the figures of a range for a project filter, worked out once and kept
 //   relink()    which projects are open spaces: by the live folders of their panes only
 //   palette()   one color a project, the same everywhere on the page
-//   reading()   the verdict, the rulers (one per limit) and the limit in focus
-//   headline()  one forecast per weekly or monthly limit, under the rulers
+//   reading()   the rulers with their forecasts and the limit in focus
 //   rulers(), ruler(): one budget ruler per limit, grouped by subscription
 //   fit()       the layout for the dialog's size: charts side by side or tabbed, three lower
 //               columns or two, the year in one row or two, and the heights
@@ -43,7 +42,7 @@ import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { layoutOptions, notify, exec, readTextFile, writeTextFile, home, appHome, checking, machines, spaces, panes, agents, theme, settings, shared, setShared, run, props, nextCommand, openOverlay, closeOverlay, window as app } from "herdr";
 import { prepare, importedViews, onlineViews, windowDigest, digestRows, weekView, rangeView, yearView, burning, tokens, weekSpan, weekSlots, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
 import { HOUR_MS, localMidnight, nextLocalMidnight, chartForecast, WEEK_MS } from "./pace.js";
-import { verdict, limitBlock, paceWords, levelColor, day, clock, stamp, zone, idleFive, dur, dryAt, byDanger, widgetRows } from "./limits.js";
+import { forecastDetail, limitBlock, paceWords, levelColor, day, clock, stamp, zone, idleFive, dur, dryAt, byDanger, widgetRows } from "./limits.js";
 import * as C from "./controls.js";
 import { agentIcon } from "./usage-icon.js";
 import Glance, { publishLimits, DASHBOARD_LIMITS } from "./glance.js";
@@ -108,15 +107,13 @@ const GREEN = "#2f8f55";
 
 // Type, px at zoom 1: words in the app's UI font, every figure in MONO.
 const MONO = "Geist Mono";
-const LABEL = 11.5, BODY = 13, SECTION = 15, FIGURE = 20, HEADLINE = 22, HEADLINE_MIN = 15;
+const LABEL = 11.5, BODY = 13, SECTION = 15, FIGURE = 20;
 const ROW_H_ = 20;
 const PAD = 24;
 const HEAD_H = 44;
-// The verdict: its height, the colored bar at its left included.
-const HEADLINE_H = 64, STACKED_HEADLINE_H = 112, STACKED_NOTE_H = 52, HEADLINE_ROOM = 30;
 // A ruler: its name row, the bar, the ruler under it; the space between two.
-const NAME_H = 24, BAR_H = 20, TICKS_H = 14, RULER_GAP = 8;
-const FORECAST_CAPTION_H = 29, CODEX_CONTROLS_H = 22;
+const NAME_H = 24, BAR_H = 20, TICKS_H = 17, RULER_GAP = 8;
+const DETAIL_H = 20, CODEX_CONTROLS_H = 22;
 // Two limits share a row while each ruler has PAIR_MIN px.
 const PAIR_GAP = 36, PAIR_MIN = 520;
 const RULER_H = NAME_H + 3 + BAR_H + 3 + TICKS_H;
@@ -156,7 +153,7 @@ const CHILD = 17;
 
 const short = (ms) => WEEKDAYS[new Date(ms).getDay()].slice(0, 3);
 const date = (ms) => { const t = new Date(ms); return `${t.getDate()} ${MONTHS[t.getMonth()]}`; };
-// A day under a ruler or the chart: "Fri 26-11-27" where `room` px allow, else "Fri".
+// A day under the chart: "Fri 26-11-27" where `room` px allow, else "Fri".
 const dayTick = (ms, room, size) => { const full = `${short(ms)} ${day(ms)}`; return room >= textW(full, size) + 8 ? full : short(ms); };
 // The month a Copilot month that resets at `resets` was: "Nov 2026" (it resets on the 1st, UTC).
 const monthOf = (resets) => { const t = new Date(resets - 86_400_000); return `${MONTHS[t.getMonth()]} ${t.getFullYear()}`; };
@@ -1231,7 +1228,6 @@ export default class Usage extends View {
     }
     const ids = Object.keys(weeks);
     const lx = weeks.codex ? s?.codex : null;
-    const verdicts = [];
     const rulers = [];
     const resets = new Map();
     let expires = Infinity;
@@ -1247,14 +1243,12 @@ export default class Usage extends View {
       let w = weeks[agent];
       // Vibe reports both periods together. Only the month has a project chart.
       const week = w?.week;
-      const liveWeek = week && current(agent, week.resets);
-      if (liveWeek) {
+      if (week && current(agent, week.resets)) {
         const forecastAt = w.now ?? w.at;
         const block = limitBlock(week.pct, week.resets, WEEK_MS, forecastAt, prefs.schedule);
         if (block) {
           const name = displayName(agent, w);
-          rulers.push({ id: `${agent}-weekly`, agent, name: `${name} week`, block, forecastAt, windowMs: WEEK_MS, headline: true });
-          verdicts.push({ agent, level: block.level, ...verdict(name, block, null, forecastAt, true) });
+          rulers.push({ id: `${agent}-weekly`, agent, name: `${name} week`, block, forecastAt, windowMs: WEEK_MS, detail: forecastDetail(block, null, forecastAt) });
         }
       }
       if (!w || !current(agent, w.end ?? w.stale) || w.none) continue;
@@ -1267,9 +1261,8 @@ export default class Usage extends View {
           scheduleKey: b.scheduled ? JSON.stringify(prefs.schedule) : null };
         weeks[agent] = w;
       }
-      verdicts.push({ agent, level: b.level, ...verdict(displayName(agent, w), b, w.burst, forecastAt, liveWeek) });
       const pl = agent === "codex" ? plan(lx?.plan) : w.month && w.entitlement && (!w.source || w.tb != null) ? charge(w.entitlement, w.tb) : null;
-      rulers.push({ id: `${agent}-week`, agent, week: true, name: windowName(agent, w), plan: pl, block: b, forecastAt, view: w, headline: true });
+      rulers.push({ id: `${agent}-week`, agent, week: true, name: windowName(agent, w), plan: pl, block: b, forecastAt, view: w, detail: forecastDetail(b, w.burst, forecastAt) });
     }
     // Free balances describe account usage across clients, independently of CLI session costs.
     for (const [agent, w] of Object.entries(weeks)) {
@@ -1281,9 +1274,8 @@ export default class Usage extends View {
         if (!b) continue;
         const label = `${displayName(agent)} ${type}`;
         const plan = `${amount(balance.remaining)} of ${commas(balance.entitlement)} remaining`;
-        const headline = kind === "chat" && Boolean(w.none);
-        rulers.push({ id: `${agent}-${kind}`, agent, name: label, plan, block: b, balance, headline });
-        if (headline) verdicts.push({ agent, level: b.level, at: balance.at, ...verdict(label, b, null, now) });
+        const detail = kind === "chat" && w.none ? forecastDetail(b, null, now) : null;
+        rulers.push({ id: `${agent}-${kind}`, agent, name: label, plan, block: b, balance, detail });
       }
     }
     // The shorter windows, when there is a reading of one.
@@ -1322,7 +1314,7 @@ export default class Usage extends View {
     const allHidden = !displayed.length && !waiting.length && resets.size > 0;
     for (const id of ids) if (!visible(id)) delete weeks[id];
     const worst = byDanger(displayed.filter(r => r.week))[0]?.agent ?? Object.keys(weeks)[0] ?? "claude";
-    this.memo = { key, expires, verdicts: verdicts.filter(v => visible(v.agent)), rulers: displayed, waiting, worst, weeks, allHidden, codex: native.codex };
+    this.memo = { key, expires, rulers: displayed, waiting, worst, weeks, allHidden, codex: native.codex };
     return this.memo;
   }
 
@@ -1482,9 +1474,6 @@ export default class Usage extends View {
     return r === (own.find((x) => x.week) ?? own[0]) && Boolean(this.codexActions(r.agent));
   }
 
-  // How old Claude's reading is (or another agent's), in ms (null without one).
-  age(agent = "claude") { const at = this.reading().weeks[agent]?.at; return at ? Date.now() - at : null; }
-
   // ---------------------------------------------------------------- header
 
   async settingsInstalled() {
@@ -1536,38 +1525,6 @@ export default class Usage extends View {
       el.child(C.icon(t, "usage-close", C.chrome("x"), "Close", () => closeOverlay(this.overlay), { place: "close" }).ml(-8));
     }
     return el;
-  }
-
-  // ---------------------------------------------------------------- the verdict
-
-  headline(t, lay) {
-    const rank = new Map();
-    for (const group of this.rulerGroups()) rank.set(group[0].agent, rank.size);
-    const notes = this.reading().verdicts.slice().sort((a, b) => (rank.get(a.agent) ?? 99) - (rank.get(b.agent) ?? 99));
-    const row = (lay.stackNotes ? v_flex() : h_flex()).flex_none().min_h(Math.max(0, lay.headlineH - FORECAST_CAPTION_H))
-      .px(PAD).pt(2).pb(12).gap(lay.stackNotes ? 8 : CHART_GAP)
-      // Side by side their second lines wrap differently: top-aligned, the titles stay level.
-      .when(!lay.stackNotes, (d) => d.items_start());
-    // One size for every forecast: the largest that keeps the longest on one line in its column,
-    // measured as if it had at least HEADLINE_ROOM characters, so a longer one still fits.
-    const n = Math.max(1, notes.length);
-    const inner = lay.W - 2 * PAD;
-    const room = (lay.stackNotes ? inner : (inner - (n - 1) * CHART_GAP) / n) - 13;
-    const longest = Math.max(HEADLINE_ROOM, ...notes.map((v) => v.one.length));
-    const size = Math.max(HEADLINE_MIN, Math.min(lay.stackNotes ? 19 : HEADLINE, Math.floor(room / (longest * 0.56))));
-    const draw = (v) => {
-      // A verdict from a reading of its own (Copilot Free's Chat balance) is as old as that reading.
-      const stale = (v.agent !== "codex" || this.reading().weeks[v.agent]?.source) && ((v.at ? Date.now() - v.at : this.age(v.agent)) ?? 0) > STALE_DIM;
-      const note = h_flex().min_w(0).gap(10)
-        .child(div().w(3).flex_none().self_stretch().rounded(1.5).bg(stale ? t.dim : levelColor(v.level, t)))
-        .child(v_flex().flex_1().min_w(0).gap(3)
-          .child(div().text_size(size).line_height(1.15).font_semibold().text_color(stale ? t.dim : t.foreground).child(v.one))
-          .when(Boolean(v.two), (d) => d.child(div().text_size(BODY).text_color(stale ? t.dim : t.muted).child(v.two))));
-      return lay.stackNotes ? note : note.flex_1();
-    };
-    return v_flex().flex_none()
-      .child(div().px(PAD).h(FORECAST_CAPTION_H).flex_none().child(div().px(2).pb(8).text_size(BODY).font_semibold().text_color(t.muted).child("When they run dry")))
-      .child(row.children(notes.map(draw)));
   }
 
   // ---------------------------------------------------------------- the rulers
@@ -1669,13 +1626,18 @@ export default class Usage extends View {
     return el.child(W ? bar.w(W) : bar).child(div().h(3 + TICKS_H).flex_none());
   }
 
-  // One limit: its name and where it stands; the bar (what each project ate, what this pace will
-  // burn, what is spare, and today's even pace); the ruler of its days. W is its width; `quiet`
-  // leaves out how old its reading is, when the ruler beside it says it.
+  // Use the same slash pattern for the projection and its key in the header.
+  hatch(width, height, color, cut = 0) {
+    const path = this.shape(`hatch|${width}|${height}|${cut}`, () => rect(width, height, cut));
+    const box = div().relative().flex_none().w(width).h(height);
+    if (path) box.child(window.paint_path(path, Background.pattern_slash(fade(color, 0.75), 1.5, 6)).absolute().top(0).left(0).size_full());
+    return box;
+  }
+
+  // The other balance in a pair can already show the reading's age.
   ruler(t, r, W, quiet = false) {
     if (r.idle) return this.idleRuler(t, r, W);
     const b = r.block;
-    const now = r.forecastAt ?? this.snap.at;
     // Claude's and Copilot's readings are not their own use's: old ones say so, and Copilot's
     // always says how old it is.
     const view = this.reading().weeks[r.agent];
@@ -1690,56 +1652,79 @@ export default class Usage extends View {
     const out = p?.state === "out";
     const dryTime = p?.runsOutAt ? dryAt(p.runsOutAt) : null;
     const end = out ? 100 : Math.min(100, p?.projected ?? b.pct);
-    // Row 1: the name, the plan; where it stands.
-    // Narrow, the plan gives way first (whole in its tooltip), and nothing draws past the ruler.
-    const row1 = h_flex().h(NAME_H).flex_none().gap(10).items_center().overflow_hidden().text_color(dim ? t.dim : t.foreground)
-      .when(Boolean(W), (d) => d.w(W))
-      .child(h_flex().flex_none().gap(7).items_center().child(agentIcon(r.agent, 15)).child(div().text_size(SECTION).font_semibold().whitespace_nowrap()
-        .when(Boolean(source), el => el.id(`quota-title-${r.id}`).max_w(Math.max(100, (W ?? 600) * 0.32)).truncate().tooltip(r.name)).child(r.name)))
-      .when(Boolean(r.plan), (d) => d.child(div().id(`usage-plan-${r.id}`).min_w(0).truncate().text_size(BODY).text_color(t.muted).tooltip(r.plan).child(r.plan)));
+    const muted = dim ? t.dim : t.muted;
+    const inkColor = dim ? t.dim : t.foreground;
+    const hatchColor = b.level === "ok" || dim ? muted : tone;
     const email = this.codexEmail(r.agent);
-    if (email) row1.child(div().id(`usage-email-${r.id}`).min_w(0).truncate().text_size(BODY).text_color(t.muted).tooltip(email).child(email));
-    row1.child(div().flex_1());
-    if (quiet) {
-      // The ruler beside it says how old the reading is.
+    const used = `${Math.round(b.pct)}%`;
+    const pace = `Even pace ${Math.round(b.even)}%`;
+    const difference = paceWords(b);
+    const reset = `Resets ${stamp(b.resets)}`;
+    const hourly = !b.time;
+    const forecast = out ? reset : dryTime ? `Runs out ${day(dryTime)} ~${clock(dryTime)}` : `~${Math.round(end)}% at reset`;
+    const width = W ?? PAIR_MIN;
+    // Keep a single header. The full times and difference stay in the tooltips and spoken label.
+    const small = width < 450;
+    const gap = small ? 6 : width < 720 ? 10 : 14;
+    const showReset = width >= (hourly ? 470 : 580);
+    const when = ms => width >= 820 ? stamp(ms) : hourly ? clock(ms) : date(ms);
+    let words = forecast;
+    if (out) words = `Resets ${when(b.resets)}`;
+    else if (dryTime && width < 720) words = `Out ${hourly ? "~" : ""}${when(dryTime)}`;
+    else if (!dryTime && small) words = `~${Math.round(end)}%`;
+    else if (!dryTime && showReset) words = `Forecast ~${Math.round(end)}%`;
+    const title = small ? r.name.replace(/ 5 hours$/, " 5h") : r.name;
+    const metadata = [r.plan, email, source, (source || stale) && readAt && `Read ${ago(readAt, Date.now())}`].filter(Boolean).join(" · ");
+    const usage = h_flex().items_center().flex_none().gap(4)
+      .child(div().font_family(MONO).text_size(FIGURE).font_semibold().text_color(inkColor).child(used))
+      .when(width >= 720, d => d.child(div().text_size(BODY).text_color(muted).child("used")));
+    const note = r.detail && b.time && !out ? [
+      b.time.firstDay(r.forecastAt) && "Day 1 counts as a full active day.",
+      r.view?.burst && `At the last hour’s rate the limit runs out by ${stamp(r.view.burst.runsOutAt)}.`,
+      r.view?.burst && dryTime && `The longer forecast runs out ${dur(b.resets - dryTime)} before reset.`,
+      !r.view?.burst && b.pace.budgetPerDay != null && "The daily amount includes the remaining hours today.",
+    ].filter(Boolean).join(" ") : "";
+    const name = h_flex().flex_1().min_w(0).gap(gap).items_center().overflow_hidden().text_color(inkColor)
+      .child(h_flex().min_w(0).gap(7).items_center().child(agentIcon(r.agent, 15))
+        .child(div().min_w(0).text_size(small ? BODY : SECTION).font_semibold().whitespace_nowrap().id(`quota-title-${r.id}`)
+          .max_w(Math.max(130, width * 0.3)).truncate().tooltip([r.name, metadata].filter(Boolean).join(" · ")).child(title)))
+      .child(usage)
+      .when(width >= PAIR_MIN && Boolean(r.plan), (d) => d.child(div().id(`usage-plan-${r.id}`).min_w(0).truncate().text_size(BODY).text_color(t.muted).tooltip(r.plan).child(r.plan)));
+    if (!small && email) name.child(div().id(`usage-email-${r.id}`).min_w(0).truncate().text_size(BODY).text_color(t.muted).tooltip(email).child(email));
+    name.child(div().flex_1());
+    if (quiet || small) {
+      // The other balance or the title tooltip already shows the age.
     } else if (source) {
-      row1.child(div().id(`usage-read-${r.id}`).min_w(0).truncate().text_size(LABEL).text_color(t.muted)
+      name.child(div().id(`usage-read-${r.id}`).min_w(0).truncate().text_size(LABEL).text_color(t.muted)
         .tooltip(`Account quota from ${source}, read ${ago(readAt, Date.now())}. ${r.week && view.split ? "Its projects are those of the sessions on record: use from other apps shows under them." : "Project usage is tracked separately."}`)
         .child(`${source} · ${ago(readAt, Date.now())}`));
     } else if (stale && r.agent === "copilot") {
       const at = r.balance?.at ?? this.snap.weeks.copilot.at;
       const host = hostName(view.cacheMachine, this.hidden());
       const info = r.balance ? BALANCE_READ : sharedQuota(this.snap.weeks.copilot.tb);
-      row1.child(div().min_w(0).truncate().id(`usage-read-${r.id}`).text_size(LABEL).text_color(t.muted)
+      name.child(div().min_w(0).truncate().id(`usage-read-${r.id}`).text_size(LABEL).text_color(t.muted)
         .tooltip(`${host} · ${info}`).child(`${view.cacheMachine ? host + " · " : ""}read ${ago(at, Date.now())}`));
     } else if (stale) {
       const at = readAt;
-      row1.child(div().flex_none().whitespace_nowrap().text_size(LABEL).text_color(t.muted).child(`at ${localMidnight(at) === localMidnight(Date.now()) ? clock(at) : stamp(at)}`));
+      name.child(div().flex_none().whitespace_nowrap().text_size(LABEL).text_color(t.muted).child(`at ${localMidnight(at) === localMidnight(Date.now()) ? clock(at) : stamp(at)}`));
     }
-    const stands = out ? "dry" : paceWords(b);
-    row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : t.muted).child(stands));
-    row1.child(div().flex_none().whitespace_nowrap().font_family(MONO).text_size(FIGURE).font_semibold().child(`${Math.round(b.pct)}%`));
-    // What can't stand in the bar stands here, after the percentage.
-    const x = (v) => Math.max(0, Math.min(100, v)) / 100 * (W ?? 0);
-    const dryWords = dryTime ? `dry ${stamp(dryTime)}` : null;
-    // Where it ends is the headline's to say, when the limit has one.
-    const endWords = !out && !dryTime && p && !r.headline ? `ends at ${Math.round(p.projected)}%` : null;
-    const hatchW = x(end) - x(b.pct);
-    const dryInside = dryWords && hatchW >= textW(dryWords, LABEL) + 16;
-    // Keep the pace marker clear of the projection label on a short bar.
-    const endWidth = endWords ? textW(endWords, LABEL) + 10 : 0;
-    const marker = x(b.even);
-    const endLeft = marker > x(end) && marker < x(end) + endWidth ? marker : x(end);
-    const endInside = endWords && (W ?? 0) - endLeft >= endWidth;
-    if (dryWords && !dryInside) row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : tone).child(dryWords));
-    if (endWords && !endInside && W) row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(t.muted).child(endWords));
-    const until = `${out ? "until" : "resets"} ${stamp(b.resets)}`;
-    row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : t.muted).child(until));
-    // A ruler has no padding: the margin gives back what the border of its control takes.
-    const el = this.rowControl(t, `usage-ruler-${r.id}`, [r.name, `${Math.round(b.pct)}%`, stands, until].join(", "), () => { this.focus = r.agent; })
-      .flex_col().items_stretch().m(-1).rounded(4)
-      .child(row1);
+    const key = h_flex().flex_none().items_center().gap(gap).text_size(small ? 12 : BODY).text_color(muted)
+      .child(h_flex().flex_none().gap(6).items_center().id(`usage-pace-${r.id}`)
+        .tooltip(`${pace} (${difference}). The line shows how much you would have used by now at an even pace.`)
+        .child(div().w(2).h(14).bg(inkColor))
+        .child(div().whitespace_nowrap().child(small ? `Pace ${Math.round(b.even)}%` : pace)))
+      .child(h_flex().flex_none().gap(6).items_center().id(`usage-projection-${r.id}`).tooltip(out ? reset : `${forecast}. ${reset}.`)
+        .when(!out, d => d.child(this.hatch(14, 12, hatchColor)))
+        .child(div().whitespace_nowrap().text_color(dryTime && !dim ? tone : muted).child(words)));
+    if (!out && showReset) key.child(div().whitespace_nowrap().child(`Resets ${when(b.resets)}`));
+    const row1 = h_flex().h(NAME_H).flex_none().gap(gap).items_center()
+      .when(Boolean(W), d => d.w(W)).child(name).child(key);
+    const label = [r.name, used + " used", pace, difference, forecast, !out && reset, r.detail, note, metadata].filter(Boolean).join(", ");
+    const el = this.rowControl(t, `usage-ruler-${r.id}`, label, () => { this.focus = r.agent; })
+      .flex_col().items_stretch().m(-1).rounded(4).child(row1);
     if (!W) return el.child(div().h(BAR_H + TICKS_H));
+    const x = v => Math.max(0, Math.min(100, v)) / 100 * W;
+    const hatchW = Math.round(x(end) - x(b.pct));
     // Row 2: the bar.
     const bar = div().relative().mt(3).w(W).h(BAR_H).flex_none().rounded(4).bg(t.hover);
     let at = 0;
@@ -1759,7 +1744,7 @@ export default class Usage extends View {
       at += v;
       if (w1 - w0 < 0.5) return;
       const lit = k === undefined || this.isLit(k);
-      const c = k === undefined ? t.muted : k === null ? t.dim : this.color(k, t);
+      const c = k === undefined ? (hourly ? t.accent : t.muted) : k === null ? t.dim : this.color(k, t);
       const seg = div().id(`usage-rs-${r.id}-${i}`).absolute().left(w0).top(0).w(w1 - w0).h(BAR_H)
         .bg(dim ? t.dim : fade(c, lit ? 1 : 0.3)).border_r(2).border_color(t.popover)
         .when(i === 0, (d) => d.rounded_l(4));
@@ -1778,26 +1763,12 @@ export default class Usage extends View {
       }
       bar.child(seg);
     });
-    // What this pace burns: hatched, from the reading to where it ends; to the end when it runs
-    // dry first.
     if (!out && hatchW >= 2) {
-      const hc = dim ? t.dim : b.level === "ok" ? t.muted : tone;
-      const cut = end >= 100 ? 3 : 0;
-      const hp = this.shape(`hatch|${Math.round(hatchW)}|${cut}`, () => rect(Math.round(hatchW), BAR_H, cut));
-      const hatch = div().absolute().left(x(b.pct)).top(0).w(Math.round(hatchW)).h(BAR_H);
-      if (hp) hatch.child(window.paint_path(hp, Background.pattern_slash(fade(hc, 0.75), 1.5, 6)).absolute().top(0).left(0).size_full());
-      bar.child(hatch);
-      if (dryInside) {
-        bar.child(div().absolute().right(8).top(1).px(5).h(BAR_H - 2).rounded(3).bg(t.popover).flex().items_center()
-          .text_size(LABEL).line_height(1).text_color(dim ? t.dim : tone).whitespace_nowrap().child(dryWords));
-      }
+      const cut = end >= 100 ? Math.min(3, hatchW) : 0;
+      bar.child(this.hatch(hatchW, BAR_H, hatchColor, cut).absolute().left(x(b.pct)).top(0));
     }
-    if (endInside) {
-      bar.child(div().absolute().left(endLeft + 6).top(0).h(BAR_H).flex().items_center()
-        .text_size(LABEL).text_color(t.muted).whitespace_nowrap().child(endWords));
-    }
-    // Where today is: the even pace.
-    bar.child(div().absolute().left(marker - 1).top(-3).w(2).h(BAR_H + 6).bg(dim ? t.dim : t.foreground));
+    if (dryTime) bar.child(div().absolute().right(0).top(0).w(4).h(BAR_H).rounded_r(3).bg(hatchColor));
+    bar.child(div().absolute().left(x(b.even) - 1).top(-3).w(2).h(BAR_H + 6).bg(inkColor));
     // The hovered segment's chip, above the bar.
     if (this.hoverRuler === r.id && this.hoverProject && r.week) {
       const k = this.hoverProject;
@@ -1812,37 +1783,31 @@ export default class Usage extends View {
       }
     }
     el.child(bar);
-    // Row 3: the days (or hours) of the window, where each starts on the even pace's scale.
-    el.child(this.ticks(t, r, W, now));
+    el.child(this.ticks(t, r, W));
+    if (r.detail) el.child(div().id(`usage-detail-${r.id}`).w(W).flex_none().h(DETAIL_H).truncate()
+      .text_size(BODY).text_color(muted).tooltip([r.detail, note].filter(Boolean).join(". ")).child(r.detail));
     return el;
   }
 
-  ticks(t, r, W, now) {
-    const b = r.block;
-    const el = div().relative().w(W).h(TICKS_H).flex_none().mt(3);
-    const start = b.start, end = b.resets;
-    if ((r.week || r.balance || r.windowMs === WEEK_MS) && b.time) {
-      const month = Boolean(r.balance || r.view?.month);
-      const at = (ms) => b.time.even(ms) / 100 * W;
-      const today = localMidnight(now);
-      for (let d = localMidnight(start); d < end; d = nextLocalMidnight(d)) {
-        const a = Math.max(d, start), e = Math.min(nextLocalMidnight(d), end);
-        if (d > start) el.child(div().absolute().left(at(d)).top(0).w(1).h(4).bg(t.border));
-        // A month names its Mondays by their date.
-        if (month ? new Date(d + 12 * HOUR_MS).getDay() !== 1 || W - at(a) < 56 : at(e) - at(a) < 26) continue;
-        el.child(div().absolute().left(at(a) + 4).top(1).text_size(LABEL - 1).text_color(d === today ? t.foreground : t.muted).whitespace_nowrap().child(month ? day(d + 12 * HOUR_MS) : dayTick(d + 12 * HOUR_MS, at(e) - at(a), LABEL - 1)));
+  // Label only the quota scale. Short ticks mark hours, local midnights or Mondays.
+  ticks(t, r, W) {
+    const { start, resets, time } = r.block;
+    const axis = h_flex().relative().w(W).h(TICKS_H).flex_none().mt(3).pt(3).text_size(11).text_color(t.muted);
+    const mark = pct => {
+      if (pct > 0 && pct < 100) axis.child(div().absolute().left(W * pct / 100).top(-3).w(1).h(6).bg(t.muted));
+    };
+    if (time) {
+      const monthly = r.balance || r.view?.month;
+      for (let d = nextLocalMidnight(start); d < resets; d = nextLocalMidnight(d)) {
+        if (!monthly || new Date(d).getDay() === 1) mark(time.even(d));
       }
     } else {
-      // A short window: by the clock, a tick each hour.
-      const span = end - start;
-      const at = (ms) => (ms - start) / span * W;
-      const nowH = Math.floor(now / HOUR_MS) * HOUR_MS;
-      for (let h = Math.ceil(start / HOUR_MS) * HOUR_MS; h < end; h += HOUR_MS) {
-        el.child(div().absolute().left(at(h)).top(0).w(1).h(4).bg(t.border));
-        if (at(Math.min(h + HOUR_MS, end)) - at(h) >= 40) el.child(div().absolute().left(at(h) + 4).top(1).text_size(LABEL - 1).font_family(MONO).text_color(h === nowH ? t.foreground : t.muted).child(clock(h)));
+      for (let h = (Math.floor(start / HOUR_MS) + 1) * HOUR_MS; h < resets; h += HOUR_MS) {
+        mark(100 * (h - start) / (resets - start));
       }
     }
-    return el;
+    return axis.child(div().flex_1().child("0%")).child(div().child("50%"))
+      .child(h_flex().flex_1().justify_end().child(div().child("100%")));
   }
 
   // ---------------------------------------------------------------- the chart
@@ -1956,8 +1921,9 @@ export default class Usage extends View {
   charts(t, lay) {
     const row = h_flex().flex_none().gap(CHART_GAP).items_start();
     const list = this.weekly();
-    const shown = lay.wide ? list : [list.includes(this.focused()) ? this.focused() : list[0]];
     const tabs = !lay.wide && list.length > 1;
+    const selected = tabs ? this.focused() : null;
+    const shown = tabs ? [list.includes(selected) ? selected : list[0]] : list;
     for (const agent of shown) row.child(this.column(t, agent, lay, tabs));
     const activity = h_flex().flex_none().gap(CHART_GAP).items_start();
     for (const [agent, span] of activityColumns(shown)) {
@@ -2042,10 +2008,7 @@ export default class Usage extends View {
     box.child(full(p.top, t.foreground));
     // Now: a hairline, under the names of the lines.
     box.child(div().absolute().left(x(now)).top(y0).w(1).h(y1 - y0).bg(fade(t.foreground, 0.22)));
-    // The lines' names at their right ends, each on a chip, since it can lie over a line. "heading
-    // for" sits above the projection's end ("pace" is the even line's word only: see verdict() in
-    // limits.js). `rects`: what is drawn there, so that no chip covers the end of the projection or of
-    // the recent pace, which ends at 100%.
+    // Each line has a label near its right end. Keep the labels clear of both projections.
     const endAt = (px, py) => [px - 2, py - 2, px + 2, py + 2];
     const rects = p.burst && w.burst ? [endAt(x(w.burst.runsOutAt), y(100))] : [];
     const hits = (r) => rects.some((o) => r[0] < o[2] && o[0] < r[2] && r[1] < o[3] && o[1] < r[3]);
@@ -2868,8 +2831,9 @@ export default class Usage extends View {
     const rows = this.rulerRows(W - 2 * PAD);
     const n = rows.length;
     const waitingH = this.reading().waiting.reduce((sum, id) => sum + NAME_H + (this.codexActions(id) ? CODEX_CONTROLS_H + 4 : 0), 0);
-    const codexRows = rows.filter(row => row.some(r => this.hasAccountControls(r))).length;
-    const rulersH = n ? n * RULER_H + (n - 1) * RULER_GAP + codexRows * (CODEX_CONTROLS_H + 4) + waitingH : waitingH || NAME_H + 12;
+    const extraH = rows.reduce((sum, row) => sum + Math.max(...row.map(r =>
+      (r.detail ? DETAIL_H : 0) + (this.hasAccountControls(r) ? CODEX_CONTROLS_H + 4 : 0))), 0);
+    const rulersH = n ? n * RULER_H + (n - 1) * RULER_GAP + extraH + waitingH : waitingH || NAME_H + 12;
     const earlier = this.earlierGroups().length + this.earlierMonths().length > 0;
     const yearOne = W >= YEAR_ONE_ROW;
     const inner = W - 2 * PAD;
@@ -2883,12 +2847,9 @@ export default class Usage extends View {
     // Three limits sit side by side from WIDE_THREE; two from WIDE_CHARTS.
     const count = this.weekly().length;
     const wideAt = count > 3 ? Infinity : count > 2 ? WIDE_THREE : WIDE_CHARTS;
-    const notes = this.reading().verdicts.length;
-    const stackNotes = notes > 3 || (notes > 1 && W < (notes === 3 ? WIDE_THREE : WIDE_CHARTS));
-    const headlineH = !notes ? 0 : (stackNotes ? STACKED_HEADLINE_H + (notes - 2) * STACKED_NOTE_H : HEADLINE_H) + 10 + FORECAST_CAPTION_H;
     // While the charts take turns, the chart choice stands in the place of the title.
     const choice = count > 1 && W < wideAt ? SEGMENTED_H - CHART_TITLE : 0;
-    const one = HEAD_H + headlineH + rulersH + (count ? CHART_FIXED + choice + burnH(burn) : 0) + (this.failed ? 41 : 0);
+    const one = HEAD_H + rulersH + (count ? CHART_FIXED + choice + burnH(burn) : 0) + (this.failed ? 41 : 0);
     const spare = H - one - 1 - TOOLBAR_H - yearH;
     let chart, lower;
     if (!count) {
@@ -2909,7 +2870,7 @@ export default class Usage extends View {
       const extra = (this.snap?.machines?.length ?? 0) + boxes.length + warnings.length + (warnings.length ? 1 : 0);
       lower = Math.max(lower, LOWER_MIN + (extra - 4) * ROW_H);
     }
-    return { W, H, stackNotes, headlineH, wide: W >= wideAt, three, yearOne, pitch, earlierW, chart, lower, burn };
+    return { W, H, wide: W >= wideAt, three, yearOne, pitch, earlierW, chart, lower, burn };
   }
 
   // Burning now's lines, the same for every chart: as many as the fuller agent has (its rows and
@@ -3014,9 +2975,7 @@ export default class Usage extends View {
     this.colors = this.palette(rv ?? this.snap?.ranges?.[this.range]);
     const range = RANGES.find((r) => r.id === this.range);
     const lay = this.fit(rv);
-    // Current limits first, then the forecast of when they run dry.
     body.child(this.rulers(t));
-    if (lay.headlineH) body.child(this.headline(t, lay).mt(6).pt(10).border_t(1).border_color(t.border));
     if (lay.chart) body.child(this.charts(t, lay));
     // Zone two: where it went. Three columns, or two with Models and Machines under them.
     const two = v_flex().flex_none().pt(10).border_t(1).border_color(t.border).child(this.toolbar(t, rv, range, lay));

@@ -1,4 +1,4 @@
-// A limit reading as words and as a block: the dialog's verdict and limits column, and the sidebar
+// A limit reading as words and as a block: the dialog's rulers, and the sidebar
 // widget say it this way. Nothing in it touches the app, so it runs under
 // node (limits.test.mjs).
 //
@@ -6,7 +6,7 @@
 //   codexLast()  the widget's Codex reading of a session file; codexPick() it or the dialog's
 //   limitBlock() one limit: its percentage, the even-pace point, the verdict, the reset
 //   danger()     how bad a block is; byDanger() sorts blocks, the most in danger first
-//   verdict()    the dialog's two lines for one agent's weekly limit
+//   forecastDetail()  the note under a weekly or monthly bar
 //   short()      the sidebar widget's few words
 
 import { activeTime, forecast, verdict as gauge, burn, BURN_KEEP_MS, formatBudget, formatRate, WEEK_MS, HOUR_MS, localMidnight, MONTH_MAX_DAYS } from "./pace.js";
@@ -15,8 +15,6 @@ import { pollReadings, codexAccountRow } from "./subscriptions.js";
 const DAY_MS = 86_400_000;
 // A window longer than a week is Copilot's month: pace.js counts its days as far as it goes.
 const daysOf = (windowMs) => (windowMs > WEEK_MS + DAY_MS ? MONTH_MAX_DAYS : undefined);
-// "week" or "month", by a block's window.
-const windowWord = (b) => (b.resets - b.start > WEEK_MS + DAY_MS ? "month" : "week");
 const pad = (n) => (n < 10 ? "0" : "") + n;
 export const clock = (ms) => { const t = new Date(ms); return `${pad(t.getHours())}:${pad(t.getMinutes())}`; };
 
@@ -174,16 +172,14 @@ export function limitBlock(pct, resets, windowMs, now, schedule = null) {
     p = pct >= 100 ? { state: "out" } : { state: "ok", projected, runsOutAt: runsOutAt && runsOutAt < resets ? runsOutAt : null, budgetPerDay: null };
   }
   const level = p ? gauge(p).level : "ok";
-  return { pct, resets, start, even, diff: Math.round(pct - even), level, pace: p, time, scheduled: Boolean(time && schedule) };
+  return { pct, resets, start, even, diff: Math.round(pct) - Math.round(even), level, pace: p, time, scheduled: Boolean(time && schedule) };
 }
 
-// "23 points over an even pace".
-// "17 points over pace", "36 under pace", "on pace" (within one point).
+// Use the two displayed percentages so the difference agrees with the label.
 export function paceWords(b) {
-  const d = b.diff;
-  if (Math.abs(d) <= 1) return "on pace";
-  const n = Math.abs(d);
-  return d > 0 ? `${n} points over pace` : `${n} under pace`;
+  if (!b.diff) return "on pace";
+  const n = Math.abs(b.diff);
+  return `${n} ${n === 1 ? "point" : "points"} ${b.diff > 0 ? "over" : "under"}`;
 }
 
 export function firstDay(resets, now, windowMs = WEEK_MS, schedule) {
@@ -204,38 +200,26 @@ export function byDanger(list, get = (x) => x.block ?? x) {
   return list.map((x, i) => [x, danger(get(x)), i]).sort((a, b) => b[1][0] - a[1][0] || b[1][1] - a[1][1] || a[2] - b[2]).map(([x]) => x);
 }
 
-// One weekly ruler's forecast, using the same recent pace as its chart. "Pace" is the ruler's even
-// line only ("3 points over pace"): the projection is said as "heading for", because in the week's
-// first usable day the forecast counts what was used as a whole day, and the projection can be far under
-// 100% while the ruler is over its even line. The second line then says so. From 85% on the first
-// line also says "tight", as short() does.
-// Copilot's month is said the same way ("Copilot's month is dry.").
-export function verdict(name, b, burst, now, showWindow = false) {
-  if (b.pace.state === "out") {
-    return { one: `${name}'s ${windowWord(b)} is dry.`, two: `Resets ${stamp(b.resets)}, in ${dur(b.resets - now)}.` };
-  }
-  if (showWindow) name += `'s ${windowWord(b)}`;
+// The budget spreads the remaining quota over scheduled hours, including the rest of today.
+// The last hour uses the same samples as the chart's second dashed line.
+export function forecastDetail(b, burst, now) {
   const p = b.pace;
-  let detail;
-  if (burst) {
-    detail = `Last hour ${formatRate(burst.perHour)}%/h, dry by ${stamp(burst.runsOutAt)} at that rate.`;
-  } else if (!b.time || !b.time.total) {
-    detail = `Resets ${stamp(b.resets)}.`;
-  } else {
-    const rate = formatRate(p.rate * b.time.dayMs);
-    const first = b.time.firstDay(now);
-    if (b.scheduled) {
-      detail = first ? `${formatRate(b.pct)}% so far, counted as one active day.` : `Using ${rate}% per active day.`;
-    } else {
-      detail = first ? `${rate}% so far, counted as a whole day's use.` : `Using ${rate}% a day.`;
-    }
-    if (p.budgetPerDay != null) detail += ` ${b.level === "ok" ? "Up to " : ""}${formatBudget(p.budgetPerDay)}% would last.`;
-  }
+  if (p.state === "out") return `Resets in ${dur(b.resets - now)}`;
+  if (burst) return `Last hour ${formatRate(burst.perHour)}%/h · If sustained, out by ${clock(burst.runsOutAt)}`;
+  if (!b.time?.total) return "";
+  const first = b.time.firstDay(now);
+  const notes = [];
   if (p.runsOutAt) {
-    const r = dryAt(p.runsOutAt);
-    return { one: `${name} runs ${short(b, now)}.`, two: `${dur(b.resets - r)} before reset. ${detail}` };
+    if (first) notes.push("Day 1");
+    notes.push(`${dur(b.resets - dryAt(p.runsOutAt))} early`);
+  } else {
+    if (b.level === "tight") notes.push("Tight");
+    notes.push(first ? "Day 1 estimate" : `Using ${formatRate(p.rate * b.time.dayMs)}%/day`);
   }
-  return { one: `${name} is ${b.level === "tight" ? "tight, " : ""}heading for ${Math.round(p.projected)}%.`, two: detail };
+  if (p.budgetPerDay != null) {
+    notes.push(`${p.runsOutAt ? "Slow to" : "Up to"} ${formatBudget(p.budgetPerDay)}%/day`);
+  }
+  return notes.join(" · ");
 }
 
 // The sidebar widget's words: "dry 26-11-27 ~11:30", "tight: heading for 97%", "heading for 86%",

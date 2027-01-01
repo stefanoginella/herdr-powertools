@@ -555,7 +555,7 @@ test("rulers, project rows, busy agents, folds and the end of the list are contr
 
   const block = limits.limitBlock(45, now + 3 * 24 * 3600000, 7 * 24 * 3600000, now);
   mod.ruler(t, { id: "claude-week", agent: "claude", week: true, name: "Claude week", block }, 600);
-  assert.match(d.last(d.find("usage-ruler-claude-week"), "accessibility_label"), /^Claude week, 45%, .+pace, resets /);
+  assert.match(d.last(d.find("usage-ruler-claude-week"), "accessibility_label"), /^Claude week, 45% used, Even pace .+, Resets /);
   d.last(d.find("usage-ruler-claude-week"), "on_click")({}, cx);
   assert.equal(mod.focus, "claude");
 
@@ -676,19 +676,52 @@ test("chart titles omit the schedule note for default and custom breaks", () => 
   }
 });
 
-test("a ruler says where its limit ends only when no headline says it", () => {
-  const now = Date.now(), d = drawing(), { mod, t } = d;
-  Object.assign(mod, { snap: { at: now }, reading: () => ({ weeks: { claude: { at: now } }, rulers: [] }) });
-  const block = limits.limitBlock(10, now + 2 * 3600000, 5 * 3600000, now);
-  // Beside the hatch when there is room, else in the row of the name.
-  for (const width of [600, 60]) for (const headline of [true, false]) {
-    const said = d.words(mod.ruler(t, { id: "claude-short", agent: "claude", name: "Claude 5 hours", block, headline }, width));
-    assert.deepEqual(said.filter(word => word.startsWith("ends at")), headline ? [] : ["ends at 17%"], `${width} px`);
+test("five-hour and weekly forecasts stay with their own bars, paired or stacked", () => {
+  const now = new Date(2026, 10, 22, 13).getTime();
+  const d = drawing({ Date: class extends Date { static now() { return now; } } }), { mod, t } = d;
+  const hour = 3600000, week = 168 * hour;
+  const block = limits.limitBlock(8, now + week, week, now);
+  const detail = limits.forecastDetail(block, null, now);
+  const rulers = [
+    { id: "claude-week", agent: "claude", name: "Claude week", week: true, block, detail, forecastAt: now },
+    { id: "claude-short", agent: "claude", name: "Claude 5 hours", windowMs: 5 * hour,
+      block: limits.limitBlock(79, now + 2 * hour, 5 * hour, now) },
+  ];
+  mod.snap = { at: now, weeks: { claude: { at: now } } };
+  mod.reading = () => ({ rulers, weeks: mod.snap.weeks, waiting: [] });
+  for (const width of [1232, 1076, 900, 492, 320]) {
+    mod.rulerW = width;
+    const words = d.words(mod.rulers(t));
+    assert.equal(words.filter(w => w === detail).length, 1);
+    const long = d.find("usage-ruler-claude-week"), short = d.find("usage-ruler-claude-short");
+    assert.equal(d.words(long).at(-1), detail);
+    assert.ok(d.words(long).some(w => w.includes("~56%")));
+    assert.ok(d.find("usage-detail-claude-week").calls.some(([method]) => method === "truncate"));
+    assert.match(d.last(d.find("usage-detail-claude-week"), "tooltip"), /full active day/);
+    assert.equal(d.last(d.find("usage-rs-claude-short-0"), "bg").slice(0, 6), "accent");
+    assert.ok(d.words(short).some(w => /^(Runs out|Out) /.test(w)));
+    assert.ok(d.words(short).some(w => /pace 60%/i.test(w)));
+    assert.ok(!d.words(short).includes(detail));
+    assert.match(d.last(short, "accessibility_label"), /79% used, Even pace 60%, 19 points over, Runs out .+, Resets /);
+    assert.ok(d.last(long, "accessibility_label").includes(detail));
   }
-  const bar = mod.ruler(t, { id: "claude-short", agent: "claude", name: "Claude 5 hours", block: { ...block, even: 20 } }, 600);
-  const children = el => el.calls.filter(([name]) => name === "child").map(([, child]) => child);
-  const label = children(children(bar)[1]).find(el => d.last(el, "child") === "ends at 17%");
-  assert.ok(d.last(label, "left") > 120, "label clears the pace marker at 20%");
+});
+
+test("quota labels stay fixed while ticks mark hours, days or Mondays", () => {
+  const d = drawing(), { mod, t } = d, hour = 3600000, day = 24 * hour;
+  const start = new Date(2026, 10, 4, 12).getTime();
+  const ticks = (span, opts = {}) => {
+    const block = limits.limitBlock(10, start + span, span, start + hour);
+    const axis = mod.ticks(t, { block, ...opts }, 1000);
+    assert.deepEqual(d.words(axis), ["0%", "50%", "100%"]);
+    return axis.calls.filter(([name]) => name === "child").map(([, el]) => d.last(el, "left")).filter(x => x != null);
+  };
+  assert.deepEqual(ticks(5 * hour), [200, 400, 600, 800]);
+  assert.equal(ticks(7 * day, { week: true }).length, 7);
+  const monthly = ticks(30 * day, { view: { month: true } });
+  assert.equal(monthly.length, 4);
+  assert.deepEqual(monthly, ticks(30 * day, { balance: {} }));
+  assert.equal(monthly[0], 1000 * (12 + 4 * 16) / (30 * 16));
 });
 
 test("the name in a ruler's segment can be read on every project color", () => {

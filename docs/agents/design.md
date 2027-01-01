@@ -49,7 +49,6 @@ New text never has another size than these. A use that is named here has only th
 | 15 | The title of a small dialog, a picker, or a large window that is not a settings window. The `−` and `+` of a stepper |
 | 16 | In a settings window: its name and the title of a page. The title in Mini Music |
 | 20 | The large figures of the Agent Usage dashboard: the percentage of a limit and the count of tokens |
-| 15 to 22, whole numbers | The forecast headline of the Agent Usage dashboard, one size for all forecasts |
 
 - Code in the editor and the diff has the font and the size of the terminals: `settings().font_family` and `settings().font_size`. Code, SQL and logs elsewhere have that font and a size of the table.
 - An emoji that stands for an icon has the size of its slot. The table is for text.
@@ -364,7 +363,7 @@ These characters are text, and stay: `↑ ↓` and `+ −` before a number, `↑
 | Quick Actions | The window grows with its rows, up to 640 px | With a fixed height most of it was empty |
 | Git Panel | "Delete anyway" is a question of its own, after the first one | It is offered only when Git refuses because the branch is not merged |
 | Power Tools Settings | The left list is 212 px wide, or 174 px in a narrow window. A page title and the X stand above the cards | The name "Power Tools Settings" fits on one line. Core's settings have no title and no X above the cards |
-| Agent Usage dashboard | 1280 px wide. One forecast for each limit. A headline of 15 to 22 px. Six fixed project colors | The charts stand side by side. The headline is as large as the longest one allows. A project has one color on the whole page |
+| Agent Usage dashboard | 1280 px wide. Forecast details below the bars use the 13 px body text. Six fixed project colors | The charts stand side by side. A project has one color on the whole page |
 
 ## Where the core values come from
 
