@@ -1,7 +1,35 @@
-import { exec, readTextFile, writeTextFile } from "herdr";
+import { exec, hc, readTextFile, writeTextFile } from "herdr";
 import { connections } from "./model.js";
 
+export async function machineNamed(name) {
+  const listed = await hc(["machine", "ls", "--json"]);
+  if (listed.code) throw Error("Couldn't list the machines in Herdr. " + listed.stderr.trim());
+  const machine = JSON.parse(listed.stdout).machines.find((m) => m.name === name);
+  if (!machine) throw Error("Herdr has no machine named “" + name + "”. If you renamed it, add this connection again.");
+  return machine;
+}
+
+// Where ssh finds the machine of a connection, and the host keys that prove it is that one. Herdr
+// talks only to the herdr-core with this ID, so the keys come from the machine itself. Asked before
+// every request: a name can pass to another machine, also while a tab is closed.
+async function hostOf({ Machine, MachineID }) {
+  const name = "“" + Machine + "”";
+  const machine = await machineNamed(Machine);
+  if (machine.id !== MachineID)
+    throw Error(name + " is a different machine in Herdr now. Forget this connection and add it again.");
+  if (machine.via) throw Error("Herdr reaches " + name + " with a custom command. Database Explorer needs ssh.");
+  if (machine.state !== "connected")
+    throw Error("Herdr is not connected to " + name + (machine.why ? ": " + machine.why : ". Connect it, then try again."));
+  const read = ["-c", "cat /etc/ssh/ssh_host_*_key.pub"];
+  const keys = await exec("sh", read, { on: MachineID, timeout: 4000 }).catch((e) => ({ stdout: "", stderr: e.message }));
+  if (!keys.stdout.trim()) throw Error("Couldn't read the SSH host keys of " + name + " in /etc/ssh. " + keys.stderr.trim());
+  return { Target: machine.target, Keys: keys.stdout };
+}
+
 export async function request(payload, task = {}) {
+  const machine = payload.Conn?.Machine;
+  // The keyring is on this computer: saving and forgetting a password reach no machine.
+  const Host = machine && !["save", "forget"].includes(payload.Action) ? await hostOf(payload.Conn) : undefined;
   // A private temporary directory keeps SQL and passwords out of process arguments.
   let path;
   try {
@@ -10,7 +38,8 @@ export async function request(payload, task = {}) {
     throw Error("Install herdr-db on PATH. See Database Explorer setup in the Power Tools docs.");
   }
   if (!path) throw Error("Couldn't create database request");
-  const text = JSON.stringify(payload);
+  // An older helper ignores Machine and would ask this computer's port. It refuses this action.
+  const text = JSON.stringify(machine ? { ...payload, Host, Action: "machine:" + payload.Action } : payload);
   let result;
   try {
     await writeTextFile(path, text, null);
@@ -34,6 +63,7 @@ export async function request(payload, task = {}) {
   } finally {
     task.path = null;
   }
+  if (machine && result.Error === "unknown action") throw Error("Rebuild herdr-db to use databases on another machine");
   if (result.Error) throw Error(result.Error);
   return result;
 }
@@ -63,9 +93,12 @@ function containerRow(line) {
   return [root, project, name, published(ports?.["3306/tcp"]), published(ports?.["5432/tcp"]), image];
 }
 
-// `folders`: where the space's terminals are (spaceFolders() in model.js).
-export async function discover(folders, home) {
+// `folders`: where the space's terminals are (spaceFolders() in model.js). `machine`: the
+// space's, when it is not this computer. Docker is asked there, and its own home folder counts.
+export async function discover(folders, home, machine) {
   if (!folders.length) return [];
+  const MachineID = machine && (await machineNamed(machine)).id;
+  const on = machine ? { on: MachineID } : {};
   const labels = ["com.ddev.approot", "com.docker.compose.project.working_dir"];
   const format = [
     ...labels.map((l) => '{{json (index .Config.Labels "' + l + '")}}'),
@@ -73,17 +106,18 @@ export async function discover(folders, home) {
     "{{json .NetworkSettings.Ports}}",
     "{{json .Config.Image}}",
   ].join("\t");
-  const list = await exec("docker", ["ps", "-q"], { timeout: 4000 });
+  const list = await exec("docker", ["ps", "-q"], { ...on, timeout: 4000 });
   const ids = list.stdout
     .trim()
     .split(/\s+/)
     .filter((id) => /^[a-f0-9]+$/.test(id));
   if (!ids.length) return [];
-  const result = await exec("docker", ["inspect", "--format", format, ...ids], { timeout: 5000 });
+  const result = await exec("docker", ["inspect", "--format", format, ...ids], { ...on, timeout: 5000 });
+  if (machine) home = (await exec("sh", ["-c", 'printf %s "$HOME"'], { ...on, timeout: 4000 })).stdout;
   // Only consult the Linux mount table when /mnt could affect the match.
   let mounts = null;
   if (folders.some((f) => f.startsWith("/mnt/"))) {
-    const info = await readTextFile("/proc/self/mountinfo").catch(() => null);
+    const info = await readTextFile("/proc/self/mountinfo", on).catch(() => null);
     if (info) {
       mounts = new Set(
         info
@@ -95,5 +129,6 @@ export async function discover(folders, home) {
       );
     }
   }
-  return connections(folders, result.stdout.trimEnd().split("\n").map(containerRow), home, mounts);
+  const found = connections(folders, result.stdout.trimEnd().split("\n").map(containerRow), home, mounts);
+  return machine ? found.map((c) => ({ ...c, Machine: machine, MachineID })) : found;
 }

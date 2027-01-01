@@ -90,6 +90,9 @@ export function connection(base, [Database, User, port, password], mint) {
 // The engines as they are called. The values stay sqlite, mysql, mariadb and postgres.
 export const ENGINE = { sqlite: "SQLite", mysql: "MySQL", mariadb: "MariaDB", postgres: "PostgreSQL" };
 
+// Where a server listens. `Machine`: the one whose own 127.0.0.1 it is, when not this computer's.
+export const address = (c) => "127.0.0.1:" + c.Port + (c.Machine ? " on " + c.Machine : "");
+
 // How a connection reads: `name` is what it is called in a list (the database, a SQLite
 // file's name, or where a service without a database yet came from), `engine` its engine as
 // it is called, `where` the port or the file's folder, `from` who found it (DDEV, a Compose
@@ -102,13 +105,12 @@ export function describe(c) {
   }
   // Docker names a container with a slash before it.
   const from = c.Source && c.Source !== "Host" ? c.Source.replace(/^\//, "") : "";
-  const where = ":" + c.Port;
   return {
     name: c.Database || from || engine,
     engine,
-    where,
+    where: ":" + c.Port,
     from: c.Database ? from : "",
-    full: [engine, c.Database || "no database yet", "127.0.0.1" + where, c.User && "user " + c.User, from]
+    full: [engine, c.Database || "no database yet", address(c), c.User && "user " + c.User, from]
       .filter(Boolean)
       .join(" · "),
   };
@@ -304,7 +306,7 @@ export const SESSION = {
 };
 const ENGINES = ["sqlite", "mysql", "mariadb", "postgres"];
 const MODES = ["data", "structure", "indexes", "relations"];
-const TEXTS = { Engine: 16, Database: 1024, Source: 256, User: 256, Secret: 256 };
+const TEXTS = { Engine: 16, Database: 1024, Source: 256, User: 256, Secret: 256, Machine: 256, MachineID: 256 };
 
 const text = (v, max) => (typeof v === "string" && v.length <= max ? v : null);
 // What a text takes of the total: its length escaped twice, in the session and in the store.

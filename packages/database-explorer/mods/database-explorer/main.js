@@ -17,7 +17,7 @@ import {
   spaces,
   theme,
 } from "herdr";
-import { cancel, discover, request } from "./client.js";
+import { cancel, discover, machineNamed, request } from "./client.js";
 import * as C from "./controls.js";
 import * as fieldKeys from "./fieldkeys.js";
 import { List } from "./list.js";
@@ -210,10 +210,17 @@ export default class Explorer extends View {
     });
   }
 
+  // Whose saved connections these are. 127.0.0.1 of another machine is the same from each of
+  // its spaces, so they share one list.
+  get owner() {
+    return this.machine ? "machine:" + this.machine : this.space;
+  }
+
   load(space, cx) {
     this.space = space.id;
+    this.machine = space.machine;
     // Not `key`: a field hides the method of that name, and then no key works in the panel.
-    this.storedAs = "connections:" + space.id;
+    this.storedAs = "connections:" + this.owner;
     this.saved = JSON.parse(localStorage.getItem(this.storedAs) || "[]");
     this.found = [];
     this.fields[3].set_value("");
@@ -235,7 +242,7 @@ export default class Explorer extends View {
     const looking = (this.looking = {});
     cx.notify();
     cx.spawn(async (cx) => {
-      const found = await discover(folders, home()).catch(() => []);
+      const found = await discover(folders, home(), space.machine).catch(() => []);
       if (current !== this.discovery || looking !== this.looking) return;
       this.looking = null;
       // The open connection stays the same object, so it stays open.
@@ -276,6 +283,7 @@ export default class Explorer extends View {
 
   edit(c = { Engine: "mysql", Source: "Host", Port: 3306 }, saved = null) {
     if (shared("names.hidden")) return;
+    if (!saved && this.machine) c = { ...c, Machine: this.machine };
     this.form = { ...c };
     this.editing = saved;
     this.error = null;
@@ -293,7 +301,7 @@ export default class Explorer extends View {
   queueSave(old) {
     const retired = this.store?.retired ?? [];
     const entry = secretOf(old);
-    if (entry && !this.saved.some((c) => c.Secret === entry)) retired.push({ space: this.space, entry });
+    if (entry && !this.saved.some((c) => c.Secret === entry)) retired.push({ space: this.owner, entry });
     this.store = { key: this.storedAs, text: JSON.stringify(this.saved), retired };
   }
 
@@ -312,8 +320,8 @@ export default class Explorer extends View {
   sweep(cx) {
     const notes = cleanupNotes();
     if (!notes.length) return;
-    const savedOf = (space) =>
-      space === this.space ? this.saved : JSON.parse(localStorage.getItem("connections:" + space) || "[]");
+    const savedOf = (owner) =>
+      owner === this.owner ? this.saved : JSON.parse(localStorage.getItem("connections:" + owner) || "[]");
     // A note a saved connection owns goes now. The others stay until their delete succeeds
     // (render() drops them then), so a failed or cut-off delete is tried again next time.
     const left = unclaimed(notes, savedOf);
@@ -366,7 +374,7 @@ export default class Explorer extends View {
         if (fresh) {
           this.saving = fresh;
           const notes = cleanupNotes();
-          localStorage.setItem(NOTES, JSON.stringify([...notes, { space: this.space, entry: fresh, pending: true }]));
+          localStorage.setItem(NOTES, JSON.stringify([...notes, { space: this.owner, entry: fresh, pending: true }]));
           await localStorage.flush();
           if (!current()) return void this.cleared.add(fresh);
           const task = {};
@@ -377,6 +385,8 @@ export default class Explorer extends View {
             if (!task.inFlight) this.settled.add(fresh);
           }
         }
+        // Not in edit(), which cannot wait for Herdr's answer.
+        if (conn.Machine && !conn.MachineID) conn.MachineID = (await machineNamed(conn.Machine)).id;
         // The save has settled, so a delete now finds what it wrote. One that fails is not
         // reported, since the panel shows something else now: its note stays for sweep().
         if (!current()) {
@@ -585,7 +595,7 @@ export default class Explorer extends View {
           }),
         ),
       )
-      .child(div().text_size(11.5).text_color(t.dim).child("On this computer, 127.0.0.1" + from))
+      .child(div().text_size(11.5).text_color(t.dim).child("On " + (c.Machine || "this computer") + ", 127.0.0.1" + from))
       .child(named(0))
       .child(h_flex().gap(6).child(named(1).flex_1()).child(named(2).flex_none().w(84)))
       .child(named(3))
@@ -779,10 +789,8 @@ export default class Explorer extends View {
           // empty() sets its quiet buttons 7 px out, so that their words stand under the text.
           actions: [button("open-features", "Open Features…", openFeatures, { kind: "secondary" }).mx(7)],
         })
-      : !space || space.machine
-        ? empty("Local spaces only", "Databases are browsed on this computer. Select a space that lives here.", {
-            start,
-          })
+      : !space
+        ? empty("No space selected", "Select a space to browse its databases.", { start })
         : null;
     if (this.viewer) {
       this.title(cx);
@@ -861,7 +869,10 @@ export default class Explorer extends View {
                 spin: Boolean(this.looking),
               }),
               icon("host", ICON("add-server"), "Add a server…", () => this.edit()),
-              icon("file", ICON("add-file"), "Open a SQLite file…", (cx) => this.pick(cx)),
+              // Herdr's file picker shows this computer's files only.
+              ...(space.machine
+                ? []
+                : [icon("file", ICON("add-file"), "Open a SQLite file…", (cx) => this.pick(cx))]),
             ],
       ),
     );
@@ -879,14 +890,16 @@ export default class Explorer extends View {
         empty(
           "No databases yet",
           [
-            "Browse this space's local databases and run SQL in a pane beside the terminals.",
+            "Browse this space's databases and run SQL in a pane beside the terminals.",
             "A running DDEV or Docker Compose database of this folder shows up here by itself.",
           ],
           {
             start: true,
             actions: [
               button("add-host", "Add a server…", () => this.edit(), { icon: ICON("add-server") }),
-              button("add-file", "Open a SQLite file…", (cx) => this.pick(cx), { icon: ICON("add-file") }),
+              ...(space.machine
+                ? []
+                : [button("add-file", "Open a SQLite file…", (cx) => this.pick(cx), { icon: ICON("add-file") })]),
             ],
           },
         ),

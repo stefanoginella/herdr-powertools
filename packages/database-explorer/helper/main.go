@@ -20,11 +20,20 @@ import (
 )
 
 type Connection struct {
-	Engine, Database, User, Source, Secret string
-	Port                                   int
+	Engine, Database, User, Source, Secret, Machine, MachineID string
+	Port                                                       int
+	// Where ssh finds Machine and the file with its host keys: answer() sets both.
+	target, hostKeys string
+}
+
+// What Herdr knows of a connection's Machine at the time of the request: the address it uses
+// for ssh, and the machine's public host key files as text.
+type Host struct {
+	Target, Keys string
 }
 type Request struct {
 	Conn                                               Connection
+	Host                                               Host
 	Action, SQL, Confirm, Typed, Table, Schema, Filter string
 	Page, Sort                                         int
 }
@@ -74,6 +83,11 @@ func (c Connection) open(write bool) (*sql.DB, error) {
 	switch c.Engine {
 	case "postgres":
 		u := url.URL{Scheme: "postgres", Host: addr, User: url.UserPassword(c.User, pass), Path: "/" + c.Database, RawQuery: "sslmode=disable&connect_timeout=4"}
+		if c.Machine != "" {
+			// It covers the ssh login too, which gives up first and says why.
+			u.RawQuery = "sslmode=disable&connect_timeout=10"
+			return sql.OpenDB(postgres{c, u.String(), pass}), nil
+		}
 		return sql.Open("postgres", u.String())
 	case "mysql", "mariadb":
 		cfg := mysql.NewConfig()
@@ -82,6 +96,9 @@ func (c Connection) open(write bool) (*sql.DB, error) {
 		cfg.User = c.User
 		cfg.Passwd = pass
 		cfg.DBName = c.Database
+		if c.Machine != "" {
+			cfg.DialFunc = c.dialMySQL
+		}
 		driver, err := mysql.NewConnector(cfg)
 		if err != nil {
 			return nil, err
@@ -169,6 +186,25 @@ func secret(q Request) (Result, error) {
 	return Result{Deleted: err == nil}, err
 }
 
+// The mod marks each action on a connection with a Machine, so that a helper which does not
+// know the field refuses the action and never asks this computer's port instead.
+func answer(ctx context.Context, q Request) (Result, error) {
+	q.Action = strings.TrimPrefix(q.Action, "machine:")
+	if q.Action == "save" || q.Action == "forget" {
+		return secret(q)
+	}
+	if q.Conn.Machine != "" {
+		file, err := q.Host.known()
+		if err != nil {
+			return Result{}, fmt.Errorf("%s: %w", q.Conn.Machine, err)
+		}
+		defer os.Remove(file)
+		q.Conn.target, q.Conn.hostKeys = q.Host.Target, file
+	}
+	defer watchTunnels(ctx)()
+	return execute(ctx, q)
+}
+
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "new" {
 		d, err := os.MkdirTemp("", "herdr-db-")
@@ -215,11 +251,7 @@ func main() {
 	var q Request
 	var r Result
 	if err = json.Unmarshal(b, &q); err == nil {
-		if q.Action == "save" || q.Action == "forget" {
-			r, err = secret(q)
-		} else {
-			r, err = execute(ctx, q)
-		}
+		r, err = answer(ctx, q)
 	}
 	if err != nil {
 		r = Result{Error: err.Error()}

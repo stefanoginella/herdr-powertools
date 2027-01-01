@@ -21,12 +21,12 @@ You can browse, sort and page through tables. **Copy still puts real values on y
 
 ## Connect
 
-Open **Databases** beside Git, press **Ctrl+Cmd+D**, or choose **Databases** in the command palette. The button and the key close the panel again. The feature must be on in Power Tools Settings → Features to connect: turn it off there only to hide it. While it is off, the panel says so, and its **Open Features…** button opens that page. Only local spaces are supported. Each space keeps its own connections.
+Open **Databases** beside Git, press **Ctrl+Cmd+D**, or choose **Databases** in the command palette. The button and the key close the panel again. The feature must be on in Power Tools Settings → Features to connect: turn it off there only to hide it. While it is off, the panel says so, and its **Open Features…** button opens that page. Each space on this computer keeps its own connections. The spaces of another machine share theirs: see [On another machine](#on-another-machine).
 
 The panel's header has three buttons. Hover one to read what it does.
 
-- **Open a SQLite file…** opens an existing database file.
-- **Add a server…** connects to 127.0.0.1. Choose MySQL, MariaDB or PostgreSQL and enter the database, user, local port and optional password. Press Enter in a field to connect. Use this for standalone Docker containers too.
+- **Open a SQLite file…** opens an existing database file. It is not there in a space on another machine.
+- **Add a server…** connects to 127.0.0.1 on the space's machine. Choose MySQL, MariaDB or PostgreSQL and enter the database, user, local port and optional password. Press Enter in a field to connect. Use this for standalone Docker containers too.
 - **Look for this space's databases again** shows a spinner while it looks. It discovers the running containers of the project the space is in. The space is where its terminals are now, not the folder it was made in. A DDEV project or a Compose folder is found from any folder inside it, and from up to three levels above it. A project can sit as high as two levels under the root, as `/opt/shop`. The root, a folder just under it, a disk root, a home folder, and a folder holding more than four database services find nothing. On Linux, ordinary project folders under `/mnt` work when the mount table is readable. Otherwise the explorer treats folders directly under `/mnt` as disk roots. The panel looks again by itself when a terminal moves to another folder. Publish port 3306 or 5432 to the host. If one container port maps to multiple local ports, discovery skips it. Use **Add a server…** to choose the intended port. DDEV uses its default database and login. MariaDB uses the MySQL protocol. For custom credentials or ports use **Add a server…**. Stopped or unpublished services stay unavailable.
 
 The connections you added are listed under **Saved**, and the ones found running under **Found**. A row shows the database (or a SQLite file's name), then its engine and port in dimmer text. A found service that has no database yet is called by its container. Hover a row for the whole of it. Click a row to open or fold it.
@@ -38,6 +38,35 @@ Passwords use the system credential store under `herdr-db`. A new password gets 
 The helper normally removes its private temporary request file before processing it. If the helper fails to start, the explorer tries to clear the file. A crash or failed cleanup can leave SQL or a typed password on disk.
 
 **Filter tables** searches every table of the open connection by name, not only the 100 listed. It ignores case. On PostgreSQL it matches `schema.table`. The X in the field clears it. An error in a connection shows under that connection.
+
+## On another machine
+
+In a space on another machine the panel finds and opens the MySQL, MariaDB and PostgreSQL databases that listen on that machine's own 127.0.0.1. The server form, the line under the pane's tabs and the confirmation of a write name the machine.
+
+A connection you add there is listed under **Saved** in every space on that machine, such as the spaces of a project's worktrees. Editing or forgetting it changes it in all of them. The ones under **Found** still belong to the project the space is in.
+
+The helper runs on this computer and connects through `ssh`. Nothing has to be installed on the other machine. Passwords stay in this computer's credential store, and neither SQL nor passwords appear in process arguments there. A PostgreSQL password file and `PGPASSWORD` count only for databases on this computer. The `ssh` on this computer has to meet two conditions:
+
+- It is OpenSSH 8.5 or newer.
+- It logs in without asking for anything, so use a key from an agent or one without a passphrase.
+
+Three checks make sure that a connection reaches the machine it was added on. They run before every request, including the first one of a tab that comes back after a restart:
+
+1. Herdr has a machine with that name and the same permanent ID. Another machine that took the name has another ID.
+2. `ssh` gets the address that Herdr itself uses for that machine.
+3. The machine that answers `ssh` has one of the host keys that Herdr reads there from `/etc/ssh`.
+
+When a check fails or can't be done, neither a password nor SQL is sent, and the panel or the pane says why. The checks have these limits:
+
+- Herdr has to be connected to the machine.
+- Each connection logs in to `ssh` again, because `ssh` checks no host key when it reuses a connection that is already open. A machine that asks for a code at every login doesn't work.
+- A machine that Herdr reaches with a custom command (`--via`), or whose host keys can't be read from `/etc/ssh`, is refused.
+- After you rename a machine in Herdr, add its connections again. Do the same when Herdr says that a machine is a different one, for example after you set it up anew.
+- Machines that were cloned with their SSH host keys look the same to the third check. The first two still apply. To tell clones apart, give each one host keys of its own.
+
+When the login or the port is refused, the panel shows what `ssh` said. If it says to rebuild `herdr-db`, the helper on this computer is older than this feature: build it again as in [Setup](#setup).
+
+SQLite files open only from this computer. For a file on another machine, use a terminal there.
 
 ## Browse and query
 
@@ -73,7 +102,7 @@ Execute asks for a fresh review if the database identity changes. SQLite checks 
 
 For simple single-table updates and deletes with literal values, **Preview rows** runs a separate SELECT for up to 100 matching rows. Run the original again to review and confirm. Data can change between requests. A preview cannot predict triggers or cascading changes.
 
-Use trusted local databases and SQL. Read-only transactions cannot isolate external side effects of server functions. Prefer restricted accounts. The explorer rejects unsupported statements, comments, batches and some ambiguous input, including embedded semicolons and some keywords inside strings. It cannot guarantee that a prepared statement will succeed.
+Use trusted databases and SQL. Read-only transactions cannot isolate external side effects of server functions. Prefer restricted accounts. The explorer rejects unsupported statements, comments, batches and some ambiguous input, including embedded semicolons and some keywords inside strings. It cannot guarantee that a prepared statement will succeed.
 
 ## Keys
 

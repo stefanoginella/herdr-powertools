@@ -26,7 +26,7 @@ The mod sources are under `packages/<feature>/mods/<name>/`. Herdr reads real co
 | `issues` | The open issues of the project, on GitHub or a Forgejo server, in a panel beside Files, Search and Git, where their priority, labels, title and description can be changed and an agent started on one. Not a clone | `docs/agents/issues.md` |
 | `go-to` | Switch to a waiting agent, preview its message or search open panes | `docs/agents/go-to.md` |
 | `go-to-file` | Go to a file of the project by its name, in a popup. Not a clone | `docs/agents/go-to-file.md` |
-| `database-explorer` | Local database panel and SQL pane | `docs/agents/database-explorer.md` |
+| `database-explorer` | Database panel and SQL pane | `docs/agents/database-explorer.md` |
 | `git-panel` | The Git panel, in the place of Herdr's `changes`. Not a clone | `docs/agents/git-panel.md` |
 | `git-diff` | The diff pane beside the terminals, opened by the Git panel. Not a clone | `docs/agents/git-diff.md` |
 | `pane-menu` | A clone of Herdr's terminal right-click menu with Equalize panes | `docs/agents/pane-menu.md` |

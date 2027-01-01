@@ -309,9 +309,19 @@ test("a connection keeps only its own fields, and never a password", () => {
     { ...server, Port: 70000 },
     { ...server, Database: "" },
     { ...server, Secret: 7 },
+    { ...server, Machine: 7 },
+    { ...server, MachineID: 7 },
     { Engine: "sqlite" },
   ])
     assert.deepEqual(sessionOf([{ Conn: bad, title: "Query 1", SQL: "SELECT 1" }], 0, 1, []).tabs, [], JSON.stringify(bad));
+});
+
+test("a restored connection stays on its machine and says which one it is", () => {
+  const there = { ...server, Machine: "server-1", MachineID: "core-a" };
+  const kept = sessionOf([{ Conn: there, title: "Query 1", SQL: "SELECT 1" }], 0, 1, [{ Conn: there, SQL: "SELECT 1" }]);
+  const { tabs, history } = sessionFrom(JSON.stringify(kept));
+  assert.deepEqual([tabs[0].Conn, history[0].Conn], [there, there]);
+  assert.equal(describe(there).full, "MySQL · shop · 127.0.0.1:3306 on server-1 · user app");
 });
 
 test("SQL over the cap is left out and its tab is kept, and the history is capped", () => {
