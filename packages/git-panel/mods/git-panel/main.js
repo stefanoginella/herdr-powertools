@@ -473,8 +473,9 @@ export default class GitPanel extends View {
       cx.notify();
       if (this.key() === context) this.watch(cx);
       // A repository just shown in Releases is asked of GitHub now, not after the next tick's back-off.
-      // Once: `hubAt` is 0 only until it was asked (reset(), another remote).
-      if (this.key() === context && this.view === "releases" && !this.hub && !this.hubAt) this.readHub(cx);
+      // Once: `hubAt` is 0 only until it was asked (reset(), another remote). Only while the panel is on
+      // screen and Herdr is active, as in tick(): the read may have ended after either changed.
+      if (this.key() === context && this.view === "releases" && !this.hub && !this.hubAt && this.shows() && app()?.active !== false) this.readHub(cx);
     });
   }
 
@@ -2000,9 +2001,9 @@ export default class GitPanel extends View {
       .on_hover((hovered, cx) => { if (hovered) this.hot = id; else if (this.hot === id) this.hot = null; cx.notify(); })
       .child(C.chevron(t, o.open))
       .child(div().flex_shrink(1).min_w(0).truncate().child(r.title))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(tag))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(tag))
       .when(Boolean(r.mark), (e) => e.child(div().flex_none().text_size(11).text_color(r.mark === "latest" ? t.ansi2 : t.muted).child(r.mark)))
-      .when(o.missing, (e) => e.child(div().id(`${id}-missing`).flex_none().text_size(11).text_color(t.dim).tooltip(missingTag(r.tag)).child("no local tag")))
+      .when(o.missing, (e) => e.child(div().id(`${id}-missing`).flex_none().text_size(11).text_color(t.muted).tooltip(missingTag(r.tag)).child("no local tag")))
       .children(hot ? acts() : [div().flex_none().min_w(AGO).flex().justify_end().text_size(11).text_color(t.dim).child(git.ago(r.time))]);
   }
 
@@ -2016,12 +2017,12 @@ export default class GitPanel extends View {
       .child(part().truncate().child([r.tag, r.time ? git.when(r.time) : null].filter(Boolean).join(" · ")))
       .child(h_flex().px(8).flex_wrap().gap(4)
         .child(this.button(t, `${id}-graph`, ICON("graph"), r.sha ? "Show the tag's commit in the graph" : missingTag(r.tag), () => this.go(r.sha, true), { label: "Show in graph", off: !r.sha }))
-        .child(this.button(t, `${id}-web`, ICON("open"), url ? `Open release on ${name}` : `Its page on ${name} is known once its notes are read`, (cx) => this.ask({ op: "url", url }, cx), { label: `Open on ${name}`, off: !url })))
+        .child(this.button(t, `${id}-web`, ICON("open"), url ? `Open release on ${name}` : `Its page on ${name} is known once its notes are read`, (cx) => this.ask({ op: "url", url }, cx), { label: `Open release on ${name}`, off: !url })))
       .when(!r.sha, (e) => e.child(part().child(`${missingTag(r.tag)}.`)))
       .child(!read || read.loading ? C.message(t, "Loading the notes…")
         : read.error ? C.message(t, `Couldn't read the release. ${read.error}`, true)
         : !notes.text ? C.message(t, "No release notes")
-        : div().px(8).w_full().min_w(0).text_size(12).whitespace_normal()
+        : div().px(8).w_full().min_w(0).text_size(12.5).whitespace_normal()
           .child(TextView.markdown(`${id}-md`, notes.text).selectable(true).on_link_click((link, cx) => { if (/^https?:\/\//.test(link)) cx.open_url(link); })))
       .when(Boolean(notes?.cut), (e) => e.child(part().text_color(t.dim).child(`Notes limited to ${releases.grouped(releases.NOTES_MOST)} characters: the rest is on ${name}`)))
       .when(assets.length > 0, (e) => e.child(v_flex()

@@ -360,14 +360,18 @@ test("in Releases a repository just read is asked of GitHub at once, and only on
   const asked = [];
   const run = async (more) => {
     const { cx, settle } = events();
-    const p = view(main, canvas().host);
-    Object.assign(p, { view: "releases", hub: null, hubAt: 0, context: "k", tasks: [], ...more });
-    Object.assign(p, { where: () => ({ cwd: "/repo", on: null }), key: () => "k", read: async () => {}, watch() {}, readHub: () => asked.push(p.view) });
+    const { active = true, shown = true, ...rest } = more;
+    const p = view(main, { ...canvas().host, app: () => ({ active }) });
+    Object.assign(p, { view: "releases", hub: null, hubAt: 0, context: "k", tasks: [], ...rest });
+    Object.assign(p, { where: () => ({ cwd: "/repo", on: null }), key: () => "k", read: async () => {}, watch() {}, shows: () => shown, readHub: () => asked.push(p.view) });
     p.refresh(cx); await settle();
   };
   await run({});
   await run({ view: "graph" });
   await run({ hubAt: 1 });
   await run({ hub: { repo: REPO } });
+  // Not while the panel is hidden or Herdr is not the active app: the next tick that reads asks then.
+  await run({ shown: false });
+  await run({ active: false });
   same(asked, ["releases"]);
 });
