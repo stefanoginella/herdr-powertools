@@ -111,8 +111,8 @@ const LABEL = 11.5, BODY = 13, SECTION = 15, FIGURE = 20;
 const ROW_H_ = 20;
 const PAD = 24;
 const HEAD_H = 44;
-// A ruler: its name row, the bar, the ruler under it; the space between two.
-const NAME_H = 24, BAR_H = 20, TICKS_H = 17, RULER_GAP = 8;
+// Each ruler has a header, a bar and time marks.
+const NAME_H = 24, BAR_H = 20, TICKS_H = 6, RULER_GAP = 8;
 const DETAIL_H = 20, CODEX_CONTROLS_H = 22;
 // Two limits share a row while each ruler has PAIR_MIN px.
 const PAIR_GAP = 36, PAIR_MIN = 520;
@@ -1789,12 +1789,12 @@ export default class Usage extends View {
     return el;
   }
 
-  // Label only the quota scale. Short ticks mark hours, local midnights or Mondays.
+  // Short ticks mark hours, local midnights or Mondays.
   ticks(t, r, W) {
     const { start, resets, time } = r.block;
-    const axis = h_flex().relative().w(W).h(TICKS_H).flex_none().mt(3).pt(3).text_size(11).text_color(t.muted);
+    const axis = div().relative().w(W).h(TICKS_H).flex_none().mb(3);
     const mark = pct => {
-      if (pct > 0 && pct < 100) axis.child(div().absolute().left(W * pct / 100).top(-3).w(1).h(6).bg(t.muted));
+      if (pct > 0 && pct < 100) axis.child(div().absolute().left(W * pct / 100).top(0).w(1).h(TICKS_H).bg(t.muted));
     };
     if (time) {
       const monthly = r.balance || r.view?.month;
@@ -1806,8 +1806,7 @@ export default class Usage extends View {
         mark(100 * (h - start) / (resets - start));
       }
     }
-    return axis.child(div().flex_1().child("0%")).child(div().child("50%"))
-      .child(h_flex().flex_1().justify_end().child(div().child("100%")));
+    return axis;
   }
 
   // ---------------------------------------------------------------- the chart

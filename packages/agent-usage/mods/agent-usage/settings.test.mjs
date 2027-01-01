@@ -707,13 +707,13 @@ test("five-hour and weekly forecasts stay with their own bars, paired or stacked
   }
 });
 
-test("quota labels stay fixed while ticks mark hours, days or Mondays", () => {
+test("ticks mark hours, days or Mondays without percentage labels", () => {
   const d = drawing(), { mod, t } = d, hour = 3600000, day = 24 * hour;
   const start = new Date(2026, 10, 4, 12).getTime();
   const ticks = (span, opts = {}) => {
     const block = limits.limitBlock(10, start + span, span, start + hour);
     const axis = mod.ticks(t, { block, ...opts }, 1000);
-    assert.deepEqual(d.words(axis), ["0%", "50%", "100%"]);
+    assert.deepEqual(d.words(axis), []);
     return axis.calls.filter(([name]) => name === "child").map(([, el]) => d.last(el, "left")).filter(x => x != null);
   };
   assert.deepEqual(ticks(5 * hour), [200, 400, 600, 800]);
