@@ -6,7 +6,9 @@
 //                                               switches: the branches to switch to (main.js, switches());
 //                                               selected: the other commit selected in the graph
 //   "branch": { name, sha, upstream, remote, remoteBranch, ahead, behind, gone, pr? }
-//   "remote": { name ("origin/x"), sha, remote, short, local }   local: a local branch has that name
+//   "remote": { name ("origin/x"), sha, remote, short, tracking, taken }
+//                                               tracking: { name, sha, checkedOut } or null;
+//                                               taken: none tracks it and its local name is in use
 //   "tag":    { name, sha, release? }
 //   "stash":  { ref, sha, subject }
 //   "file":   { path, mark, untracked, staged, work, both, untrackedOnly }  untracked: git doesn't have it yet;
@@ -158,12 +160,27 @@ function rows(m) {
     });
   } else if (m.kind === "remote") {
     out.push({ section: m.name });
-    const target = m.local ? ["refs/heads/" + m.short, m.localTip] : ["refs/remotes/" + m.name, m.sha];
-    const expect = m.repo?.root ? { expect: { ...here, refs: [target] } } : {};
-    out.push({ icon: "check", ...(m.local
-      ? change(`Switch to “${m.short}”`, { op: "switch", branch: m.short, ...expect })
-      : change(`Switch to it as “${m.short}”`, { op: "track", name: m.name, ...expect })) });
-    out.push(inGraph(true), review("refs/remotes/" + m.name));
+    const tracking = m.tracking ?? null;
+    const current = Boolean(tracking && tracking.name === m.branch);
+    const ref = "refs/remotes/" + m.name;
+    if (!current) {
+      if (tracking?.checkedOut) out.push({
+        label: `Go to open checkout of “${tracking.name}”`, tip: tracking.name, icon: "open", key: "S",
+        act: ask({ op: "open-checkout", branch: tracking.name }),
+      });
+      else {
+        const label = tracking ? `Switch to “${tracking.name}”` : `Switch to it as “${m.short}”`;
+        const request = {
+          op: "pick-branch", target: tracking ? tracking.name : null,
+          row: { name: m.name, branch: m.short, ref, remote: true },
+          expect: { ...here, refs: tracking?.sha ? [[ref, m.sha], ["refs/heads/" + tracking.name, tracking.sha]] : [[ref, m.sha]] },
+        };
+        // A name in use gets an error in the panel, without a worktree question to take the keyboard.
+        out.push({ icon: "check", key: "S", tip: tracking?.name ?? m.short,
+          ...(m.taken ? { label, act: ask(request) } : change(label, request)) });
+      }
+    }
+    out.push(inGraph(!current), review(ref));
     out.push(copy("Copy name", m.name));
     // A fork's branch is in the fork, also when the marks come from its project.
     if (m.hub && m.remote === "origin") out.push(web(`Open branch on ${WORDS.name}`, links.branch(m.hubOrigin ?? m.hub, m.short.split("/").map(encodeURIComponent).join("/")), true));

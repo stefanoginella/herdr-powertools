@@ -554,6 +554,25 @@ test("in Refs S switches to a branch, A applies a stash and M opens the menu", (
   assert.deepEqual(menus, [["branch", "main", true], ["remote", "origin/topic", true], ["stash", "stash@{0}", true]]);
 });
 
+test("a bare repository offers neither a remote row button to switch nor the S key", () => {
+  const name = "origin/topic", id = "git-r-" + name;
+  const { p, upper, cx, colors, host } = panel({}, {
+    view: "refs", repo: { gitDir: "/bare" }, root: "/bare", hot: id,
+    remoteNames: ["origin"], folded: { "remote:origin": false },
+    remotes: [{ name, remote: "origin", branch: "topic", sha: sha(2), time: 1 }],
+  });
+  const buttons = [];
+  p.button = (_t, id) => { buttons.push(id); return host.div(); };
+  p.ask = () => assert.fail("No switch without a worktree");
+  upper.on = true;
+  p.refs(colors);
+  assert.deepEqual(buttons, [id + "-more"]);
+  const refs = p.lists.refs;
+  refs.go(refs.rows.findIndex(row => row.id === id));
+  assert.equal(refs.at.id, id);
+  assert.equal(p.listKey(key("s"), cx), false);
+});
+
 test("the connected worktree asks on S and A, and Escape leaves Git alone", async () => {
   const dialogs = [], requests = [];
   const ops = functionsFrom(new URL("./ops.js", import.meta.url), { probe() {}, sh: () => assert.fail("Unexpected shell command") }, ["perform"]);
@@ -589,34 +608,40 @@ test("the connected worktree asks on S and A, and Escape leaves Git alone", asyn
   }
 });
 
-test("after a menu that M opened, the list has the keyboard again, on the row it was on", () => {
+function menuHost({ checkout, focused = () => ({ tab: "tab" }) } = {}) {
   // The panel, its menu and its dialogs are copies of one mod: `props` is what each was opened with.
-  let own = null, opened = null, shown = true;
+  const state = { shown: true };
   const ran = [], { cx } = events(), kit = canvas();
   Object.assign(cx, { focus_handle: () => ({ focus() {} }), stop_propagation() {} });
-  const host = { ...kit.host, props: () => own, run: (name) => ran.push(name), closeOverlay() {}, openOverlay: (data) => { opened = data; }, ScrollHandle: { new: area },
-    ops: { request() {} }, forgeOf: () => ({ WORDS: { name: "GitHub", run: "workflow run", step: "failed step" }, links: { commit: () => "https://example.com" } }), layout: () => ({ hidden: !shown, content: { mod: "git-panel" } }) };
+  const host = { ...kit.host, props: () => state.own, run: (name) => ran.push(name), closeOverlay() {}, openOverlay: (data) => { state.opened = data; }, ScrollHandle: { new: area },
+    ops: { request(r) { state.request = r; } }, forgeOf: () => ({ WORDS: { name: "GitHub", run: "workflow run", step: "failed step" }, links: { commit: () => "https://example.com" } }), layout: () => ({ hidden: !state.shown, content: { mod: "git-panel" } }) };
   const menu = functionsFrom(new URL("./menu.js", import.meta.url), host, ["rows", "any", "height", "Menu"]);
   class Dialog { init() {} }
-  const { GitPanel } = functionsFrom(main, { View: class {}, ...host, ...menu, Confirm: Dialog, Failure: class extends Dialog {}, Naming: Dialog, BranchPicker: Dialog, focused: () => ({ tab: "tab" }), panes: () => [], checking: () => true }, ["GitPanel"]);
+  const { GitPanel } = functionsFrom(main, { View: class {}, ...host, ...menu, Confirm: Dialog, Failure: class extends Dialog {}, Naming: Dialog, BranchPicker: Dialog, focused, checkout, panes: () => [], checking: () => true }, ["GitPanel"]);
   const panel = Object.assign(new GitPanel(), { root: "/repo", on: null, status: { branch: "main", oid: sha(1), staged: [], unstaged: [] }, remoteNames: [], gaveKeys: true });
   // Opens the menu, does `act` in it, and says whether the panel is told to take the keyboard as it goes.
-  const open = (refocus) => {
-    panel.menu({ kind: "file", path: "a", mark: "M", staged: false, work: true, both: false }, refocus);
-    own = opened.props; opened = null;
+  const open = (refocus, item = { kind: "file", path: "a", mark: "M", staged: false, work: true, both: false }) => {
+    panel.menu(item, refocus);
+    state.own = state.opened.props; state.opened = null;
     const copy = new GitPanel();
-    copy.init(own, cx);
+    copy.init(state.own, cx);
     return copy;
   };
   const gone = (copy) => { ran.length = 0; copy.close(); return ran.length > 0; };
   const choose = (copy, label) => {
-    const list = Array.from(menu.rows(own.menu)).filter((r) => r.act);
+    const list = Array.from(menu.rows(state.own.menu)).filter((r) => r.act);
     copy.other.at = list.findIndex((r) => r.label === label);
+    assert.notEqual(copy.other.at, -1, label);
     copy.other.render();
     kit.drawn.get("menu").on_key_down(key("enter"), cx);
     kit.drawn.get("menu").on_key_up(key("enter"), cx);
     return copy;
   };
+  return { panel, open, gone, choose, state, ran, cx, kit, GitPanel };
+}
+
+test("after a menu that M opened, the list has the keyboard again, on the row it was on", () => {
+  const { panel, open, gone, choose, state, ran, cx, kit, GitPanel } = menuHost();
   assert.equal(gone(open(false)), false, "a right-click: as before");
   assert.equal(panel.gaveKeys, true);
   assert.equal(gone(open(true)), true, "Escape");
@@ -632,16 +657,135 @@ test("after a menu that M opened, the list has the keyboard again, on the row it
   assert.equal(gone(beside), false);
   // The dialog that a choice opened gives it back, however it closes.
   assert.equal(gone(choose(open(true), "Discard changes…")), false);
-  assert.deepEqual([opened.props.refocus, Boolean(opened.props.confirm)], [true, true]);
-  own = opened.props;
+  assert.deepEqual([state.opened.props.refocus, Boolean(state.opened.props.confirm)], [true, true]);
+  state.own = state.opened.props;
   const question = new GitPanel();
-  question.init(own, cx);
+  question.init(state.own, cx);
   assert.equal(gone(question), true);
   choose(open(false), "Discard changes…");
-  assert.equal(opened.props.refocus, false);
+  assert.equal(state.opened.props.refocus, false);
+  // A name collision reports an error in the panel. No worktree dialog takes the keyboard.
+  const taken = { kind: "remote", name: "upstream/main", short: "main", sha: sha(2), taken: true,
+    repo: { root: "/repo", project: "/repo/project", gitDir: "/bare" } };
+  assert.equal(gone(choose(open(true, taken), "Switch to it as “main”")), true);
+  assert.deepEqual(ran, ["git-panel.focus"]);
   // With the panel off the screen no copy hears the command.
-  shown = false;
+  state.shown = false;
   assert.equal(gone(open(true)), false);
+});
+
+function externalMenu(byKey, tracking, host) {
+  const { panel, open, gone, choose, state, cx, ran } = menuHost(host);
+  panel.handle = handle();
+  panel.key = () => panel.root;
+  panel.repo = { root: "/repo", gitDir: "/bare", project: "/repo/project" };
+  panel.heads = tracking ? [tracking] : [];
+  const copy = open(byKey, { kind: "remote", name: "origin/topic", short: "topic", sha: sha(2), tracking, taken: false });
+  const select = () => {
+    const label = tracking ? "Switch to “mine”…" : "Switch to it as “topic”…";
+    assert.equal(gone(choose(copy, label)), false);
+    // The menu passed the keyboard on. Herdr's focus command on close is ignored once.
+    if (byKey) panel.takeKeys();
+    assert.equal(panel.hasKeys(), false);
+    return panel.act(state.request, cx);
+  };
+  return { panel, state, select, ran };
+}
+
+for (const reason of ["late collision", "current branch", "busy panel", "changed target", "changed checkout"]) {
+  test(`an external Refs menu gives the keyboard back without a dialog: ${reason}`, async () => {
+    for (const byKey of [true, false]) {
+      const mine = { name: "mine", sha: sha(2), upstream: "origin/topic" };
+      const { panel, state, select } = externalMenu(byKey, reason === "late collision" ? null : mine);
+      if (reason === "late collision") panel.heads = [{ name: "topic", upstream: null }];
+      if (reason === "current branch") panel.status.branch = "mine";
+      if (reason === "busy panel") panel.busy = "fetch";
+      if (reason === "changed target") panel.heads = [{ ...mine, name: "main" }];
+      if (reason === "changed checkout") panel.heads = [{ ...mine, name: "other", checkedOut: true }];
+      panel.openCheckout = () => assert.fail("A different checkout wasn't chosen");
+      await select();
+      assert.equal(state.opened, null);
+      assert.equal(panel.hasKeys(), byKey);
+      if (byKey) assert.equal(panel.back, true);
+      if (reason.startsWith("changed")) assert.match(panel.note.error, /branch list changed/i);
+    }
+  });
+}
+
+for (const result of ["none", "error", "one", "several", "stale request", "new repository", "another tab"]) {
+  test(`an external Refs menu follows a checkout opened after the menu: ${result}`, async () => {
+    const places = [{ tab: "other", pane: "terminal" }, { tab: "two", pane: "shell" }];
+    for (const byKey of [true, false]) {
+      let tab = "tab";
+      const mine = { name: "mine", sha: sha(2), upstream: "origin/topic" };
+      const { panel, state, select, ran } = externalMenu(byKey, mine, {
+        focused: () => ({ tab }),
+        checkout: { async find() {
+          if (result === "stale request") { panel.checkoutRequest = {}; return places.slice(0, 1); }
+          if (result === "new repository") panel.root = "/elsewhere";
+          if (result === "another tab") tab = "other";
+          if (result === "none") return [];
+          if (result === "one") return places.slice(0, 1);
+          if (result === "several") return places;
+          throw new Error("Read failed");
+        } },
+      });
+      panel.heads = [{ ...mine, checkedOut: true }];
+      await select();
+      assert.equal(panel.hasKeys(), byKey && ["none", "error"].includes(result));
+      assert.deepEqual(ran, result === "one" ? ["tab.select", "pane.focus"] : []);
+      if (result === "several") {
+        const menu = state.opened.props.menu;
+        assert.deepEqual([menu.kind, menu.name, menu.refocus], ["checkouts", "mine", byKey]);
+      } else assert.equal(state.opened, null);
+      assert.equal(panel.note?.error, result === "error" ? "Read failed" : undefined);
+    }
+  });
+}
+
+for (const action of ["copy", "leave", "reset"]) for (const result of ["none", "error", "one", "several"]) {
+  test(`a delayed checkout search after ${action} leaves the panel alone: ${result}`, async () => {
+    let finish;
+    const wait = new Promise(resolve => { finish = resolve; });
+    const focused = () => ({ tab: "tab", terminal: "terminal" });
+    const { panel, state, cx, ran } = menuHost({ focused, checkout: { async find() {
+      await wait;
+      if (result === "error") throw new Error("Read failed");
+      const places = [{ tab: "other", pane: "terminal" }, { tab: "two", pane: "shell" }];
+      return result === "none" ? [] : result === "one" ? places.slice(0, 1) : places;
+    } } });
+    panel.key = () => panel.root;
+    panel.handle = handle();
+    const pending = panel.act({ op: "open-checkout", branch: "mine", refocus: true }, cx);
+    assert.equal(panel.note.text, "Looking for open checkouts…");
+    if (action === "copy") {
+      cx.write_to_clipboard = () => {};
+      await panel.act({ op: "copy", text: "mine" }, cx);
+    } else if (action === "leave") {
+      panel.leave();
+      assert.deepEqual(ran.splice(0), ["pane.focus"]);
+    } else {
+      const root = panel.root;
+      panel.reset(); panel.root = "/other";
+      panel.reset(); panel.root = root;
+      panel.say("Back");
+    }
+    const note = panel.note;
+    finish();
+    await pending;
+    assert.equal(panel.note, note);
+    assert.equal(panel.hasKeys(), false);
+    assert.deepEqual(ran, []);
+    assert.equal(state.opened, undefined);
+  });
+}
+
+test("a choice of checkouts keeps the keyboard when the panel still has it", async () => {
+  const { panel, state, cx } = menuHost({ checkout: { find: () => [{ space: "a" }, { space: "b" }] } });
+  panel.key = () => panel.root;
+  panel.handle = handle(true);
+  await panel.openCheckout({ branch: "mine" }, cx);
+  assert.equal(state.opened.props.menu.refocus, true);
 });
 
 test("the `focus` that Herdr sends is not answered after a click beside a menu that M opened", () => {

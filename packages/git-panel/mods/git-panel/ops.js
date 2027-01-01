@@ -27,10 +27,10 @@
 //                                                or none on the repository
 //   { op: "open-checkout", branch, space? }      navigate to a terminal already on that branch
 //
-// `expect` is { branch?, refs?: [[name, sha]] }: the branch HEAD is on (null: detached) and
-// what names must still lead to. The panel shows what was true a moment ago, and an agent may
-// have switched branch, or a stash may have moved down the list, between the click and the
-// run: then the request is refused and nothing is touched.
+// `expect` holds the branch HEAD is on (`branch`, null when detached) and what names must still
+// lead to (`refs`, pairs of name and SHA). The Refs menu can also send `remoteTarget`, the ref,
+// branch and local branch it offered (null to make one). If a name, tip or upstream changed
+// between the click and the run, the request is refused and nothing is touched.
 
 import { exec, shared, setShared, home } from "herdr";
 import { READ, parseStatus } from "./git.js";
@@ -117,6 +117,27 @@ async function refused(r, git) {
     if (changed) return r.op === "branch-delete"
       ? { error: `The branch list changed. Check “${r.name}” before trying again.`, refresh: true }
       : { error: changed };
+  }
+  // Changing an upstream needn't move either tip. Check the choice the Refs menu offered
+  // once more, after any worktree question. As in trackingOf(), prefer the same name.
+  if (r.expect?.remoteTarget) {
+    const { ref, branch, local } = r.expect.remoteTarget;
+    const list = await git(["for-each-ref", "--format=%(refname)%1f%(upstream)%00", "refs/heads"]);
+    if (list.code !== 0) return { error: "Couldn't check the branch list.", refresh: true };
+    let match = null;
+    for (const record of list.stdout.split("\0")) {
+      const [name, upstream] = record.trimStart().split("\x1f");
+      if (!name.startsWith("refs/heads/") || upstream !== ref) continue;
+      const short = name.slice(11);
+      if (short === branch) { match = short; break; }
+      match ??= short;
+    }
+    if (match !== (local ?? null)) return { error: "The branch list changed. Choose the action again.", refresh: true };
+  }
+  if (r.op === "track" && r.name?.startsWith("refs/remotes/")) {
+    const exact = await git(["-c", "core.warnAmbiguousRefs=true", "rev-parse", "--symbolic-full-name", "--verify", r.name]);
+    if (exact.code !== 0 || exact.stdout.trim() !== r.name)
+      return { error: `“${r.name.replace(/^refs\/remotes\//, "")}” is ambiguous: nothing was done`, refresh: true };
   }
   // A stash applied over other changes leaves files in conflict with nothing "under way":
   // staging or committing everything would commit the conflict marks.

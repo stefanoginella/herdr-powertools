@@ -35,10 +35,10 @@ export function parseLog(text) {
   return out;
 }
 
-export const refArgs = ["for-each-ref", "--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream:short)%1f%(upstream:track)%1f%(creatordate:unix)%1f%(upstream:remotename)%1f%(upstream:remoteref)%1f%(if)%(worktreepath)%(then)Y%(end)%1f%(subject)%00",
+export const refArgs = ["for-each-ref", "--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(upstream:short)%1f%(upstream)%1f%(upstream:track)%1f%(creatordate:unix)%1f%(upstream:remotename)%1f%(upstream:remoteref)%1f%(if)%(worktreepath)%(then)Y%(end)%1f%(subject)%00",
   "refs/heads", "refs/remotes", "refs/tags"];
 
-// { heads, remotes, tags }. A head: { name, sha, upstream, ahead, behind, gone, time, remote,
+// { heads, remotes, tags }. A head: { name, sha, upstream, upstreamRef, ahead, behind, gone, time, remote,
 // remoteBranch, checkedOut, subject }. A remote branch: { name ("origin/main"), remote, branch, sha, time, subject }. A tag:
 // { name, sha (the commit it leads to), time }.
 // `remoteNames`: the remotes, to tell where a remote's name ends when it has a slash in it.
@@ -46,13 +46,14 @@ export function parseRefs(text, remoteNames = []) {
   const heads = [], remotes = [], tags = [];
   for (const record of text.split(RECORD)) {
     const f = record.replace(/^\n/, "").split(FIELD);
-    if (f.length < 8) continue;
-    const [ref, sha, peeled, upstream, track, time, remote, remoteRef] = f;
+    if (f.length < 9) continue;
+    const [ref, sha, peeled, upstream, upstreamRef, track, time, remote, remoteRef, checkedOut] = f;
     if (!oid(sha) || (peeled && !oid(peeled))) continue;
-    const subject = f.slice(9).join(FIELD);
+    const subject = f.slice(10).join(FIELD);
     if (ref.startsWith("refs/heads/")) {
       heads.push({
-        name: ref.slice(11), sha, subject, checkedOut: f[8] === "Y", upstream: upstream || null, time: Number(time) || 0,
+        name: ref.slice(11), sha, subject, checkedOut: checkedOut === "Y", time: Number(time) || 0,
+        upstream: upstream || null, upstreamRef: upstreamRef || null,
         ahead: Number(/ahead (\d+)/.exec(track)?.[1] ?? 0), behind: Number(/behind (\d+)/.exec(track)?.[1] ?? 0),
         gone: track.includes("gone"), remote: remote || null,
         remoteBranch: remoteRef.startsWith("refs/heads/") ? remoteRef.slice(11) : null,

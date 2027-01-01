@@ -51,8 +51,18 @@ test("a subject or a stash message can't make a row of its own, and every row is
   // The refs: the branch and the tag at that commit, and nothing the subject names.
   const refs = git.parseRefs(run(...git.refArgs));
   assert.deepEqual(refs.heads.map((h) => [h.name, h.sha, h.subject]), [["main", second, subject]]);
+  assert.equal(refs.heads[0].upstreamRef, null);
   assert.deepEqual(refs.tags.map((x) => [x.name, x.sha]), [["v1", second]]);
   assert.deepEqual(refs.remotes, []);
+
+  run("remote", "add", "origin", cwd);
+  run("update-ref", "refs/remotes/origin/topic", first);
+  run("branch", "--set-upstream-to=origin/topic", "main");
+  assert.deepEqual(git.parseRefs(run(...git.refArgs)).heads[0], {
+    name: "main", sha: second, subject, checkedOut: true, time: commits[0].time,
+    upstream: "origin/topic", upstreamRef: "refs/remotes/origin/topic", remote: "origin", remoteBranch: "topic",
+    ahead: 1, behind: 0, gone: false,
+  });
 
   // The stashes: the one stash, by its place in the list and its own ID.
   const stashes = git.parseStashes(run(...git.stashArgs));
@@ -65,7 +75,7 @@ test("a subject or a stash message can't make a row of its own, and every row is
   assert.deepEqual(git.parseLog(`${OPTION}\x1f${id}\x1f1\x1fMallory\x1fsubject\0${id}\x1f${OPTION}\x1f1\x1fMallory\x1fsubject\0`), []);
   assert.deepEqual(git.parseLog(`${id}\x1f${id} ${OPTION}\x1f1\x1fMallory\x1fsubject\0`), []);
   assert.deepEqual(git.parseStashes(`${OPTION}\x1f${id}\x1f1\x1fsubject\0stash@{0}\x1f${OPTION}\x1f1\x1fsubject\0stash@{0} --index\x1f${id}\x1f1\x1fsubject\0`), []);
-  const forgedRef = git.parseRefs(`refs/heads/x\x1f${OPTION}\x1f\x1f\x1f\x1f1\x1f\x1f\x1f\x1fsubject\0`);
+  const forgedRef = git.parseRefs(`refs/heads/x\x1f${OPTION}\x1f\x1f\x1f\x1f\x1f1\x1f\x1f\x1f\x1fsubject\0`);
   assert.deepEqual([forgedRef.heads, forgedRef.remotes, forgedRef.tags], [[], [], []]);
   for (const value of [OPTION, "HEAD", "", null, id.slice(1), `${id}^1`]) assert.equal(git.oid(value), false);
   assert.equal(git.oid(id), true);

@@ -373,7 +373,7 @@ export default class GitPanel extends View {
     this.commits = []; this.rows = []; this.width = 1; this.index = new Map(); this.pills = new Map();
     this.limit = PAGE; this.more = false; this.paged = null; this.stamp = null;
     this.sel = null; this.details = new Map(); this.empty = null; this.offer = null; this.wanted = null;
-    this.job = null;
+    this.job = null; this.checkoutRequest = null;
     this.error = null; this.note = null; this.busy = null; this.stale = true; this.last = 0;
     this.turn = (this.turn ?? 0) + 1;
     this.hub = null; this.hubAt = 0; this.hubRoot = null; this.hubRemotes = null;
@@ -742,6 +742,7 @@ export default class GitPanel extends View {
   }
 
   async act(r, cx) {
+    this.checkoutRequest = null;
     if (r.op === "open-project" && this.storageOnly) {
       const entry = mapping(r.project, r.on);
       if (entry?.gitDir === r.root) run("space.new", { folder: entry.project, machine: "" });
@@ -792,7 +793,11 @@ export default class GitPanel extends View {
       if (this.note?.writer) this.note = null;
       return;
     }
-    if (this.busy) { this.note = { error: "Something is still running: try again in a moment", at: Date.now() }; return; }
+    if (this.busy) {
+      this.note = { error: "Something is still running: try again in a moment", at: Date.now() };
+      if (r.refocus === true) this.keysBack();
+      return;
+    }
     this.job = r;
     this.busy = r.op; this.busyAt = Date.now(); this.note = null;
     cx.notify();
@@ -925,7 +930,9 @@ export default class GitPanel extends View {
 
   // The local branch that tracks this remote one: the one of the same name first.
   trackingOf(r) {
-    return this.heads.find((h) => h.upstream === r.name && h.name === r.branch) ?? this.heads.find((h) => h.upstream === r.name);
+    const ref = r.ref ?? "refs/remotes/" + r.name;
+    const tracks = (h) => "upstreamRef" in h ? h.upstreamRef === ref : h.upstream === r.name;
+    return this.heads.find((h) => h.name === r.branch && tracks(h)) ?? this.heads.find(tracks);
   }
 
   async pickBranch(r, cx) {
@@ -933,16 +940,31 @@ export default class GitPanel extends View {
     const local = row.remote
       ? this.trackingOf(row)
       : this.heads.find((h) => h.name === row.name);
-    if (local?.name === this.status.branch) return;
+    // The Refs menu named the local branch or offered to make one (null). A change of
+    // upstream can change that choice without moving either tip.
+    if ("target" in r && (local?.name ?? null) !== r.target) {
+      this.note = { error: "The branch list changed. Choose the action again.", at: Date.now() };
+      if (r.refocus === true) this.keysBack();
+      return;
+    }
+    if (local?.name === this.status.branch) {
+      if (r.refocus === true) this.keysBack();
+      return;
+    }
     if (local?.checkedOut) {
       await this.openCheckout({ ...r, branch: local.name }, cx);
       return;
     }
     if (row.remote && !local && this.heads.some((h) => h.name === row.branch)) {
       this.note = { error: `Local branch “${row.branch}” already exists with a different upstream.`, at: Date.now() };
+      if (r.refocus === true) this.keysBack();
       return;
     }
-    const expect = local && row.remote ? { ...r.expect, refs: [...r.expect.refs, ["refs/heads/" + local.name, local.sha]] } : r.expect;
+    // The Refs menu may have seen an earlier tip than the panel has now. Keep its check.
+    const refs = r.expect?.refs ?? [], localRef = row.remote && local ? "refs/heads/" + local.name : null;
+    let expect = localRef && !refs.some(([ref]) => ref === localRef)
+      ? { ...r.expect, refs: [...refs, [localRef, local.sha]] } : r.expect;
+    if ("target" in r) expect = { ...expect, remoteTarget: { ref: row.ref, branch: row.branch, local: r.target } };
     await this.act(row.remote && !local
       ? { ...r, op: "track", name: row.ref, expect }
       : { ...r, op: "switch", branch: local?.name ?? row.name, expect }, cx);
@@ -950,19 +972,29 @@ export default class GitPanel extends View {
 
   async openCheckout(r, cx) {
     const tab = focused()?.tab, key = this.key();
+    const current = () => this.checkoutRequest === r && this.key() === key && focused()?.tab === tab;
     this.checkoutRequest = r;
     this.say("Looking for open checkouts…");
     cx.notify();
     try {
       const places = await checkout.find(r.repo ? { ...r, root: r.repo.gitDir } : r);
-      if (this.checkoutRequest !== r || this.key() !== key || focused()?.tab !== tab) return;
-      if (!places.length) { this.say("No open terminal is in this branch’s checkout."); return; }
+      if (!current()) return;
+      if (!places.length) {
+        this.say("No open terminal is in this branch’s checkout.");
+        if (r.refocus === true) this.keysBack();
+        return;
+      }
       this.note = null;
-      if (places.length > 1) { this.menu({ kind: "checkouts", name: r.branch, places }, this.hasKeys()); return; }
+      if (places.length > 1) {
+        this.menu({ kind: "checkouts", name: r.branch, places }, r.refocus === true || this.hasKeys());
+        return;
+      }
       run("tab.select", { id: places[0].tab });
       run("pane.focus", { pane: places[0].pane });
     } catch (e) {
-      if (this.checkoutRequest === r && this.key() === key) this.note = { error: String(e?.message ?? e), at: Date.now() };
+      if (!current()) return;
+      this.note = { error: String(e?.message ?? e), at: Date.now() };
+      if (r.refocus === true) this.keysBack();
     }
   }
 
@@ -1204,6 +1236,7 @@ export default class GitPanel extends View {
   // Gives the keyboard back to the pane it came from. A pane that is a mod takes it only when it is
   // told to.
   leave() {
+    this.checkoutRequest = null;
     this.gaveKeys = true;
     const f = focused();
     if (f?.pane) {
@@ -1794,8 +1827,6 @@ export default class GitPanel extends View {
           });
         } else if (s.kind === "remote") {
           const r = row.item;
-          const menu = (refocus) => this.menu({ kind: "remote", name: r.name, sha: r.sha, remote: r.remote, short: r.branch, local: row.local,
-            localTip: this.repo?.root && row.local ? this.heads.find(h => h.name === r.branch)?.sha : undefined }, refocus);
           // As the branch picker switches to one (`pickBranch()`): to the local branch that
           // tracks this very ref, or to a new one; a local branch of that name tracking
           // something else is said, not switched to. Checked against the tip that was shown.
@@ -1803,6 +1834,14 @@ export default class GitPanel extends View {
           const to = (cx) => this.ask({ op: "pick-branch", row: { ...r, ref, remote: true }, expect: { branch: st.branch, refs: [[ref, r.sha]] } }, cx);
           // Looked for when it is asked: a repository can have thousands of these rows.
           const local = () => this.trackingOf(r);
+          const menu = (refocus) => {
+            const tracking = local();
+            this.menu({
+              kind: "remote", name: r.name, sha: r.sha, remote: r.remote, short: r.branch,
+              tracking: tracking ? { name: tracking.name, sha: tracking.sha, checkedOut: Boolean(tracking.checkedOut) } : null,
+              taken: !tracking && this.heads.some((h) => h.name === r.branch),
+            }, refocus);
+          };
           // Its local branch is the one checked out: there is nowhere to switch to.
           const here = (tracking) => Boolean(tracking && tracking.name === st.branch);
           line(id, {
@@ -1810,8 +1849,13 @@ export default class GitPanel extends View {
             click: () => this.go(r.sha), menu, keys: this.storageOnly ? {} : { s: this.byKey((cx) => { if (!here(local())) to(cx); }) },
             acts: () => {
               const tracking = local();
+              if (this.storageOnly || here(tracking)) return [more(id, menu)];
               const tip = tracking ? `Switch to ${tracking.name}` : `Switch to it as ${r.branch}`;
-              return [...(this.storageOnly || here(tracking) ? [] : [this.button(t, `${id}-switch`, CHROME("check"), `${this.changeLabel(tip)} (S)`, to, { label: this.changeLabel("Switch") })]), more(id, menu)];
+              const label = (text) => !tracking && row.local ? text : this.changeLabel(text);
+              return [tracking?.checkedOut
+                ? this.button(t, `${id}-open`, ICON("open"), "Go to the checkout that has it open (S)", to, { label: "Go to" })
+                : this.button(t, `${id}-switch`, CHROME("check"), `${label(tip)} (S)`, to, { label: label("Switch") }),
+                more(id, menu)];
             },
           });
         } else if (s.kind === "tags") {

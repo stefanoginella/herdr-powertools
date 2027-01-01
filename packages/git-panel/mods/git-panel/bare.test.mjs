@@ -23,7 +23,9 @@ function fixture(t) {
   mkdirSync(project, { recursive: true });
   const own = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
   const env = { ...own, GIT_CONFIG_GLOBAL: base + "/empty.config", GIT_CONFIG_NOSYSTEM: "1" };
+  const writes = [];
   const exec = (command, args, { cwd = base } = {}) => {
+    if (command === "git" && args.includes("--literal-pathspecs")) writes.push(args);
     const r = spawnSync(command, args, { cwd, env, encoding: "utf8" });
     if (r.error) throw r.error;
     return { code: r.status, stdout: r.stdout, stderr: r.stderr };
@@ -68,7 +70,7 @@ function fixture(t) {
   };
   const external = { root, project, gitDir };
   const perform = (op, more = {}) => ops.perform({ op, root, repo: external, on: null, expect: { branch: "main" }, ...more });
-  return { ...host, ...helpers, root, gitDir, project, external, dot, put, settings, panel, refresh, perform, ops, worktrees, cx, settle, state };
+  return { ...host, ...helpers, root, gitDir, project, external, dot, put, settings, panel, refresh, perform, ops, worktrees, cx, settle, state, writes };
 }
 
 test("the connected worktree asks before a switch and checks the same branch again after confirmation", async t => {
@@ -112,6 +114,113 @@ test("the connected worktree asks before a switch and checks the same branch aga
   assert.match(result.error, /settings changed/);
   assert.equal(dot("branch", "--show-current"), "topic");
 });
+
+async function remoteMenu(t, tracking = true) {
+  const repo = fixture(t), { settings, external, panel, refresh, dot, gitDir, ops } = repo;
+  const ref = "refs/remotes/origin/topic", sha = dot("rev-parse", "HEAD");
+  dot("remote", "add", "origin", gitDir);
+  dot("update-ref", ref, sha);
+  if (tracking) dot("branch", "--track", "mine", "origin/topic");
+  else dot("branch", "mine");
+  dot("commit", "-am", "Another commit");
+  assert.equal(await settings.save(external), null);
+  await refresh();
+  const { rows } = functionsFrom(source("./menu"), { ops, forgeOf: () => ({}) }, ["rows"]);
+  const menu = () => {
+    const r = panel.remotes[0];
+    return rows({ ...panel.about(), kind: "remote", name: r.name, sha: r.sha, remote: r.remote,
+      short: r.branch, tracking: panel.trackingOf(r), refocus: true });
+  };
+  return { ...repo, menu, ref, sha };
+}
+
+test("Refs asks before switching an external worktree, and offers no switch in the bare directory", async t => {
+  const { panel, refresh, dot, gitDir, state, ops, cx, settle, menu, ref, sha } = await remoteMenu(t);
+  const item = menu()[1];
+  assert.equal(item.label, "Switch to “mine”…");
+  assert.equal(item.away, true);
+  panel.keysBack = () => assert.fail("The worktree question takes the keyboard");
+  item.act();
+  await panel.act(ops.take(() => true), cx);
+  const { confirm, refocus } = state.dialog;
+  assert.equal(refocus, true);
+  assert.equal(confirm.request.op, "switch");
+  assert.equal(confirm.request.branch, "mine");
+  assert.equal(confirm.request.target, "mine");
+  assert.deepEqual(structuredClone(confirm.request.expect), {
+    branch: "main", refs: [[ref, sha], ["refs/heads/mine", sha], ["HEAD", panel.status.oid]],
+    remoteTarget: { ref, branch: "topic", local: "mine" },
+  });
+  assert.equal(dot("branch", "--show-current"), "main");
+  dot("update-ref", ref, "HEAD");
+  await panel.act(confirm.request, cx);
+  await settle();
+  assert.match(panel.note.error, /refs\/remotes\/origin\/topic is not what it was/);
+  assert.equal(dot("branch", "--show-current"), "main");
+  dot("worktree", "add", "-q", gitDir + "-linked", "mine");
+  await refresh();
+  const go = menu()[1];
+  assert.equal(go.key, "S");
+  assert.ok(!go.away && !go.label.endsWith("…"));
+  go.act();
+  const request = ops.take(() => true);
+  assert.deepEqual([request.op, request.branch], ["open-checkout", "mine"]);
+  panel.pin.cwd = gitDir;
+  await refresh();
+  assert.ok(panel.storageOnly);
+  assert.deepEqual(Array.from(menu(), row => row.label ?? row.section), ["origin/topic", "Show in graph", "Copy name"]);
+});
+
+for (const op of ["switch", "track"]) for (const refreshed of [false, true]) {
+  test(`Refs rechecks the upstream on Yes in an external worktree (${op}, ${refreshed ? "refreshed" : "stale panel"})`, async t => {
+    const { dot, state, panel, ops, cx, settle, menu, refresh, writes } = await remoteMenu(t, op === "switch");
+    const dialog = view(source("./confirm"), { ops, props: () => state.dialog, closeOverlay: () => { state.dialog = null; } });
+    const current = () => [dot("branch", "--show-current"), dot("rev-parse", "HEAD"),
+      dot("hash-object", ".profile"), dot("branch", "--list", "topic")];
+    const before = current();
+    menu()[1].act();
+    await panel.act(ops.take(() => true), cx);
+    assert.equal(state.dialog.confirm.request.op, op);
+    if (op === "switch") dot("branch", "--unset-upstream", "mine");
+    else dot("branch", "--set-upstream-to=origin/topic", "mine");
+    if (refreshed) await refresh();
+    dialog.yes();
+    const request = ops.take(() => true);
+    assert.equal(request.worktreeConfirmed, true);
+    await panel.act(request, cx);
+    await settle();
+    assert.deepEqual(current(), before);
+    assert.equal(writes.length, 0);
+    assert.match(panel.note.error, /branch list changed/i);
+    assert.equal(panel.note.refresh, true);
+  });
+}
+
+for (const after of [false, true]) for (const refreshed of [false, true]) {
+  test(`Refs refuses a tag made ${after ? "after" : "before"} Yes (${refreshed ? "refreshed" : "stale panel"})`, async t => {
+    const { dot, panel, state, ops, cx, settle, menu, ref, refresh, writes } = await remoteMenu(t, false);
+    dot("config", "core.warnAmbiguousRefs", "false");
+    const dialog = view(source("./confirm"), { ops, props: () => state.dialog, closeOverlay: () => { state.dialog = null; } });
+    const current = () => ({ head: dot("rev-parse", "HEAD"), branch: dot("symbolic-ref", "HEAD"),
+      index: dot("show", ":.profile"), file: dot("hash-object", ".profile"), branches: dot("branch", "--list") });
+    const before = current();
+    menu()[1].act();
+    await panel.act(ops.take(() => true), cx);
+    assert.equal(state.dialog.confirm.request.op, "track");
+    if (after) dialog.yes();
+    dot("tag", ref, "HEAD");
+    if (refreshed) await refresh();
+    if (!after) dialog.yes();
+    const request = ops.take(() => true);
+    assert.equal(request.worktreeConfirmed, true);
+    await panel.act(request, cx);
+    await settle();
+    assert.deepEqual(current(), before);
+    assert.equal(writes.length, 0);
+    assert.equal(panel.note.error, "“origin/topic” is ambiguous: nothing was done");
+    assert.equal(panel.note.refresh, true);
+  });
+}
 
 test("pull, tracking a remote branch, creating and switching, and both stash actions ask first", async t => {
   const { settings, external, panel, refresh, state, cx, settle, dot, ops, perform } = fixture(t);
