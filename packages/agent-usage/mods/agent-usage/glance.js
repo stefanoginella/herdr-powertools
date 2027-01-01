@@ -18,8 +18,11 @@
 // sources. Claude's comes with the limits step. For Codex that step gives only the login and since
 // when a session reading is its (`codexLogin`). The dialog's reading has the collection's own.
 //
-// Each subscription has a row for its most urgent window. The shared footer previews the
-// hovered row. The rail keeps every icon and percentage, with the full reading on hover.
+// Each subscription has a row. The bar follows the most urgent window. The figures read
+// "47% 5h, 82% W", or "42% M" for a monthly limit, falling back to the urgent percentage in narrow
+// widths. Copilot Chat and the forecast footer follow agent-usage.sidebarCopilotFree and
+// agent-usage.sidebarForecast. The rail keeps every icon and urgent percentage, with the full
+// reading and window figures on hover.
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -28,7 +31,7 @@ import { fromCache, codexLast, codexPick, sampledCodexWeek, widgetRows, limitRow
 import * as C from "./controls.js";
 import { agentIcon } from "./usage-icon.js";
 import { QUOTA_AGENTS, quotaAgentsOn } from "./usage-agents.js";
-import { quotaPrefs, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, settingsSources, collectedAt, mergeAgy, codexFiveHour, ompFlags, MISTRAL_LOGIN, logInToMistral } from "./subscriptions.js";
+import { quotaPrefs, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, settingsSources, collectedAt, mergeAgy, codexFiveHour, ompFlags, MISTRAL_LOGIN, logInToMistral, withCodexLogin, codexRowAccts, sidebarHides } from "./subscriptions.js";
 import { WEEK_MS } from "./pace.js";
 import { runLocal } from "./local-run.js";
 import { sh } from "./sh.js";
@@ -122,6 +125,7 @@ function snapshotLimits(s) {
     if (s.acct.claudePlan) claude.plan = s.acct.claudePlan;
   }
   return { at: s.at, agents: s.agents, scanAt: s.scanAt, cacheAt: s.cacheAt, claude, codex: snapshotCodex(s),
+    ...(s.codexLogin !== undefined && { codexLogin: s.codexLogin, codexLoginAt: s.codexLoginAt }),
     copilot: snapshotMonth(s.weeks.copilot), mistral: snapshotMonth(s.weeks.mistral), agy: snapshotAgy(s.weeks.agy), quotas, quotasAt: s.quotasAt, online: s.online ?? [] };
 }
 
@@ -157,6 +161,8 @@ export default class Glance {
     this.codex = null;     // { week, short }: the session file's or the snapshot's, by codexPick
     this.codexKeep = {}; // codexPick's held readings and resets, keyed by "week" or duration in ms
     this.codexAt = 0;
+    this.codexLoginAcct = null;
+    this.codexSwitchAt = shared(POLL_SOURCES)?.codexSwitchAt ?? 0;
     this.copilot = null;   // its month: the limits step's or the snapshot's, the newer
     this.mistral = null;
     this.mistralAt = 0;
@@ -227,6 +233,13 @@ export default class Glance {
       next.codexAt = codex.at;
       next.codex = codex.reading;
     }
+    if (doc && this.enabled.includes("codex")) {
+      const loginAt = doc.at ?? now;
+      if (loginAt >= (next.codexLoginAt ?? 0)) {
+        next.codexLoginAt = loginAt;
+        next.codexLogin = typeof doc.codexLogin?.acct === "string" ? doc.codexLogin.acct : null;
+      }
+    }
     if (onlineCopilot && now >= (next.onlineAt ?? 0)) {
       this.copilotOnlineAt = next.onlineAt = now;
       const cli = doc?.limits?.copilotOnline;
@@ -243,6 +256,7 @@ export default class Glance {
   syncSources(update) {
     this.quotas = update.quotas ?? [];
     this.copilot = update.copilot ?? null;
+    if (update.codexLogin !== undefined) this.codexLoginAcct = update.codexLogin ?? null;
     if (this.prefs.mistralOnline && update.mistral?.at > (this.mistral?.at ?? 0)) {
       this.mistral = update.mistral;
       this.mistralAt = Math.max(this.mistralAt, Math.min(update.mistral.at, Date.now()));
@@ -337,7 +351,9 @@ export default class Glance {
       const [doc, local, codex, agy] = await Promise.all([
         step,
         on("claude") ? step.then((d) => usageOn() && id === this.pollId ? this.readClaude(d?.limits) : null) : null,
-        !on("codex") ? null : checkCodex ? Promise.all([tail, step]).then(([file, d]) => this.readCodex(id, file, d?.codexLogin)) : this.codex,
+        !on("codex") ? null : checkCodex ? Promise.all([tail, step]).then(([file, d]) => {
+          return this.readCodex(id, file, d?.codexLogin, d?.quotas);
+        }) : this.codex,
         checkAgy ? this.readAgy() : this.agy,
       ]);
       if (!usageOn()) return this.stop();
@@ -396,15 +412,21 @@ export default class Glance {
 
   rows(now, prefs, makeRows = widgetRows, enabled = this.enabled) {
     const on = (id) => enabled.includes(id);
-    return makeRows(on("claude") ? this.reading : null, on("codex") ? this.codex : null, now, on("copilot") ? this.copilot : null,
+    const rows = makeRows(on("claude") ? this.reading : null, on("codex") ? withCodexLogin(this.codex, this.codexLoginAcct) : null, now, on("copilot") ? this.copilot : null,
       on("agy") && prefs.online ? this.agy : null, this.quotas, prefs, on("copilot") ? this.online : [], on("mistral") ? this.mistral : null);
+    if (this.role !== "side" || makeRows !== widgetRows) return rows;
+    const hidden = prefs.sidebarHidden ?? {};
+    if (!Object.keys(hidden).length) return rows;
+    const accts = codexRowAccts(on("codex") ? withCodexLogin(this.codex, this.codexLoginAcct) : null, this.quotas, prefs);
+    return rows.filter((r) => !sidebarHides(hidden, r.agent, accts.get(r.agent), this.quotas));
   }
 
   updateShown(now) {
     let shown = this.rows(now, this.prefs);
     // A saved reading must not hide that the checks have stopped.
     if (this.prefs.mistralSignedOut) shown = [...shown.filter(x => x.agent !== "mistral"), { agent: "mistral", label: "Mistral", login: true }];
-    this.allHidden = !shown.length && Object.keys(this.prefs.hidden).length > 0 && this.rows(now, { ...this.prefs, showHidden: true }).length > 0;
+    this.allHidden = !shown.length && (Object.keys(this.prefs.hidden).length > 0 || Object.keys(this.prefs.sidebarHidden ?? {}).length > 0)
+      && this.rows(now, { ...this.prefs, showHidden: true, sidebarHidden: {} }).length > 0;
     const sig = JSON.stringify([shown, this.allHidden]);
     if (sig === this.sig) return false;
     this.sig = sig;
@@ -495,7 +517,7 @@ export default class Glance {
   // out, a later one is the login's. Without it (no limits step) the file's reading names no
   // account. The snapshot's has the collection's own. Readings of two known accounts never combine:
   // the newer stands, and what was kept between polls of the other goes.
-  async readCodex(id, file, login) {
+  async readCodex(id, file, login, quotas = this.quotas) {
     let snap = shared(DASHBOARD_LIMITS)?.codex ?? null;
     if (!usageOn()) return null;
     if (!snap) {
@@ -505,6 +527,21 @@ export default class Glance {
     if (file && login?.since != null && !(file.at >= login.since)) file = null;
     const fileAcct = file && typeof login?.acct === "string" ? login.acct : null;
     const differ = (x, y) => Boolean(x && y && x !== y);
+    // Another account's reading from before the switch to this login leaves the row to the login's
+    // saved one. Without a saved one it stays, under its own account. So does one from after the
+    // switch: it is a connected machine's.
+    const saved = login?.since != null && (quotas ?? []).some(q => q.provider === "codex" && q.acct && q.acct === login.acct);
+    const left = (acct, at) => saved && differ(login.acct, acct) && !(at >= login.since);
+    const shown = this.codex;
+    const shownLeft = Boolean(shown) && left(shown.acct, Math.max(shown.at ?? 0, shown.week?.at ?? 0, ...(shown.shorts ?? []).map(x => x?.at ?? 0)));
+    const snapLeft = Boolean(snap) && left(snap.acct, snap.at);
+    if (snapLeft) snap = null;
+    // The row still says whose it is, here and in Settings, so the saved reading joins it.
+    if ((shownLeft || snapLeft) && !file?.week && !file?.short && (shownLeft || !shown) && !snap) {
+      this.codexKeep = {};
+      this.codexKeepAcct = login.acct;
+      return { week: null, shorts: [], short: null, acct: login.acct };
+    }
     if (file && snap && differ(fileAcct, snap.acct)) {
       if ((file.at ?? 0) >= (snap.at ?? 0)) snap = null;
       else file = null;
@@ -514,7 +551,7 @@ export default class Glance {
       this.codexKeep = {};
       this.codexKeepAcct = acct;
     }
-    const prev = this.codex && !differ(this.codex.acct, acct) ? this.codex : null;
+    const prev = shown && !shownLeft && !differ(shown.acct, acct) ? shown : null;
     if (!file?.week && !file?.short && (!snap?.at || prev?.week?.at > snap.at)) return prev;
     const from = {};
     const pick = (k, a, b) => {
@@ -589,7 +626,10 @@ export default class Glance {
     this.syncDashboard(now);
     const enabled = quotaAgentsOn(shared);
     const prefs = quotaPrefs(shared);
-    const repoll = this.enabled.join() !== enabled.join() || this.prefs.online !== prefs.online || this.prefs.copilotOnline !== prefs.copilotOnline ||
+    const switchAt = shared(POLL_SOURCES)?.codexSwitchAt ?? 0;
+    const switched = switchAt > this.codexSwitchAt;
+    if (switched) this.codexSwitchAt = switchAt;
+    const repoll = switched || this.enabled.join() !== enabled.join() || this.prefs.online !== prefs.online || this.prefs.copilotOnline !== prefs.copilotOnline ||
       this.prefs.codexOnline !== prefs.codexOnline || this.prefs.claudeOnline !== prefs.claudeOnline ||
       this.prefs.mistralOnline !== prefs.mistralOnline ||
       this.prefs.ompQuotas !== prefs.ompQuotas || this.prefs.ompNetwork !== prefs.ompNetwork;
@@ -660,20 +700,40 @@ export default class Glance {
     return sidebarWidth() < RAIL_ONE_LINE ? b.px(4) : b;
   }
 
-  track(t, x, h, tickH) {
+  track(t, x, h, tickH, barW) {
     const color = x.old ? t.dim : levelColor(x.level, t);
-    return div().relative().w_full().h(h).flex_none().rounded(h / 2).bg(t.border)
-      .child(div().absolute().left(0).top(0).h_full().w(`${Math.max(0, Math.min(100, x.pct))}%`).rounded(h / 2).bg(color))
-      .when(tickH > 0, (d) => d.child(div().absolute().left(`${Math.max(0, Math.min(100, x.even))}%`).top((h - tickH) / 2).w(2).h(tickH).ml(-1).bg(x.old ? t.dim : t.foreground)));
+    const pct = Math.max(0, Math.min(100, x.pct ?? 0));
+    const track = div().relative().min_w(0).h(h).flex_none().rounded(h / 2).bg(t.border);
+    return (barW != null ? track.w(barW) : track.w_full())
+      .child(div().absolute().left(0).top(0).h_full().w(`${pct}%`).rounded(h / 2).bg(color).when(pct > 0, (d) => d.min_w(h)))
+      .when(tickH > 0 && x.even != null, (d) => d.child(div().absolute().left(`${Math.max(0, Math.min(100, x.even))}%`).top(-1).w(2).h(h + 2).ml(-1).rounded(1).bg(x.old ? t.dim : t.foreground)));
+  }
+
+  figures(t, x, width, compact = false) {
+    if (compact) {
+      return div().w(38).flex_none().text_right().whitespace_nowrap().font_family(MONO()).text_size(12).font_semibold()
+        .text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`);
+    }
+    const pad = (n) => String(n).padStart(2, " ");
+    const shortPct = x.fivePct ?? x.shortPct;
+    const shortUnit = x.fivePct != null ? "5h" : x.shortUnit;
+    const five = shortPct != null ? `${pad(shortPct)}% ${shortUnit}` : "     ";
+    const rest = x.weekPct != null ? `${pad(x.weekPct)}% W`
+      : x.monthPct != null ? `${pad(x.monthPct)}% M`
+      : shortPct == null ? (x.figures ?? `${x.pct}%`) : "    ";
+    const text = shortPct != null || x.weekPct != null || x.monthPct != null ? `${five} ${rest}` : rest;
+    return div().w(width < 240 ? 96 : 100).flex_none().text_right().whitespace_nowrap().font_family(MONO()).text_size(12).font_semibold()
+      .text_color(x.old ? t.dim : t.foreground).child(text);
   }
 
   tip(x) {
     if (x.login) return "Mistral Vibe is signed out on this computer. Log in to see its limit.";
     if (x.reset) return `${x.label} · Awaiting reading since the reset`;
+    const detail = x.figures && x.figures !== `${x.pct}%` ? `${x.figures} · ` : "";
     const reading = x.old && x.level !== "out" ? x.words : `${x.pct}% used · ${x.words}`;
     const source = x.source && !x.label.split(" · ").includes(x.source) ? ` · ${x.source}` : "";
     const age = x.at ? ` · read ${dur(Math.max(0, Date.now() - x.at))} ago` : "";
-    return `${x.label}${x.weekly ? " week" : x.month ? " month" : ""} · ${reading}${x.rate ? ` · last hour ${x.rate}` : ""}${source}${age}`;
+    return `${x.label}${x.weekly ? " week" : x.month ? " month" : ""} · ${detail}${reading}${x.rate ? ` · last hour ${x.rate}` : ""}${source}${age}`;
   }
 
   scrollRows(rows) {
@@ -698,6 +758,7 @@ export default class Glance {
         this.hoverAgent = over ? x.agent : null;
         cx.notify();
       });
+    const compact = Number.isFinite(width) && width < 220;
     if (rows.length === 1) {
       const x = rows[0];
       const row = preview(v_flex().gap(4), x);
@@ -705,40 +766,50 @@ export default class Glance {
         .child(agentIcon(x.agent, 12))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.weekly ? `${x.label} week` : x.month ? `${x.label} month` : x.label))
         .when(Boolean(x.login), (d) => d.child(this.loginButton(t)))
-        .when(!x.reset && !x.login, (d) => d.child(div().text_size(12).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`))));
-      if (!x.reset && !x.login) row.child(this.track(t, x, 4, 8));
+        .when(!x.reset && !x.login, (d) => d.child(this.figures(t, x, width, compact))));
+      if (!x.reset && !x.login) row.child(this.track(t, x, 6, 8));
       el.child(row);
     } else {
       // With a "Log in" row the block still fits in SIDE_H.
       el.gap(rows.some((x) => x.login) ? 4 : 5);
-      // The names' column is as wide as the longest name ("Copilot Chat"), up to 45% of the row,
-      // and the bars start a clear gap after it.
+      // Keep the fixed columns and bar within the available row width at every sidebar size.
+      const avail = Number.isFinite(width) ? Math.max(0, width - 32) : Infinity;
       const longest = Math.max(...rows.map((x) => x.label.length));
-      const nameW = Math.min(Math.round((width - 32) * 0.45), Math.max(width < 210 ? 62 : 74, 17 + Math.ceil(longest * 11.5 * 0.56)));
+      const gap = width < 240 ? 6 : 10;
+      const figuresW = compact ? 38 : width < 240 ? 96 : 100;
+      const barMin = compact ? 28 : 24;
+      const wantName = Math.max(width < 210 ? 56 : 68, 17 + Math.ceil(longest * 11.5 * 0.5));
+      const nameCap = Number.isFinite(avail) ? Math.max(0, Math.min(Math.round(avail * (compact ? 0.42 : 0.36)), avail - figuresW - gap * 2 - barMin)) : 80;
+      const nameW = Math.min(nameCap, wantName);
+      const barW = Number.isFinite(avail) ? Math.max(0, avail - nameW - figuresW - gap * 2) : 48;
       const list = this.scrollRows(rows) ? v_flex().id("usage-scroll").flex_1().min_h(0).gap(5).overflow_y_scroll() : el;
       for (const x of rows) {
-        const row = preview(h_flex().h(x.login ? 20 : 13).flex_none().gap(width < 210 ? 6 : 10).items_center(), x);
+        const row = preview(h_flex().h(20).flex_none().gap(gap).items_center(), x);
         row.child(h_flex().w(nameW).flex_none().gap(5).items_center()
           .child(agentIcon(x.agent, 12))
           .child(div().min_w(0).truncate().text_size(11.5).text_color(x.old ? t.dim : t.muted).child(x.label)))
           .when(Boolean(x.reset), (d) => d.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(x.words)))
           .when(Boolean(x.login), (d) => d.child(div().flex_1()).child(this.loginButton(t)))
-          .when(!x.reset && !x.login, (d) => d.child(div().flex_1().min_w(0).child(this.track(t, x, 4, 8)))
-            .child(div().w(32).flex_none().text_right().whitespace_nowrap().text_size(12).font_semibold().text_color(x.old ? t.dim : t.foreground).child(`${x.pct}%`)));
+          .when(!x.reset && !x.login, (d) => d.child(this.track(t, x, 6, 8, barW)))
+          .when(!x.reset && !x.login, (d) => d.child(this.figures(t, x, width, compact)));
         list.child(row);
       }
       if (list !== el) el.child(list);
     }
 
-    const read = rows.filter((r) => !r.login);
-    const x = widgetForecast(read, this.hoverAgent);
     const footer = h_flex().id("usage-forecast").gap(6).items_center().text_size(11.5);
-    if (x) {
-      const color = x.old ? t.dim : x.level === "ok" ? t.muted : levelColor(x.level, t);
-      footer.tooltip(x.agent ? this.tip(x) : read.map((r) => this.tip(r)).join("\n"));
-      if (x.agent) footer.child(agentIcon(x.agent, 12));
-      footer.child(div().flex_1().min_w(0).truncate().text_color(color).child(x.words));
-      if (x.rate && width >= 250) footer.child(div().flex_none().text_size(12).text_color(t.muted).child(x.rate));
+    if (this.prefs.sidebarForecast !== false) {
+      const read = rows.filter((r) => !r.login);
+      const x = widgetForecast(read, this.hoverAgent);
+      if (x) {
+        const color = x.old ? t.dim : x.level === "ok" ? t.muted : levelColor(x.level, t);
+        footer.tooltip(x.agent ? this.tip(x) : read.map((r) => this.tip(r)).join("\n"));
+        if (x.agent) footer.child(agentIcon(x.agent, 12));
+        footer.child(div().flex_1().min_w(0).truncate().text_color(color).child(x.words));
+        if (x.rate && width >= 250) footer.child(div().flex_none().text_size(12).text_color(t.muted).child(x.rate));
+      } else {
+        footer.child(div().flex_1());
+      }
     } else {
       footer.child(div().flex_1());
     }

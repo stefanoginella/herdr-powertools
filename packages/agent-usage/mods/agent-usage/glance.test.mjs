@@ -3,8 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { events, functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 import { AGENTS, QUOTA_AGENTS, QUOTA_AGENT_IDS, CLAUDE_QUOTA_NETWORK, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, OMP_QUOTAS, OMP_QUOTA_NETWORK, quotaAgentsOn } from "./usage-agents.js";
-import { mergeAgy, codexFiveHour, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, settingsSources, collectedAt, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, ompFlags, MISTRAL_LOGIN, logInToMistral } from "./subscriptions.js";
-import { widgetRows, dur, codexPick, codexLast, sampledCodexWeek } from "./limits.js";
+import { mergeAgy, codexFiveHour, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, settingsSources, collectedAt, ONLINE_CHECKS, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, ompFlags, MISTRAL_LOGIN, logInToMistral, SIDEBAR_HIDDEN, codexAccountRow, withCodexLogin, codexRowAccts, sidebarHides } from "./subscriptions.js";
+import { widgetRows, widgetForecast, dur, codexPick, codexLast, sampledCodexWeek } from "./limits.js";
 import { WEEK_MS, HOUR_MS } from "./pace.js";
 
 const source = new URL("glance.js", import.meta.url);
@@ -12,8 +12,8 @@ const dashboard = "agent-usage.limits";
 
 function widget(state, host = {}) {
   const { cx, settle } = events();
-  const mod = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, collectedAt, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, ompFlags, widgetRows, dur, shared: key => state[key],
-    appHome: () => "/fixture", checking: () => true, app: () => ({ active: true }), theme: () => ({}), layout: () => null, ...host });
+  const mod = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, collectedAt, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, ompFlags, widgetRows, widgetForecast, dur, shared: key => state[key],
+    SIDEBAR_HIDDEN, codexAccountRow, withCodexLogin, codexRowAccts, sidebarHides, appHome: () => "/fixture", checking: () => true, app: () => ({ active: true }), theme: () => ({}), layout: () => null, ...host });
   mod.init(cx, "side");
   mod.side = (_t, rows) => rows;
   return { mod, cx, settle };
@@ -226,7 +226,7 @@ test("inactive init and settings changes only read local data and leave both che
   const { cx, settle } = events();
   cx.timer = { every() { return { cancel() {} }; } };
   // Use the real init path, including its initial automatic poll.
-  const real = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, beginCheck, beginCodexCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, ompFlags, widgetRows, shared: k => state[k],
+  const real = view(source, { layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, collectedAt, beginCheck, beginCodexCheck, POLL_SOURCES, setShared: (key, value) => { state[key] = value; }, AGENTS, quotaAgentsOn, quotaPrefs, ompFlags, widgetRows, widgetForecast, SIDEBAR_HIDDEN, codexAccountRow, withCodexLogin, codexRowAccts, sidebarHides, shared: k => state[k],
     appHome: () => "/fixture", checking: () => false, app: () => ({ active }), theme: () => ({}), layout: () => null,
     exec: async (_, args) => { calls.push(...args.filter(x => x.endsWith("-quota-network"))); return { code: 0, stdout: '{"limits":{}}' }; } });
   real.side = () => [];
@@ -829,6 +829,56 @@ test("the cache file alone keeps the collected peak of the same week only for th
   assert.equal(mod.reading.pct, 60);
 });
 
+test("sidebar hide keeps a Codex account out of the quick view and leaves the other rows", () => {
+  const now = Date.now(), week = { at: now, pct: 16, resets: now + WEEK_MS };
+  const quota = { v: 1, source: "vscode", provider: "codex", account: "work", label: "Codex · Work", at: now, week };
+  const state = {
+    [dashboard]: { at: now, quotas: [quota], claude: { at: now, pct: 20, resets: now + WEEK_MS } },
+    "agent-usage.sidebarHidden": { [quotaId(quota)]: true },
+  };
+  const { mod, cx } = widget(state);
+  const rows = mod.render(cx);
+  assert.equal(rows.some((r) => r.agent === quotaId(quota)), false);
+  assert.equal(rows.some((r) => r.agent === "claude"), true);
+  state["agent-usage.sidebarHidden"] = {};
+  assert.equal(mod.render(cx).some((r) => r.agent === quotaId(quota)), true);
+});
+
+test("an account hidden from the sidebar stays the hidden one when the login changes", () => {
+  const now = Date.now(), week = { pct: 16, resets: now + WEEK_MS }, acctA = "a".repeat(64), acctB = "b".repeat(64);
+  const saved = (account, acct) => ({ v: 1, source: "vscode", provider: "codex", account, label: "Codex · " + account, acct, at: now, week });
+  const qA = saved("personal", acctA), qB = saved("work", acctB);
+  // Saved as the account, or as the row it had before accounts were saved.
+  for (const key of ["acct:" + acctB, quotaId(qB)]) {
+    const state = { "agent-usage.claude": false, "agent-usage.copilot": false, "agent-usage.sidebarHidden": { [key]: true } };
+    const rows = (login) => {
+      state[dashboard] = { at: now, quotas: [qA, qB], codexLogin: login };
+      const { mod, cx } = widget(state);
+      return mod.render(cx).map((r) => r.agent);
+    };
+    assert.deepEqual(rows(acctA), ["codex"], key);
+    assert.deepEqual(rows(acctB), [quotaId(qA)], key);
+  }
+});
+
+test("a poll after a switch no longer shows the previous account on the signed-in row", async () => {
+  const now = Date.now(), resets = now + WEEK_MS, acctA = "a".repeat(64), acctB = "b".repeat(64), acctC = "c".repeat(64);
+  const saved = (account, acct, pct) => ({ v: 1, source: "vscode", provider: "codex", account, label: "Codex · " + account, acct, at: now, week: { pct, resets } });
+  const qA = saved("personal", acctA, 81), qB = saved("work", acctB, 15);
+  const look = async (acct, at, since) => {
+    const state = { "agent-usage.claude": false, "agent-usage.copilot": false, [OMP_QUOTAS]: false,
+      [dashboard]: { at, quotas: [qA, qB], codex: { at, week: { pct: 80, resets }, shorts: [], acct } } };
+    const { mod, cx } = widget(state, { exec: async () => ({ code: 0, stdout: JSON.stringify({ at: now, quotasAt: now, quotas: [qA, qB], limits: {}, codexLogin: { acct: acctB, since } }) }),
+      sh: async () => ({ code: 0, stdout: "" }), codexLast, codexPick, sampledCodexWeek });
+    // Twice: the old publication is still there at the next poll.
+    for (let i = 0; i < 2; i++) await mod.look(cx, true, true);
+    return [mod.render(cx).map((r) => [r.agent, r.pct]), settingsSources((k) => state[k]).codex.acct];
+  };
+  assert.deepEqual(await look(acctA, now - 60_000, now - 1000), [[["codex", 15], [quotaId(qA), 81]], acctB]);
+  // Read after the switch: a connected machine's, and it stays.
+  assert.equal((await look(acctC, now - 1000, now - 60_000))[1], acctC);
+});
+
 test("a hidden Agy or online Copilot reading alone says the limits are hidden, not missing", () => {
   const now = Date.now(), week = { at: now, pct: 75, resets: now + WEEK_MS };
   const off = { "agent-usage.claude": false, "agent-usage.codex": false };
@@ -840,5 +890,119 @@ test("a hidden Agy or online Copilot reading alone says the limits are hidden, n
     const { mod, cx } = widget(state);
     assert.deepEqual(mod.render(cx), []);
     assert.equal(mod.allHidden, true);
+  }
+});
+
+test("a successful signed-out limits poll clears cached codexLoginAcct while collector failure keeps it", async () => {
+  const now = Date.now(), acctA = "a".repeat(64), acctB = "b".repeat(64), resets = now + WEEK_MS;
+  const qA = { v: 1, source: "vscode", provider: "codex", account: "personal-111111", label: "Codex · Personal", acct: acctA, at: now, week: { pct: 10, resets } };
+  const qB = { v: 1, source: "vscode", provider: "codex", account: "work-222222", label: "Codex · Work", acct: acctB, at: now, week: { pct: 40, resets } };
+  let reply = { code: 0, stdout: JSON.stringify({ at: now, quotasAt: now, quotas: [qA, qB], limits: {}, codexLogin: { acct: acctA, since: null } }) };
+  const state = { "agent-usage.claude": false, "agent-usage.copilot": false, [OMP_QUOTAS]: false };
+  const { mod, cx } = widget(state, { exec: async () => reply, sh: async () => ({ code: 0, stdout: "" }), codexLast, codexPick, sampledCodexWeek });
+  await mod.look(cx, true, true);
+  assert.equal(mod.codexLoginAcct, acctA);
+  assert.deepEqual(mod.render(cx).map(r => r.agent), ["codex", quotaId(qB)]);
+  // Collector failure keeps the cached login.
+  reply = { code: 1, stdout: "" };
+  await mod.look(cx, true, true);
+  assert.equal(mod.codexLoginAcct, acctA);
+  // Successful signed-out poll omits codexLogin and clears cached login so both accounts stay independent.
+  reply = { code: 0, stdout: JSON.stringify({ at: now + 1000, quotasAt: now + 1000, quotas: [qA, qB], limits: {} }) };
+  await mod.look(cx, true, true);
+  assert.equal(mod.codexLoginAcct, null);
+  assert.deepEqual(mod.render(cx).map(r => r.agent), [quotaId(qA), quotaId(qB)]);
+});
+
+test("a cancelled poll that ends late leaves the login a newer poll found", async () => {
+  const now = Date.now(), acctA = "a".repeat(64), acctB = "b".repeat(64);
+  const answer = (at, acct) => ({ code: 0, stdout: JSON.stringify({ at, quotasAt: at, quotas: [], limits: {}, codexLogin: { acct, since: null } }) });
+  const waiting = [];
+  const state = { "agent-usage.claude": false, "agent-usage.copilot": false, [OMP_QUOTAS]: false };
+  const { mod, cx } = widget(state, { exec: () => new Promise((resolve) => waiting.push(resolve)), sh: async () => ({ code: 0, stdout: "" }), codexLast, codexPick, sampledCodexWeek });
+  const asked = async (n) => { for (let i = 0; i < 50 && waiting.length < n; i++) await new Promise((resolve) => setImmediate(resolve)); assert.equal(waiting.length, n); };
+  const first = mod.look(cx, true, true);
+  await asked(1);
+  mod.pollId++; // As stop() and a switch do.
+  mod.inFlight = null;
+  mod.refreshing = null;
+  const second = mod.look(cx, true, true);
+  await asked(2);
+  waiting[1](answer(now, acctB));
+  await second;
+  assert.equal(mod.codexLoginAcct, acctB);
+  waiting[0](answer(now - 1000, acctA));
+  await first;
+  assert.equal(mod.codexLoginAcct, acctB);
+});
+
+test("rail shows only urgent percentage while tooltip keeps both window figures, and narrow rows stay within width", () => {
+  const now = Date.now(), resets = now + WEEK_MS;
+  const rows = [
+    { agent: "claude", label: "Claude", pct: 40, fivePct: 12, weekPct: 40, figures: "12% 5h, 40% W", level: "ok", words: "heading for 55%", even: 30, weekly: true },
+    { agent: "q:codex:vscode:work-123456", label: "Codex · VeryLongWorkName", pct: 80, fivePct: 50, weekPct: 80, figures: "50% 5h, 80% W", level: "tight", words: "tight", even: 30, weekly: true },
+  ];
+  const collectText = (node, out = []) => {
+    for (const [m, arg] of node?.calls ?? []) {
+      if (m === "child") {
+        if (typeof arg === "string") out.push(arg);
+        else collectText(arg, out);
+      } else if (m === "children" && Array.isArray(arg)) {
+        for (const c of arg) collectText(c, out);
+      }
+    }
+    return out;
+  };
+  const makeNode = () => {
+    const calls = [];
+    const node = new Proxy({ calls }, { get: (target, method) => {
+      if (method === "calls") return target.calls;
+      return (...args) => {
+        if (method === "when" && args[0]) args[1](node);
+        else calls.push([method, ...args]);
+        return node;
+      };
+    } });
+    return node;
+  };
+  let width = 44;
+  const mod = view(source, {
+    layoutOptions: () => ({}), mergeAgy, codexFiveHour, settingsSources, collectedAt, beginCheck, beginClaudeCheck, beginCodexCheck, POLL_SOURCES, setShared: () => {}, AGENTS, quotaAgentsOn, quotaPrefs, ompFlags, widgetRows, widgetForecast, dur,
+    SIDEBAR_HIDDEN, codexAccountRow, withCodexLogin, codexRowAccts, sidebarHides, appHome: () => "/fixture", checking: () => true, app: () => ({ active: true }), levelColor: (level) => level,
+    div: makeNode, h_flex: makeNode, v_flex: makeNode, agentIcon: makeNode,
+    C: { icon: makeNode, button: makeNode },
+    layout: () => ({ id: "sidebar", size: { px: width }, children: [] }),
+    settings: () => ({ font_family: "Geist Mono" }),
+    theme: () => new Proxy({}, { get: (_, k) => String(k) }),
+    shared: () => undefined,
+  });
+  mod.prefs = quotaPrefs(() => undefined);
+  const rail = mod.rail(mod.theme?.() ?? new Proxy({}, { get: (_, k) => String(k) }), rows);
+  const railTexts = collectText(rail);
+  assert.ok(railTexts.includes("40%"));
+  assert.equal(railTexts.some(s => s.includes("5h")), false);
+  assert.match(mod.tip(rows[0]), /12% 5h, 40% W/);
+
+  // Narrow expanded sidebar widths (160 px and 200 px) never exceed width - 32.
+  const t = new Proxy({}, { get: (_, k) => String(k) });
+  for (const w of [160, 200, 220, 260]) {
+    width = w;
+    const tree = mod.side(t, rows, w);
+    const findRow = (n) => {
+      if (n?.calls?.some(c => c[0] === "id" && c[1] === "usage-row-claude")) return n;
+      for (const [m, arg] of n?.calls ?? []) {
+        if (m === "child" && arg?.calls) { const f = findRow(arg); if (f) return f; }
+      }
+      return null;
+    };
+    const rowNode = findRow(tree);
+    assert.ok(rowNode, `row at ${w}`);
+    const gap = rowNode.calls.find(c => c[0] === "gap")?.[1] ?? 0;
+    const childWidths = rowNode.calls.filter(c => c[0] === "child").map(c => c[1].calls.find(x => x[0] === "w")?.[1] ?? 0);
+    const total = childWidths.reduce((a, b) => a + b, 0) + gap * (childWidths.length - 1);
+    assert.ok(total <= w - 32, `width ${w}: ${total} > ${w - 32}`);
+    // Normal sidebar figures use 12 px.
+    const figNode = rowNode.calls.filter(c => c[0] === "child").at(-1)[1];
+    assert.equal(figNode.calls.find(c => c[0] === "text_size")?.[1], 12);
   }
 });

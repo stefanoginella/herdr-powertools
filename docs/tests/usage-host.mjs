@@ -2,7 +2,7 @@ import { functionsFrom, view } from "./mod-view.mjs";
 
 // Exercise the shared local launcher with the same Herdr stand-ins as the view.
 export function usageHost(source, host) {
-  const local = functionsFrom(new URL("local-run.js", source), { settings: () => ({}), ...host }, ["collectorPath", "runLocal"]);
+  const local = functionsFrom(new URL("local-run.js", source), { settings: () => ({}), ...host }, ["collectorPath", "scriptPath", "runLocal", "runLocalScript"]);
   return { ...(host.div && { C: controls(host.div) }), ...host, ...local };
 }
 

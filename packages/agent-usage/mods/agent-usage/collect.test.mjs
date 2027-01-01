@@ -1614,6 +1614,76 @@ test('Codex weeks: replies no full collection saw before a switch still reach th
   assert.deepEqual(full(back + 60_000).week.trail.map((p) => p[1]), [20, 80, 85]);
 });
 
+test('a signed-out Codex account shows the last reading of its own replies, not an older one VS Code saved', (t) => {
+  const h = codexSwitchHome(t), H = 3_600_000, sec = (ms) => Math.floor(ms / 1000);
+  const go = (at, ...more) => run(h.home, ['--state', h.state, '--no-devcontainers', '--no-claude', '--no-copilot', '--now', String(Math.ceil(at)), ...more])
+    .quotas.map((q) => [q.acct === h.digest('made-up-1') ? 1 : 2, q.at, q.week?.pct, q.fiveHour?.pct]);
+  const one = h.signIn('made-up-1'), saved = Math.floor(one - 60 * H), late = Math.floor(one - H);
+  const summary = { weeklyPercentage: 96, weeklyResetTime: sec(saved + 100 * H), weeklyWindowPresent: true, hourlyPercentage: 74, hourlyResetTime: sec(saved + H), hourlyWindowPresent: true };
+  const base = process.platform === 'win32' ? 'AppData/Roaming' : process.platform === 'darwin' ? 'Library/Application Support' : '.config';
+  put(path.join(h.home, base, 'Code/User/globalStorage/wannanbigpig.codex-accounts-manager/accounts-index.json'), JSON.stringify({
+    accounts: [1, 2].map((n) => ({ id: `c${n}`, accountId: `made-up-${n}`, accountName: `N${n}`, email: `n${n}@example.com`, lastQuotaAt: saved, quotaSummary: summary })) }));
+  const reply = (name, at, week, five) => {
+    const ts = new Date(at).toISOString();
+    put(path.join(h.home, '.codex/sessions/2026/12/20', `rollout-${name}.jsonl`), jl(
+      { timestamp: ts, type: 'session_meta', payload: { id: name, session_id: name, cwd: '/fixtures/s' } },
+      tokenCount(ts, null, null, { primary: { used_percent: five, window_minutes: 300, resets_at: sec(at + 2 * H) }, secondary: { used_percent: week, window_minutes: 10080, resets_at: sec(at + 90 * H) }, plan_type: 'plus' })));
+  };
+  reply('a', late, 25, 88);
+  go(one + 10, '--limits'); // the sidebar saw this sign-in
+  const two = h.signIn('made-up-2');
+  reply('b', Math.ceil(two) + 5, 9, 60);
+  // The signed-in account's own replies are the built-in row's.
+  const want = [[1, late, 25, 88], [2, saved, 4, 26]];
+  assert.deepEqual(go(two + 60_000), want);
+  // The sidebar's poll reads no transcripts, and gives the same.
+  assert.deepEqual(go(two + 120_000, '--limits'), want);
+  assert.deepEqual(Object.keys(h.saved().codexOthers[h.digest('made-up-1')].last.week).sort(), ['pct', 'resets']);
+  // Back on the first account and away again, with no full collection between: still its last reading.
+  const again = h.signIn('made-up-1');
+  go(again + 1, '--limits');
+  const away = h.signIn('made-up-2');
+  assert.deepEqual(go(away + 1, '--limits')[0], want[0]);
+  // A newer reading of VS Code's wins again.
+  const file = path.join(h.home, base, 'Code/User/globalStorage/wannanbigpig.codex-accounts-manager/accounts-index.json');
+  const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+  doc.accounts[0].lastQuotaAt = Math.floor(two);
+  Object.assign(doc.accounts[0].quotaSummary, { weeklyResetTime: sec(two + 80 * H), hourlyResetTime: sec(two + H) });
+  fs.writeFileSync(file, JSON.stringify(doc));
+  assert.deepEqual(go(two + 180_000, '--limits')[0], [1, Math.floor(two), 4, 26]);
+});
+
+test('a signed-out Codex account keeps a reset its own replies confirmed, and its live five-hour window', (t) => {
+  const h = codexSwitchHome(t), H = 3_600_000, sec = (ms) => Math.floor(ms / 1000);
+  const go = (at, ...more) => { const q = run(h.home, ['--state', h.state, '--no-devcontainers', '--no-claude', '--no-copilot', '--now', String(Math.ceil(at)), ...more]).quotas[0]; return [q.week.pct, q.fiveHour?.pct]; };
+  const one = h.signIn('made-up-1'), resets = sec(one + 90 * H), saved = Math.floor(one - 5 * H);
+  const base = process.platform === 'win32' ? 'AppData/Roaming' : process.platform === 'darwin' ? 'Library/Application Support' : '.config';
+  put(path.join(h.home, base, 'Code/User/globalStorage/wannanbigpig.codex-accounts-manager/accounts-index.json'), JSON.stringify({
+    accounts: [{ id: 'c1', accountId: 'made-up-1', accountName: 'N1', lastQuotaAt: saved, quotaSummary: { weeklyPercentage: 20, weeklyResetTime: resets, weeklyWindowPresent: true, hourlyWindowPresent: false } }] }));
+  const reply = (name, at, week) => {
+    const ts = new Date(at).toISOString(), short = (pct, end) => ({ used_percent: pct, window_minutes: 300, resets_at: sec(end) });
+    put(path.join(h.home, '.codex/sessions/2026/12/20', `rollout-${name}.jsonl`), jl(
+      { timestamp: ts, type: 'session_meta', payload: { id: name, session_id: name, cwd: '/fixtures/s' } },
+      tokenCount(ts, null, null, week === null ? { primary: short(70, at - H), secondary: short(12, at + 2 * H), plan_type: 'plus' }
+        : { primary: short(12, at + 2 * H), secondary: { used_percent: week, window_minutes: 10080, resets_at: resets }, plan_type: 'plus' })));
+  };
+  reply('a', one - 3 * H, 80);
+  reply('b', one - 2 * H, 10);
+  reply('c', one - 2 * H + 15 * 60_000, 10);
+  assert.equal(go(one + 10, '--limits')[0], 80);
+  const two = h.signIn('made-up-2');
+  assert.deepEqual(go(two + 60_000), [10, 12]);
+  assert.deepEqual(go(two + 120_000, '--limits'), [10, 12]);
+  // Around a reset the first slot can be over and the second one live.
+  const back = h.signIn('made-up-1');
+  go(back + 1, '--limits');
+  reply('d', Math.ceil(back) + 5, null);
+  const away = h.signIn('made-up-2');
+  const doc = run(h.home, ['--state', h.state, '--no-devcontainers', '--no-claude', '--no-copilot', '--now', String(Math.ceil(away + 60_000))]);
+  assert.equal(doc.quotas[0].fiveHour.pct, 12);
+  assert.equal(h.saved().codexOthers[h.digest('made-up-1')].last.at, Math.ceil(back) + 5);
+});
+
 test('Codex weeks: a switch and back before any full collection loses neither account\'s replies', (t) => {
   const { h, full, poll, kept } = codexLateHome(t);
   const one = h.signIn('made-up-1');

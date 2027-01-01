@@ -1,7 +1,7 @@
 // The sidebar's right-click menus, opened as a popup with props { menu, target, keys }:
 //   "space":  Herdr's space actions, opening the project in an editor, starting and stopping its
 //             containers, and moving it between folders. target { id, git, nested, kids,
-//             open: { path, dir, on } | null, stacks: [stack + { acting }], on, local }
+//             open: { path, dir, on } | null, path (its folder, on its machine), stacks: [stack + { acting }], on, local }
 //   "folder": new space here, new subfolder, rename, move into another folder or out, remove. target { id }
 //   "root":   new folder, new space, on target { machine? } (else the shown space's machine).
 // Folders are per machine: a space moves only among its own machine's folders.
@@ -10,7 +10,7 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, keys, spaces, shared, setShared, window } from "herdr";
+import { run, props, closeOverlay, openOverlay, notify, theme, keys, spaces, shared, setShared, window } from "herdr";
 import * as C from "./controls.js";
 import { formatShortcut } from "./shortcut.js";
 import { applyStyle, quickChoices, removeImport, styleFor } from "./appearance.js";
@@ -24,7 +24,7 @@ import * as names from "./names.js";
 
 const MOD = "spaces-sidebar";
 // Herdr's icons, and this mod's one own.
-const OWN = new Set(["open", "play", "stop", "globe"]);
+const OWN = new Set(["open", "play", "stop", "globe", "copy"]);
 const icon = (name) => (OWN.has(name) ? `mods/${MOD}/${name}.svg` : `mods/workspace-chrome/${name}.svg`);
 const ROW = 31;
 // The key of the row "Move to". No folder's id is this.
@@ -61,6 +61,13 @@ function change(fn) {
   const m = model.load();
   fn(m);
   model.save(m);
+}
+
+// The space's folder as text on the clipboard. Git names a Windows folder with `/`: written as Windows does.
+export function copyPath(cx, folder) {
+  const path = /^[a-z]:\//i.test(folder) ? folder.replaceAll("/", "\\") : folder;
+  cx.write_to_clipboard(path);
+  notify({ title: "Copied the space’s path", ...(!names.hidden() && { body: path }) });
 }
 
 // Rows: { label, icon, act, hint?, rule? (a line above), many? (one of a list that may be long),
@@ -101,6 +108,7 @@ function rows(p, apps, adminer, moving) {
       ...actions.map(({ id, label }, i) => ({
         label, icon: "open", rule: i === 0, act: () => opening.request({ app: id, ...tg.open }),
       })),
+      ...(tg.path ? [{ label: "Copy path", icon: "copy", rule: !actions.length, act: (cx) => copyPath(cx, tg.path) }] : []),
       // Keep browser links beside the particular project whose URLs they open.
       ...(stacks.enabled() ? tg.stacks ?? [] : []).flatMap((s, i) => {
         const up = s.state !== "stopped";
@@ -220,7 +228,7 @@ export default class Menu {
       const fit = Math.floor((MAX_HEIGHT - 10) / ROW) - 1;
       this.scroll.scroll_to_item(next.findIndex((r) => r.fold) + Math.min(fit, next.filter((r) => r.inside).length));
     };
-    const choose = (row, index = column) => {
+    const choose = (row, cx, index = column) => {
       if (row.fold) fold(!row.open);
       else if (row.quick || row.remove) {
         const old = styleFor(row.target).icon;
@@ -229,7 +237,7 @@ export default class Menu {
         closeOverlay(p.overlay);
       } else {
         closeOverlay(p.overlay);
-        row.act();
+        row.act(cx);
       }
     };
     const quickRow = row => {
@@ -248,7 +256,7 @@ export default class Menu {
             .border_1().border_color(keyboard ? (chosen ? t.foreground : t.accent) : chosen ? t.accent : "#00000000")
             .when(chosen, el => el.bg(t.selected))
             .cursor_pointer().hover(s => s.bg(t.hover)).tooltip(colors ? PALETTE.find(([key]) => key === item)?.[1] ?? item : item)
-            .on_click(() => choose(row, j))
+            .on_click((_e, cx) => choose(row, cx, j))
             .child(colors ? h_flex().size(17).rounded(5).bg(bg).items_center().justify_center()
               .when(selected, el => el.child(svg(icon("check")).size(12).text_color(ink(bg))))
               : folder ? customMark(item, fill, 16) : spaceTile(item, fill));
@@ -260,8 +268,12 @@ export default class Menu {
         .when(Boolean(r.rule), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border)))
         .child(r.section
           ? div().px(8).pt(3).pb(4).text_size(11).text_color(t.dim).child(r.section)
-          : h_flex()
-            .id(`mi-${i}`)
+          // A control, so that a screen reader hears it. The menu keeps the keyboard, also after a click that
+          // leaves it open: no row is a tab stop, or Enter would run that one and not the marked one.
+          : C.control(t, `mi-${i}`, (cx) => { choose(r, cx); if (r.fold) this.handle.focus(); cx.notify(); },
+            { name: [r.label, r.fold && (r.open ? "open" : "closed"), r.hint].filter(Boolean).join(", "), role: "menu_item", hover: (s) => s.bg(t.hover) })
+            .tab_stop(false)
+            .w_full()
             .h(ROW)
             .pl(r.inside ? 8 + INDENT : 8)
             .pr(8)
@@ -271,8 +283,6 @@ export default class Menu {
             .justify_between()
             .text_color(t.foreground)
             .when(choices[at] === r, (el) => el.bg(t.selected))
-            .hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => { choose(r); cx.notify(); })
             .child(svg(icon(r.icon)).size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().min_w(0).truncate().child(r.label))
             .child(r.fold ? C.chevron(t, r.open) : div().max_w(112).truncate().text_size(11).text_color(t.dim).child(r.hint ?? "")));
@@ -317,7 +327,7 @@ export default class Menu {
           fold(false);
         } else if (e.key === "enter") {
           // Held down, it would open and close "Move to" over and over.
-          if (active && !(active.fold && e.is_held)) choose(active);
+          if (active && !(active.fold && e.is_held)) choose(active, cx);
         } else if (e.key === "escape") {
           closeOverlay(p.overlay);
         } else return;

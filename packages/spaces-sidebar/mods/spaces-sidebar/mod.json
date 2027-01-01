@@ -13,6 +13,12 @@
       "words": "folder group"
     },
     {
+      "title": "Copy space path",
+      "command": "spaces-sidebar.copy-path",
+      "group": "Spaces",
+      "words": "folder directory clipboard"
+    },
+    {
       "title": "Fold all folders",
       "command": "spaces-sidebar.fold-all",
       "group": "Spaces",

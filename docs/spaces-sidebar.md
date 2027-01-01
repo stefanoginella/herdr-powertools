@@ -82,9 +82,9 @@ If Git is slow or the first check fails, a new space can appear at the end of th
 
 The real order of spaces follows the sidebar, so `space.next`, `space.prev` and `space.select:N` match what is drawn. With Herdr open on two computers, each screen keeps its own sidebar order and moves only the spaces whose place changed in it: on the other screen, the keys can then follow an order it does not draw.
 
-A local space’s menu can open its project folder in an [external app](external-apps.md). It uses the repository’s top folder when the space is in a repository, and the space’s folder otherwise.
+A local space’s menu can open its project folder in an [external app](external-apps.md). It uses the repository’s top folder when the space is in a repository, and the space’s folder otherwise. **Copy path** in a space’s menu copies that folder’s full path, also for a space on another machine. Without a pointer, **Copy space path** in the command palette does it for the space you’re in.
 
-Three commands can be bound in `keys.json`: `spaces-sidebar.new-folder`, `spaces-sidebar.fold-all` and `spaces-sidebar.unfold-all`. They are also in the command palette (Cmd+Shift+P).
+Four commands can be bound in `keys.json`: `spaces-sidebar.new-folder`, `spaces-sidebar.copy-path`, `spaces-sidebar.fold-all` and `spaces-sidebar.unfold-all`. They are also in the command palette (Cmd+Shift+P).
 
 ## Upgrading from Space Folders
 

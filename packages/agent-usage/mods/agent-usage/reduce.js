@@ -930,7 +930,7 @@ export function importedViews(data, quotas, prefs, now, snapshotAt = now) {
       // clock for each window that still comes from the snapshot.
       const weekAt = r.source === "CLI" ? now : snapshotAt;
       const w = weekView({ rows, [q.id]: { ...r, weeks: q.weeks } }, weekAt, q.id);
-      return { ...w, source: r.source, ...(split && { split: true }), shortAt: r.shortAt, shortSource: r.shortSource,
+      return { ...w, source: r.source, ...(r.name && { label: r.name }), ...(split && { split: true }), shortAt: r.shortAt, shortSource: r.shortSource,
         shortForecastAt: r.shortSource === "CLI" ? now : snapshotAt };
     };
     const w = views[q.id] = build(q);

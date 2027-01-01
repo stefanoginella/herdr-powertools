@@ -34,7 +34,7 @@ function host(state) {
     },
   };
   return {
-    ...mode, ...rules, ...registry, HOUR_MS: 3600000, AGENT_LIST: registry.AGENTS, seenList: rules.seen, InputState, rows, clicks, actions, C: controls(element),
+    ...mode, ...rules, ...registry, ...subscriptions, HOUR_MS: 3600000, AGENT_LIST: registry.AGENTS, seenList: rules.seen, InputState, rows, clicks, actions, C: controls(element),
     shared: key => state[key], setShared: (key, value) => { state[key] = value; },
     v_flex: element, h_flex: element, div: element, svg: element, input: element, section: element,
     segmented: element, caption: element, agentIcon: element,
@@ -293,8 +293,8 @@ test("the dashboard's header and range tabs name their keys in tooltips only", (
   const dashboard = view(moduleOf("main"), { ...h, div: node, h_flex: node, C: controls(node), RANGES, agents: () => [], quotaPrefs: () => ({ hidden: {} }) });
   dashboard.overlay = "o1";
   dashboard.header({});
-  assert.deepEqual(tips, ["Agent Usage settings", "Hide names (H)", "Refresh (R)", "Close"]);
-  assert.deepEqual(words.filter(Boolean), ["Agent Usage", "Settings…", "Hide names"]);
+  assert.deepEqual(tips, ["Agent Usage settings", "Hide names (H)", "Hide emails", "Refresh (R)", "Close"]);
+  assert.deepEqual(words.filter(Boolean), ["Agent Usage", "Settings…", "Hide names", "Hide emails"]);
   for (const list of [tips, words, calls]) list.length = 0;
   dashboard.range = "week";
   dashboard.tabs({});
@@ -515,7 +515,13 @@ function drawing(more = {}) {
     div: element, h_flex: element, v_flex: element, agentIcon: element, image: element,
     localMidnight: ms => new Date(ms).setHours(0, 0, 0, 0), nextLocalMidnight: ms => new Date(ms).setHours(24, 0, 0, 0),
     Background: { solid: () => ({ opacity() {} }), pattern_slash() {} }, window: { paint_path: element }, settings: () => ({}),
-    agents: () => [], app: () => null, checking: () => false, ...more });
+    agents: () => [], app: () => null, checking: () => false,
+    quotaPrefs: () => ({ hidden: {}, sidebarHidden: {}, codexPrimary: "codex" }),
+    quotaId: q => `q:${q.provider}:${q.source}:${q.account ?? ""}`,
+    codexKey: (id, acct) => acct ? "acct:" + acct : id, sidebarHides: () => false, primaryRow: () => "codex", canSwitchTo: () => true,
+    codexAccountRow: id => id === "codex" || (typeof id === "string" && id.startsWith("q:codex:")),
+    withCodexLogin: (codex, loginAcct) => !loginAcct ? codex : !codex ? { acct: loginAcct } : (codex.acct ? codex : { ...codex, acct: loginAcct }),
+    ...more });
   const handle = () => { const it = { focus: () => { me.focus = it; }, is_focused: () => me.focus === it }; return it; };
   Object.assign(mod, { handle: handle(), stops: new Map(), drawn: new Set(), folds: {}, links: new Map(), colors: new Map(), wanted: new Map(), shapes: new Map(), save: async () => {} });
   const last = (el, name) => el.calls.filter(c => c[0] === name).at(-1)?.[1];
@@ -591,6 +597,29 @@ test("rulers, project rows, busy agents, folds and the end of the list are contr
   press("usage-fold-machine:here", "This Mac, 1 container, open");
   assert.equal(mod.folds["machine:here"], true);
   assert.equal(d.has("usage-fold-machine:box"), false); // nothing to fold
+});
+
+test("Codex rulers show the account email until Hide emails is on", () => {
+  const now = Date.now(), state = {};
+  const d = drawing({ shared: key => state[key], setShared: (key, value) => { state[key] = value; } }), { mod, t } = d;
+  Object.assign(mod, {
+    snap: {
+      at: now, acct: { codex: "acct-signed" },
+      quotas: [
+        { provider: "codex", source: "vscode", account: "one", acct: "acct-signed", email: "signed@example.com" },
+        { provider: "codex", source: "vscode", account: "two", acct: "acct-other", email: "other@example.com" },
+      ],
+    },
+    reading: () => ({ weeks: { codex: { at: now, acct: "acct-signed" }, "q:codex:vscode:two": { at: now, acct: "acct-other" } }, rulers: [] }),
+  });
+  const block = limits.limitBlock(10, now + 2 * 3600000, 5 * 3600000, now);
+  assert.ok(d.words(mod.ruler(t, { id: "codex-short", agent: "codex", name: "Codex 5 hours", block }, 600)).includes("signed@example.com"));
+  assert.ok(d.words(mod.ruler(t, { id: "codex-two-week", agent: "q:codex:vscode:two", name: "Codex · Personal", week: true, block }, 600)).includes("other@example.com"));
+  state["agent-usage.hideCodexEmails"] = true;
+  assert.equal(d.words(mod.ruler(t, { id: "codex-short", agent: "codex", name: "Codex 5 hours", block }, 600)).includes("signed@example.com"), false);
+  state["agent-usage.hideCodexEmails"] = false;
+  state["names.hidden"] = true;
+  assert.equal(d.words(mod.ruler(t, { id: "codex-short", agent: "codex", name: "Codex 5 hours", block }, 600)).includes("signed@example.com"), false);
 });
 
 test("a ruler says where its limit ends only when no headline says it", () => {

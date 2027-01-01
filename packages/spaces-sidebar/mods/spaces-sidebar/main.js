@@ -29,7 +29,7 @@ import { needsGit, sh } from "./sh.js";
 import * as opening from "./open.js";
 import * as external from "./external-apps.js";
 import * as stacks from "./stacks.js";
-import Menu, { naming, openMenu } from "./menu.js";
+import Menu, { copyPath, naming, openMenu } from "./menu.js";
 import Appearance, { removeImport } from "./appearance.js";
 import { EMOJI, folderMark, spaceTile, letterMark } from "./marks.js";
 import Naming from "./naming.js";
@@ -282,7 +282,7 @@ export default class Spaces extends View {
     this.agentsUnder.start(cx);
     cx.spawn(async (cx) => {
       for (;;) {
-        this.command(await nextCommand());
+        this.command(await nextCommand(), cx);
         cx.notify();
       }
     });
@@ -524,9 +524,14 @@ export default class Spaces extends View {
     });
   }
 
+  // A space's folder on its machine, for its menu: its repo's top one, else where it is.
+  folder(w, g) {
+    return g?.top ?? spaceLocations([w], panes()).locations.get(w.id).cwd;
+  }
+
   // A local space's project, for the app actions offered by its menu.
   project(w, g) {
-    const folder = g?.top ?? spaceLocations([w], panes()).locations.get(w.id).cwd;
+    const folder = this.folder(w, g);
     return folder && !w.machine ? { path: folder, dir: true, on: null } : null;
   }
 
@@ -715,8 +720,15 @@ export default class Spaces extends View {
   }
 
   // Key commands, e.g. "cmd-shift-n": "spaces-sidebar.new-folder" in keys.json.
-  command(name) {
+  command(name, cx) {
     if (name === "new-folder") naming({ title: "New folder", on: here() });
+    else if (name === "copy-path") {
+      // The shown space's, as its menu copies it.
+      const w = spaces().find((s) => s.active);
+      const folder = w && this.folder(w, this.git[spaceLocations([w], panes()).locations.get(w.id).key]);
+      if (folder) copyPath(cx, folder);
+      else notify({ title: "This space has no folder to copy" });
+    }
     else if (name === "fold-all" || name === "unfold-all") this.change((m) => model.folders(m).forEach((f) => model.setFolded(m, f.id, name === "fold-all")));
   }
 
@@ -1384,7 +1396,7 @@ export default class Spaces extends View {
         this.aimAt(w, at, at.first && upper ? "before" : "after", cx);
       })
       .on_mouse_up("left", (_e, cx) => this.release(cx, (d) => { if (d.row === w.id) run("space.select", { id: w.id }); }))
-      .on_mouse_down("right", () => this.menu("space", { id: w.id, git: g ? (g.linked ? "linked" : "main") : null, nested: Boolean(tree), kids: tree ? [] : at.kids, open: this.project(w, g), stacks: own.map((s) => ({ ...s, acting: this.acting[s.id] ?? null })), on: w.machine ?? null, local: !w.machine }))
+      .on_mouse_down("right", () => this.menu("space", { id: w.id, git: g ? (g.linked ? "linked" : "main") : null, nested: Boolean(tree), kids: tree ? [] : at.kids, open: this.project(w, g), path: this.folder(w, g), stacks: own.map((s) => ({ ...s, acting: this.acting[s.id] ?? null })), on: w.machine ?? null, local: !w.machine }))
       .child(
         h_flex()
           .gap(MARK_GAP)

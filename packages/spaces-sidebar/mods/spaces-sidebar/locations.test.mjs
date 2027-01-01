@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { functionsFrom } from "../../../../docs/tests/mod-view.mjs";
 
 const { spaceLocations } = functionsFrom(new URL("./main.js", import.meta.url), { model: {}, View: class {} }, ["spaceLocations"]);
@@ -35,4 +36,17 @@ test("one pass over the panes places every space as the per-space rule did", () 
   }
   assert.equal(spaceByTab.get("host/b1"), "host/b");
   assert.equal(spaceByTab.has("gone"), false);
+});
+
+test("the copy-path command copies the shown space's folder, a repo's top one", () => {
+  const copied = [], said = [], git = { [JSON.stringify([null, "/code/app/src"])]: { top: "/code/app" } };
+  let shown = "a";
+  const h = { model: {}, View: class {}, copyPath: (_cx, folder) => copied.push(folder), notify: n => said.push(n.title), panes: () => [{ tab: "a1", cwd: "/code/app/src" }],
+    spaces: () => [{ id: "a", tabs: [{ id: "a1" }] }, { id: "host/b", machine: "host", folder: "/made/b", tabs: [] }, { id: "c", tabs: [] }].map(s => ({ ...s, active: s.id === shown })) };
+  const source = readFileSync(new URL("./main.js", import.meta.url), "utf8");
+  const name = source.match(/export default class (\w+)/)[1];
+  const Side = functionsFrom(new URL("./main.js", import.meta.url), h, [name])[name];
+  for (shown of ["a", "host/b", "c"]) Side.prototype.command.call({ git, folder: Side.prototype.folder }, "copy-path", {});
+  assert.deepEqual(copied, ["/code/app", "/made/b"]);
+  assert.deepEqual(said, ["This space has no folder to copy"]);
 });

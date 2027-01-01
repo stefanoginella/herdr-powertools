@@ -64,7 +64,7 @@ test("monthly windows, the widget and Simple mode use the same hours, five-hour 
   for (const rows of [widgetRows(...args), limitRows(...args)]) {
     assert.equal(rows.length, 3);
     assert.equal(rows[0].words, rows[1].words);
-    assert.match(rows[0].words, /tomorrow ~17:00/);
+    assert.match(rows[0].words, /^dry \d\d-\d\d-\d\d ~17:00/);
     assert.equal(rows[2].even, Math.round(b.even * 2) / 2);
   }
   const short = [30, now + 2 * H, 5 * H, now];

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import * as apps from "./apps.js";
 import * as gitPath from "./git-path.js";
 import * as registry from "./usage-agents.js";
+import * as subscriptions from "./subscriptions.js";
 import * as rules from "./model-rules.js";
 import { readBirthday, showBirthday } from "./birthday.js";
 import { config } from "./app-config.js";
@@ -425,7 +426,7 @@ test("the embedded Collection switch uses the same mode preference as Agent Usag
   const el = new Proxy({}, { get: () => () => el });
   let flip;
   const { collectionSettings } = functionsFrom(new URL("./settings-collection.js", import.meta.url), {
-    ...mode, ...registry, section: () => el, row: () => el, v_flex: () => el,
+    ...mode, ...registry, ...subscriptions, section: () => el, row: () => el, v_flex: () => el,
     shared: key => state[key], setShared: (key, value) => { state[key] = value; },
     toggle: (_t, id, label, on, click) => { if (id === "simple-mode") flip = click; },
   }, ["collectionSettings"]);

@@ -28,6 +28,72 @@ function fixture(t) {
   return { home, dir, state, put, run };
 }
 
+test('VS Code Codex accounts become separate quota readings without tokens', t => {
+  const { home, run } = fixture(t);
+  const dir = process.platform === 'win32'
+    ? path.join(home, 'AppData', 'Roaming', 'Code', 'User', 'globalStorage', 'wannanbigpig.codex-accounts-manager')
+    : process.platform === 'darwin'
+      ? path.join(home, 'Library', 'Application Support', 'Code', 'User', 'globalStorage', 'wannanbigpig.codex-accounts-manager')
+      : path.join(home, '.config', 'Code', 'User', 'globalStorage', 'wannanbigpig.codex-accounts-manager');
+  fs.mkdirSync(dir, { recursive: true });
+  const hourReset = Math.floor((now + 2 * 60 * minute) / 1000);
+  const weekReset = Math.floor((now + 2 * day) / 1000);
+  fs.writeFileSync(path.join(dir, 'accounts-index.json'), JSON.stringify({
+    accounts: [
+      { id: 'codex_one', accountId: 'acct-one', accountName: 'Personal', email: 'personal@example.com', lastQuotaAt: now,
+        token: 'secret-token',
+        quotaSummary: { hourlyPercentage: 40, hourlyResetTime: hourReset, hourlyWindowPresent: true,
+          weeklyPercentage: 70, weeklyResetTime: weekReset, weeklyWindowPresent: true,
+          rawData: { rate_limit: { primary_window: { used_percent: 60 }, secondary_window: { used_percent: 30 } } } } },
+      { id: 'codex_two', accountId: 'acct-two', accountName: 'Work', email: 'work@example.com', lastQuotaAt: now,
+        quotaSummary: { weeklyPercentage: 10, weeklyResetTime: weekReset, weeklyWindowPresent: true, hourlyWindowPresent: false } },
+    ],
+  }));
+  const doc = run(now, '--limits', '--no-state');
+  assert.equal(doc.quotas.length, 2);
+  assert.deepEqual(doc.quotas.map(q => [q.source, q.provider, q.label, q.email, q.week.pct, q.fiveHour?.pct ?? null]), [
+    ['vscode', 'codex', 'Codex · Personal', 'personal@example.com', 30, 60],
+    ['vscode', 'codex', 'Codex · Work', 'work@example.com', 90, null],
+  ]);
+  assert.equal(doc.quotas.every(q => /^[a-z0-9][a-z0-9-]{0,23}$/.test(q.account) && q.account.includes('-')), true);
+  assert.notEqual(doc.quotas[0].account, doc.quotas[1].account);
+  assert.equal(doc.quotas.every(q => typeof q.acct === 'string' && q.acct.length === 64 && !JSON.stringify(q).includes('token') && !JSON.stringify(q).includes('secret')), true);
+  assert.equal(run(now, '--limits', '--no-state', '--no-codex').quotas, undefined);
+  const kept = doc.quotas[1].account;
+  fs.writeFileSync(path.join(dir, 'accounts-index.json'), JSON.stringify({
+    accounts: [{ id: 'codex_two', accountId: 'acct-two', accountName: 'work@example.com', email: 'work@example.com', lastQuotaAt: now,
+      quotaSummary: { weeklyPercentage: 10, weeklyResetTime: weekReset, weeklyWindowPresent: true, hourlyWindowPresent: false } }],
+  }));
+  const [renamed] = run(now, '--limits', '--no-state').quotas;
+  assert.equal(renamed.account, kept);
+  // The label shows while emails are hidden, so it is never an address.
+  assert.equal(renamed.label, 'Codex · work');
+  // Ended windows wait for a reading: the account is still there to switch to.
+  const [ended] = run(now + 8 * day, '--limits', '--no-state').quotas;
+  assert.deepEqual([ended.account, ended.week.pct], [kept, 90]);
+});
+
+test('an explicit --home ignores XDG_CONFIG_HOME for the VS Code Codex index', t => {
+  const { home, run } = fixture(t);
+  const dir = process.platform === 'win32'
+    ? path.join(home, 'AppData', 'Roaming', 'Code', 'User', 'globalStorage', 'wannanbigpig.codex-accounts-manager')
+    : process.platform === 'darwin'
+      ? path.join(home, 'Library', 'Application Support', 'Code', 'User', 'globalStorage', 'wannanbigpig.codex-accounts-manager')
+      : path.join(home, '.config', 'Code', 'User', 'globalStorage', 'wannanbigpig.codex-accounts-manager');
+  fs.mkdirSync(dir, { recursive: true });
+  const weekReset = Math.floor((now + 2 * day) / 1000);
+  fs.writeFileSync(path.join(dir, 'accounts-index.json'), JSON.stringify({
+    accounts: [{ id: 'codex_one', accountId: 'acct-one', accountName: 'Personal', email: 'personal@example.com', lastQuotaAt: now,
+      quotaSummary: { weeklyPercentage: 70, weeklyResetTime: weekReset, weeklyWindowPresent: true, hourlyWindowPresent: false } }],
+  }));
+  const decoy = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-xdg-'));
+  t.after(() => fs.rmSync(decoy, { recursive: true, force: true }));
+  const doc = JSON.parse(execFileSync(process.execPath, [collector, '--home', home, '--now', String(now), '--limits', '--no-state',
+    '--no-devcontainers', '--no-rg'], { encoding: 'utf8', env: { ...process.env, XDG_CONFIG_HOME: decoy } }));
+  assert.equal(doc.quotas.length, 1);
+  assert.equal(doc.quotas[0].email, 'personal@example.com');
+});
+
 test('quota imports are independent of session switches, sanitized and identical in both reads', t => {
   const { home, state, put, run } = fixture(t);
   const five = { v: 1, provider: 'example', source: 'tool', account: '2-work', at: now,
@@ -277,4 +343,35 @@ test('idle sources can confirm a drop hours later while an old poll cannot overw
   assert.equal(after.pct, 7);
   assert.deepEqual(after.restarts, [[now + 10 * minute, 60]]);
   assert.deepEqual(after.samples, [[now + 250 * minute, 7]]);
+});
+
+test('index-only Codex quota polls save history without a quotas directory, and full collections expose codexLogin', t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-index-only-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const state = path.join(home, 'history');
+  const dir = process.platform === 'win32'
+    ? path.join(home, 'AppData', 'Roaming', 'Code', 'User', 'globalStorage', 'wannanbigpig.codex-accounts-manager')
+    : process.platform === 'darwin'
+      ? path.join(home, 'Library', 'Application Support', 'Code', 'User', 'globalStorage', 'wannanbigpig.codex-accounts-manager')
+      : path.join(home, '.config', 'Code', 'User', 'globalStorage', 'wannanbigpig.codex-accounts-manager');
+  fs.mkdirSync(dir, { recursive: true });
+  const weekReset = Math.floor((now + 2 * day) / 1000);
+  fs.writeFileSync(path.join(dir, 'accounts-index.json'), JSON.stringify({
+    accounts: [
+      { id: 'codex_one', accountId: 'acct-one', accountName: 'Personal', email: 'personal@example.com', lastQuotaAt: now,
+        quotaSummary: { weeklyPercentage: 70, weeklyResetTime: weekReset, weeklyWindowPresent: true, hourlyWindowPresent: false } },
+    ],
+  }));
+  // No quotas/ directory, no Claude cache, no Codex auth.json: index-only poll still persists limits.json.
+  const poll = JSON.parse(execFileSync(process.execPath, [collector, '--home', home, '--now', String(now), '--state', state,
+    '--no-devcontainers', '--no-rg', '--limits'], { encoding: 'utf8' }));
+  assert.equal(poll.quotas.length, 1);
+  assert.equal(fs.existsSync(path.join(state, 'limits.json')), true);
+  // Adding ~/.codex/auth.json makes full collection emit codexLogin alongside quotas.
+  fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.codex', 'auth.json'), JSON.stringify({ tokens: { account_id: 'acct-one' } }));
+  const full = JSON.parse(execFileSync(process.execPath, [collector, '--home', home, '--now', String(now + minute), '--state', state,
+    '--no-devcontainers', '--no-rg'], { encoding: 'utf8' }));
+  assert.equal(typeof full.codexLogin?.acct, 'string');
+  assert.equal(full.codexLogin.acct, poll.quotas[0].acct);
 });

@@ -20,6 +20,37 @@ const claude = { at: now - HOUR_MS, week: { pct: 38, resets }, fiveHour: { pct: 
   weeks: [{ resets: resets - WEEK_MS, peak: 84 }] };
 const prefs = { links: { [id]: "claude" } };
 
+test("Hide names conceals a saved Codex account label", () => {
+  const saved = { v: 1, provider: "codex", source: "vscode", account: "personal-abc123", label: "Codex · Personal",
+    email: "personal@example.com", at: now, week: { pct: 20, resets } };
+  const shown = subscriptionReadings({}, [saved], {}, now);
+  assert.equal(shown[0].name, "Codex · Personal");
+  const hidden = subscriptionReadings({}, [saved], { masked: true }, now);
+  assert.notEqual(hidden[0].name, "Codex · Personal");
+  assert.doesNotMatch(hidden[0].name, /Personal|personal@example.com/);
+});
+
+test("the signed-in saved Codex account joins the built-in row when provenance matches or no native reading exists", () => {
+  const login = "a".repeat(64), other = "b".repeat(64);
+  const mine = { v: 1, provider: "codex", source: "vscode", account: "personal-aaaaaa", label: "Codex · Personal",
+    acct: login, at: now, week: { pct: 22, resets }, fiveHour: { pct: 11, resets: now + HOUR_MS } };
+  const work = { v: 1, provider: "codex", source: "vscode", account: "work-bbbbbb", label: "Codex · Work",
+    acct: other, at: now, week: { pct: 40, resets } };
+  // Proven native reading joins the matching saved account.
+  const proven = subscriptionReadings({ codex: subscriptions.withCodexLogin({ at: now, acct: login, week: { pct: 18, resets } }, login) }, [mine, work], {}, now);
+  assert.deepEqual(proven.map(x => x.id).sort(), ["codex", quotaId(work)].sort());
+  assert.equal(proven.find(x => x.id === "codex").week.pct, 22);
+  // Absent native reading uses the local login as an identity-only stand-in so the signed-in saved account joins Codex.
+  const alone = subscriptionReadings({ codex: subscriptions.withCodexLogin(null, login) }, [mine, work], {}, now);
+  assert.deepEqual(alone.map(x => x.id).sort(), ["codex", quotaId(work)].sort());
+  assert.equal(alone.find(x => x.id === "codex").week.pct, 22);
+  // Existing anonymous native reading keeps no account identity and is never merged with the signed-in saved account.
+  const anonymous = subscriptionReadings({ codex: subscriptions.withCodexLogin({ at: now, week: { pct: 80, resets } }, login) }, [mine, work], {}, now);
+  assert.deepEqual(anonymous.map(x => x.id).sort(), ["codex", quotaId(mine), quotaId(work)].sort());
+  assert.equal(anonymous.find(x => x.id === "codex").week.pct, 80);
+  assert.equal(anonymous.find(x => x.id === quotaId(mine)).week.pct, 22);
+});
+
 test("source, account and provider are separate until explicitly linked", () => {
   const other = { ...pi, account: "other" }, codex = { ...pi, provider: "codex" };
   const rows = subscriptionReadings({ claude }, [pi, other, codex], {}, now);
@@ -163,7 +194,7 @@ test("a joined week ends at the earlier reset: the built-in trail stays in the c
     imports: reduce.importedViews(data, [q], prefs, now) }));
   for (const [hours, values] of [[0, [60]], [1, [59]], [2, []]]) {
     wall = now + hours * HOUR_MS;
-    assert.deepEqual(Array.from(mod.reading().rulers, x => x.block.pct), values);
+    assert.deepEqual(Array.from(mod.reading().rulers.filter(x => !x.idle), x => x.block.pct), values);
     const [row] = limits.widgetRows({ ...live, ...live.week }, null, wall, null, null, [q], prefs);
     assert.ok(values.length ? row.pct === values[0] : row.reset);
   }
@@ -176,6 +207,21 @@ test("a joined week ends at the earlier reset: the built-in trail stays in the c
   assert.deepEqual([month.pct, month.end], [60, now + HOUR_MS]);
   const next = month.fallbacks[0];
   assert.deepEqual([next.time, next.view.pct, next.view.end, next.view.source], [now + HOUR_MS, 59, now + 2 * HOUR_MS, "Cache"]);
+});
+
+test("Claude keeps its five-hour row while no window runs", () => {
+  const week = { pct: 59, resets: now + 24 * HOUR_MS }, over = now - HOUR_MS;
+  const row = fiveHour => {
+    const mod = panel({}), data = { rows: [], claude: { at: now, week, fiveHour } };
+    mod.snap = JSON.parse(JSON.stringify({ at: now, weeks: { claude: reduce.weekView(data, now) } }));
+    const five = mod.reading().rulers.filter(r => r.windowMs === 5 * HOUR_MS);
+    assert.equal(five.length, 1);
+    return [five[0].block.pct, Boolean(five[0].idle), five[0].ended ?? null];
+  };
+  assert.deepEqual(row({ pct: 4, resets: now + HOUR_MS }), [4, false, null]);
+  assert.deepEqual(row({ pct: 88, resets: over }), [0, true, over]);
+  // Claude Code leaves the window out of its statusline while none runs.
+  assert.deepEqual(row(null), [0, true, null]);
 });
 
 test("a linked reading of another window starts that window, with the projects since its start", () => {
@@ -331,6 +377,92 @@ test("online permissions are independent, revocable and gated by the agent on ev
   await collect(["--no-copilot", "--no-agy"]);
   state[HIDDEN_QUOTAS] = { [id]: true };
   assert.deepEqual(Array.from(mod.weekly()), []);
+});
+
+test("a Codex account keeps its five-hour row after that window has ended", async () => {
+  const acctA = acct(1), acctB = acct(2), week = { pct: 25, resets }, ended = now - HOUR_MS;
+  const saved = (account, acct, more) => ({ v: 1, source: "vscode", provider: "codex", account, label: "Codex · " + account, acct, at: now - 2 * HOUR_MS, week, ...more });
+  const shorts = async (codex, ...quotas) => {
+    const doc = { rows: [], quotas, codexLogin: { acct: acctA, since: null }, limits: { codex: { at: now, acct: acctA, week: { ...week, trail: [[now, 25]], samples: [[now, 25]] }, ...codex } } };
+    const mod = panel({}, { checking: () => false, settings: () => ({}), sh: async () => ({ code: 0, stdout: JSON.stringify(doc) }), exec: async () => ({ code: 0, stdout: JSON.stringify(doc) }) });
+    await mod.collect(events().cx);
+    const section = mod.rulerSections(1200)[0];
+    return section.title !== "5 hours" ? null : Array.from(section.rows, row => Array.from(row, r => [r.agent, r.block.pct, r.ended ?? null]));
+  };
+  const live = { primary: { pct: 60, windowMinutes: 300, resets: now + HOUR_MS } }, over = { primary: { pct: 60, windowMinutes: 300, resets: ended } };
+  const b = saved("work", acctB, { fiveHour: { pct: 88, resets: ended } }), id = quotaId(b);
+  assert.deepEqual(await shorts(live, b), [[["codex", 60, null], [id, 0, ended]]]);
+  assert.deepEqual(await shorts(over, b), [[["codex", 0, ended], [id, 0, ended]]]);
+  // One that never had a five-hour window has no row for it, and one with nothing left waits for a reading.
+  assert.deepEqual(await shorts(live, saved("work", acctB)), [[["codex", 60, null]]]);
+  assert.deepEqual(await shorts(live, saved("work", acctB, { week: { pct: 25, resets: ended }, fiveHour: { pct: 88, resets: ended } })), [[["codex", 60, null]]]);
+});
+
+test("a saved account marked Primary is the chart's while the signed-in one has no reading", async () => {
+  const acctA = acct(1), acctB = acct(2);
+  const b = { v: 1, source: "vscode", provider: "codex", account: "work", label: "Codex · Work", acct: acctB, at: now, week: { pct: 15, resets } };
+  const shown = async codex => {
+    const state = { [subscriptions.CODEX_PRIMARY]: "acct:" + acctB };
+    const doc = { rows: [], quotas: [b], codexLogin: { acct: acctA, since: null }, limits: { ...codex, claude: { at: now, week: { pct: 95, resets, trail: [[now, 95]], samples: [[now, 95]] } } } };
+    const mod = panel(state, { checking: () => false, settings: () => ({}), sh: async () => ({ code: 0, stdout: JSON.stringify(doc) }), exec: async () => ({ code: 0, stdout: JSON.stringify(doc) }) });
+    await mod.collect(events().cx);
+    return [mod.primaryCodex(), mod.focused()];
+  };
+  assert.deepEqual(await shown({}), [quotaId(b), quotaId(b)]);
+  assert.deepEqual(await shown({ codex: { at: now, acct: acctA, week: { pct: 25, resets, trail: [[now, 25]], samples: [[now, 25]] } } }), [quotaId(b), quotaId(b)]);
+});
+
+test("the settings mark one drawn row Primary, and switch no account while a tab changes it", async () => {
+  const acctA = acct(1), acctB = acct(2), week = { pct: 10, resets };
+  const saved = (account, acct) => ({ v: 1, source: "vscode", provider: "codex", account, acct, label: "Codex · " + account, at: now, week });
+  const other = source => ({ v: 1, source, provider: "codex", account: "b", acct: acctB, at: now, week });
+  const quotas = [other("pi"), other("omp"), saved("a", acctA), saved("b", acctB)], head = quotaId(quotas[1]);
+  const state = { "agent-usage.limits": { quotas, codexLogin: acctA }, [subscriptions.CODEX_PRIMARY]: "acct:" + acctB };
+  let answer = '{"ok":true}';
+  const buttons = new Map(), ran = [], marks = [], view = {}, node = new Proxy({}, { get: () => () => node }), el = () => node;
+  const { subscriptionSettings } = functionsFrom(new URL("settings-subscriptions.js", import.meta.url),
+    { ...mode, ...subscriptions, ...registry, h_flex: el, v_flex: el, section: el, pathRow: el, caption: el, row: el, toggle: el,
+      button: (_t, id, label, click) => { buttons.set(id, { label, click }); return node; },
+      shared: key => state[key], setShared: (key, value) => { state[key] = value; }, checking: () => false, settings: () => ({}),
+      exec: async (...call) => { ran.push(call); marks.push(subscriptions.codexBusy(key => state[key])); return { code: 0, stdout: answer }; },
+      home: () => "/demo", appHome: () => "/demo", app: () => null }, ["subscriptionSettings"]);
+  const labels = () => { buttons.clear(); subscriptionSettings(view, {}); return [...buttons].filter(([id]) => id.startsWith("primary-")).map(([id, b]) => [id.slice(8), b.label]); };
+  assert.deepEqual(labels(), [["codex", "Set primary"], [head, "Primary"]]);
+  state[subscriptions.CODEX_PRIMARY] = quotaId(quotas[3]); // a row id from before
+  assert.deepEqual(labels(), [["codex", "Set primary"], [head, "Primary"]]);
+  const { cx, settle } = events(), use = async () => { labels(); buttons.get("switch-" + head).click(cx); await settle(); };
+  state[subscriptions.CODEX_BUSY] = { terminal: "t1", at: Date.now() };
+  await use();
+  assert.deepEqual([ran.length, view.codexSwitchError], [0, subscriptions.CODEX_WAIT]);
+  state[subscriptions.CODEX_BUSY] = { terminal: "t1", at: Date.now() - 200_000 };
+  await use();
+  assert.deepEqual([ran.length, view.codexSwitchError], [1, null]);
+  // The tab bar's menus wait for this change too, and no longer once it is done or has failed.
+  assert.deepEqual([marks, state[subscriptions.CODEX_BUSY]], [[true], null]);
+  state["agent-usage.pollSources"] = null;
+  answer = '{"ok":false,"error":"no"}';
+  await use();
+  assert.deepEqual([marks, state[subscriptions.CODEX_BUSY], view.codexSwitchError], [[true, true], null, "no"]);
+});
+
+test("a row an account is linked into keeps its own account, whichever is listed first", () => {
+  const source = (account, n) => ({ source: "vscode", provider: "codex", account, acct: acct(n), week: { pct: 1 } }), a = source("a", 1), b = source("b", 2);
+  assert.deepEqual([...subscriptions.codexRowAccts({ acct: acct(3), week: { pct: 1 } }, [a, b], { links: { [quotaId(a)]: quotaId(b) } })], [["codex", acct(3)], [quotaId(b), acct(2)]]);
+});
+
+test("a mark of a change ends by itself after the time it names, and only its own maker clears it", () => {
+  const state = {}, get = key => state[key], set = (key, value) => { state[key] = value; };
+  const free = subscriptions.markCodexBusy(get, set, 20_000), { at } = state[subscriptions.CODEX_BUSY];
+  assert.deepEqual([subscriptions.codexBusy(get, at + 19_000), subscriptions.codexBusy(get, at + 21_000)], [true, false]);
+  state[subscriptions.CODEX_BUSY] = { terminal: "t1", at: at + 1 };
+  free();
+  assert.equal(state[subscriptions.CODEX_BUSY].terminal, "t1");
+});
+
+test("a saved account keeps its row's account beside an online reading of another one", () => {
+  const qA = { source: "vscode", provider: "codex", account: "a", acct: acct(1), week: { pct: 1 } }, cli = { source: "CLI", provider: "codex", key: "k", acct: acct(2), week: { pct: 2 } };
+  const rows = subscriptions.codexRowAccts(null, [qA], { codexSources: [cli] });
+  assert.deepEqual([...rows], [[quotaId(qA), acct(1)], [quotaId(cli), acct(2)]]);
 });
 
 test("the standalone controls use the settings keys and require a second click to link", () => {
@@ -553,7 +685,7 @@ test("linked Codex keeps the plan and all native limits of other durations", () 
     const [widget] = limits.widgetRows(null, { at: codex.at, shorts: [short, codex.secondary]
       .map(x => ({ ...x, windowMs: x.windowMinutes * 60000 })) }, now, null, null, [q], { links });
     assert.equal(widget.pct, 100);
-    assert.equal(widget.label, minutes === 60 ? "Codex 1h" : "Codex 1d");
+    assert.equal(widget.label, "Codex");
   }
 });
 
@@ -618,7 +750,9 @@ test("explicit Copilot links select Free balances independently with original pr
   assert.equal(merge().chat.at, cache.at);
   assert.equal(merge().completions.remaining, 120);
   assert.equal(merge().completions.at, now);
-  assert.equal(limits.widgetRows(null, null, now, cache, null, [], opts, [cli])[0].source, "Cache");
+  assert.equal(limits.limitRows(null, null, now, cache, null, [], opts, [cli])[0].source, "Cache");
+  assert.equal(limits.widgetRows(null, null, now, cache, null, [], opts, [cli])[0].label, "Copilot Chat");
+  assert.deepEqual(limits.widgetRows(null, null, now, cache, null, [], { ...opts, sidebarCopilotFree: false }, [cli]), []);
 });
 
 test("a linked premium reading keeps live Free balances and their original source until reset", () => {
@@ -634,13 +768,17 @@ test("a linked premium reading keeps live Free balances and their original sourc
   assert.equal(view.free.completions.at, chat.at);
   const row = time => limits.widgetRows(null, null, time, cache, null, [], opts, [cli])[0];
   assert.equal(row(now).label, "Copilot Chat");
-  assert.equal(row(now + 60_000).label, "Copilot Completions");
+  assert.equal(limits.widgetRows(null, null, now, cache, null, [], { ...opts, sidebarCopilotFree: false }, [cli])[0].label, "Copilot");
+  assert.equal(limits.widgetRows(null, null, now, cache, null, [], { ...opts, sidebarCopilotFree: false }, [cli])[0].figures, "42% M");
+  assert.equal(limits.limitRows(null, null, now, cache, null, [], opts, [cli])[0].label, "Copilot Chat");
   assert.equal(row(now + 120_000).pct, 42);
   assert.equal(subscriptions.copilotReadings(cache, [cli], { copilotOnline: true }, now)[1].free, undefined);
   const freeOnly = { ...cache, at: now + 1, resets: chat.resets, pct: null };
   assert.equal(subscriptions.copilotReadings(freeOnly, [cli], opts, now)[0].pct, 42);
   const unlimited = [{ at: now, unlimited: true }];
   assert.equal(limits.widgetRows(null, null, now, cache, null, [], opts, unlimited)[0].label, "Copilot Chat");
+  assert.deepEqual(limits.widgetRows(null, null, now, cache, null, [], { ...opts, sidebarCopilotFree: false }, unlimited), []);
+  assert.equal(limits.limitRows(null, null, now, cache, null, [], opts, unlimited)[0].label, "Copilot Chat");
   assert.deepEqual(limits.widgetRows(null, null, now + 120_000, cache, null, [], opts, unlimited), []);
 });
 
@@ -924,7 +1062,7 @@ test("when both Vibe limits are exhausted the sidebar shows the later reset", ()
     const rows = fn => fn(null, null, now, null, null, [], { mistralOnline: true }, [], reading);
     const [shown] = rows(limits.widgetRows);
     assert.equal(shown.weekly, week === late);
-    assert.equal(shown.words, `dry until ${limits.shortWhen(late, now)}`);
+    assert.equal(shown.words, `dry until ${limits.stamp(late)}`);
     assert.deepEqual(rows(limits.limitRows).map(r => r.resets), [week, month]);
   }
 });
@@ -1989,4 +2127,243 @@ test("Settings and the poll see Codex's own five-hour reading alike", () => {
   const { details, draw } = settingsPanel(state);
   draw();
   assert.doesNotMatch(details.get(subscriptions.subscriptionName(quotaId(omp))), /Merged automatically/);
+});
+
+test("withCodexLogin seeds absent readings but never stamps an existing anonymous reading", () => {
+  const loginA = acct(1), weekAnon = { pct: 80, resets, at: now - 1000 };
+  const savedA = { v: 1, source: "vscode", provider: "codex", account: "personal-111111", label: "Codex · Personal", acct: loginA, at: now, week: { pct: 10, resets } };
+  // Absent native reading: identity-only stand-in merges the signed-in saved account onto Codex.
+  assert.deepEqual(subscriptions.withCodexLogin(null, loginA), { acct: loginA });
+  const merged = subscriptions.pollReadings(null, subscriptions.withCodexLogin(null, loginA), now, null, null, [savedA], {}, []);
+  assert.deepEqual(merged.map(r => [r.id, r.week.pct]), [["codex", 10]]);
+  // One without a current percentage keeps its own account, and the past weeks that are that account's.
+  const past = { acct: acct(2), weeks: [{ pct: 90, resets: now - HOUR_MS }], primary: null, secondary: null };
+  assert.equal(subscriptions.withCodexLogin(past, loginA), past);
+  // Existing anonymous reading (e.g. mixed-provenance windows from readCodex): stays anonymous!
+  const anon = { week: weekAnon, shorts: [{ pct: 10, resets: now + HOUR_MS, windowMs: 5 * HOUR_MS }] };
+  assert.equal(subscriptions.withCodexLogin(anon, loginA).acct, undefined);
+  const separate = subscriptions.pollReadings(null, subscriptions.withCodexLogin(anon, loginA), now, null, null, [savedA], {}, []);
+  assert.deepEqual(separate.map(r => [r.id, r.week.pct]), [["codex", 80], [quotaId(savedA), 10]]);
+});
+
+test("Settings separates local codexLogin from remote quota acct, honors Hide emails, switches in WSL, and updates controls on switch", async () => {
+  const acctA = acct(1), acctB = acct(2);
+  const qA = { v: 1, source: "vscode", provider: "codex", account: "personal-111111", label: "Codex · Personal", email: "personal@example.com", acct: acctA, at: now, week: { pct: 10, resets } };
+  const qB = { v: 1, source: "vscode", provider: "codex", account: "work-222222", label: "Codex · Work", email: "work@example.com", acct: acctB, at: now, week: { pct: 40, resets } };
+
+  // 1) Local login is A, but selected remote Codex reading is B: B is NOT marked Signed in and can be switched to.
+  const state = {
+    "agent-usage.limits": { at: now, codex: { at: now, week: { pct: 40, resets }, shorts: [], acct: acctB }, codexLogin: acctA, quotas: [qA, qB] },
+  };
+  const calls = [];
+  const makePanel = (s, extra = {}) => {
+    const actions = new Map(), labels = new Map(), rows = new Map(), viewState = {};
+    const node = new Proxy({}, { get: (_, method) => () => node });
+    const el = () => node;
+    const { subscriptionSettings } = functionsFrom(new URL("settings-subscriptions.js", import.meta.url), {
+      ...mode, ...subscriptions, ...registry, C: shared(el), h_flex: el, v_flex: el, pathRow: el, toggle: el,
+      section: el, caption: el,
+      row: (_t, name, detail) => { rows.set(name, detail); return node; },
+      button: (_t, id, label, action) => { actions.set(id, action); labels.set(id, label); return node; },
+      shared: key => s[key], setShared: (key, value) => { s[key] = value; },
+      home: () => "/demo", appHome: () => "D:/Demo App", app: () => null,
+      checking: () => false, settings: () => ({}),
+      exec: async (cmd, args, opts) => { calls.push([cmd, args, opts]); return { code: 0, stdout: '{"ok":true}' }; },
+      ...extra,
+    }, ["subscriptionSettings"]);
+    const draw = () => { actions.clear(); labels.clear(); rows.clear(); subscriptionSettings(viewState, {}); };
+    return { draw, actions, labels, rows, viewState };
+  };
+  const p = makePanel(state, { settings: () => ({ wsl: "Ubuntu" }) });
+  p.draw();
+  assert.equal(p.labels.get("switch-codex"), "Use this account");
+  assert.equal(p.labels.get("switch-" + quotaId(qA)), "Signed in");
+  assert.equal(p.rows.has("personal@example.com"), true);
+
+  // Hiding emails hides addresses in Additional sources too.
+  state[subscriptions.HIDE_CODEX_EMAILS] = true;
+  p.draw();
+  assert.equal(p.rows.has("personal@example.com"), false);
+  // Nor is a part of one: the source's id has it, its label doesn't.
+  assert.equal(p.rows.has("Codex · Personal"), true);
+  assert.equal([...p.rows.keys()].some(name => name.includes("personal-111111")), false);
+  delete state[subscriptions.HIDE_CODEX_EMAILS];
+
+  // Switching in WSL uses wslpath -a -u under the 15s timeout and updates local login immediately without relabeling A's reading.
+  const ev = events();
+  p.draw();
+  p.actions.get("switch-codex")(ev.cx);
+  await ev.settle();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "sh");
+  assert.equal(calls[0][1][3], "D:\\Demo App\\mods\\agent-usage\\codex-switch.mjs");
+  assert.equal(calls[0][2].timeout, 15000);
+  assert.equal(state[subscriptions.POLL_SOURCES].codexLogin, acctB);
+  assert.equal(state["agent-usage.limits"].codex.acct, acctB);
+  p.draw();
+  assert.equal(p.labels.get("switch-codex"), "Signed in");
+  assert.equal(p.labels.get("switch-" + quotaId(qA)), "Use this account");
+
+  // Single saved account merged into Codex with no native login or reading still offers Use this account.
+  const singleState = { "agent-usage.limits": { at: now, quotas: [qA] } };
+  const pSingle = makePanel(singleState);
+  pSingle.draw();
+  assert.equal(pSingle.labels.get("switch-codex"), "Use this account");
+
+  // A reading of an unknown account is not said to be the login's.
+  const pUnknown = makePanel({ "agent-usage.limits": { at: now, codex: { at: now, week: { pct: 80, resets }, shorts: [] }, codexLogin: acctA, quotas: [qA, qB] } });
+  pUnknown.draw();
+  assert.equal(pUnknown.labels.has("switch-codex"), false);
+  assert.equal(pUnknown.labels.get("switch-" + quotaId(qA)), "Signed in");
+
+  // A collection that read the login before a switch and ended after it doesn't undo the switch.
+  const late = { "agent-usage.limits": { at: now, codexLogin: acctA, codexLoginAt: now - 60_000, quotas: [qA, qB] },
+    [subscriptions.POLL_SOURCES]: { codexLogin: acctB, codexLoginAt: now - 30_000 } };
+  assert.equal(subscriptions.settingsSources(key => late[key]).codexLogin, acctB);
+});
+
+test("a Codex row has its controls without a week, while it waits, and offers only a switch that can work", async () => {
+  const acctA = acct(1), acctB = acct(2), acctC = acct(3);
+  const saved = (account, a, windows) => ({ v: 1, source: "vscode", provider: "codex", account, label: "Codex · " + account, acct: a, at: now, ...windows });
+  const qA = saved("personal", acctA, { week: { pct: 80, resets } });
+  const five = saved("work", acctB, { fiveHour: { pct: 20, resets: now + HOUR_MS } });
+  const ended = { ...saved("old", acctC, { week: { pct: 50, resets: now - HOUR_MS } }), at: now - 2 * HOUR_MS };
+  const omp = { ...saved("other", acct(4), { week: { pct: 5, resets } }), source: "omp" };
+  const doc = { rows: [], quotas: [qA, five, ended, omp], codexLogin: { acct: acctA, since: null }, limits: {} };
+  const words = [];
+  const el = () => { const node = new Proxy({}, { get: (_, k) => (...a) => { if (k === "child" && typeof a[0] === "string") words.push(a[0]); if (k === "when" && a[0]) a[1](node); return node; } }); return node; };
+  const mod = panel({}, { exec: async () => ({ code: 0, stdout: JSON.stringify(doc) }), h_flex: el, C: { control: el } });
+  await mod.collect(events().cx);
+  const { rulers, waiting } = mod.reading();
+  assert.deepEqual(Array.from(rulers.filter(r => mod.hasAccountControls(r)), r => r.agent).sort(), ["codex", quotaId(five), quotaId(omp)].sort());
+  assert.deepEqual(Array.from(waiting), [quotaId(ended)]);
+  const chips = id => { words.length = 0; mod.codexAccountControls({}, id); return words[0]; };
+  assert.equal(chips("codex"), "Signed in");
+  assert.equal(chips(quotaId(five)), "Use this account");
+  assert.equal(chips(quotaId(ended)), "Use this account");
+  assert.notEqual(chips(quotaId(omp)), "Use this account");
+});
+
+test("ruler pairs keep two Codex accounts together, and Copilot's Chat with its Completions", () => {
+  const mod = panel({}), balance = {};
+  const ruler = (agent, more) => ({ agent, ...more }), claude = ruler("claude"), codex = ruler("codex"), work = ruler("q:codex:vscode:work"), mistral = ruler("mistral");
+  const chat = ruler("copilot", { balance }), completions = ruler("copilot", { balance });
+  const pairs = list => Array.from(mod.pairRulers(list, 2), row => Array.from(row, r => list.indexOf(r)));
+  assert.deepEqual(pairs([claude, codex, work, chat, completions, mistral]), [[0], [1, 2], [3, 4], [5]]);
+  assert.deepEqual(pairs([claude, codex, work, mistral]), [[0, 3], [1, 2]]);
+  assert.deepEqual(pairs([claude, chat, completions]), [[0], [1, 2]]);
+  assert.deepEqual(pairs([claude, codex, chat, completions]), [[0, 1], [2, 3]]);
+});
+
+test("dashboard Hide names immediately masks saved Codex account labels and switch keeps readings separate from local login", async () => {
+  const acctA = acct(1), acctB = acct(2);
+  const qA = { v: 1, source: "vscode", provider: "codex", account: "personal-111111", label: "Codex · Personal", email: "personal@example.com", acct: acctA, at: now, week: { pct: 80, resets } };
+  const qB = { v: 1, source: "vscode", provider: "codex", account: "work-222222", label: "Codex · Work", email: "work@example.com", acct: acctB, at: now, week: { pct: 15, resets } };
+  const state = {};
+  const calls = [];
+  const doc = {
+    rows: [], quotas: [qA, qB],
+    codexLogin: { acct: acctA, since: null },
+    limits: { codex: { at: now, week: { pct: 80, resets, trail: [[now, 80]], samples: [[now, 80]] }, acct: acctA } },
+  };
+  const mod = panel(state, {
+    checking: () => false,
+    appHome: () => "D:/Demo App",
+    settings: () => ({ wsl: "Ubuntu" }),
+    sh: async (args, opts) => {
+      if (args.includes("--acct")) {
+        calls.push([args, opts]);
+        return { code: 0, stdout: '{"ok":true}' };
+      }
+      return { code: 0, stdout: JSON.stringify(doc) };
+    },
+    exec: async () => ({ code: 0, stdout: JSON.stringify(doc) }),
+  });
+  await mod.collect(events().cx);
+  // Collected with names visible: raw label shown.
+  assert.equal(mod.reading().rulers.some(r => r.name.includes("Personal") || r.name.includes("Work")), true);
+  // Flip Hide names without rescanning: unnamed saved Codex account is immediately masked!
+  mod.flipNames();
+  const maskedNames = mod.reading().rulers.map(r => r.name);
+  assert.equal(maskedNames.some(n => n.includes("Work") || n.includes("Personal")), false);
+  // Flip back: real name returns.
+  mod.flipNames();
+  assert.equal(mod.reading().rulers.some(r => r.name.includes("Work")), true);
+
+  // Local login vs remote reading: simulate remote B on snap.acct.codex while local codexLogin is A.
+  mod.snap = { ...mod.snap, acct: { ...mod.snap.acct, codex: acctB }, codexLogin: acctA };
+  assert.equal(mod.signedInCodex("codex"), false);
+  assert.equal(mod.signedInCodex(quotaId(qB)), false);
+
+  // Switch to B while collect fails: previous A readings remain untouched while local login updates to B.
+  mod.snap = { ...mod.snap, acct: { ...mod.snap.acct, codex: acctA }, codexLogin: acctA };
+  mod.collect = async () => {}; // Simulate early return / failed refresh.
+  await mod.useCodexAccount(quotaId(qB), events().cx);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0][3], "D:\\Demo App\\mods\\agent-usage\\codex-switch.mjs");
+  assert.equal(calls[0][1].timeout, 15000);
+  assert.equal(state[subscriptions.CODEX_BUSY], null); // marked while it ran, and free again
+  // Readings stay attached to A, while local login state updated to B!
+  assert.equal(mod.snap.acct.codex, acctA);
+  assert.equal(mod.localCodexLogin(), acctB);
+  assert.equal(mod.signedInCodex(quotaId(qB)), true);
+  assert.equal(mod.signedInCodex("codex"), false);
+
+  // A snapshot saved after the switch, with the login read before it, doesn't undo the switch.
+  const switched = mod.switchedCodex.at;
+  mod.snap = { ...mod.snap, at: switched + 60_000, codexLogin: acctA, codexLoginAt: switched - 1000 };
+  assert.equal(mod.localCodexLogin(), acctB);
+  mod.snap = { ...mod.snap, codexLoginAt: switched + 1000 };
+  assert.equal(mod.localCodexLogin(), acctA);
+
+  // Primary and the sidebar's hidden accounts follow the account, whichever row it has.
+  const primary = (login) => {
+    mod.focus = null;
+    mod.switchedCodex = null;
+    mod.snap = { ...mod.snap, acct: { ...mod.snap.acct, codex: login }, codexLogin: login, codexLoginAt: Date.now() + 1000, quotas: login === acctA ? [qA, qB] : [qB, qA] };
+    return mod.primaryCodex();
+  };
+  assert.equal(primary(acctA), "codex"); // no choice: the signed-in row
+  assert.equal(primary(acctB), "codex");
+  primary(acctA);
+  mod.setCodexPrimary(quotaId(qB));
+  assert.equal(state[subscriptions.CODEX_PRIMARY], "acct:" + acctB);
+  assert.equal(primary(acctA), quotaId(qB));
+  assert.equal(mod.focused(), quotaId(qB));
+  assert.equal(primary(acctB), "codex");
+  // A row id from before stands for its account, and one that is gone for the signed-in row.
+  state[subscriptions.CODEX_PRIMARY] = quotaId(qB);
+  assert.equal(primary(acctB), "codex");
+  assert.equal(primary(acctA), quotaId(qB));
+  state[subscriptions.CODEX_PRIMARY] = "q:codex:vscode:gone-333333";
+  assert.equal(primary(acctA), "codex");
+  // Read by omp too and linked: the row of the link's end is the one drawn.
+  const omp = { ...qB, source: "omp", account: "b", label: undefined, email: undefined };
+  state[QUOTA_LINKS] = { [quotaId(omp)]: quotaId(qB) };
+  for (const key of ["acct:" + acctB, quotaId(qB), quotaId(omp)]) {
+    state[subscriptions.CODEX_PRIMARY] = key;
+    mod.snap = { ...mod.snap, quotas: [qA, omp, qB] };
+    assert.equal(mod.primaryCodex(), quotaId(qB));
+    assert.equal(mod.focused(), quotaId(qB));
+  }
+  state[QUOTA_LINKS] = {};
+  state[subscriptions.CODEX_PRIMARY] = "codex";
+  primary(acctA);
+  // Not while a tab changes the login: its Codex has not read it yet.
+  state[subscriptions.CODEX_BUSY] = { terminal: null, at: Date.now() };
+  await mod.useCodexAccount(quotaId(qB), events().cx);
+  assert.equal(calls.length, 1);
+  assert.equal(mod.switchError, subscriptions.CODEX_WAIT);
+  state[subscriptions.CODEX_BUSY] = null;
+  mod.hideFromSidebar("codex");
+  assert.deepEqual({ ...state[subscriptions.SIDEBAR_HIDDEN] }, { ["acct:" + acctA]: true });
+  primary(acctB);
+  mod.showInSidebar(quotaId(qA));
+  assert.deepEqual({ ...state[subscriptions.SIDEBAR_HIDDEN] }, {});
+  primary(acctA);
+
+  // A reading of an unknown account is not named for the login or a saved account.
+  mod.snap = { ...mod.snap, acct: { ...mod.snap.acct, codex: undefined } };
+  assert.equal(mod.codexRowAcct("codex"), null);
+  assert.equal(mod.signedInCodex("codex"), false);
 });

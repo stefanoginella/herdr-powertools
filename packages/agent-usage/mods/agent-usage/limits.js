@@ -10,29 +10,24 @@
 //   short()      the sidebar widget's few words
 
 import { activeTime, forecast, verdict as gauge, burn, BURN_KEEP_MS, formatBudget, formatRate, WEEK_MS, HOUR_MS, localMidnight, MONTH_MAX_DAYS } from "./pace.js";
-import { pollReadings } from "./subscriptions.js";
+import { pollReadings, codexAccountRow } from "./subscriptions.js";
 
 const DAY_MS = 86_400_000;
 // A window longer than a week is Copilot's month: pace.js counts its days as far as it goes.
 const daysOf = (windowMs) => (windowMs > WEEK_MS + DAY_MS ? MONTH_MAX_DAYS : undefined);
 // "week" or "month", by a block's window.
 const windowWord = (b) => (b.resets - b.start > WEEK_MS + DAY_MS ? "month" : "week");
-export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const pad = (n) => (n < 10 ? "0" : "") + n;
 export const clock = (ms) => { const t = new Date(ms); return `${pad(t.getHours())}:${pad(t.getMinutes())}`; };
 
-// "today", "tomorrow" or the weekday.
-export function dayWord(ms, now) {
-  const d = localMidnight(ms), today = localMidnight(now);
-  if (d === today) return "today";
-  const next = new Date(today); next.setDate(next.getDate() + 1);
-  if (d === next.getTime()) return "tomorrow";
-  return WEEKDAYS[new Date(ms).getDay()];
-}
-// "Fri 11:32", or "today 11:32".
-export function shortWhen(ms, now) {
-  const w = dayWord(ms, now);
-  return `${w === "today" || w === "tomorrow" ? w : w.slice(0, 3)} ${clock(ms)}`;
+// "26-11-27": the local day, year first.
+export const day = (ms) => { const t = new Date(ms); return `${pad(t.getFullYear() % 100)}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`; };
+// "26-11-27 11:32": every reset and run-out time is said as its date and local time.
+export const stamp = (ms) => `${day(ms)} ${clock(ms)}`;
+// The zone those times are in: "UTC+1", "UTC-3:30". Herdr's engine has no names for zones.
+export function zone(ms, offset = new Date(ms).getTimezoneOffset()) {
+  const m = Math.abs(offset);
+  return `UTC${m ? `${offset < 0 ? "+" : "-"}${Math.floor(m / 60)}${m % 60 ? `:${pad(m % 60)}` : ""}` : ""}`;
 }
 // "3d 19h", "5h 12m", "40m".
 export function span(ms) {
@@ -217,16 +212,15 @@ export function byDanger(list, get = (x) => x.block ?? x) {
 // Copilot's month is said the same way ("Copilot's month is dry.").
 export function verdict(name, b, burst, now, showWindow = false) {
   if (b.pace.state === "out") {
-    return { one: `${name}'s ${windowWord(b)} is dry.`, two: `Resets ${dayWord(b.resets, now)} ${clock(b.resets)}, in ${dur(b.resets - now)}.` };
+    return { one: `${name}'s ${windowWord(b)} is dry.`, two: `Resets ${stamp(b.resets)}, in ${dur(b.resets - now)}.` };
   }
   if (showWindow) name += `'s ${windowWord(b)}`;
   const p = b.pace;
   let detail;
   if (burst) {
-    const time = shortWhen(burst.runsOutAt, now).replace(/^today /, "");
-    detail = `Last hour ${formatRate(burst.perHour)}%/h, dry by ${time} at that rate.`;
+    detail = `Last hour ${formatRate(burst.perHour)}%/h, dry by ${stamp(burst.runsOutAt)} at that rate.`;
   } else if (!b.time || !b.time.total) {
-    detail = `Resets ${dayWord(b.resets, now)} ${clock(b.resets)}.`;
+    detail = `Resets ${stamp(b.resets)}.`;
   } else {
     const rate = formatRate(p.rate * b.time.dayMs);
     const first = b.time.firstDay(now);
@@ -244,13 +238,13 @@ export function verdict(name, b, burst, now, showWindow = false) {
   return { one: `${name} is ${b.level === "tight" ? "tight, " : ""}heading for ${Math.round(p.projected)}%.`, two: detail };
 }
 
-// The sidebar widget's words: "dry Fri ~11:30", "tight: heading for 97%", "heading for 86%",
-// "dry until Sun 06:00".
+// The sidebar widget's words: "dry 26-11-27 ~11:30", "tight: heading for 97%", "heading for 86%",
+// "dry until 26-11-29 06:00".
 export function short(b, now) {
   if (!b) return "No reading yet";
   const p = b.pace;
-  if (p?.state === "out") return `dry until ${shortWhen(b.resets, now)}`;
-  if (p?.runsOutAt) { const w = shortWhen(dryAt(p.runsOutAt), now).split(" "); return `dry ${w[0]} ~${w[1]}`; }
+  if (p?.state === "out") return `dry until ${stamp(b.resets)}`;
+  if (p?.runsOutAt) { const at = dryAt(p.runsOutAt); return `dry ${day(at)} ~${clock(at)}`; }
   if (b.level === "tight") return `tight: heading for ${Math.round(p.projected)}%`;
   return `heading for ${Math.round(p?.projected ?? b.pct)}%`;
 }
@@ -258,16 +252,17 @@ export function short(b, now) {
 // Turn the lightweight polls into the same subscription inputs as the panel. Keep the
 // native readings separate so changing a link never replaces an agent's own reading.
 export function widgetRows(claude, codex, now, copilot = null, agy = null, quotas = [], prefs, online = [], mistral = null) {
-  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online, mistral), now, false, prefs?.schedule);
+  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online, mistral), now, false, prefs);
 }
 
 // Both views use the same live windows, pace and stale-reading rules. The
 // sidebar picks one per subscription. The compact list keeps all of them.
 export function limitRows(claude, codex, now, copilot = null, agy = null, quotas = [], prefs, online = [], mistral = null) {
-  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online, mistral), now, true, prefs?.schedule);
+  return subscriptionRows(pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online, mistral), now, true, prefs);
 }
 
-function subscriptionRows(subscriptions, now, all, schedule) {
+function subscriptionRows(subscriptions, now, all, prefs) {
+  const schedule = prefs?.schedule;
   const blocks = [];
   const expired = new Map();
   const add = (agent, label, x, windowMs, at, source) => {
@@ -279,7 +274,7 @@ function subscriptionRows(subscriptions, now, all, schedule) {
     const [rank, projection] = danger(b);
     // Show the last reset among exhausted limits and the first projected run-out otherwise.
     const priority = b.level === "out" ? b.resets : b.pace?.runsOutAt ? -b.pace.runsOutAt : projection;
-    blocks.push({ agent, label, weekly: windowMs === WEEK_MS, b, rank, priority, at, source });
+    blocks.push({ agent, label, weekly: windowMs === WEEK_MS, b, rank, priority, at, source, quota: x });
   };
   for (const q of subscriptions) {
     if (q.id === "copilot" || q.monthly) {
@@ -288,9 +283,13 @@ function subscriptionRows(subscriptions, now, all, schedule) {
       const completions = q.free?.completions;
       // Free balances reset independently. Prefer Chat, then any live Completions
       // reading. Keep a past reset for "Awaiting reading" when neither is live.
+      // The compact list and dashboard always list Chat and Completions. The sidebar
+      // shows them unless agent-usage.sidebarCopilotFree is false.
       const live = [chat, completions].find(x => x?.pct != null && x.resets > now);
       if (q.unlimited && !live) continue;
-      const preferred = live ?? (q.pct != null ? q : chat ?? completions ?? q);
+      const showFree = all || prefs?.sidebarCopilotFree !== false;
+      const preferred = showFree ? (live ?? (q.pct != null ? q : chat ?? completions ?? q)) : (q.pct != null ? q : null);
+      if (!all && !preferred && !q.week) continue;
       for (const quota of all ? [chat, completions, q] : [preferred]) {
         if (!quota?.resets || (quota.pct == null && quota.start) || (quota === q && q.unlimited)) continue;
         const label = quota === chat ? `${q.name} Chat` : quota === completions ? `${q.name} Completions` : q.name;
@@ -321,12 +320,50 @@ function subscriptionRows(subscriptions, now, all, schedule) {
       const stale = (agent !== "codex" || Boolean(source)) && at != null && now - at > 6 * HOUR_MS;
       const bu = weekly && !stale ? burn(week, at ?? now, now) : null;
       const pct = Math.round(b.pct);
-      const words = stale ? `${b.level === "out" ? "dry" : pct + "% used"} as of ${WEEKDAYS[new Date(at).getDay()]} ${clock(at)}` : short(b, now);
-      rows.push({ agent, label, weekly, ...(!weekly && (agent === "copilot" || q.monthly) ? { month: true } : {}), order: ranked.indexOf(item), pct, even: Math.round(b.even * 2) / 2,
+      const words = stale ? `${b.level === "out" ? "dry" : pct + "% used"} as of ${stamp(at)}` : short(b, now);
+      rows.push({ agent, label: all || label === `${name} Chat` || label === `${name} Completions` ? label : name, weekly, ...(!weekly && (agent === "copilot" || q.monthly) ? { month: true } : {}), order: ranked.indexOf(item), pct, even: Math.round(b.even * 2) / 2,
+        ...(!all && widgetFigureParts(q, now, pct, item.quota)),
         ...(source && { source, at }), ...(all && { at, resets: b.resets }), level: b.level, old: stale, words, rate: bu ? `${formatRate(bu.perHour)}%/h` : null });
     }
   }
-  return rows;
+  return all ? rows : besideCodex(rows);
+}
+
+// Saved Codex accounts follow the signed-in Codex row, instead of trailing the other agents.
+function besideCodex(rows) {
+  const first = rows.findIndex((r) => codexAccountRow(r.agent));
+  if (first < 0) return rows;
+  const grouped = [], extra = [];
+  for (const row of rows) (codexAccountRow(row.agent) ? extra : grouped).push(row);
+  grouped.splice(first, 0, ...extra);
+  return grouped;
+}
+
+// Whether an account's five-hour window is known not to run: nothing is used until its next reply starts one.
+// Of a Codex account, one that has ended. Claude Code leaves the window out while none runs, so beside a live
+// week (`week`) none at all says the same.
+export function idleFive(id, five, week, now) {
+  if (five?.pct == null) return id === "claude" && !five && week;
+  return (id === "claude" ? week : codexAccountRow(id)) && (five.windowMs ?? 5 * HOUR_MS) === 5 * HOUR_MS && five.resets > 0 && five.resets <= now;
+}
+
+// The sidebar shows the five-hour (or other short duration) and weekly percentages together.
+// A subscription with neither window shows the selected monthly balance with an M.
+function widgetFigureParts(q, now, fallback, selected = q) {
+  const FIVE_HOURS = 5 * HOUR_MS;
+  const live = (w) => w?.pct != null && w.resets > now ? Math.round(w.pct) : null;
+  const liveFive = (w) => w && (w.windowMs ?? FIVE_HOURS) === FIVE_HOURS ? live(w) : null;
+  let fivePct = liveFive(q.fiveHour) ?? (q.shorts ?? []).map(liveFive).find((pct) => pct != null) ?? null;
+  const otherShort = fivePct == null ? (q.shorts ?? []).find((w) => live(w) != null && w.windowMs > 0) : null;
+  if (fivePct == null && !otherShort && idleFive(q.id, q.fiveHour, live(q.week) != null, now)) fivePct = 0;
+  const shortPct = fivePct ?? (otherShort ? live(otherShort) : null);
+  const shortUnit = fivePct != null ? "5h" : otherShort ? dur(otherShort.windowMs) : null;
+  const weekPct = live(q.week);
+  const monthPct = shortPct == null && weekPct == null && (q.monthly || q.id === "copilot") ? live(selected ?? q) : null;
+  const figures = shortPct != null || weekPct != null
+    ? [shortPct != null ? `${shortPct}% ${shortUnit}` : null, weekPct != null ? `${weekPct}% W` : null].filter(Boolean).join(", ")
+    : monthPct != null ? `${monthPct}% M` : `${fallback}%`;
+  return { figures, fivePct, ...(otherShort && { shortPct, shortUnit }), weekPct, monthPct };
 }
 
 // Hover previews any row. The default forecast only considers rows with quota left.

@@ -10,6 +10,28 @@ const CLAUDE_SOURCES = "agent-usage.claudeSources";
 const FABLE = "cli:claude:fable:";
 const claudeEnabled = shared => shared(CLAUDE_QUOTA_NETWORK) === true && agentOn(shared, "claude");
 export const CODEX_SOURCES = "agent-usage.codexSources";
+export const CODEX_PRIMARY = "agent-usage.codexPrimary";
+export const SIDEBAR_HIDDEN = "agent-usage.sidebarHidden";
+// Sidebar display. On unless literal false: Copilot Chat and Completions, and the forecast footer.
+export const SIDEBAR_COPILOT_FREE = "agent-usage.sidebarCopilotFree";
+export const SIDEBAR_FORECAST = "agent-usage.sidebarForecast";
+export const HIDE_CODEX_EMAILS = "agent-usage.hideCodexEmails";
+// What a menu of the tab bar asks for ({ acct, name, at } with a terminal, or a space and argv), and the
+// change `tabs-names` runs for it ({ terminal, at }, codex-request.js): a menu's own work ends as it closes.
+// **Use this account** sets the second one too while it runs, with `ms`, how long it can take.
+export const CODEX_REQUEST = "agent-usage.codexRequest";
+export const CODEX_BUSY = "agent-usage.codexBusy";
+export const CODEX_WAIT = "Codex is changing accounts. Wait a moment, then try again.";
+// Nothing else may change the login until that Codex has read it. Shared state is kept on disk, so a mark
+// left by a Herdr that quit meanwhile ends by itself, after the longest a change can take.
+export const codexBusy = (shared, now = Date.now()) =>
+  now - (shared(CODEX_BUSY)?.at ?? 0) < (shared(CODEX_BUSY)?.ms ?? 100_000) || now - (shared(CODEX_REQUEST)?.at ?? 0) < 15_000;
+// Marks a change of the login of at most `ms`. → ends the mark, if it is still this one
+export function markCodexBusy(shared, setShared, ms) {
+  const at = Date.now();
+  setShared(CODEX_BUSY, { terminal: null, at, ms });
+  return () => { if (shared(CODEX_BUSY)?.at === at) setShared(CODEX_BUSY, null); };
+}
 const codexEnabled = shared => shared(CODEX_QUOTA_NETWORK) === true && agentOn(shared, "codex");
 // The owner's names for accounts, by account key (accountReader()).
 const NAME_MOST = 24;
@@ -51,7 +73,27 @@ export function quotaPrefs(shared) {
     links: shared(QUOTA_LINKS) ?? {},
     names: readNames(shared),
     masked: shared("names.hidden") === true,
+    // No saved choice: the signed-in Codex row is primary. Documented in docs/usage.md.
+    codexPrimary: typeof shared(CODEX_PRIMARY) === "string" ? shared(CODEX_PRIMARY) : "codex",
+    sidebarHidden: shared(SIDEBAR_HIDDEN) ?? {},
+    sidebarCopilotFree: shared(SIDEBAR_COPILOT_FREE) !== false,
+    sidebarForecast: shared(SIDEBAR_FORECAST) !== false,
   };
+}
+
+export const codexAccountRow = (id) => id === "codex" || (typeof id === "string" && id.startsWith("q:codex:"));
+
+// Codex's other short windows count too (`shorts` of the poll, `primary` and `secondary` of a
+// collection): they are drawn in its row.
+export const hasReading = r => [r, r?.week, r?.fiveHour, r?.primary, r?.secondary, ...(r?.shorts ?? [])].some(w => w?.pct != null);
+
+// An absent or empty native Codex reading takes the local login as an identity-only stand-in so
+// the signed-in saved account joins the built-in Codex row. One that names its account keeps it, with
+// the history that comes along, and an existing anonymous reading stays anonymous: a reading is
+// never named for another account.
+export function withCodexLogin(codex, loginAcct) {
+  if (typeof loginAcct !== "string" || !loginAcct) return codex;
+  return hasAcct(codex) || hasReading(codex) ? codex : { ...codex, acct: loginAcct };
 }
 
 // File source slugs are lower case. Keep CLI identities outside that namespace.
@@ -114,9 +156,6 @@ export function linkTargets(q, quotas, links) {
 
 const OWN_ROWS = ["claude", "codex"];
 const hasAcct = q => typeof q?.acct === "string" && q.acct !== "";
-// Codex's other short windows count too (`shorts` of the poll, `primary` and `secondary` of a
-// collection): they are drawn in its row.
-const hasReading = r => [r, r?.week, r?.fiveHour, r?.primary, r?.secondary, ...(r?.shorts ?? [])].some(w => w?.pct != null);
 const ownAccounts = native => OWN_ROWS.filter(p => hasAcct(native?.[p])).map(p => ({ provider: p, acct: native[p].acct, plan: native[p].plan }));
 
 // What a reading is of: { key }, or null when it names neither a plan nor an account, or an
@@ -173,6 +212,37 @@ export function rowNames(native, quotas, prefs, groups) {
   for (const [id, { own, short }] of shown) shown.set(id, used.get(short) > 1 ? subscriptionName(id, prefs.masked, own) : short);
   return shown;
 }
+
+// Primary and Hide in sidebar belong to an account, and an account's row changes when the login does:
+// they are saved as `acct:<digest>`, or as the row's id while its account is unknown. A row id saved
+// for a source that names its account stands for that account.
+export const codexKey = (id, acct) => acct ? "acct:" + acct : id;
+const isCodexKey = (key, id, acct, quotas) => {
+  const of = key.startsWith("acct:") ? key.slice(5) : quotas.find(q => quotaId(q) === key)?.acct;
+  return of && acct ? of === acct : key === id;
+};
+export const sidebarHides = (hidden, id, acct, quotas) =>
+  Object.keys(hidden ?? {}).some(key => hidden[key] === true && isCodexKey(key, id, acct, quotas));
+export function withSidebarHidden(hidden, id, acct, quotas, hide) {
+  const rest = Object.entries(hidden ?? {}).filter(([key]) => !isCodexKey(key, id, acct, quotas));
+  return Object.fromEntries(hide ? [...rest, [codexKey(id, acct), true]] : rest);
+}
+// The row of the saved Primary among `rows` ([id, acct]), else the signed-in one: the account can be gone.
+export const primaryRow = (key, rows, quotas) =>
+  rows.find(([id, acct]) => isCodexKey(key, id, acct, quotas))?.[0] ?? "codex";
+// The account of each Codex row that names one, by row id. Online readings have rows too.
+export function codexRowAccts(codex, quotas, prefs) {
+  const all = [...quotas, ...(prefs?.codexSources ?? [])];
+  const rows = new Map(hasAcct(codex) ? [["codex", codex.acct]] : []), groups = sourceGroups({ codex }, all, prefs);
+  // A row's own account first, then one of a source the owner linked into it.
+  for (const own of [true, false]) for (const q of all) {
+    const { id } = groups.get(quotaId(q));
+    if (q.provider === "codex" && hasAcct(q) && !rows.has(id) && (!own || id === quotaId(q))) rows.set(id, q.acct);
+  }
+  return rows;
+}
+// Only the Codex Accounts Manager keeps a sign-in to switch to.
+export const canSwitchTo = (acct, quotas) => quotas.some(q => q.provider === "codex" && q.source === "vscode" && q.acct === acct);
 
 // The group of every source (quotaId → { id, how }), in the owner's order: a link that still
 // resolves wins ("link"), and a self-link keeps the source on its own ("self"). Else a source
@@ -421,7 +491,11 @@ export function subscriptionReadings(native, quotas = [], prefs = {}, now = Date
   const out = [];
   for (const [id, rows] of groups) {
     if (!prefs.showHidden && hidden[id] === true) continue;
-    const name = id.startsWith("agy:") ? rows[0].label : names.get(id) ?? subscriptionName(id, masked);
+    const labeled = rows.find((r) => typeof r.label === "string" && r.label);
+    const name = id.startsWith("agy:") ? rows[0].label
+      : names.get(id) ?? (labeled && rows.every((r) => r.source)
+        ? (masked ? subscriptionName(id, true) : labeled.label)
+        : subscriptionName(id, masked));
     if (rows.length === 1 && !rows[0].source) {
       out.push({ ...rows[0], id, name });
       continue;
@@ -576,6 +650,11 @@ export function settingsSources(shared) {
   // A poll that found none on this computer says nothing about a connected machine's: the
   // collected one stays, as in the sidebar.
   for (const id of ["claude", "codex"]) if (poll[id] && poll[id + "At"] >= collectedAt(limits, id)) limits[id] = poll[id];
+  // Local Codex login identity stays separate from the displayed quota reading's account
+  // (which may belong to a connected machine).
+  if (poll.codexLoginAt != null && poll.codexLoginAt >= (limits.codexLoginAt ?? collectedAt(limits, "codex"))) {
+    limits.codexLogin = poll.codexLogin ?? null;
+  }
   const scanAt = limits.scanAt ?? limits.at ?? 0;
   if (poll.cacheAt > (limits.cacheAt ?? scanAt)) {
     // A changed or removed local cache supersedes that cache even if the

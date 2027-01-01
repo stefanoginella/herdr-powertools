@@ -1,7 +1,8 @@
 // Usage: will the agents' limits last, and what is eating them; then where the usage went over
 // 24 hours, 7 days, 30 days or everything on record; then the year. Opened as a dialog
 // (`mod.open {name: "agent-usage"}`, the palette's "Usage", Cmd+Shift+U). The same mod is the sidebar
-// widget (props `{ role: "side" }`, glance.js) and its limits dialog in Simple mode (compact.js).
+// widget (props `{ role: "side" }`, glance.js), its limits dialog in Simple mode (compact.js) and two
+// menus of the tab bar (tab-menus.js).
 // Tokens are the unit; dollars
 // are a side figure (Codex's an estimate, marked "≈").
 //
@@ -12,8 +13,8 @@
 //   relink()    which projects are open spaces: by the live folders of their panes only
 //   palette()   one color a project, the same everywhere on the page
 //   reading()   the verdict, the rulers (one per limit) and the limit in focus
-//   headline()  one forecast per weekly or monthly limit
-//   rulers(), ruler(): one budget ruler a limit, all alike
+//   headline()  one forecast per weekly or monthly limit, under the rulers
+//   rulers(), ruler(): one budget ruler a limit, all alike; 5 hours first, then week or month
 //   fit()       the layout for the dialog's size: charts side by side or tabbed, three lower
 //               columns or two, the year in one row or two, and the heights
 //   charts()    one column per limit (Claude, Codex, then Copilot's month), or one with a switch
@@ -42,19 +43,20 @@ import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { layoutOptions, notify, exec, readTextFile, writeTextFile, home, appHome, checking, machines, spaces, panes, agents, theme, settings, shared, setShared, run, props, nextCommand, openOverlay, closeOverlay, window as app } from "herdr";
 import { prepare, importedViews, onlineViews, windowDigest, digestRows, weekView, rangeView, yearView, burning, tokens, weekSpan, weekSlots, RANGES, WEEKDAYS, MONTHS, SCRATCH_KEY, EVAL_BOX, YEAR_WEEKS, COLORS, TOP, shiftDay } from "./reduce.js";
 import { HOUR_MS, localMidnight, nextLocalMidnight, chartForecast, WEEK_MS } from "./pace.js";
-import { verdict, limitBlock, paceWords, levelColor, dayWord, clock, dur, dryAt, byDanger, widgetRows, shortWhen as whenShort } from "./limits.js";
+import { verdict, limitBlock, paceWords, levelColor, day, clock, stamp, zone, idleFive, dur, dryAt, byDanger, widgetRows } from "./limits.js";
 import * as C from "./controls.js";
 import { agentIcon } from "./usage-icon.js";
 import Glance, { publishLimits, DASHBOARD_LIMITS } from "./glance.js";
 import * as alias from "./alias.js";
-import { collectorPath, runLocal } from "./local-run.js";
+import { collectorPath, runLocal, runLocalScript } from "./local-run.js";
 import { prepareRemote, runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
 import { AGENTS as AGENT_LIST, AGENT_IDS, QUOTA_AGENT_IDS, agentOf, agentsOn, COLLECT_DEVCONTAINERS, onlineSupport } from "./usage-agents.js";
-import { beginCheck, beginClaudeCheck, beginCodexCheck, codexFiveHour, hostName, quotaPrefs, quotaFlags, subscriptionName, rowNames, collectionKey, linkedViewAt, visibleAgy, POLL_SOURCES } from "./subscriptions.js";
+import { beginCheck, beginClaudeCheck, beginCodexCheck, codexFiveHour, hasReading, hostName, quotaPrefs, quotaFlags, quotaId, subscriptionName, rowNames, collectionKey, linkedViewAt, visibleAgy, POLL_SOURCES, CODEX_PRIMARY, SIDEBAR_HIDDEN, HIDE_CODEX_EMAILS, codexAccountRow, withCodexLogin, codexKey, sidebarHides, withSidebarHidden, primaryRow, canSwitchTo, codexRowAccts, codexBusy, markCodexBusy, CODEX_WAIT } from "./subscriptions.js";
 import { simpleMode, modeRevision } from "./usage-mode.js";
 import { compactView } from "./compact.js";
 import UsageSettings from "./settings.js";
+import { TabMenu, NewTabMenu } from "./tab-menus.js";
 
 const currentKey = enabled => collectionKey(enabled, quotaPrefs(shared));
 // Imported views without Codex's: the built-in row's and every Codex file's (codexViewsOf()).
@@ -63,7 +65,12 @@ const withoutCodex = views => Object.fromEntries(Object.entries(views ?? {}).fil
 // sources are of the visibility they were made under (the snapshot's `hidden`).
 const cliKey = prefs => JSON.stringify([prefs.claudeSources, prefs.codexSources, prefs.hidden]);
 const sameHidden = (snap, prefs) => JSON.stringify(snap?.hidden ?? {}) === JSON.stringify(prefs.hidden);
-const displayName = (id, view) => view?.label ?? AGENTS[id] ?? subscriptionName(id, shared("names.hidden") === true);
+const displayName = (id, view) => {
+  const hidden = shared("names.hidden") === true;
+  if (id.startsWith("agy:")) return view?.label ?? AGENTS[id] ?? subscriptionName(id, hidden);
+  if (hidden && !view?.ownLabel) return AGENTS[id] ?? subscriptionName(id, true);
+  return view?.label ?? AGENTS[id] ?? subscriptionName(id, hidden);
+};
 const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
 const SNAPSHOT_V = 6;
 const collectDevcontainers = () => shared(COLLECT_DEVCONTAINERS) !== false;
@@ -109,7 +116,9 @@ const HEAD_H = 44;
 const HEADLINE_H = 64, STACKED_HEADLINE_H = 112, STACKED_NOTE_H = 52, HEADLINE_ROOM = 30;
 // A ruler: its name row, the bar, the ruler under it; the space between two.
 const NAME_H = 24, BAR_H = 20, TICKS_H = 14, RULER_GAP = 8;
-// An agent's windows share a row two by two while each ruler has PAIR_MIN px.
+// Short limits come first, then the week or month. A section heading sits above each group.
+const SECTION_H = 29, FORECAST_CAPTION_H = 29, CODEX_CONTROLS_H = 22;
+// Limits of the same length share a row two by two while each ruler has PAIR_MIN px.
 const PAIR_GAP = 36, PAIR_MIN = 520;
 const RULER_H = NAME_H + 3 + BAR_H + 3 + TICKS_H;
 // The chart row: a chart's least and most height, the gap between two charts, a chart's title.
@@ -148,7 +157,8 @@ const CHILD = 17;
 
 const short = (ms) => WEEKDAYS[new Date(ms).getDay()].slice(0, 3);
 const date = (ms) => { const t = new Date(ms); return `${t.getDate()} ${MONTHS[t.getMonth()]}`; };
-const when = (ms, now) => `${dayWord(ms, now)} ${clock(ms)}`;
+// A day under a ruler or the chart: "Fri 26-11-27" where `room` px allow, else "Fri".
+const dayTick = (ms, room, size) => { const full = `${short(ms)} ${day(ms)}`; return room >= textW(full, size) + 8 ? full : short(ms); };
 // The month a Copilot month that resets at `resets` was: "Nov 2026" (it resets on the 1st, UTC).
 const monthOf = (resets) => { const t = new Date(resets - 86_400_000); return `${MONTHS[t.getMonth()]} ${t.getFullYear()}`; };
 function ago(ms, now) {
@@ -156,7 +166,7 @@ function ago(ms, now) {
   if (m < 1) return "just now";
   if (m < 60) return `${m} min ago`;
   if (m < 24 * 60) return `${Math.floor(m / 60)} h ago`;
-  return `on ${dayWord(ms, now)} ${clock(ms)}`;
+  return `on ${stamp(ms)}`;
 }
 // How much sooner than due a week reset: "18 h", from two days "4 days".
 const early = (ms) => (ms < 48 * 3_600_000 ? `${Math.max(1, Math.round(ms / 3_600_000))} h` : `${Math.round(ms / 86_400_000)} days`);
@@ -420,6 +430,11 @@ export default class Usage extends View {
       this.preferences.init(p, cx);
       return;
     }
+    if (role === "tab" || role === "new-tab") {
+      this.menu = role === "tab" ? new TabMenu() : new NewTabMenu();
+      this.menu.init(p, cx);
+      return;
+    }
     if (role === "side") {
       sidebar = this.glance = new Glance();
       this.glance.init(cx, role, {
@@ -470,7 +485,7 @@ export default class Usage extends View {
     this.yearScroll.scroll_to_item(1);
     this.range = "week";
     this.filter = null;
-    this.focus = null;      // the weekly limit the chart shows: "claude", "codex", or null (the one most in danger)
+    this.focus = null;      // unset until a chart is chosen; focused() then follows Primary
     this.snap = null;       // what is shown: see collect()
     this.data = null;       // the rows of the last collection, for filters; never drawn
     this.cache = new Map(); // `${range}|${filter}` → rangeView, for this.data
@@ -743,8 +758,8 @@ export default class Usage extends View {
     // the saved session reading, and the rows that split a linked reading
     // from those the snapshot kept. Never restore an old combined account.
     const w = snap.weeks.codex;
-    const codex = this.data?.codex ?? (snap.codex && { ...snap.codex, weeks: w?.earlier, acct: snap.acct?.codex,
-      week: w?.end ? { pct: w.pct, resets: w.end, samples: w.samples, trail: w.readings, restarts: w.restarts } : null });
+    const codex = withCodexLogin(this.data?.codex ?? (snap.codex && { ...snap.codex, weeks: w?.earlier, acct: snap.acct?.codex,
+      week: w?.end ? { pct: w.pct, resets: w.end, samples: w.samples, trail: w.readings, restarts: w.restarts } : null }), snap.codexLogin);
     const rows = this.data?.rows ?? digestRows(snap.codexRows, "codex");
     Object.assign(this.cliViews, this.codexViewsOf(codex, rows, snap.quotas ?? [], prefs, now, snap.at));
   }
@@ -773,7 +788,8 @@ export default class Usage extends View {
       if (!this.snap) return;
       const live = quotaPrefs(shared);
       if (this.data && !sameHidden(this.snap, live)) {
-        this.snap = { ...this.snap, hidden: live.hidden, imports: importedViews(this.data, this.snap.quotas ?? [], live, this.snap.at) };
+        const dataWithLogin = { ...this.data, codex: withCodexLogin(this.data.codex, this.snap.codexLogin) };
+        this.snap = { ...this.snap, hidden: live.hidden, imports: importedViews(dataWithLogin, this.snap.quotas ?? [], live, this.snap.at) };
       }
       this.buildOnlineViews(this.snap, live);
       this.version++;
@@ -807,7 +823,9 @@ export default class Usage extends View {
       } else weeks[id] = weekView(data, now, id);
     }
     const quotas = docs[0].doc.quotas ?? [];
-    const imports = importedViews(data, quotas, prefs, now);
+    const localCodexLogin = typeof docs[0].doc.codexLogin?.acct === "string" ? docs[0].doc.codexLogin.acct : null;
+    const codexWithLogin = withCodexLogin(data.codex, localCodexLogin);
+    const imports = importedViews({ ...data, codex: codexWithLogin }, quotas, prefs, now);
     const online = prefs.copilotOnline && on.includes("copilot")
       ? docs.filter(({ doc }) => doc.limits?.copilotOnline)
         .map(({ doc, machine }) => ({ ...doc.limits.copilotOnline, machine })) : [];
@@ -827,7 +845,7 @@ export default class Usage extends View {
     const linksCodex = on.includes("codex") && (Object.values(prefs.links).includes("codex") ||
       (Boolean(acct) || !ownReading) && (prefs.codexOnline || quotas.some(codexFile)));
     const codexRows = linksCodex ? windowDigest(data.rows, "codex", now) : null;
-    const codexViews = this.codexViewsOf(data.codex, data.rows, quotas, quotaPrefs(shared), now);
+    const codexViews = this.codexViewsOf(codexWithLogin, data.rows, quotas, quotaPrefs(shared), now);
     const linked = { ...(quotaPrefs(shared).codexSources.length ? withoutCodex(imports) : imports), ...codexViews, ...accounts };
     const drawn = dashboardWeeks(weeks, prefs.online);
     for (const [id, w] of Object.entries(linked)) if (w.split && on.includes(id)) drawn[id] = w;
@@ -866,6 +884,9 @@ export default class Usage extends View {
       quotas, quotasAt: docs[0].doc.quotasAt, imports, hidden: prefs.hidden, online, scanAt: t0, cacheAt: docs[0].doc.cacheAt, accounts, links: prefs.links, claudeInstalled: docs[0].doc.claudeInstalled === true,
       // The built-in rows' account digests, for the widget and for Codex's online readings to merge by.
       acct: { claude: data.claude?.acct, codex: acct, ...(data.claude?.plan && { claudePlan: data.claude.plan }) },
+      // Local Codex login digest stays separate from the selected quota reading's account (which may be remote).
+      // `codexLoginAt`: when this computer was read, which can be long before a slow machine ends the collection.
+      codexLogin: localCodexLogin, codexLoginAt: docs[0].doc.at ?? t0,
       codex: lx ? { at: lx.at, plan: lx.plan ?? null, primary: lx.primary ?? null, secondary: lx.secondary ?? null } : null,
       ...(codexRows && { codexRows }),
       ranges, year, projects, machines: status,
@@ -1059,6 +1080,16 @@ export default class Usage extends View {
   // project has the same one here as its space has in the sidebar.
   hidden() { return shared("names.hidden") === true; }
   flipNames() { setShared("names.hidden", !this.hidden()); }
+  // Codex emails stay visible until this toggle hides them. Hide names conceals them too.
+  emailsHidden() { return this.hidden() || shared(HIDE_CODEX_EMAILS) === true; }
+  flipEmails() { setShared(HIDE_CODEX_EMAILS, shared(HIDE_CODEX_EMAILS) !== true); }
+  codexEmail(id) {
+    if (!codexAccountRow(id) || this.emailsHidden()) return null;
+    const acct = this.codexRowAcct(id);
+    if (!acct) return null;
+    const quota = (this.snap?.quotas ?? []).find((item) => item?.provider === "codex" && item.acct === acct && typeof item.email === "string" && item.email.includes("@"));
+    return quota?.email ?? null;
+  }
   name(key) {
     if (key === SCRATCH_KEY) return "Other folders";
     // A kept filter's project can be missing from a preview: it keeps the name it was chosen by.
@@ -1142,6 +1173,7 @@ export default class Usage extends View {
     // runs before this, so draw() takes its command while a filter is on.
     if (e.key === "escape") {
       cx.stop_propagation();
+      if (this.switchAsk) { this.switchAsk = null; cx.notify(); return; }
       if (this.filter) { this.toggle(null, cx); return; }
       if (this.overlay) closeOverlay(this.overlay);
       return;
@@ -1171,6 +1203,17 @@ export default class Usage extends View {
     for (const id of Object.keys(weeks)) {
       if (id === "mistral" && !prefs.mistralOnline) { delete weeks[id]; continue; }
       weeks[id] = linkedViewAt(weeks[id], wallTime);
+      if (!id.startsWith("agy:") && weeks[id]?.label) {
+        if (prefs.masked) {
+          const { label: _raw, ownLabel: _own, ...rest } = weeks[id];
+          weeks[id] = rest;
+        } else {
+          const q = (s?.quotas ?? []).find((item) => quotaId(item) === id);
+          if (q?.label && weeks[id].label === subscriptionName(id, true)) {
+            weeks[id] = { ...weeks[id], label: q.label };
+          }
+        }
+      }
     }
     // The owner's names for the accounts, as the sidebar shows them. An expired week or a
     // five-hour window alone is still a reading: it keeps the row from taking a source's account
@@ -1180,12 +1223,12 @@ export default class Usage extends View {
       return { acct: s?.acct?.[id], week: { pct }, fiveHour: w?.fiveHour };
     };
     const native = { claude: { ...own("claude"), plan: s?.acct?.claudePlan },
-      codex: { ...own("codex"), primary: s?.codex?.primary, secondary: s?.codex?.secondary } };
+      codex: withCodexLogin({ ...own("codex"), primary: s?.codex?.primary, secondary: s?.codex?.secondary }, s?.codexLogin) };
     for (const [id, label] of rowNames(native, [...(s?.quotas ?? []), ...prefs.codexSources], prefs)) {
       // The online check names no account, so its view in Claude's row takes no name. A file can be
       // that row's account while its view is missing: a restored snapshot keeps the imports as they
       // were grouped, so a source shown again since joins the row only after a scan.
-      if (weeks[id] && !(id === "claude" && cli?.claude)) weeks[id] = { ...weeks[id], label };
+      if (weeks[id] && !(id === "claude" && cli?.claude)) weeks[id] = { ...weeks[id], label, ownLabel: true };
     }
     const ids = Object.keys(weeks);
     const lx = weeks.codex ? s?.codex : null;
@@ -1264,12 +1307,24 @@ export default class Usage extends View {
       if (b) rulers.push({ id: `codex-${x.windowMinutes}`, agent: "codex", week: false, name: `${displayName("codex", weeks.codex)} ${x.windowMinutes === 300 ? "5 hours" : dur(x.windowMinutes * 60_000)}`, plan: null, block: b, windowMs: x.windowMinutes * 60_000 });
     }
     const visible = id => prefs.hidden[id.startsWith("agy:") ? "agy" : id] !== true;
+    // Claude and a Codex account keep their five-hour row while no window runs (idleFive()), so that every
+    // account has one. The next window starts with the next reply. With no other limit left, the account
+    // waits for a reading.
+    for (const agent of ids) {
+      const five = 5 * HOUR_MS;
+      if ((!codexAccountRow(agent) && agent !== "claude") || !(resets.get(agent) > wallTime) || rulers.some(r => r.agent === agent && r.windowMs === five)) continue;
+      const week = weeks[agent]?.end > wallTime;
+      const idle = [weeks[agent]?.fiveHour, ...(agent === "codex" ? slots.filter(x => x?.windowMinutes === 300) : [])]
+        .filter(w => idleFive(agent, w, week, wallTime));
+      const ended = Math.max(0, ...idle.map(w => w?.resets ?? 0)) || null;
+      if (idle.length) rulers.push({ id: `${agent}-short`, agent, week: false, name: `${displayName(agent, weeks[agent])} 5 hours`, plan: null, block: { pct: 0, level: "ok" }, idle: true, ended, windowMs: five });
+    }
     const displayed = rulers.filter(r => visible(r.agent));
     const waiting = ids.filter(id => visible(id) && resets.get(id) <= wallTime);
     const allHidden = !displayed.length && !waiting.length && resets.size > 0;
     for (const id of ids) if (!visible(id)) delete weeks[id];
     const worst = byDanger(displayed.filter(r => r.week))[0]?.agent ?? Object.keys(weeks)[0] ?? "claude";
-    this.memo = { key, expires, verdicts: verdicts.filter(v => visible(v.agent)), rulers: displayed, waiting, worst, weeks, allHidden };
+    this.memo = { key, expires, verdicts: verdicts.filter(v => visible(v.agent)), rulers: displayed, waiting, worst, weeks, allHidden, codex: native.codex };
     return this.memo;
   }
 
@@ -1278,7 +1333,142 @@ export default class Usage extends View {
     const w = this.reading().weeks;
     if (this.focus === "agy") return this.weekly().find(id => id.startsWith("agy:")) ?? this.reading().worst;
     if (this.focus && w[this.focus] && this.weekly().includes(this.focus)) return this.focus;
+    const primary = this.primaryCodex();
+    if (w[primary] && this.weekly().includes(primary)) return primary;
     return this.reading().worst;
+  }
+
+  // The row of the account marked Primary: a switch can move the account to another row. Only a row that
+  // is drawn: a source merged or linked into another one has none, nor has Codex itself without a reading.
+  primaryCodex() {
+    const quotas = this.snap?.quotas ?? [], prefs = quotaPrefs(shared), { weeks, codex } = this.reading();
+    const accts = codexRowAccts(codex, quotas, prefs), ids = Object.keys(weeks).filter(codexAccountRow);
+    return primaryRow(prefs.codexPrimary, ids.map((id) => [id, this.codexRowAcct(id) ?? (id === "codex" ? null : accts.get(id))]), quotas);
+  }
+
+  setCodexPrimary(id) {
+    if (!codexAccountRow(id)) return;
+    setShared(CODEX_PRIMARY, codexKey(id, this.codexRowAcct(id)));
+    this.focus = id;
+  }
+
+  showInSidebar(id) {
+    setShared(SIDEBAR_HIDDEN, withSidebarHidden(shared(SIDEBAR_HIDDEN), id, this.codexRowAcct(id), this.snap?.quotas ?? [], false));
+  }
+
+  // Local Codex login digest on this computer, kept separate from the selected reading's account
+  // (which may belong to a connected machine) so switching and "Signed in" stay accurate.
+  localCodexLogin() {
+    let bestAt = -1, bestAcct = null;
+    if (this.snap && this.snap.codexLogin !== undefined) {
+      bestAt = this.snap.codexLoginAt ?? this.snap.at ?? 0;
+      bestAcct = typeof this.snap.codexLogin === "string" && this.snap.codexLogin ? this.snap.codexLogin : null;
+    }
+    const poll = shared(POLL_SOURCES);
+    if (poll?.codexLoginAt != null && poll.codexLoginAt >= bestAt) {
+      bestAt = poll.codexLoginAt;
+      bestAcct = typeof poll.codexLogin === "string" && poll.codexLogin ? poll.codexLogin : null;
+    }
+    if (this.switchedCodex && this.switchedCodex.at >= bestAt) {
+      bestAcct = this.switchedCodex.acct;
+    }
+    return bestAcct;
+  }
+
+  // The digest of a Codex row. The built-in row keeps its reading's account (or merged saved
+  // account when there is no native reading); saved-account rows keep theirs.
+  codexRowAcct(id) {
+    if (id === "codex") {
+      if (typeof this.snap?.acct?.codex === "string" && this.snap.acct.codex) return this.snap.acct.codex;
+      const fromWeek = this.reading().weeks.codex?.acct;
+      if (typeof fromWeek === "string" && fromWeek) return fromWeek;
+      // A reading of an unknown account stays unnamed.
+      const { codex, weeks } = this.snap ?? {};
+      if (hasReading({ week: weeks?.codex, primary: codex?.primary, secondary: codex?.secondary })) return null;
+      const saved = (this.snap?.quotas ?? []).filter((item) => item?.provider === "codex" && typeof item.acct === "string" && item.acct);
+      const local = this.localCodexLogin();
+      if (local && saved.some((item) => item.acct === local)) return local;
+      const unique = new Set(saved.map((item) => item.acct));
+      if (unique.size === 1) return [...unique][0];
+      return local;
+    }
+    const quota = (this.snap?.quotas ?? []).find((item) => quotaId(item) === id);
+    return typeof quota?.acct === "string" && quota.acct ? quota.acct : null;
+  }
+
+  signedInCodex(id) {
+    const acct = this.codexRowAcct(id), login = this.localCodexLogin();
+    return Boolean(acct && login && acct === login);
+  }
+
+  // One click switches the local Codex login to that saved account.
+  async useCodexAccount(id, cx) {
+    if (checking() || !codexAccountRow(id) || this.signedInCodex(id) || this.switchBusy) return;
+    const acct = this.codexRowAcct(id);
+    if (!acct) { this.switchError = "That Codex account has no saved sign-in."; cx.notify(); return; }
+    if (codexBusy(shared)) { this.switchError = CODEX_WAIT; cx.notify(); return; }
+    this.switchBusy = id;
+    const free = markCodexBusy(shared, setShared, 20_000); // longer than the helper may take
+    this.switchAsk = null;
+    this.switchError = null;
+    cx.notify();
+    try {
+      const result = await runLocalScript("codex-switch.mjs", ["--acct", acct], 15000);
+      let doc = null;
+      try { doc = JSON.parse(result.stdout || ""); } catch { doc = null; }
+      if (result.code !== 0 || doc?.ok !== true) throw new Error(typeof doc?.error === "string" ? doc.error : "Could not switch the Codex account.");
+      // Update separate local login state without reassigning the previous account's readings.
+      const at = Date.now();
+      this.switchedCodex = { acct, at };
+      setShared(POLL_SOURCES, { ...shared(POLL_SOURCES), codexLogin: acct, codexLoginAt: at, codexSwitchAt: at });
+      this.switchNote = "Codex now uses this account. Restart open Codex sessions.";
+      // A collection under way can have read the login before the switch: collect again after it.
+      cx.spawn(async (cx) => {
+        while (this.busy && this.active()) await cx.sleep(500);
+        await this.collect(cx);
+      });
+    } catch (error) {
+      this.switchError = String(error?.message ?? error);
+    } finally {
+      free();
+      this.switchBusy = null;
+      cx.notify();
+    }
+  }
+
+  hideFromSidebar(id) {
+    if (!codexAccountRow(id)) return;
+    setShared(SIDEBAR_HIDDEN, withSidebarHidden(shared(SIDEBAR_HIDDEN), id, this.codexRowAcct(id), this.snap?.quotas ?? [], true));
+  }
+
+  codexAccountControls(t, id) {
+    if (!codexAccountRow(id)) return null;
+    const prefs = quotaPrefs(shared);
+    const acct = this.codexRowAcct(id), quotas = this.snap?.quotas ?? [];
+    const primary = this.primaryCodex() === id;
+    const hidden = sidebarHides(prefs.sidebarHidden, id, acct, quotas);
+    const chip = (key, label, action, on = false) => C.control(t, key, (cx) => { cx.stop_propagation(); action(cx); }, {
+      name: label, hover: (st) => st.bg(t.hover).text_color(t.foreground),
+    }).flex_none().px(6).py(1).rounded(4).text_size(11).cursor_pointer()
+      .text_color(on ? t.foreground : t.muted).bg(on ? t.raised : "#00000000")
+      .child(label);
+    const signedIn = this.signedInCodex(id);
+    const switching = this.switchBusy === id;
+    const switchLabel = signedIn ? "Signed in" : switching ? "Switching…" : "Use this account";
+    return h_flex().flex_none().gap(6).items_center()
+      .when(signedIn || Boolean(acct && canSwitchTo(acct, quotas)), (el) => el.child(chip(`usage-switch-${id}`, switchLabel, (cx) => {
+        if (!signedIn && !switching) cx.spawn(async (cx) => this.useCodexAccount(id, cx));
+      }, signedIn).tooltip(signedIn ? "Codex is signed in to this account" : "Make this the Codex account on this computer")))
+      .child(chip(`usage-primary-${id}`, primary ? "Primary" : "Set primary", () => this.setCodexPrimary(id), primary))
+      .child(chip(`usage-sidebar-${id}`, hidden ? "Show in sidebar" : "Hide in sidebar",
+        () => hidden ? this.showInSidebar(id) : this.hideFromSidebar(id), hidden));
+  }
+
+  // The ruler of a Codex account that has its controls: its week, or its first one without a week.
+  hasAccountControls(r) {
+    if (!codexAccountRow(r.agent)) return false;
+    const own = this.reading().rulers.filter((x) => x.agent === r.agent);
+    return r === (own.find((x) => x.week) ?? own[0]);
   }
 
   // How old Claude's reading is (or another agent's), in ms (null without one).
@@ -1324,6 +1514,8 @@ export default class Usage extends View {
     el.child(C.tool(t, "usage-settings-button", "Settings…", () => this.openSettings(), { icon: C.chrome("settings"), tip: "Agent Usage settings" }));
     const hidden = this.hidden(), names = hidden ? "Show names" : "Hide names";
     el.child(C.tool(t, "usage-names", names, () => this.flipNames(), { on: hidden, tip: names + " (H)", name: "Hide names" }));
+    const emailsOff = shared(HIDE_CODEX_EMAILS) === true, emails = emailsOff ? "Show emails" : "Hide emails";
+    el.child(C.tool(t, "usage-emails", emails, () => this.flipEmails(), { on: emailsOff || hidden, tip: emails, name: "Hide emails" }));
     const progress = this.waiting ? `waiting for ${this.waiting} ${this.waiting === 1 ? "machine" : "machines"}…` : "";
     const age = s ? `updated ${ago(s.at, now)}` : this.busy ? "reading…" : "";
     el.child(div().text_size(LABEL).text_color(t.muted).child(this.partial ? `Partial · ${progress || "updating…"}` : progress || age))
@@ -1339,9 +1531,11 @@ export default class Usage extends View {
   // ---------------------------------------------------------------- the verdict
 
   headline(t, lay) {
-    const notes = this.reading().verdicts;
-    const row = (lay.stackNotes ? v_flex() : h_flex()).flex_none().min_h(lay.headlineH)
-      .px(PAD).pt(6).pb(10).gap(lay.stackNotes ? 8 : CHART_GAP)
+    const rank = new Map();
+    for (const r of this.orderedRulers().longer) if (!rank.has(r.agent)) rank.set(r.agent, rank.size);
+    const notes = this.reading().verdicts.slice().sort((a, b) => (rank.get(a.agent) ?? 99) - (rank.get(b.agent) ?? 99));
+    const row = (lay.stackNotes ? v_flex() : h_flex()).flex_none().min_h(Math.max(0, lay.headlineH - FORECAST_CAPTION_H))
+      .px(PAD).pt(2).pb(12).gap(lay.stackNotes ? 8 : CHART_GAP)
       // Side by side their second lines wrap differently: top-aligned, the titles stay level.
       .when(!lay.stackNotes, (d) => d.items_start());
     // One size for every forecast: the largest that keeps the longest on one line in its column,
@@ -1361,7 +1555,9 @@ export default class Usage extends View {
           .when(Boolean(v.two), (d) => d.child(div().text_size(BODY).text_color(stale ? t.dim : t.muted).child(v.two))));
       return lay.stackNotes ? note : note.flex_1();
     };
-    return row.children(notes.map(draw));
+    return v_flex().flex_none()
+      .child(div().px(PAD).h(FORECAST_CAPTION_H).flex_none().child(div().px(2).pb(8).text_size(BODY).font_semibold().text_color(t.muted).child("When they run dry")))
+      .child(row.children(notes.map(draw)));
   }
 
   // ---------------------------------------------------------------- the rulers
@@ -1381,36 +1577,104 @@ export default class Usage extends View {
     }
     const W = this.rulerW;
     const half = W ? (W - PAIR_GAP) / 2 : null;
-    this.rulerRows(W).forEach((row, i) => {
-      let line;
-      if (row.length === 1) line = v_flex().flex_none().child(this.ruler(t, row[0], W));
-      else {
-        // One reading's age is said once a row: Copilot Free's two balances come from one reading.
-        const said = (r) => (r.balance ? ago(r.balance.at, Date.now()) : null);
-        const once = said(row[0]) !== null && said(row[0]) === said(row[1]);
-        line = h_flex().flex_none().items_start()
-          .child(this.ruler(t, row[0], half))
-          .child(this.ruler(t, row[1], half, once).ml(PAIR_GAP - 1)); // the border of its control
-      }
-      el.child(line.when(i > 0, (d) => d.mt(RULER_GAP)));
-    });
-    for (const agent of waiting) el.child(this.quotaRow(t, agent, "Awaiting reading"));
+    const paired = Boolean(half) && (half >= PAIR_MIN);
+    let drawn = 0;
+    for (const section of this.rulerSections(W)) {
+      el.child(h_flex().h(SECTION_H).flex_none().mt(drawn ? 8 : 2).px(2).pb(8).items_center().gap(10)
+        .child(div().flex_none().text_size(BODY).font_semibold().text_color(t.muted).child(section.title))
+        .child(div().flex_1().h(1).bg(t.border))
+        .when(!drawn, (d) => d.child(div().flex_none().text_size(LABEL).text_color(t.muted).child(`Local time, ${zone(Date.now())}`))));
+      section.rows.forEach((row, i) => {
+        const block = (r, width, quiet = false) => {
+          const col = v_flex().flex_none().child(this.ruler(t, r, width, quiet));
+          // Half-width Codex rows have no room for the account actions beside the percentage.
+          if (this.hasAccountControls(r)) col.child(this.codexAccountControls(t, r.agent).mt(4).h(CODEX_CONTROLS_H));
+          return col;
+        };
+        let line;
+        if (row.length === 1) line = block(row[0], paired ? half : W);
+        else {
+          // One reading's age is said once a row: Copilot Free's two balances come from one reading.
+          const said = (r) => (r.balance ? ago(r.balance.at, Date.now()) : null);
+          const once = said(row[0]) !== null && said(row[0]) === said(row[1]);
+          line = h_flex().flex_none().items_start()
+            .child(block(row[0], half))
+            .child(block(row[1], half, once).ml(PAIR_GAP - 1)); // the border of its control
+        }
+        el.child(line.when(i > 0 || drawn > 0, (d) => d.mt(RULER_GAP)));
+        drawn++;
+      });
+    }
+    for (const agent of waiting) {
+      el.child(this.quotaRow(t, agent, "Awaiting reading"));
+      if (codexAccountRow(agent)) el.child(this.codexAccountControls(t, agent).mt(4).h(CODEX_CONTROLS_H));
+    }
+    if (this.switchError) el.child(div().pt(6).text_size(BODY).text_color(t.ansi1).child(this.switchError));
+    else if (this.switchNote) el.child(div().pt(6).text_size(BODY).text_color(t.muted).child(this.switchNote));
     return el;
   }
 
-  // The rulers in rows: each agent's together, in the order of its first (a week, then its shorter
-  // window; Copilot Free's Chat, then Completions), two to a row while each has PAIR_MIN px.
-  rulerRows(W) {
-    const by = new Map();
-    for (const r of this.reading().rulers) {
-      if (!by.has(r.agent)) by.set(r.agent, []);
-      by.get(r.agent).push(r);
+  // Five-hour and other short limits first, then the week or month. Codex accounts stay together,
+  // as in the sidebar. Two rulers share a row while each has PAIR_MIN px.
+  shortLimit(r) {
+    return !r.week && !r.headline && !r.balance;
+  }
+
+  orderedRulers() {
+    const rulers = this.reading().rulers;
+    const agents = [];
+    for (const r of rulers) if (!agents.includes(r.agent)) agents.push(r.agent);
+    const first = agents.findIndex((id) => codexAccountRow(id));
+    if (first >= 0) {
+      const codex = agents.filter((id) => codexAccountRow(id));
+      const rest = agents.filter((id) => !codexAccountRow(id));
+      rest.splice(first, 0, ...codex);
+      agents.splice(0, agents.length, ...rest);
     }
+    const rank = new Map(agents.map((id, i) => [id, i]));
+    const byAgent = (a, b) => (rank.get(a.agent) ?? 99) - (rank.get(b.agent) ?? 99) || rulers.indexOf(a) - rulers.indexOf(b);
+    return {
+      shorts: rulers.filter((r) => this.shortLimit(r)).sort(byAgent),
+      longer: rulers.filter((r) => !this.shortLimit(r)).sort(byAgent),
+    };
+  }
+
+  // Pair two rulers on a row. Two Codex accounts stay on one row; Chat stays with Completions.
+  pairRulers(list, step) {
+    if (step !== 2) return list.map((r) => [r]);
+    const pair = (items) => {
+      const rows = [];
+      const together = (i) => Boolean(items[i]?.balance && items[i + 1]?.balance) && items[i].agent === items[i + 1].agent;
+      for (let i = 0; i < items.length;) {
+        const n = together(i + 1) && !together(i) ? 1 : 2;
+        rows.push(items.slice(i, i + n));
+        i += n;
+      }
+      return rows;
+    };
+    const first = list.findIndex((r) => codexAccountRow(r.agent));
+    const codex = list.filter((r) => codexAccountRow(r.agent));
+    if (first < 0 || new Set(codex.map((r) => r.agent)).size < 2) return pair(list);
+    const before = list.slice(0, first);
+    const after = list.slice(first).filter((r) => !codexAccountRow(r.agent));
+    // An odd leftover before Codex can take the next odd leftover after it, without splitting Chat from Completions.
+    if (before.length % 2 === 1 && after.length % 2 === 1 && !after[0].balance) before.push(after.shift());
+    return [...pair(before), ...pair(codex), ...pair(after)];
+  }
+
+  rulerSections(W) {
+    const { shorts, longer } = this.orderedRulers();
     const width = W ?? (this.dims?.width ?? 1280) - 2 * PAD;
     const step = (width - PAIR_GAP) / 2 >= PAIR_MIN ? 2 : 1;
-    const rows = [];
-    for (const list of by.values()) for (let i = 0; i < list.length; i += step) rows.push(list.slice(i, i + step));
-    return rows;
+    const onlyFive = shorts.every((r) => (r.windowMs ?? 5 * HOUR_MS) === 5 * HOUR_MS);
+    return [
+      shorts.length ? { title: onlyFive ? "5 hours" : "Short limits", rows: this.pairRulers(shorts, step) } : null,
+      longer.length ? { title: "Week and month", rows: this.pairRulers(longer, step) } : null,
+    ].filter(Boolean);
+  }
+
+  rulerRows(W) {
+    return this.rulerSections(W).flatMap((section) => section.rows);
   }
 
   quotaRow(t, agent, text, label = displayName(agent, this.reading().weeks[agent])) {
@@ -1418,10 +1682,29 @@ export default class Usage extends View {
       .child(agentIcon(agent, 15)).child(label).child(div().text_color(t.muted).child(text));
   }
 
+  // No five-hour window runs: nothing is used until the account's next reply starts one. `ended`: when the
+  // last one did, null when the reading doesn't say.
+  idleRuler(t, r, W) {
+    const email = this.codexEmail(r.agent), reset = r.ended ? `reset ${stamp(r.ended)}` : "not running", next = "starts with the next reply";
+    const row1 = h_flex().h(NAME_H).flex_none().gap(10).items_center().overflow_hidden().text_color(t.foreground)
+      .when(Boolean(W), (d) => d.w(W))
+      .child(h_flex().flex_none().gap(7).items_center().child(agentIcon(r.agent, 15))
+        .child(div().id(`quota-title-${r.id}`).max_w(Math.max(100, (W ?? 600) * 0.4)).truncate().tooltip(r.name).text_size(SECTION).font_semibold().whitespace_nowrap().child(r.name)));
+    if (email) row1.child(div().id(`usage-email-${r.id}`).min_w(0).truncate().text_size(BODY).text_color(t.muted).tooltip(email).child(email));
+    row1.child(div().flex_1())
+      .child(div().flex_none().whitespace_nowrap().font_family(MONO).text_size(FIGURE).font_semibold().child("0%"))
+      .child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(t.muted).child(reset));
+    const el = this.rowControl(t, `usage-ruler-${r.id}`, [r.name, "0%", reset, next].join(", "), () => { this.focus = r.agent; })
+      .flex_col().items_stretch().m(-1).rounded(4).child(row1);
+    const bar = h_flex().mt(3).h(BAR_H).flex_none().rounded(4).bg(t.hover).px(6).items_center().text_size(LABEL).text_color(t.muted).child(next);
+    return el.child(W ? bar.w(W) : bar).child(div().h(3 + TICKS_H).flex_none());
+  }
+
   // One limit: its name and where it stands; the bar (what each project ate, what this pace will
   // burn, what is spare, and today's even pace); the ruler of its days. W is its width; `quiet`
   // leaves out how old its reading is, when the ruler beside it says it.
   ruler(t, r, W, quiet = false) {
+    if (r.idle) return this.idleRuler(t, r, W);
     const b = r.block;
     const now = r.forecastAt ?? this.snap.at;
     // Claude's and Copilot's readings are not their own use's: old ones say so, and Copilot's
@@ -1444,8 +1727,10 @@ export default class Usage extends View {
       .when(Boolean(W), (d) => d.w(W))
       .child(h_flex().flex_none().gap(7).items_center().child(agentIcon(r.agent, 15)).child(div().text_size(SECTION).font_semibold().whitespace_nowrap()
         .when(Boolean(source), el => el.id(`quota-title-${r.id}`).max_w(Math.max(100, (W ?? 600) * 0.32)).truncate().tooltip(r.name)).child(r.name)))
-      .when(Boolean(r.plan), (d) => d.child(div().id(`usage-plan-${r.id}`).min_w(0).truncate().text_size(BODY).text_color(t.muted).tooltip(r.plan).child(r.plan)))
-      .child(div().flex_1());
+      .when(Boolean(r.plan), (d) => d.child(div().id(`usage-plan-${r.id}`).min_w(0).truncate().text_size(BODY).text_color(t.muted).tooltip(r.plan).child(r.plan)));
+    const email = this.codexEmail(r.agent);
+    if (email) row1.child(div().id(`usage-email-${r.id}`).min_w(0).truncate().text_size(BODY).text_color(t.muted).tooltip(email).child(email));
+    row1.child(div().flex_1());
     if (quiet) {
       // The ruler beside it says how old the reading is.
     } else if (source) {
@@ -1460,14 +1745,14 @@ export default class Usage extends View {
         .tooltip(`${host} · ${info}`).child(`${view.cacheMachine ? host + " · " : ""}read ${ago(at, Date.now())}`));
     } else if (stale) {
       const at = readAt;
-      row1.child(div().flex_none().whitespace_nowrap().text_size(LABEL).text_color(t.muted).child(`at ${Date.now() - at > 86_400_000 ? `${short(at)} ` : ""}${clock(at)}`));
+      row1.child(div().flex_none().whitespace_nowrap().text_size(LABEL).text_color(t.muted).child(`at ${localMidnight(at) === localMidnight(Date.now()) ? clock(at) : stamp(at)}`));
     }
     const stands = out ? "dry" : paceWords(b);
     row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : t.muted).child(stands));
     row1.child(div().flex_none().whitespace_nowrap().font_family(MONO).text_size(FIGURE).font_semibold().child(`${Math.round(b.pct)}%`));
     // What can't stand in the bar stands here, after the percentage.
     const x = (v) => Math.max(0, Math.min(100, v)) / 100 * (W ?? 0);
-    const dryWords = dryTime ? `dry ${whenShort(dryTime, now)}` : null;
+    const dryWords = dryTime ? `dry ${stamp(dryTime)}` : null;
     // Where it ends is the headline's to say, when the limit has one.
     const endWords = !out && !dryTime && p && !r.headline ? `ends at ${Math.round(p.projected)}%` : null;
     const hatchW = x(end) - x(b.pct);
@@ -1475,7 +1760,7 @@ export default class Usage extends View {
     const endInside = endWords && (W ?? 0) - x(end) >= textW(endWords, LABEL) + 10;
     if (dryWords && !dryInside) row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : tone).child(dryWords));
     if (endWords && !endInside && W) row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(t.muted).child(endWords));
-    const until = `${out ? "until" : "resets"} ${whenShort(b.resets, now)}`;
+    const until = `${out ? "until" : "resets"} ${stamp(b.resets)}`;
     row1.child(div().flex_none().whitespace_nowrap().text_size(BODY).text_color(dim ? t.dim : t.muted).child(until));
     // A ruler has no padding: the margin gives back what the border of its control takes.
     const el = this.rowControl(t, `usage-ruler-${r.id}`, [r.name, `${Math.round(b.pct)}%`, stands, until].join(", "), () => { this.focus = r.agent; })
@@ -1571,8 +1856,8 @@ export default class Usage extends View {
         const a = Math.max(d, start), e = Math.min(nextLocalMidnight(d), end);
         if (d > start) el.child(div().absolute().left(at(d)).top(0).w(1).h(4).bg(t.border));
         // A month names its Mondays by their date.
-        if (month ? new Date(d + 12 * HOUR_MS).getDay() !== 1 || W - at(a) < 40 : at(e) - at(a) < 26) continue;
-        el.child(div().absolute().left(at(a) + 4).top(1).text_size(LABEL - 1).text_color(d === today ? t.foreground : t.muted).whitespace_nowrap().child(month ? date(d + 12 * HOUR_MS) : short(d + 12 * HOUR_MS)));
+        if (month ? new Date(d + 12 * HOUR_MS).getDay() !== 1 || W - at(a) < 56 : at(e) - at(a) < 26) continue;
+        el.child(div().absolute().left(at(a) + 4).top(1).text_size(LABEL - 1).text_color(d === today ? t.foreground : t.muted).whitespace_nowrap().child(month ? day(d + 12 * HOUR_MS) : dayTick(d + 12 * HOUR_MS, at(e) - at(a), LABEL - 1)));
       }
     } else {
       // A short window: by the clock, a tick each hour.
@@ -1774,8 +2059,8 @@ export default class Usage extends View {
     // The day names; a month's Mondays, by their date.
     for (let d = localMidnight(w.start); d < w.end; d = nextLocalMidnight(d)) {
       const a = Math.max(d, w.start);
-      if (w.month ? new Date(d + 12 * HOUR_MS).getDay() !== 1 || x1 - x(a) < 40 : x(Math.min(nextLocalMidnight(d), w.end)) - x(a) < 28) continue;
-      box.child(div().absolute().left(x(a) + 4).top(y1 + 4).text_size(LABEL).text_color(t.muted).whitespace_nowrap().child(w.month ? date(d + 12 * HOUR_MS) : short(d + 12 * HOUR_MS)));
+      if (w.month ? new Date(d + 12 * HOUR_MS).getDay() !== 1 || x1 - x(a) < 60 : x(Math.min(nextLocalMidnight(d), w.end)) - x(a) < 28) continue;
+      box.child(div().absolute().left(x(a) + 4).top(y1 + 4).text_size(LABEL).text_color(t.muted).whitespace_nowrap().child(w.month ? day(d + 12 * HOUR_MS) : dayTick(d + 12 * HOUR_MS, x(Math.min(nextLocalMidnight(d), w.end)) - x(a), LABEL)));
     }
     // Used so far, by project, then its edge; the even pace; the projection and a burst. Quieter
     // than the rulers.
@@ -1844,7 +2129,7 @@ export default class Usage extends View {
       const r = this.readingAt(w, this.hoverAt);
       const hx = x(this.hoverAt);
       box.child(div().absolute().left(hx).top(y0).w(1).h(y1 - y0).bg(t.muted));
-      const text = `${whenShort(this.hoverAt, Date.now())}: ${r.v === null ? "—" : `${Math.round(r.v)}%`} ${r.used ? "used" : "projected"}, pace ${Math.round(r.even)}%`;
+      const text = `${stamp(this.hoverAt)}: ${r.v === null ? "—" : `${Math.round(r.v)}%`} ${r.used ? "used" : "projected"}, pace ${Math.round(r.even)}%`;
       // At the top, or under the labels it would cover.
       const tw = textW(text, LABEL) + 14, left = hx > (x0 + x1) / 2;
       const tx0 = left ? hx - 6 - tw : hx + 6;
@@ -2021,7 +2306,7 @@ export default class Usage extends View {
   }
 
   barTitle(rv, b) {
-    if (rv.unit === "hour") return `${short(b.at)} ${clock(b.at)}`;
+    if (rv.unit === "hour") return stamp(b.at);
     if (rv.unit === "week") return `Week of ${date(b.at)}`;
     return `${WEEKDAYS[new Date(b.at).getDay()]} ${date(b.at)}`;
   }
@@ -2616,9 +2901,11 @@ export default class Usage extends View {
   fit(rv) {
     const W = this.dims?.width ?? 1280, H = this.dims?.height ?? 1040;
     const clamp = (v, a, b) => Math.max(a, Math.min(b, Math.round(v)));
-    const n = this.rulerRows(W - 2 * PAD).length;
-    const waitingH = this.reading().waiting.length * NAME_H;
-    const rulersH = n ? n * RULER_H + (n - 1) * RULER_GAP + waitingH : waitingH || NAME_H + 12;
+    const sections = this.rulerSections(W - 2 * PAD);
+    const n = sections.reduce((sum, section) => sum + section.rows.length, 0);
+    const waitingH = this.reading().waiting.reduce((sum, id) => sum + NAME_H + (codexAccountRow(id) ? CODEX_CONTROLS_H + 4 : 0), 0);
+    const codexRows = sections.reduce((sum, section) => sum + section.rows.filter((row) => row.some((r) => this.hasAccountControls(r))).length, 0);
+    const rulersH = n ? n * RULER_H + (n - 1) * RULER_GAP + sections.length * (SECTION_H + 2) + Math.max(0, sections.length - 1) * 8 + codexRows * (CODEX_CONTROLS_H + 4) + waitingH : waitingH || NAME_H + 12;
     const earlier = this.earlierGroups().length + this.earlierMonths().length > 0;
     const yearOne = W >= YEAR_ONE_ROW;
     const inner = W - 2 * PAD;
@@ -2634,7 +2921,7 @@ export default class Usage extends View {
     const wideAt = count > 3 ? Infinity : count > 2 ? WIDE_THREE : WIDE_CHARTS;
     const notes = this.reading().verdicts.length;
     const stackNotes = notes > 3 || (notes > 1 && W < (notes === 3 ? WIDE_THREE : WIDE_CHARTS));
-    const headlineH = !notes ? 0 : stackNotes ? STACKED_HEADLINE_H + (notes - 2) * STACKED_NOTE_H : HEADLINE_H;
+    const headlineH = !notes ? 0 : (stackNotes ? STACKED_HEADLINE_H + (notes - 2) * STACKED_NOTE_H : HEADLINE_H) + 10 + FORECAST_CAPTION_H;
     // While the charts take turns, the chart choice stands in the place of the title.
     const choice = count > 1 && W < wideAt ? SEGMENTED_H - CHART_TITLE : 0;
     const one = HEAD_H + headlineH + rulersH + (count ? CHART_FIXED + choice + burnH(burn) : 0) + (this.failed ? 41 : 0);
@@ -2679,6 +2966,7 @@ export default class Usage extends View {
   render(cx) {
     if (this.glance) return this.glance.render(cx);
     if (this.preferences) return this.preferences.render(cx);
+    if (this.menu) return this.menu.render();
     if (this.redirect) return div().size_0();
     if (this.disabled || this.obsolete || !this.currentMode()) {
       if (!this.closing && !checking()) {
@@ -2762,9 +3050,9 @@ export default class Usage extends View {
     this.colors = this.palette(rv ?? this.snap?.ranges?.[this.range]);
     const range = RANGES.find((r) => r.id === this.range);
     const lay = this.fit(rv);
-    // Zone one: will it last.
-    if (lay.headlineH) body.child(this.headline(t, lay));
+    // Current limits first, then the forecast of when they run dry.
     body.child(this.rulers(t));
+    if (lay.headlineH) body.child(this.headline(t, lay).mt(6).pt(10).border_t(1).border_color(t.border));
     if (lay.chart) body.child(this.charts(t, lay));
     // Zone two: where it went. Three columns, or two with Models and Machines under them.
     const two = v_flex().flex_none().pt(10).border_t(1).border_color(t.border).child(this.toolbar(t, rv, range, lay));

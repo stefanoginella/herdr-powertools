@@ -14,11 +14,15 @@ import { goodie } from "./goodie.js";
 import { panelTools } from "./panels.js";
 // names: the key in a toolbar button's tooltip.
 import { formatShortcut } from "./shortcut.js";
+// names: Codex on another saved account, asked for by a menu of Agent Usage.
+import { codexRequest } from "./codex-request.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
+// names: the programs whose chat Agent Usage can find (agent-session.mjs).
+const SESSIONS = new Set(["claude", "codex", "grok", "antigravity"]);
 
 // A tab Herdr named (unnamed, or after its program) follows its agent's live
 // title, as the agents list does; a name the person gave stays.
@@ -102,7 +106,9 @@ export default class Tabs extends View {
     // names: Hide Names can also be installed without File Editor.
     if (!checking()) cx.spawn(async cx => {
       this.hasEditor = await readTextFile(`${appHome()}/mods/file-editor/mod.json`).then(text => text != null, () => false);
-      if (this.hasEditor) cx.notify();
+      // names: Agent Usage's menus of the tab bar. An older Agent Usage has none and would open its dashboard.
+      this.hasMenus = await readTextFile(`${appHome()}/mods/agent-usage/tab-menus.js`).then(text => text != null, () => false);
+      if (this.hasEditor || this.hasMenus) cx.notify();
       for (;;) {
         const command = await nextCommand();
         if (command === "toggle-git") this.togglePanel("changes", cx, "git-panel");
@@ -372,12 +378,16 @@ export default class Tabs extends View {
   render(cx) {
     const t = theme();
     if (this.menu) return this.renderMenu(t);
+    codexRequest(this, cx); // names:
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
     const hidden = shared("names.hidden") === true; // names:
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     const allPanes = panes();
+    // names: Agent Usage's menus read this computer's files, so another machine's tabs and WSL keep Herdr's.
+    const usageMenus = this.hasMenus && Boolean(space) && !space.machine && !settings()?.wsl && shared("powertools.features")?.agent_usage !== false;
+    const keyOf = action => formatShortcut(keys().find(b => b.section === "global" && b.action === action)?.keys, window()?.platform === "macos");
     const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
     rememberWidth(root, sidebar);
     this.syncSidebar(sidebar);
@@ -460,7 +470,14 @@ export default class Tabs extends View {
         })
         // names: the drop lands at the gap drawn (release()), not on the tab released over.
         .on_mouse_up("left", (_e, cx) => this.release(c, shown, cx))
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        // names: an agent's tab gets Agent Usage's menu, with Copy session ID and the Codex accounts.
+        .on_mouse_down("right", (_e, cx) => {
+          cx.stop_propagation();
+          const known = usageMenus ? allPanes.filter(p => p.tab === c.id && p.terminal && SESSIONS.has(p.program?.key)) : [];
+          const pane = known.find(p => p.focused) ?? known[0];
+          if (pane) openOverlay({ mod: "agent-usage", kind: "popup", width: 350, height: 420, props: { role: "tab", id: c.id, space: space.id, terminal: pane.terminal, codex: pane.program.key === "codex" } });
+          else openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } });
+        })
         .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
           .child(picture ? image(picture.path).w(picture.width).h(picture.height)
             : program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
@@ -572,7 +589,10 @@ export default class Tabs extends View {
         .when(hiddenRight.length > 0, el => el.child(fade("right"))))
       .when(hiddenRight.length > 0, el => el.child(more("right", hiddenRight)))
       .child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
-        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
+        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay(usageMenus
+          // names: the same menu with the saved Codex accounts under Codex.
+          ? { mod: "agent-usage", kind: "popup", width: 300, height: 512, props: { role: "new-tab", keys: { tab: keyOf("tab.new"), space: keyOf("space.new") } } }
+          : { mod: "new-menu", kind: "popup", width: 250, height: 512 })))
         // names: lists every tab of the space, in the popup of more().
         .when(shown.length > 1, el => el.child(button("tab-list", svg("mods/workspace-chrome/chevron-down.svg").size(14), "List all tabs",
           () => openOverlay({ mod: "tabs-names", kind: "popup", width: 320, height: Math.min(310, shown.length * 31 + 10),

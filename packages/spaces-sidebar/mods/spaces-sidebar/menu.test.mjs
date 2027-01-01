@@ -17,30 +17,32 @@ const every = el => typeof el === "string" ? [] : [el, ...(el?.kids ?? []).flatM
 const own = el => el.kids.flatMap(kid => typeof kid === "string" ? [kid] : own(kid));
 
 // A space's menu with `names` as the folders of its machine, the space itself in the folder `at`.
-function menu(names, { at = null, icon, stacks = 0 } = {}) {
-  const did = [], scrolled = [], redrawn = [];
+function menu(names, { at = null, icon, stacks = 0, path, hidden = false } = {}) {
+  const did = [], said = [], scrolled = [], redrawn = [];
   const folders = names.map((name, i) => ({ id: "f" + i, name }));
   const stack = i => ({ id: "s" + i, state: "stopped" });
   const mod = view(new URL("./menu.js", import.meta.url), {
     div: element, svg: element, h_flex: element, v_flex: element,
-    C: { chevron: (_t, open) => open ? "[open]" : "[folded]" },
+    C: { chevron: (_t, open) => open ? "[open]" : "[folded]",
+      control: (_t, id, act, o) => { const el = element(); Object.assign(el.props, { id, name: o.name, role: o.role, on_click: (_e, cx) => act(cx) }); return el; } },
     ScrollHandle: { new: () => { const handle = { offset: 0, scroll_to_item: i => { handle.asked = i; scrolled.push(i); } }; return handle; } },
-    props: () => ({ menu: "space", overlay: "o1", target: { id: "a", stacks: Array.from({ length: stacks }, (_, i) => stack(i)) } }),
-    closeOverlay: id => did.push("close " + id), openOverlay: o => did.push(Object.keys(o.props)[0]), run: name => did.push(name),
+    props: () => ({ menu: "space", overlay: "o1", target: { id: "a", path, stacks: Array.from({ length: stacks }, (_, i) => stack(i)) } }),
+    notify: n => said.push(n), closeOverlay: id => did.push("close " + id), openOverlay: o => did.push(Object.keys(o.props)[0]), run: name => did.push(name),
     theme: () => ({ selected: "selected", accent: "accent", foreground: "foreground" }), keys: () => [], window: () => null, formatShortcut: () => "",
     model: { load: () => ({}), save() {}, folders: () => folders, foldersOn: () => folders, machineOf: () => null, parentOf: () => null,
       folderOf: () => folders.find(f => f.id === at), path: (_m, id) => folders.find(f => f.id === id).name,
       file: (_m, id, dest) => did.push(`${id} into ${dest.folder}`) },
-    stacks: { enabled: () => stacks > 0, request() {}, webUrl: () => false }, names: { hidden: () => false, stack: s => s.id }, external: { choices: () => [] },
+    stacks: { enabled: () => stacks > 0, request() {}, webUrl: () => false }, names: { hidden: () => hidden, folderNames: () => new Map(), stack: s => s.id }, external: { choices: () => [] },
     quickChoices: field => field === "color" ? ["blue", "red"] : ["pin", "star"], styleFor: () => ({ color: "blue", icon }), applyStyle: (_t, patch) => did.push(JSON.stringify(patch)),
     lettersOn: () => false, markFill: (_t, c) => c, customMark: element, spaceTile: element, ink: c => c, PALETTE: [["blue", "Blue"]],
   });
-  const cx = { focus_handle: () => ({ focus() {} }), stop_propagation() {}, notify: () => redrawn.push(1) };
+  let focused = 0;
+  const cx = { write_to_clipboard: text => did.push("copied " + text), focus_handle: () => ({ focus() { focused++; } }), stop_propagation() {}, notify: () => redrawn.push(1) };
   mod.init(cx);
   const all = () => every(mod.render());
   const rows = () => all().filter(el => /^mi-\d+$/.test(el.props.id));
   return {
-    did, scrolled, redrawn, all,
+    did, said, scrolled, focused: () => focused, redrawn, all,
     labels: () => rows().map(el => own(el).filter(Boolean).join(" ")),
     lit: () => rows().filter(el => el.props.bg === "selected").map(el => own(el)[0]).join(),
     press: (key, more) => mod.render().props.on_key_down({ key, ...more }, cx),
@@ -74,6 +76,7 @@ test("the folders are under one row, which a click opens and closes without clos
   assert.deepEqual(m.labels(), OPEN);
   assert.equal(m.redrawn.length, 1);
   assert.equal(m.lit(), "Move to");
+  assert.equal(m.focused(), 2, "the menu takes the keyboard back from the row clicked");
   assert.ok(m.row("Work").pl > m.row("Move to").pl);
   m.click("Move to");
   assert.deepEqual(m.labels(), FEW);
@@ -81,6 +84,20 @@ test("the folders are under one row, which a click opens and closes without clos
   m.click("Move to");
   m.click("Home");
   assert.deepEqual(m.did, ["close o1", "a into f1"]);
+});
+
+test("Copy path copies the space's folder, written as its system does, and shows it only while names are shown", () => {
+  const m = menu([], { path: "C:/Work/app" });
+  assert.deepEqual(m.labels(), ["Rename…", "Color & icon…", "Copy path", "Move to [folded]", "Close…"]);
+  assert.deepEqual([m.row("Copy path").role, m.row("Copy path").name, m.row("Copy path").tab_stop, m.row("Move to").name], ["menu_item", "Copy path", false, "Move to, closed"]);
+  m.click("Copy path");
+  assert.deepEqual(m.did, ["close o1", "copied C:\\Work\\app"]);
+  assert.equal(m.said[0].body, "C:\\Work\\app");
+  const unix = menu([], { path: "/srv/app", hidden: true });
+  while (unix.lit() !== "Copy path") unix.press("down");
+  unix.press("enter");
+  assert.deepEqual(unix.did, ["close o1", "copied /srv/app"]);
+  assert.equal("body" in unix.said[0], false);
 });
 
 test("Enter and Right open it, Left closes it from any row in it, and a held Enter does it once", () => {

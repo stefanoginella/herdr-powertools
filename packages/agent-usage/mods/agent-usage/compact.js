@@ -2,7 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, settings, theme } from "herdr";
-import { dur, levelColor, shortWhen } from "./limits.js";
+import { dur, levelColor, stamp } from "./limits.js";
 import * as C from "./controls.js";
 import { button } from "./settings-ui.js";
 import { agentIcon } from "./usage-icon.js";
@@ -18,7 +18,7 @@ function limit(t, poll, row, now) {
     .child(div().flex_none().font_semibold().text_color(row.reset ? t.muted : t.foreground)
       .child(row.reset ? row.words : row.pct + "% used")));
   if (row.reset) return card;
-  const reset = row.month ? "Resets in " + dur(row.resets - now) : "Resets " + shortWhen(row.resets, now);
+  const reset = row.month ? "Resets in " + dur(row.resets - now) : "Resets " + stamp(row.resets);
   const words = row.old ? "Read " + dur(now - row.at) + " ago" : row.words;
   return card.child(poll.track(t, row, 5, 9))
     .child(h_flex().w_full().flex_wrap().justify_between().gap(4).text_size(12)

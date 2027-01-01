@@ -1,6 +1,7 @@
 import { v_flex } from "gpui-base";
 import { shared, setShared } from "herdr";
 import { AGENTS, agentKey, agentOn, hasQuota, COLLECT_DEVCONTAINERS } from "./usage-agents.js";
+import { SIDEBAR_COPILOT_FREE, SIDEBAR_FORECAST } from "./subscriptions.js";
 import { simpleMode, toggleMode } from "./usage-mode.js";
 import { caption, row, section, toggle } from "./settings-ui.js";
 
@@ -28,6 +29,15 @@ export function collectionSettings(t, setup, helpers) {
       .child(row(t, "Collect devcontainer usage", "Use Docker to find Claude Code and Codex sessions inside containers.",
         toggle(t, "collect-devcontainers", "Collect devcontainer usage", enabled,
           () => setShared(COLLECT_DEVCONTAINERS, shared(COLLECT_DEVCONTAINERS) === false))));
-  const sections = setup === "devcontainers" ? [containers, mode, agents] : [mode, agents, containers];
+  const chatOn = shared(SIDEBAR_COPILOT_FREE) !== false;
+  const forecastOn = shared(SIDEBAR_FORECAST) !== false;
+  const sidebar = section(t, "Sidebar", "Choose what the usage widget shows. Hidden rows still appear in the dashboard and Simple mode.")
+    .child(row(t, "Copilot chat", "Show Copilot Chat and Completions in the usage sidebar.",
+      toggle(t, "sidebar-copilot-free", "Copilot chat", chatOn,
+        () => setShared(SIDEBAR_COPILOT_FREE, shared(SIDEBAR_COPILOT_FREE) === false))))
+    .child(row(t, "Forecast", "Show the forecast line under the usage rows.",
+      toggle(t, "sidebar-forecast", "Forecast", forecastOn,
+        () => setShared(SIDEBAR_FORECAST, shared(SIDEBAR_FORECAST) === false))));
+  const sections = setup === "devcontainers" ? [containers, mode, sidebar, agents] : [mode, sidebar, agents, containers];
   return v_flex().w_full().gap(22).children(sections.filter(Boolean));
 }
