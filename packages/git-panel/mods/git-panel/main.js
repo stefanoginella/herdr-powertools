@@ -8,6 +8,8 @@
 //               the next page of the log is read by itself (loadMore())
 //   refs()      the other view: branches, stashes, remotes and tags in sections (refs.js
 //               orders, filters and caps them), with a filter above and buttons on a row
+//   releases()  the third: the repository's releases on GitHub (releases.js), from the list the
+//               tags' marks are read with; a row unfolds into its notes and assets (unfold())
 //   detail()    what is selected: the uncommitted files, a commit's, a stash's, or what
 //               two commits differ by (compare(), pair(), compared())
 //   act()       runs a request (ops.js) and says what went wrong
@@ -18,7 +20,7 @@
 // The panel reads only while it is on screen (shows()), and writes only what ops.js lists.
 
 import { View, div, svg, PathBuilder } from "gpui-kit";
-import { v_flex, h_flex, TextareaState, Textarea, InputState, ScrollHandle, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import { v_flex, h_flex, TextareaState, Textarea, InputState, ScrollHandle, Scrollbar, v_virtual_list, VirtualListScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, focused, exec, pickFiles, readTextFile, watchFolder, theme, settings, props, openOverlay, nextCommand, run, shared, setShared, layout, checking, keys, window as app } from "herdr";
 import Menu, { any, height } from "./menu.js";
 import Naming from "./naming.js";
@@ -35,6 +37,7 @@ import * as git from "./git.js";
 import * as write from "./write.js";
 import * as checkout from "./checkout.js";
 import { sections, isFolded } from "./refs.js";
+import * as releases from "./releases.js";
 import { Rows } from "./rows.js";
 import { layout as lanes, TOP, MID } from "./lanes.js";
 
@@ -59,6 +62,12 @@ const ROW = 26, LANE = 12, PAD = 9, LANES = 9;
 const AVATAR = 16, AGO = 30;
 // About the room a Refs row's buttons take: one with a word on it, and the menu's.
 const ACTS = 100;
+// Narrower than this, the Graph, Refs and Releases switch shows icons, so the branch keeps its room.
+const NARROW = 340;
+// The views, and their icons for a narrow panel.
+const VIEWS = [["graph", "Graph", ICON("graph")], ["refs", "Refs", CHROME("git-branch")], ["releases", "Releases", CHROME("archive")]];
+// What a release whose tag this clone doesn't have says of it, as its graph button's tooltip.
+const missingTag = (tag) => `This clone has no tag ${tag}: fetch tags to show it in the graph`;
 // The key of the row for what is not committed yet.
 const WORK = "WORK";
 // Commits read at first, and more with each "Load more".
@@ -227,6 +236,7 @@ export default class GitPanel extends View {
     this.filesHandle = cx.focus_handle();
     this.lists = {
       refs: new Rows(this.handle, ScrollHandle.new()),
+      releases: new Rows(this.handle, ScrollHandle.new()),
       work: new Rows(this.filesHandle, ScrollHandle.new()),
       changed: new Rows(this.filesHandle, ScrollHandle.new()),
     };
@@ -236,7 +246,8 @@ export default class GitPanel extends View {
     this.tasks = [];
     this.cost = 0;
     this.paths = new Map();
-    this.view = (p?.view ?? localStorage.getItem("view")) === "refs" ? "refs" : "graph";
+    const view = p?.view ?? localStorage.getItem("view");
+    this.view = view === "refs" || view === "releases" ? view : "graph";
     try { this.folded = JSON.parse(localStorage.getItem("folded") ?? "{}") ?? {}; } catch { this.folded = {}; }
     // Which repository is shown for a folder, when it is not the one the folder is in:
     // { folder's key: top folder }. And who writes commit messages.
@@ -280,7 +291,11 @@ export default class GitPanel extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        if (c === "refresh") { this.checkWriters(cx, true); this.stale = true; this.refresh(cx); }
+        if (c === "refresh") {
+          this.checkWriters(cx, true); this.stale = true; this.refresh(cx);
+          // In Releases, GitHub is asked again too: the list, and the notes as they are unfolded.
+          if (this.view === "releases") { this.notes = new Map(); this.hubAt = 0; if (this.unfolded) this.readNotes(this.unfolded, cx); }
+        }
         else if (c === "fetch") this.ask({ op: "fetch" }, cx);
         else if (c === "pull") this.pull(cx);
         else if (c === "push") this.push(cx);
@@ -377,6 +392,8 @@ export default class GitPanel extends View {
     this.error = null; this.note = null; this.busy = null; this.stale = true; this.last = 0;
     this.turn = (this.turn ?? 0) + 1;
     this.hub = null; this.hubAt = 0; this.hubRoot = null; this.hubRemotes = null;
+    // The Releases view: the release unfolded (its tag), and the notes and assets read of each.
+    this.unfolded = null; this.notes = new Map();
     for (const w of this.watches ?? []) w?.cancel?.();
     this.watches = []; this.watching = null;
   }
@@ -455,6 +472,10 @@ export default class GitPanel extends View {
       if (this.again) { this.again = false; this.stale = true; }
       cx.notify();
       if (this.key() === context) this.watch(cx);
+      // A repository just shown in Releases is asked of GitHub now, not after the next tick's back-off.
+      // Once: `hubAt` is 0 only until it was asked (reset(), another remote). Only while the panel is on
+      // screen and Herdr is active, as in tick(): the read may have ended after either changed.
+      if (this.key() === context && this.view === "releases" && !this.hub && !this.hubAt && this.shows() && app()?.active !== false) this.readHub(cx);
     });
   }
 
@@ -515,7 +536,7 @@ export default class GitPanel extends View {
     // A remote's address that changed may name another project: the marks and links of the one
     // before go now, and are read again.
     const remoteKey = git.hash(remotes.stdout);
-    if (remoteKey !== this.remoteKey) { this.remoteKey = remoteKey; this.hub = null; this.hubAt = 0; }
+    if (remoteKey !== this.remoteKey) { this.remoteKey = remoteKey; this.hub = null; this.hubAt = 0; this.notes = new Map(); }
     if (log) {
       const r = git.parseRefs(refs.stdout, this.remoteNames);
       this.heads = r.heads; this.remotes = r.remotes; this.tags = r.tags.sort((a, b) => b.time - a.time);
@@ -681,12 +702,17 @@ export default class GitPanel extends View {
     if (this.hubBusy || !this.root) return;
     const root = this.repo?.gitDir ?? this.root, on = this.on, remotes = this.remoteKey;
     this.hubBusy = true; this.hubAt = Date.now();
+    const same = () => (this.repo?.gitDir ?? this.root) === root && (this.on ?? null) === (on ?? null) && this.remoteKey === remotes;
     cx.spawn(async (cx) => {
       try {
         // Which project it is, read again when the remotes changed.
         const repo = this.hubRoot === root && this.hubRemotes === remotes && this.hub?.repo ? this.hub.repo : await repoAt(root, on);
-        const data = repo ? await forgeOf(repo.forge).read(root, on, repo) : {};
-        if ((this.repo?.gitDir ?? this.root) === root && (this.on ?? null) === (on ?? null) && this.remoteKey === remotes) { this.hub = { repo, ...data }; this.hubRoot = root; this.hubRemotes = remotes; cx.notify(); }
+        // A repository with nothing read of GitHub yet has its releases as soon as they are in: the
+        // Releases view would otherwise wait for the pull requests and their checks. Its marks come
+        // with the rest.
+        const early = (part) => { if (!this.hub && same()) { this.hub = { repo, prs: [], runs: {}, running: false, ...part }; cx.notify(); } };
+        const data = repo ? await forgeOf(repo.forge).read(root, on, repo, early) : {};
+        if (same()) { this.hub = { repo, ...data }; this.hubRoot = root; this.hubRemotes = remotes; cx.notify(); }
       } catch { /* no marks */ }
       this.hubBusy = false;
     });
@@ -1198,6 +1224,7 @@ export default class GitPanel extends View {
     // Not the Escape that closed a dialog or left a field, still held down.
     if (e.key === "escape") { if (!e.is_held) this.leave(); return true; }
     if (!this.root || !this.handle.is_focused()) return false;
+    if (this.view === "releases") return this.lists.releases.key(e, cx);
     return this.view === "refs" ? this.lists.refs.key(e, cx) : this.graphKey(e, cx);
   }
 
@@ -1627,6 +1654,9 @@ export default class GitPanel extends View {
     const branch = st.branch ?? (st.oid ? `detached at ${short(st.oid)}` : this.root ? "no commits yet" : "");
     const pull = h?.upstream ? this.changeLabel(`Pull from ${h.upstream} (fast-forward only)`) : "No upstream branch to pull from", push = to ? `Push to ${to.label}` : "No remote to push to";
     const bare = this.bare;
+    // In a narrow panel the views are icons, with their names in the tooltip and for a screen reader.
+    const narrow = Boolean(this.size?.width) && this.size.width / (Number(settings()?.zoom) || 1) < NARROW;
+    const views = VIEWS.map(([value, label, icon]) => (narrow ? [value, "", { icon, tip: label, name: label }] : [value, label]));
     return v_flex().flex_none().when(!bare, (e) => e.border_b(1).border_color(t.border))
       .child(h_flex().id("git-head").h(bare ? 32 : 42).pl(14).pr(8).gap(2).items_center()
         .on_mouse_down("right", () => this.menu({ kind: "repo", name }))
@@ -1649,7 +1679,7 @@ export default class GitPanel extends View {
             ? C.dropdown(t, "git-worktrees", "Worktrees", () => this.branches(), { icon: CHROME("folder"), tip: "Open or create a worktree" })
             : C.dropdown(t, "git-branch-picker-button", branch, () => this.branches(), { icon: CHROME("git-branch"), tip: "Switch branch…" }))
           .when(Boolean(h?.gone), (x) => x.child(missingUpstreamBadge(t, h))))
-        .child(C.segmented(t, "git-view", [["graph", "Graph"], ["refs", "Refs"]], this.view, (view) => this.setView(view), { place: "panel" }))))
+        .child(C.segmented(t, "git-view", views, this.view, (view) => this.setView(view), { place: "panel" }))))
       .when(Boolean(this.state), (e) => e.child(div().px(14).py(5).text_size(12).bg(t.blocked + "22").text_color(t.foreground).child(`${this.state} in progress: finish or abort it in a terminal. Actions wait until then.`)))
       .when(Boolean(note), (e) => e.child(h_flex().id("git-note").px(14).py(5).gap(8).items_start().text_size(12)
         .text_color(note.error ? t.ansi1 : t.muted)
@@ -1851,6 +1881,157 @@ export default class GitPanel extends View {
       .child(div().flex_1().min_h(0).relative()
         .child(v_flex().id("git-refs").absolute().inset_0().overflow_y_scroll().track_scroll(keys.scroll).px(6).pb(6).children(out))
         .child(Scrollbar.vertical("git-refs").absolute().inset_0()));
+  }
+
+  // ---- the Releases view
+  // The repository's releases on GitHub, newest first, from the list hub.js reads for the tags' marks:
+  // it has no read of its own. A row unfolds into its notes and assets, which are read then, once a
+  // release (unfold()). It only reads: nothing here makes, changes or publishes a release.
+
+  // Whether the repository's service has releases to show here. GitLab's are read for the tags' marks
+  // only: gitlab.js has no release().
+  releasesHere() { return Boolean(this.hub?.repo) && typeof forgeOf(this.hub.repo.forge).release === "function"; }
+
+  // The rows, made again only when the list or the tags were read again: they are drawn on every draw,
+  // and a repository can have thousands of tags.
+  releaseRows() {
+    const list = this.hub?.releaseList, tags = this.tags, had = this.releaseIndex;
+    if (had?.list !== list || had?.tags !== tags) this.releaseIndex = { list, tags, rows: releases.rows(list, tags) };
+    return this.releaseIndex.rows;
+  }
+
+  // A release's page. A draft's is not under its tag: GitHub says where once its notes are read.
+  releaseUrl(r) {
+    const read = this.notes.get(r.tag)?.url, at = this.hub?.repo?.url;
+    if (read) return read;
+    return r.draft || !at ? null : forgeOf(this.hub.repo.forge).links.release(at, encodeURIComponent(r.tag));
+  }
+
+  // Unfolds the release of `tag`, or none, and folds the one that was. When the keys unfolded it (no
+  // press just now), it is brought in sight in releases(); a click scrolls nothing, as everywhere in
+  // the panel.
+  unfold(tag, cx) {
+    this.unfolded = tag;
+    this.revealing = tag && !this.justPressed() ? { tag, step: 0 } : null;
+    if (tag) this.readNotes(tag, cx);
+  }
+
+  // Reads a release's notes and assets: the first time it is unfolded, and again after an error.
+  readNotes(tag, cx) {
+    const repo = this.hub?.repo, had = this.notes.get(tag);
+    if (!this.releasesHere() || (had && !had.error)) return;
+    const entry = { loading: true }, notes = this.notes, root = this.repo?.gitDir ?? this.root, on = this.on;
+    notes.set(tag, entry);
+    if (notes.size > 30) notes.delete(notes.keys().next().value);
+    cx.spawn(async (cx) => {
+      try { Object.assign(entry, await forgeOf(repo.forge).release(tag, root, on, repo)); }
+      catch (e) { entry.error = String(e?.message ?? e); }
+      entry.loading = false;
+      cx.notify();
+    });
+  }
+
+  releases(t) {
+    const hub = this.hub, here = this.releasesHere(), keys = this.lists.releases, out = [];
+    const rows = here && !hub.releasesError ? this.releaseRows() : [];
+    const wide = (this.size?.width ?? 0) / (Number(settings()?.zoom) || 1);
+    // A clone made without its tags has none of them: that is said once, above the list, and not on
+    // every row.
+    const none = rows.length > 0 && rows.every((r) => !r.sha);
+    const idOf = (r) => `git-rel-${r.tag}`;
+    const at = {};
+    keys.begin(this.listed ?? "releases", rows.map(idOf), this.unfolded ? [`git-rel-${this.unfolded}`] : [], this.back);
+    for (const r of rows) {
+      const id = idOf(r), open = this.unfolded === r.tag;
+      const menu = (refocus) => this.menu({ kind: "release", name: r.tag, title: r.title, sha: r.sha, url: this.releaseUrl(r) }, refocus);
+      at.row = out.length;
+      const fold = keys.add({ id, child: out.length, open, fold: (cx) => this.unfold(open ? null : r.tag, cx), acts: { m: () => menu(true) } });
+      out.push(this.releaseRow(t, id, r, { open, fold, menu, lit: keys.lit(id), wide, missing: !r.sha && !none }));
+      if (open) {
+        // Unfolded before the list was read again, as after Git: Refresh or a change of remote.
+        if (!this.notes.has(r.tag)) this.spawn((cx) => this.readNotes(r.tag, cx));
+        out.push(this.releaseBody(t, id, r));
+        at.open = { row: at.row, end: out.length - 1 };
+      }
+    }
+    keys.end(this.draws, this.justPressed());
+    // Brought in sight once its notes are there: the end of what it says first, then its row, so the row
+    // goes to the top when both don't fit. A scroll area reveals a child with the least scroll, and takes
+    // one request a draw.
+    const reveal = this.revealing, read = reveal && this.notes.get(reveal.tag);
+    if (reveal?.tag === this.unfolded && at.open && read?.loading !== true) {
+      keys.scroll.scroll_to_item(reveal.step === 0 ? at.open.end : at.open.row);
+      if (reveal.step === 0) { reveal.step = 1; this.spawn(async (cx) => cx.notify()); } else this.revealing = null;
+    }
+    const message = !hub && (this.hubBusy || !this.hubAt) ? ["Loading releases…"]
+      : !hub?.repo ? ["No releases to show: the repository isn't on GitHub, or gh isn't installed and logged in"]
+      : !here ? ["Releases are shown for repositories on GitHub only"]
+      : hub.releasesError ? [`Couldn't read the releases. ${hub.releasesError}`, true]
+      : !rows.length ? ["No releases"] : null;
+    if (message) out.push(C.message(t, ...message).flex_none());
+    if (hub?.releasesCut && rows.length) out.push(div().flex_none().px(8).py(6).text_size(11).text_color(t.dim).child(`Releases limited to the ${rows.length} newest`));
+    // The mouse's back button goes back to the graph, as in Refs.
+    return v_flex().id("git-releases-view").flex_1().min_h(0)
+      .on_mouse_down("back", (_e, cx) => { this.setView("graph"); cx.notify(); })
+      .when(none, (e) => e.child(div().flex_none().px(14).pt(this.bare ? 0 : 6).pb(4).text_size(11).text_color(t.dim)
+        .child("None of these tags is in this clone: fetch tags to show them in the graph")))
+      .child(div().flex_1().min_h(0).relative()
+        .child(v_flex().id("git-releases").absolute().inset_0().overflow_y_scroll().track_scroll(keys.scroll).p(6).children(out))
+        .child(Scrollbar.vertical("git-releases").absolute().inset_0()));
+  }
+
+  // A release in the list: the fold mark, its title, its tag when it has a name of its own and the tag
+  // fits, its mark, and its date, which gives way to its buttons while the pointer is on it. `o.missing`:
+  // this clone has no such tag. `flex_none()`, as a Refs row: a row that clips its text has no least height.
+  releaseRow(t, id, r, o) {
+    const hot = this.hot === id, url = this.releaseUrl(r);
+    const said = [r.mark, o.missing ? "no local tag" : null].filter(Boolean);
+    // The tag is said whole or not at all, by widths guessed from the number of letters, as in refs().
+    const room = o.wide - 60 - r.title.length * 6.8 - said.reduce((n, m) => n + m.length * 5.9 + 7, 0) - (hot ? ACTS : AGO);
+    const tag = r.named && room >= r.tag.length * 5.8 + 4 ? r.tag : "";
+    const acts = () => [
+      this.button(t, `${id}-show`, ICON("graph"), r.sha ? "Show in graph" : missingTag(r.tag), () => this.go(r.sha, true), { place: "row", off: !r.sha }),
+      ...(url ? [this.button(t, `${id}-open`, ICON("open"), `Open release on ${this.words.name}`, (cx) => this.ask({ op: "url", url }, cx), { place: "row" })] : []),
+      this.button(t, `${id}-more`, ICON("more"), "More actions (M)", () => o.menu(), { place: "row" }),
+    ];
+    return h_flex().id(id).flex_none().w_full().min_w(0).overflow_hidden().h(ROW).px(8).gap(7).items_center().rounded(7).cursor_pointer()
+      .when(o.lit, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { o.fold(cx); cx.notify(); })
+      .on_mouse_down("right", () => o.menu())
+      .on_hover((hovered, cx) => { if (hovered) this.hot = id; else if (this.hot === id) this.hot = null; cx.notify(); })
+      .child(C.chevron(t, o.open))
+      .child(div().flex_shrink(1).min_w(0).truncate().child(r.title))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(tag))
+      .when(Boolean(r.mark), (e) => e.child(div().flex_none().text_size(11).text_color(r.mark === "latest" ? t.ansi2 : t.muted).child(r.mark)))
+      .when(o.missing, (e) => e.child(div().id(`${id}-missing`).flex_none().text_size(11).text_color(t.muted).tooltip(missingTag(r.tag)).child("no local tag")))
+      .children(hot ? acts() : [div().flex_none().min_w(AGO).flex().justify_end().text_size(11).text_color(t.dim).child(git.ago(r.time))]);
+  }
+
+  // What an unfolded release says, set in under its title: its tag and date, its two buttons, its notes
+  // as Markdown (releases.notes() caps them) and its assets. Links in the notes open in the browser.
+  releaseBody(t, id, r) {
+    const read = this.notes.get(r.tag), url = this.releaseUrl(r), name = this.words.name;
+    const notes = read && !read.loading && !read.error ? releases.notes(read.body) : null, assets = notes ? read.assets : [];
+    const part = () => div().px(8).text_size(11).text_color(t.muted);
+    return v_flex().id(`${id}-body`).flex_none().w_full().min_w(0).pl(18).pb(10).gap(6)
+      .child(part().truncate().child([r.tag, r.time ? git.when(r.time) : null].filter(Boolean).join(" · ")))
+      .child(h_flex().px(8).flex_wrap().gap(4)
+        .child(this.button(t, `${id}-graph`, ICON("graph"), r.sha ? "Show the tag's commit in the graph" : missingTag(r.tag), () => this.go(r.sha, true), { label: "Show in graph", off: !r.sha }))
+        .child(this.button(t, `${id}-web`, ICON("open"), url ? `Open release on ${name}` : `Its page on ${name} is known once its notes are read`, (cx) => this.ask({ op: "url", url }, cx), { label: `Open release on ${name}`, off: !url })))
+      .when(!r.sha, (e) => e.child(part().child(`${missingTag(r.tag)}.`)))
+      .child(!read || read.loading ? C.message(t, "Loading the notes…")
+        : read.error ? C.message(t, `Couldn't read the release. ${read.error}`, true)
+        : !notes.text ? C.message(t, "No release notes")
+        : div().px(8).w_full().min_w(0).text_size(12.5).whitespace_normal()
+          .child(TextView.markdown(`${id}-md`, notes.text).selectable(true).on_link_click((link, cx) => { if (/^https?:\/\//.test(link)) cx.open_url(link); })))
+      .when(Boolean(notes?.cut), (e) => e.child(part().text_color(t.dim).child(`Notes limited to ${releases.grouped(releases.NOTES_MOST)} characters: the rest is on ${name}`)))
+      .when(assets.length > 0, (e) => e.child(v_flex()
+        .child(C.heading(t, `${id}-assets`, "Assets", assets.length))
+        .children(assets.map((a, i) => h_flex().id(`${id}-asset-${i}`).h(ROW).px(8).gap(7).items_center()
+          .child(div().flex_1().min_w(0).truncate().child(a.name))
+          .child(div().flex_none().text_size(11).text_color(t.muted).child(releases.bytes(a.size)))
+          .child(div().id(`${id}-asset-${i}-count`).flex_none().text_size(11).text_color(t.muted).tooltip(`${releases.grouped(a.downloads)} downloads`)
+            .child(`${releases.count(a.downloads)} downloads`))))));
   }
 
   // One file of a list in the detail: its mark, its name, its folder, and how much changed.
@@ -2143,7 +2324,8 @@ export default class GitPanel extends View {
     // Under the Refs list only for a stash, whose files the list can't show: a branch's row says what
     // its commit is, and the list has the panel's height for itself. Built before the rest: Tab goes
     // through the controls in the order they are built, and from the upper list it goes to this one.
-    const under = this.root && (this.view !== "refs" || this.sel?.kind === "stash") ? this.detail(t) : null;
+    // Never under Releases: an unfolded release's notes need the height.
+    const under = this.root && (this.view === "graph" || (this.view === "refs" && this.sel?.kind === "stash")) ? this.detail(t) : null;
     const el = v_flex().id("git-panel").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(12.5)
       .when(!bare, (e) => e.rounded(10).bg(t.background).border_1().border_color(t.border))
       .track_focus(this.handle)
@@ -2170,7 +2352,7 @@ export default class GitPanel extends View {
       .child(this.head(t));
     if (!this.root) el.child(this.blank(t, NO_FOLDER));
     else el
-      .child(this.view === "refs" ? this.refs(t) : this.graph(t))
+      .child(this.view === "refs" ? this.refs(t) : this.view === "releases" ? this.releases(t) : this.graph(t))
       .when(Boolean(under), (e) => e
         .child(div().flex_none().relative().h(lower).border_t(1).border_color(this.dragging ? t.accent : t.border)
           .child(under)

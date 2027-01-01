@@ -6,7 +6,7 @@ Follow a repository's history across branches, then stage files, write a commit 
 
 ## What you see
 
-Put the graph above a resizable detail area in the right panel. Draw branch lanes and merge curves, a ring at HEAD and a dashed line to the uncommitted row. Show staged and unstaged files separately. A second view groups branches, remotes, tags and stashes. Show ahead and behind counts beside Fetch, Pull and Push.
+Put the graph above a resizable detail area in the right panel. Draw branch lanes and merge curves, a ring at HEAD and a dashed line to the uncommitted row. Show staged and unstaged files separately. A second view groups branches, remotes, tags and stashes. A third lists the repository's GitHub releases, newest first, each with its title, tag, date and latest, pre-release or draft mark. Show ahead and behind counts beside Fetch, Pull and Push.
 
 ## How it behaves
 
@@ -19,6 +19,8 @@ Offer **Discard all…** in the Uncommitted changes row's right-click menu and i
 Offer **Review branch…** on a branch in Refs and on the current repository. Let the reader filter local and remote base refs and open a committed branch comparison in the tab’s Git Diff pane.
 
 Confirm local branch deletion first. Only if Git refuses because the branch is unmerged, warn that commits may be lost and offer **Cancel** or **Delete anyway**. Recheck the checkout, HEAD and the selected branch’s commit before either attempt. Offer **Go to open checkout** when the branch is in use and **Refresh** when it changed or disappeared. Neither button retries deletion.
+
+Unfold a release on a click or Enter to show its notes as Markdown and its assets with their sizes and download counts. Read those only then, one release at a time, and take the list itself from the release read that marks the tags. Offer **Show in graph** and **Open release on GitHub** on each release. When the clone lacks a release's tag, say so and leave **Show in graph** off. Never create, edit or publish a release.
 
 Offer **Open history** in the menu of a file Git has. It lists the commits that changed the file in the tab's Git Diff pane, at the selected commit.
 
