@@ -21,7 +21,8 @@ import { cancel, discover, request } from "./client.js";
 import * as C from "./controls.js";
 import * as fieldKeys from "./fieldkeys.js";
 import { List } from "./list.js";
-import { ENGINE, connection, describe, panelPath, secretOf, shownTable, spaceFolders, unclaimed } from "./model.js";
+import { ENGINE, ENVIRONMENTS, LOCAL, connection, describe, environment, localHost, panelPath,
+  publishedHere, readOnly, secretOf, shownTable, spaceFolders, unclaimed } from "./model.js";
 import { Confirm, Launch, Menu, menuHeight } from "./overlays.js";
 import { CHROME, ICON, button, empty, field, finder, heading, icon, segmented, working } from "./ui.js";
 import { alias, privateConnection } from "./privacy.js";
@@ -39,7 +40,7 @@ const PRESSED_MS = 500;
 // A table's row in the list, by the names the database gave it.
 const tableId = ([schema, name]) => JSON.stringify([schema ?? "", name]);
 // The server form: its fields, each under its name, and the engines as they are called.
-const FIELDS = ["Database", "User", "Port", "Password"];
+const FIELDS = ["Database", "User", "Port", "Password", "Host", "Connection name (optional)"];
 // These are keyring entry IDs only. Older versions used "Secret" for the ID
 // and timestamped new saves. Their age cannot establish completion.
 const NOTES = "keyring:new";
@@ -85,6 +86,16 @@ export default class Explorer extends View {
     this.search.on("change", (_, cx) => this.refilter(cx));
     this.fields = FIELDS.map((name) => InputState.new({ placeholder: name === "Password" ? "Optional" : "" }));
     this.fields[3].set_masked(true);
+    this.fields[4].on("change", (_, cx) => {
+      if (!this.form) return;
+      const host = this.fields[4].value().trim().toLowerCase();
+      // A new target needs its own environment choice and write opt-in.
+      this.form.Host = host;
+      this.form.Environment = localHost(host) ? "local" : undefined;
+      this.form.ReadOnly = !localHost(host);
+      this.form.TLS = !localHost(host);
+      cx.notify();
+    });
     // Enter in a field of the server form is its Connect or Save button.
     for (const f of this.fields)
       f.on("submit", (_, cx) => {
@@ -240,7 +251,7 @@ export default class Explorer extends View {
       this.looking = null;
       // The open connection stays the same object, so it stays open.
       const kept = (c) => this.found.find((x) => JSON.stringify(x) === JSON.stringify(c)) ?? c;
-      this.found = found.filter((c) => !this.saved.some((s) => s.Port === c.Port)).map(kept);
+      this.found = found.filter((c) => !this.saved.some((s) => publishedHere(s, c))).map(kept);
       // A found connection that is gone with its project is no longer open.
       if (this.active && !this.saved.includes(this.active) && !this.found.includes(this.active)) this.shut();
       cx.notify();
@@ -269,17 +280,17 @@ export default class Explorer extends View {
     if (i < 0) this.saved.push(c);
     else this.saved[i] = c;
     this.queueSave(old);
-    this.found = this.found.filter((x) => x.Port !== c.Port);
+    this.found = this.found.filter((x) => !publishedHere(c, x));
     if (old && this.active === old) this.shut();
     this.form = this.editing = null;
   }
 
   edit(c = { Engine: "mysql", Source: "Host", Port: 3306 }, saved = null) {
     if (shared("names.hidden")) return;
-    this.form = { ...c };
+    this.form = { Host: LOCAL, Environment: "local", ...c };
     this.editing = saved;
     this.error = null;
-    this.fields.forEach((f, i) => f.set_value(String([c.Database, c.User, c.Port, ""][i] ?? "")));
+    this.fields.forEach((f, i) => f.set_value(String([c.Database, c.User, c.Port, "", c.Host ?? LOCAL, c.Name][i] ?? "")));
   }
 
   // Drops what the server form holds: its Cancel, and Escape.
@@ -358,7 +369,7 @@ export default class Explorer extends View {
     this.work(cx, async (live, cx) => {
       try {
         const values = this.fields.map((f) => f.value());
-        const conn = connection(c, values, randomUUID);
+        const conn = connection(c, values, randomUUID, old ?? c);
         const current = () => live() && this.form === c && (!old || this.saved.includes(old)) && !shared("names.hidden");
         // A new entry is noted before it is written, here before the first await, in this
         // copy's store. One the panel does not save is deleted below or by the next sweep().
@@ -569,10 +580,13 @@ export default class Explorer extends View {
         .gap(3)
         .child(div().text_size(11).text_color(t.muted).child(FIELDS[i]))
         .child(this.own(field(this.fields[i], this.error?.fields?.includes(i))));
-    const from = c.Source && c.Source !== "Host" ? " · " + c.Source : "";
+    const remote = !localHost(c.Host);
+    const environments = remote ? ENVIRONMENTS.slice(1) : ENVIRONMENTS;
     return v_flex()
       .id("server")
-      .flex_none()
+      .flex_1()
+      .min_h(0)
+      .overflow_y_scrollbar()
       .px(12)
       .pb(10)
       .gap(8)
@@ -585,9 +599,22 @@ export default class Explorer extends View {
           }),
         ),
       )
-      .child(div().text_size(11.5).text_color(t.dim).child("On this computer, 127.0.0.1" + from))
+      .child(named(5))
+      .child(h_flex().gap(6).child(named(4).flex_1()).child(named(2).flex_none().w(84)))
+      .child(div().text_size(11).text_color(t.muted).child("Environment"))
+      .child(h_flex().child(segmented("environment", environments, c.Environment, (env) => {
+        c.Environment = env;
+        c.ReadOnly = env !== "local";
+      })))
+      .child(h_flex().child(segmented("access", [[true, "Read only"], [false, "Allow writes"]],
+        readOnly(c), (value) => { c.ReadOnly = value; })))
+      .child(h_flex().child(segmented("tls", [[false, "TLS off"], [true, "Verify TLS"]],
+        c.TLS ?? remote, (value) => { c.TLS = value; })))
+      .when(remote && c.TLS === false, (el) => el.child(
+        div().text_size(11.5).text_color(t.blocked).child("TLS off. Queries and results are not encrypted."),
+      ))
       .child(named(0))
-      .child(h_flex().gap(6).child(named(1).flex_1()).child(named(2).flex_none().w(84)))
+      .child(named(1))
       .child(named(3))
       .child(
         div()
@@ -595,7 +622,7 @@ export default class Explorer extends View {
           .text_color(t.dim)
           .child(
             old && secretOf(old)
-              ? "Leave the password empty to keep the saved one."
+              ? "Leave blank to keep it at the same address. Reopen tabs after edits."
               : "Passwords are saved in the system keyring.",
           ),
       )
@@ -622,6 +649,7 @@ export default class Explorer extends View {
   row(t, c, i, lit, chose) {
     const d = this.hidden ? privateConnection(c) : describe(c);
     const active = this.active === c;
+    const env = this.hidden ? null : environment(c, t);
     const el = h_flex()
       .id("conn" + i)
       .h(ROW)
@@ -644,7 +672,8 @@ export default class Explorer extends View {
         cx.notify();
       })
       .child(svg(CHROME(active ? "chevron-down" : "chevron-right")).size(11).flex_none().text_color(t.dim))
-      .child(svg(ICON("database")).size(12).flex_none().text_color(active ? t.accent : t.dim))
+      .child(svg(ICON("database")).size(12).flex_none().text_color(env?.color ?? t.dim))
+      .when(Boolean(env), (el) => el.child(div().flex_none().text_size(11).text_color(env.color).child(env.label)))
       .child(div().flex_shrink(1).min_w(0).truncate().when(active, (e) => e.font_medium()).child(d.name))
       .child(
         div()
@@ -879,7 +908,7 @@ export default class Explorer extends View {
         empty(
           "No databases yet",
           [
-            "Browse this space's local databases and run SQL in a pane beside the terminals.",
+            "Browse local or remote databases and run SQL in a pane beside the terminals.",
             "A running DDEV or Docker Compose database of this folder shows up here by itself.",
           ],
           {

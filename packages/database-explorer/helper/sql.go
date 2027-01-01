@@ -142,6 +142,9 @@ func execute(ctx context.Context, q Request) (Result, error) {
 		return r, errors.New("unknown action")
 	}
 	write := q.Action == "apply"
+	if q.Conn.readOnly() && (write || r.Write != "") {
+		return Result{}, errors.New("this connection is read-only")
+	}
 	again := errors.New("review the statement and connection again")
 	if write && (r.Write == "" || q.Confirm == "" || r.Target != q.Typed) {
 		return Result{}, again

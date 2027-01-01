@@ -136,3 +136,53 @@ func TestWriteNeedsTheReviewedFile(t *testing.T) {
 		t.Fatal("wrote to a file that was not reviewed")
 	}
 }
+
+func TestServerAddresses(t *testing.T) {
+	for _, tt := range []struct {
+		host, addr string
+		local      bool
+	}{
+		{"", "127.0.0.1:5432", true},
+		{"localhost", "127.0.0.1:5432", true},
+		{"::1", "[::1]:5432", true},
+		{"db.example.org", "db.example.org:5432", false},
+		{"192.0.2.1", "192.0.2.1:5432", false},
+		{"2001:db8::1", "[2001:db8::1]:5432", false},
+	} {
+		c := Connection{Host: tt.host, Port: 5432}
+		if addr, err := c.address(); err != nil || addr != tt.addr || c.secure() != !tt.local || c.readOnly() != !tt.local {
+			t.Fatalf("host %q: %q, %v, TLS %v, read only %v", tt.host, addr, err, c.secure(), c.readOnly())
+		}
+		enabled := false
+		c.TLS = &enabled
+		if c.secure() {
+			t.Fatal("explicit TLS off ignored")
+		}
+		enabled = true
+		if !c.secure() {
+			t.Fatal("explicit TLS ignored")
+		}
+	}
+	for _, host := range []string{"a,b", "/socket", "@socket", "host:5432", "user@host", "host?sslmode=disable", "a..b"} {
+		if _, err := (Connection{Host: host, Port: 5432}).address(); err == nil {
+			t.Fatalf("accepted %q", host)
+		}
+	}
+}
+
+func TestReadOnlyBeforeConnecting(t *testing.T) {
+	for _, c := range []Connection{
+		{Host: "db.example.org"}, {Environment: "production"}, {Environment: "staging"}, {ReadOnly: new(true)},
+	} {
+		for _, action := range []string{"run", "validate", "explain", "apply"} {
+			q := Request{Action: action, Conn: c, SQL: "DELETE FROM books", Confirm: "old"}
+			if _, err := execute(context.Background(), q); err == nil || err.Error() != "this connection is read-only" {
+				t.Fatalf("%s: %v", action, err)
+			}
+		}
+		c.ReadOnly = new(false)
+		if c.readOnly() {
+			t.Fatal("write opt-in ignored")
+		}
+	}
+}

@@ -819,7 +819,7 @@ test("every button of the mouse is heard in the panel, and a press in a field en
     it.panel.form = form;
     it.panel.draw(it.cx);
     assert.equal(it.panel.formUp, Boolean(form));
-    assert.equal(drawn.length, form ? 4 : 1);
+    assert.equal(drawn.length, form ? 6 : 1);
     for (const field of drawn) {
       assert.deepEqual(presses(field).map((c) => c[1]), ["left", "right", "middle"]);
       it.stopped = 0;
@@ -1611,4 +1611,37 @@ test("the arrows and Enter work in the query history, and Enter goes on into the
   it.draw();
   assert.equal(it.named("past-keys").length, 0);
   assert.ok(it.named("message")[0].has("child", "No query has run on this connection yet"));
+});
+
+test("host, nickname and environment stay private and separate servers have different aliases", () => {
+  const c = { ...Conn, Name: "private label", Environment: "production", Host: "private.example.org" };
+  assert.doesNotMatch(JSON.stringify(privateConnection(c)), /private|production|5432/);
+  assert.notEqual(privateConnection(c).name, privateConnection({ ...c, Host: "another.example.org" }).name);
+});
+
+test("an outdated helper cannot mistake a remote request for a local one", async () => {
+  let file;
+  const { request } = load("client", "request", {
+    async exec(_, [arg]) {
+      if (arg === "new") return { stdout: "request" };
+      assert.equal(file.Action, "server:run");
+      return { stdout: JSON.stringify({ Error: "unknown action" }) };
+    },
+    async writeTextFile(_, text) { file = JSON.parse(text); },
+  });
+  await assert.rejects(request({ Action: "run", Conn: { ...Conn, Host: "db.example.org" } }), /Rebuild/);
+});
+
+test("edits compare host, port and engine against the original saved endpoint", async () => {
+  for (const change of [{ Host: "new.example.org" }, { Port: 5433 }, { Engine: "mysql" }]) {
+    const { panel, saved, cx, settle } = panelFixture(() => assert.fail("must not contact another server"));
+    Object.assign(saved, { Host: "old.example.org", Environment: "staging", TLS: true });
+    const form = panel.form = { ...saved, ...change };
+    panel.fields = [form.Database, form.User, String(form.Port), "", form.Host, ""].map((s) => ({ value: () => s }));
+    panel.submit(form, saved, cx);
+    await settle();
+    assert.match(panel.error.text, /password again/);
+    assert.equal(panel.saved[0], saved);
+    assert.equal(panel.store, undefined);
+  }
 });

@@ -10,7 +10,9 @@ export async function request(payload, task = {}) {
     throw Error("Install herdr-db on PATH. See Database Explorer setup in the Power Tools docs.");
   }
   if (!path) throw Error("Couldn't create database request");
-  const text = JSON.stringify(payload);
+  // An older helper must fail closed instead of ignoring Host or ReadOnly.
+  const server = payload.Conn?.Host || payload.Conn?.TLS || payload.Conn?.ReadOnly;
+  const text = JSON.stringify(server ? { ...payload, Action: "server:" + payload.Action } : payload);
   let result;
   try {
     await writeTextFile(path, text, null);
@@ -34,6 +36,7 @@ export async function request(payload, task = {}) {
   } finally {
     task.path = null;
   }
+  if (server && result.Error === "unknown action") throw Error("Rebuild herdr-db to use server connections");
   if (result.Error) throw Error(result.Error);
   return result;
 }

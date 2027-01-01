@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +25,9 @@ import (
 type Connection struct {
 	Engine, Database, User, Source, Secret string
 	Port                                   int
+	Host, Name, Environment                string
+	TLS                                    *bool
+	ReadOnly                               *bool
 }
 type Request struct {
 	Conn                                               Connection
@@ -38,6 +44,49 @@ type Result struct {
 	More, Deleted                                          bool
 	Total                                                  *int64
 	Message, Error, Write, Token, Target, Warning, Preview string
+}
+
+// An omitted host belongs to a connection saved before server support.
+func (c Connection) local() bool {
+	return c.Host == "" || c.Host == "127.0.0.1" || c.Host == "::1" || strings.EqualFold(c.Host, "localhost")
+}
+
+func (c Connection) readOnly() bool {
+	if c.ReadOnly != nil {
+		return *c.ReadOnly
+	}
+	return !c.local() || c.Environment == "staging" || c.Environment == "production"
+}
+
+var dnsLabel = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+
+func (c Connection) address() (string, error) {
+	if c.Port < 1 || c.Port > 65535 {
+		return "", errors.New("invalid server port")
+	}
+	host := c.Host
+	if host == "" || strings.EqualFold(host, "localhost") {
+		host = "127.0.0.1"
+	}
+	if net.ParseIP(host) == nil {
+		if len(host) > 253 {
+			return "", errors.New("invalid server host")
+		}
+		for _, label := range strings.Split(host, ".") {
+			if !dnsLabel.MatchString(label) {
+				return "", errors.New("enter a hostname or IP address without a port")
+			}
+		}
+	}
+	return net.JoinHostPort(host, strconv.Itoa(c.Port)), nil
+}
+
+// A missing choice retains the original defaults. Never retry a failed TLS handshake in plaintext.
+func (c Connection) secure() bool {
+	if c.TLS != nil {
+		return *c.TLS
+	}
+	return !c.local()
 }
 
 func (c Connection) open(write bool) (*sql.DB, error) {
@@ -57,8 +106,9 @@ func (c Connection) open(write bool) (*sql.DB, error) {
 		}
 		return sql.Open("sqlite", u.String())
 	}
-	if c.Port < 1 || c.Port > 65535 {
-		return nil, errors.New("invalid local port")
+	addr, err := c.address()
+	if err != nil {
+		return nil, err
 	}
 	pass := ""
 	if c.Secret == "ddev" {
@@ -70,15 +120,22 @@ func (c Connection) open(write bool) (*sql.DB, error) {
 			return nil, errors.New("password missing from system keyring")
 		}
 	}
-	addr := fmt.Sprintf("127.0.0.1:%d", c.Port)
 	switch c.Engine {
 	case "postgres":
-		u := url.URL{Scheme: "postgres", Host: addr, User: url.UserPassword(c.User, pass), Path: "/" + c.Database, RawQuery: "sslmode=disable&connect_timeout=4"}
+		mode := "disable"
+		if c.secure() {
+			mode = "verify-full"
+		}
+		u := url.URL{Scheme: "postgres", Host: addr, User: url.UserPassword(c.User, pass), Path: "/" + c.Database, RawQuery: "sslmode=" + mode + "&connect_timeout=4"}
 		return sql.Open("postgres", u.String())
 	case "mysql", "mariadb":
 		cfg := mysql.NewConfig()
 		cfg.Net = "tcp"
 		cfg.Addr = addr
+		cfg.Timeout = 4 * time.Second
+		if c.secure() {
+			cfg.TLSConfig = "true"
+		}
 		cfg.User = c.User
 		cfg.Passwd = pass
 		cfg.DBName = c.Database
@@ -215,6 +272,8 @@ func main() {
 	var q Request
 	var r Result
 	if err = json.Unmarshal(b, &q); err == nil {
+		// Older helpers reject these actions instead of silently connecting to localhost.
+		q.Action = strings.TrimPrefix(q.Action, "server:")
 		if q.Action == "save" || q.Action == "forget" {
 			r, err = secret(q)
 		} else {

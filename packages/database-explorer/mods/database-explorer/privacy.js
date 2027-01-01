@@ -28,7 +28,7 @@ export function alias(kind, value) {
 
 export function privateConnection(c) {
   const engine = ENGINE[c.Engine] || "Database";
-  const name = alias("database", JSON.stringify([c.Engine, c.Database, c.Source, c.Port, c.User]));
+  const name = alias("database", JSON.stringify([c.Engine, c.Database, c.Source, c.Port, c.User, c.Host, c.Name]));
   return { engine, name, full: engine + " · " + name };
 }
 
