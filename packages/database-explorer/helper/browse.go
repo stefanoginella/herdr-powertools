@@ -119,6 +119,18 @@ func browse(ctx context.Context, tx *sql.Tx, q Request) (Result, error) {
 		s, args := tablesQuery(q.Conn.Engine, q.Filter, q.Page)
 		return run(s, args...)
 	}
+	// Completion needs only names and types, including columns past the first grid page.
+	if q.Action == "columns" {
+		page := fmt.Sprintf(" LIMIT 101 OFFSET %d", 100*max(q.Page, 0))
+		if lite {
+			return run("SELECT name,type FROM pragma_table_xinfo(?) WHERE hidden <> 1 ORDER BY cid"+page, q.Table)
+		}
+		where := "table_schema=? AND table_name=?"
+		if pg {
+			where = "table_schema=$1 AND table_name=$2"
+		}
+		return run("SELECT column_name,data_type FROM information_schema.columns WHERE "+where+" ORDER BY ordinal_position"+page, q.Schema, q.Table)
+	}
 	delim := "\x60"
 	if pg || lite {
 		delim = "\x22"

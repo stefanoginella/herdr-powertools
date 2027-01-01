@@ -51,6 +51,14 @@ After a click on a cell the grid takes keys. The arrows move the highlight and s
 
 The pane's header says **Databases**. A name you give the pane yourself stays. Zoom the pane from its header. Click **New SQL query** under a connection, or **+** after the pane's tabs, and use a selection or the whole editor. **Cmd+Enter** in the editor does what **Run** does. Results are limited to 100 rows and 512 KiB of values. Use LIMIT and OFFSET for more. A page whose values pass 512 KiB is not cut: it fails with an error. Select fewer columns or rows then, or leave the widest columns out. Requests time out after 15 seconds. While one runs, the previous result stays dimmed and a spinner with **Cancel** shows under the editor or, for a table, at the right end of the row with the page arrows. With no table on screen, as on the first load or after an error, it is at the left of that row. Errors appear in the same places in red. Cancellation is best effort. Check the database before retrying an interrupted write.
 
+## SQL suggestions
+
+Start typing a keyword, function or name, type a dot after an alias, or press **Ctrl+Space**. The list below the editor shows matching schemas, tables, views and columns with their types. Use **↑** and **↓** to choose, then **Enter**, **Tab** or a click to insert. **Esc** dismisses the list. Outside the list, Enter adds a line and Tab indents. Accepting a function puts the caret between its parentheses.
+
+Try typing `b.` after SELECT in `SELECT  FROM books AS b`. The editor reads the FROM and JOIN clauses on either side of the caret. Use a schema prefix to distinguish tables with the same name. The parser handles simple aliases. Nested queries, CTEs and custom search paths may need an explicit name. Keywords and common functions come from local lists for each engine.
+
+The first metadata request loads tables and views in pages. Columns load on demand for referenced tables. These suggestions are cached in the pane by connection. Use the refresh icon beside **Explain** after a schema change or a failed lookup. The helper requests metadata only for completion. The normal SQL validation on pause still applies. Rebuild the helper when upgrading. Up to 150 matches are offered at once. Type more of the name to narrow the list.
+
 ## Tabs and history
 
 Each tab of the pane shows whether it is a table or a query, and its close button when it is the shown tab or the pointer is on it. The line under the tabs says where the tab is: the engine, the database and the schema.
@@ -84,6 +92,10 @@ In the panel the arrows go through the connections and the tables. Opening a tab
 | Key | What it does |
 |---|---|
 | Ctrl+Cmd+D | Show or hide the Databases panel. `ctrl-cmd-d` in `global`, run by the Power Tools tab bar |
+| Ctrl+Space in SQL | Request suggestions |
+| Up / Down in suggestions | Change the selection |
+| Enter or Tab in suggestions | Insert the selected text |
+| Escape in suggestions | Dismiss suggestions |
 | Cmd+Enter in the SQL editor | Run, as the button. `cmd-enter` in the section `mod:database-explorer > Input` |
 | Tab, Shift+Tab | Go to the next or previous button or field of the panel or the pane that has the keyboard, also to the pane's tabs and the query history. In the SQL editor, Tab indents |
 | Enter or Space on a button or a tab of the pane | Press it, or show the tab |

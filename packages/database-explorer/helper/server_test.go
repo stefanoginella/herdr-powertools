@@ -43,6 +43,9 @@ func TestServers(t *testing.T) {
 				}
 				return r
 			}
+			if cols := check("columns"); len(cols.Rows) != 2 || cols.Rows[1][0] != "title" || len(cols.Rows[1]) != 2 {
+				t.Fatalf("completion: %+v", cols)
+			}
 			for _, action := range []string{"tables", "structure", "relations", "indexes"} {
 				check(action)
 			}

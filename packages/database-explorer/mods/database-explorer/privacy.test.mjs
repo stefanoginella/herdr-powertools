@@ -30,7 +30,7 @@ function load(file, names, host) {
   const src = readFileSync(new URL("./" + file + ".js", import.meta.url), "utf8")
     .replace(/^import [^;]+;/gm, "")
     .replace(/^export (?:default )?/gm, "");
-  return runInNewContext(src + "\n({" + names + "})", { ...model, ...privacy, ...host });
+  return runInNewContext(src + "\n({" + names + "})", { bindPicker() {}, ...model, ...privacy, ...host });
 }
 
 test("hiding an open query removes sensitive elements, blocks SQL and keeps real copies", () => {
@@ -642,7 +642,7 @@ test("the pane takes the keyboard on its grid, else on its SQL, else on itself, 
   const keys = handle("keys");
   const query = { Conn, title: "Query 1", n: 1, editor };
   const table = { Conn, Table: "books", title: "books", n: 2, mode: "data" };
-  const viewer = Object.assign(Object.create(Viewer.prototype), { props: {}, active: () => true, show() {}, keys, tabs: [query, table] });
+  const viewer = Object.assign(Object.create(Viewer.prototype), { picker: { wrap: (el) => el, clear() {} }, props: {}, active: () => true, show() {}, keys, tabs: [query, table] });
   // Draws the pane, then sends the keyboard to it: where it is, and whether that is on screen.
   const go = (current) => {
     made.length = 0;
@@ -687,7 +687,7 @@ test("Escape in the SQL gives the keyboard to the pane, and one held down or wit
   let on = "sql";
   const keys = { focus: () => void (on = "keys") };
   const query = { Conn, title: "Query 1", n: 1, editor: {} };
-  const viewer = Object.assign(Object.create(Viewer.prototype), { props: {}, active: () => true, show() {}, keys, tabs: [query], current: query });
+  const viewer = Object.assign(Object.create(Viewer.prototype), { picker: { wrap: (el) => el, clear() {} }, props: {}, active: () => true, show() {}, keys, tabs: [query], current: query });
   viewer.draw(node(), {});
   // The one handler of keys on screen is around the SQL: it gets what the editor let through.
   const [heard, ...more] = made.flatMap((x) => x.calls.filter((c) => c[0] === "on_key_down"));
@@ -1202,6 +1202,7 @@ function drawnPane(tabs, more = {}) {
   it.area = area;
   it.cx = { notify() {}, spawn() {}, stop_propagation: () => void it.stopped++ };
   it.viewer = Object.assign(Object.create(Viewer.prototype), {
+    picker: { wrap: (el) => el, clear() {}, cache: new Map() },
     props: {}, active: () => true, show() {}, later() {}, keys: handle("keys"), draws: 0, history: [], tabs, current: tabs[0],
     past: new List(handle("past"), area()),
     tabScroll: area(),
@@ -1611,4 +1612,14 @@ test("the arrows and Enter work in the query history, and Enter goes on into the
   it.draw();
   assert.equal(it.named("past-keys").length, 0);
   assert.ok(it.named("message")[0].has("child", "No query has run on this connection yet"));
+});
+
+test("an open suggestion menu keeps the validation error visible", () => {
+  const tab = query();
+  tab.error = "Invalid SQL";
+  const it = drawnPane([tab]);
+  Object.assign(it.viewer.picker, { menu: {}, list: () => "suggestions" });
+  it.draw();
+  assert.equal(it.named("status").length, 1);
+  assert.ok(it.made.some((x) => x.has("text_color", "red") && x.has("child", "Invalid SQL")));
 });
