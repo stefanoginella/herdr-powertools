@@ -208,7 +208,7 @@ Choose Spotify or Apple Music in **Power Tools Settings → Features → Music a
 
 Three things hold for every feature, so the pages don't repeat them:
 
-- **Other machines.** Files, search, Git and the editor run on the space’s machine through Herdr, with nothing extra to install. Desktop apps, Finder, the file clipboard and the Trash work on local files. If a remote file also exists at the same path on this Mac, [File Explorer](docs/file-actions.md) can open or reveal the local copy.
+- **Other machines.** Files, search, Git and the editor run on the space’s machine through Herdr, with nothing extra to install. Desktop apps, the file clipboard and the Trash work locally. If a remote file or folder also exists at the same path on this Mac, [File Explorer](docs/file-actions.md) can reveal the local copy in Finder. It can also open a local file in its default app.
 - **Nothing is overwritten or lost quietly.** A file operation onto a name that exists is refused, a save over a change made elsewhere asks first, discarded git changes become a stash, and the Git panel checks that what it showed is still true before it changes anything.
 - **Quiet in the background.** The panels read while they are on screen and Herdr is the active app, and catch up when you come back.
 

@@ -167,11 +167,10 @@ const absolute = (p) => typeof p === "string" && (windows() ? /^(?:[a-z]:[\\/]|\
 // A Windows path as this panel writes paths: with `/` between its parts.
 export const slashes = (p) => (windows() ? p.replace(/\\/g, "/") : p);
 
-// A remote file may also exist on this Mac. Check the exact path locally, without reading
-// the file or asking the remote machine. A folder at the same path doesn't count.
-export async function hasLocalCopy(path) {
+// Check for the same kind of item at the same path on this Mac without reading its contents.
+export async function hasLocalCopy(path, dir) {
   if (!macos() || !absolute(path) || path.split("/").includes("..")) return false;
-  return exec("/bin/test", ["-f", path], { timeout: 2000 }).then(r => r.code === 0, () => false);
+  return exec("/bin/test", [dir ? "-d" : "-f", path], { timeout: 2000 }).then(r => r.code === 0, () => false);
 }
 
 // PowerShell: a literal string, and a script run with errors stopping it and UTF-8 out.
@@ -271,7 +270,7 @@ export async function clipboardFiles() {
 export async function perform(r) {
   try {
     if (r.op === "open") {
-      if (r.localCopy && !await hasLocalCopy(r.path)) {
+      if (r.localCopy && !await hasLocalCopy(r.path, r.dir)) {
         return { title: "Local copy unavailable", error: r.path };
       }
       if (r.app === "default" && !r.on && window()?.platform === "windows" && settings()?.wsl) {

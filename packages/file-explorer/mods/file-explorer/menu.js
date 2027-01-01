@@ -122,13 +122,11 @@ function rows(m, apps, diffInstalled, localCopy, keyboard) {
     }
     out.push(copyPath(m.path, false, true), copyPath(m.path, true));
     out.push(remove([{ path: m.path, dir: m.dir }], true));
-    if (m.on && !m.dir && localCopy === abs) {
-      const open = app => ops.request({ op: "open", app, path: abs, dir: false, on: null, localCopy: true });
-      out.push(
-        { section: "Local copy on this Mac", rule: true },
-        { label: "Open with default app", icon: "open", act: () => open("default") },
-        { label: "Reveal in Finder", icon: "reveal", act: () => open("reveal") },
-      );
+    if (m.on && localCopy === abs) {
+      const open = app => ops.request({ op: "open", app, path: abs, dir: m.dir, on: null, localCopy: true });
+      out.push({ section: "Local copy on this Mac", rule: true });
+      if (!m.dir) out.push({ label: "Open with default app", icon: "open", act: () => open("default") });
+      out.push({ label: "Reveal in Finder", icon: "reveal", act: () => open("reveal") });
     }
   }
   // The project: in the menu of nothing clicked. A row's menu has it only when the keyboard opened
@@ -169,9 +167,9 @@ export default class Menu {
       cx.notify();
     });
     // Append the local actions so the check can't move a choice under the pointer or keyboard.
-    if (menu?.on && menu.path && !menu.dir && !menu.paths) cx.spawn(async (cx) => {
+    if (menu?.on && menu.path && !menu.paths) cx.spawn(async (cx) => {
       const path = ops.under(menu.root, menu.path);
-      if (await ops.hasLocalCopy(path)) {
+      if (await ops.hasLocalCopy(path, menu.dir)) {
         this.localCopy = path;
         cx.notify();
       }

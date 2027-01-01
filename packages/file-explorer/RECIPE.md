@@ -16,7 +16,7 @@ Click a folder to fold it. Single-click a file to open it temporarily in **File 
 
 When **Git Diff** is installed, offer **Open diff** for changed and untracked files. Open or reuse the tab’s diff pane with the selected file and its checkout. Start with unstaged changes if the file has both staged and unstaged changes. Offer **Open history** for a file Git has, changed or not, to list the commits that changed it in the same pane. Leave it out for new and ignored files.
 
-On macOS, when a single remote file also exists at the same absolute path on this Mac, end its menu with **Local copy on this Mac**. Offer only **Open with default app** and **Reveal in Finder** in that section. Check again before launching locally. Keep double-clicks and file operations on the remote machine.
+On macOS, check for a local file or folder of the same kind at the same absolute path as the single remote item selected. Only on a match, end the menu with **Local copy on this Mac**. Offer **Reveal in Finder** for both and **Open with default app** for files only. Check the path and type again before launching locally. If the check fails, report **Local copy unavailable**. Keep double-clicks and file operations on the remote machine.
 
 ## Built from
 
