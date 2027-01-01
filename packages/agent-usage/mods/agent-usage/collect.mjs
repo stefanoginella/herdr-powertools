@@ -4275,6 +4275,29 @@ function agyGroupHistory(weeks, samples, buckets, reading, now) {
   for (const k of Object.keys(samples)) if (!weeks[k] || Number(k) <= now) delete samples[k];
 }
 
+// Every point of an imported history, each once, as text ("ms,pct") by the reset of its week.
+function historyPoints(entry) {
+  const points = {};
+  for (const map of [entry.weeks, entry.samples]) for (const [k, list] of Object.entries(map)) {
+    points[k] = [...new Set([...(points[k] ?? []), ...pairs(list).map(String)])];
+  }
+  return points;
+}
+
+// The points of the week of this reset, which may have moved a little. Two limits can have the
+// same reading at the same time, so points are only ever compared within their own week.
+const pointsNear = (points, resets) =>
+  new Set(Object.keys(points).filter((k) => Math.abs(k - resets) <= CODEX_JITTER_MS).flatMap((k) => points[k]));
+
+// Take these points out of an imported history (changed in place).
+function dropPoints(entry, points) {
+  for (const map of [entry.weeks, entry.samples]) for (const k of Object.keys(map)) {
+    const gone = pointsNear(points, k);
+    map[k] = pairs(map[k]).filter((p) => !gone.has(String(p)));
+    if (!map[k].length) delete map[k];
+  }
+}
+
 function extraWeeks(l, agy, quotas, now) {
   if (!agy && !quotas.length) return false;
   const snapshot = () => JSON.stringify([l.agyWeeks, l.agySamples, l.agyBuckets, l.quotaHistory]);
@@ -4295,10 +4318,25 @@ function extraWeeks(l, agy, quotas, now) {
       }
       // Another known account under the same slugs: its history starts over, so no trail or week
       // of the account before is shown for it. A reading or entry with no digest keeps the trail.
-      if (q.acct && entry.acct && entry.acct !== q.acct) entry = store[key] = { weeks: {}, samples: {} };
-      if (q.acct) entry.acct = q.acct;
+      // Another plan of the account is another limit too, so the points of the plan before go
+      // (`planPoints`). Not those that only may have been its: a version from before plans leaves
+      // `plan` as it is and adds the readings of any plan, and a reading can name none. The saved
+      // plan never claims them, and the next one gets them.
+      const other = name => q[name] && entry[name] && entry[name] !== q[name];
+      if (other('acct')) entry = store[key] = { weeks: {}, samples: {} };
+      const first = q.plan && entry.plan !== q.plan; // the first reading of this plan here
+      if (first && entry.plan) dropPoints(entry, entry.planPoints ?? {});
+      const old = first ? {} : historyPoints(entry), own = first ? {} : entry.planPoints ?? {};
+      for (const name of ['acct', 'plan']) if (q[name]) entry[name] = q[name];
       entry.at = q.at;
       sampledWeek(entry.weeks, entry.samples, q, now);
+      if (q.plan) {
+        entry.planPoints = historyPoints(entry);
+        for (const [k, points] of Object.entries(entry.planPoints)) {
+          const had = pointsNear(old, k), mine = pointsNear(own, k);
+          entry.planPoints[k] = points.filter((p) => mine.has(p) || !had.has(p));
+        }
+      }
     }
     // Bound state even when an integration changes its account slug on every refresh.
     for (const key of Object.keys(store).sort((a, b) => store[b].at - store[a].at).slice(QUOTA_FILES * 2)) delete store[key];
