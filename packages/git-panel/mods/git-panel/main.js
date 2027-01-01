@@ -1577,7 +1577,7 @@ export default class GitPanel extends View {
       // The author, then the date in a column of its own width: the circles line up down
       // the list, whatever the dates are.
       el.child(this.author(c, t));
-      el.child(div().flex_none().min_w(AGO).flex().justify_end().text_size(11).text_color(t.dim).child(git.ago(c.time)));
+      el.child(div().flex_none().min_w(AGO).flex().justify_end().text_size(11).text_color(t.muted).child(git.ago(c.time)));
     }
     return el;
   }
@@ -1773,7 +1773,7 @@ export default class GitPanel extends View {
     const zoom = Number(settings()?.zoom) || 1, wide = (this.size?.width ?? 0) / zoom;
     const small = (text, color, tip) => { const el = div().flex_none().text_size(11).text_color(color ?? t.dim).child(text); return tip ? el.tooltip(tip) : el; };
     // The date in a column of its own width, as in the graph: the marks before it line up.
-    const ago = (time) => div().flex_none().min_w(AGO).flex().justify_end().text_size(11).text_color(t.dim).child(git.ago(time));
+    const ago = (time) => div().flex_none().min_w(AGO).flex().justify_end().text_size(11).text_color(t.muted).child(git.ago(time));
     // What is said after a name is left out where only a few letters of it would fit: with the
     // row's marks, and with its buttons while the pointer is on it. Widths are guessed from
     // the number of letters: `marks` is the text of what follows, `kept` of what stays.
@@ -2004,7 +2004,7 @@ export default class GitPanel extends View {
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(tag))
       .when(Boolean(r.mark), (e) => e.child(div().flex_none().text_size(11).text_color(r.mark === "latest" ? t.ansi2 : t.muted).child(r.mark)))
       .when(o.missing, (e) => e.child(div().id(`${id}-missing`).flex_none().text_size(11).text_color(t.muted).tooltip(missingTag(r.tag)).child("no local tag")))
-      .children(hot ? acts() : [div().flex_none().min_w(AGO).flex().justify_end().text_size(11).text_color(t.dim).child(git.ago(r.time))]);
+      .children(hot ? acts() : [div().flex_none().min_w(AGO).flex().justify_end().text_size(11).text_color(t.muted).child(git.ago(r.time))]);
   }
 
   // What an unfolded release says, set in under its title: its tag and date, its two buttons, its notes
@@ -2237,7 +2237,7 @@ export default class GitPanel extends View {
       .child(div().flex_none().w(28).text_size(10).text_color(t.accent).child(label))
       .child(div().flex_none().text_size(11).text_color(t.dim).font_family(mono).child(short(c.sha)))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(c.subject))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child(git.ago(c.time)));
+      .child(div().flex_none().text_size(11).text_color(t.muted).child(git.ago(c.time)));
     return v_flex().px(8).pt(4).pb(6).gap(5)
       .child(div().text_color(t.foreground).font_medium().child("Changes between two commits"))
       .child(v_flex().gap(1).child(end("from", pair.from)).child(end("to", pair.to)))
