@@ -9,17 +9,43 @@ import (
 
 var likeEscape = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
 
-// One page of tables whose name, as the panel shows it, contains the filter.
-// The filter is a bound value with its LIKE wildcards escaped, never SQL.
-func tablesQuery(engine, filter string, page int) (string, []any) {
+// Use the same visible catalog for the tree, flat search and completion.
+func catalogSQL(engine string) (string, string, string) {
 	s, name, mark := "SELECT table_schema,table_name,table_type FROM information_schema.tables WHERE table_schema=DATABASE()", "table_name", "?"
 	switch engine {
 	case "postgres":
 		s = "SELECT table_schema,table_name,table_type FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')"
 		name, mark = "table_schema || '.' || table_name", "$1"
 	case "sqlite":
-		s, name = "SELECT 'main',name,type FROM sqlite_schema WHERE type IN ('table','view')", "name"
+		s, name = "SELECT 'main' AS table_schema,name AS table_name,type AS table_type FROM sqlite_schema WHERE type IN ('table','view')", "name"
 	}
+	return s, name, mark
+}
+
+// The root returns counts of objects, never counts of data rows. PostgreSQL 9.3
+// predates aggregate FILTER, so use CASE for the two groups.
+func treeQuery(q Request) (string, []any) {
+	base, _, mark := catalogSQL(q.Conn.Engine)
+	page := fmt.Sprintf(" LIMIT 101 OFFSET %d", 100*max(q.Page, 0))
+	const view = "LOWER(table_type) = 'view'"
+	if q.Action == "schemas" {
+		return "SELECT table_schema, SUM(CASE WHEN " + view + " THEN 0 ELSE 1 END), SUM(CASE WHEN " + view + " THEN 1 ELSE 0 END) FROM (" + base + ") AS objects GROUP BY table_schema ORDER BY 1" + page, nil
+	}
+	var args []any
+	if q.Conn.Engine == "postgres" {
+		base += " AND table_schema = " + mark
+		args = append(args, q.Schema)
+	}
+	predicate := view
+	if q.Action == "only-tables" {
+		predicate = "NOT (" + view + ")"
+	}
+	return "SELECT table_schema,table_name,table_type FROM (" + base + ") AS objects WHERE " + predicate + " ORDER BY 1,2" + page, args
+}
+
+// A flat search always covers the whole connection, including collapsed schemas.
+func tablesQuery(engine, filter string, page int) (string, []any) {
+	s, name, mark := catalogSQL(engine)
 	var args []any
 	if filter != "" {
 		s += " AND LOWER(" + name + ") LIKE LOWER(" + mark + ") ESCAPE '!'"
@@ -115,6 +141,10 @@ func browse(ctx context.Context, tx *sql.Tx, q Request) (Result, error) {
 	pg := q.Conn.Engine == "postgres"
 	lite := q.Conn.Engine == "sqlite"
 	run := func(s string, args ...any) (Result, error) { return grid(tx.QueryContext(ctx, s, args...)) }
+	if q.Action == "schemas" || q.Action == "only-tables" || q.Action == "only-views" {
+		s, args := treeQuery(q)
+		return run(s, args...)
+	}
 	if q.Action == "tables" {
 		s, args := tablesQuery(q.Conn.Engine, q.Filter, q.Page)
 		return run(s, args...)

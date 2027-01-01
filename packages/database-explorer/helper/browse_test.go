@@ -73,6 +73,26 @@ func TestTablesFilterFindsEveryTable(t *testing.T) {
 			t.Fatal(filter, r.Rows)
 		}
 	}
+	if _, err := db.Exec("CREATE VIEW zeta_view AS SELECT id FROM t000"); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		action      string
+		page, count int
+		more        bool
+		first       string
+	}{
+		{"schemas", 0, 1, false, "122"}, {"only-tables", 0, 100, true, "t000"}, {"only-tables", 1, 22, false, "t100"}, {"only-views", 0, 1, false, "zeta_view"},
+	} {
+		r, err := execute(context.Background(), Request{Conn: c, Action: test.action, Page: test.page})
+		if err != nil || r.More != test.more || len(r.Rows) != test.count || r.Rows[0][1] != test.first {
+			t.Fatalf("%s: %v %v", test.action, r.Rows, err)
+		}
+	}
+	if len(tables("zeta_", 0).Rows) != 2 {
+		t.Fatal("flat search must include views and tables")
+	}
+
 }
 
 func TestCountMatchesThePages(t *testing.T) {

@@ -1,3 +1,4 @@
+import * as tree from "./tree.js";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -30,7 +31,7 @@ function load(file, names, host) {
   const src = readFileSync(new URL("./" + file + ".js", import.meta.url), "utf8")
     .replace(/^import [^;]+;/gm, "")
     .replace(/^export (?:default )?/gm, "");
-  return runInNewContext(src + "\n({" + names + "})", { ...model, ...privacy, ...host });
+  return runInNewContext(src + "\n({" + names + "})", { ...tree, ...model, ...privacy, ...host });
 }
 
 test("hiding an open query removes sensitive elements, blocks SQL and keeps real copies", () => {
@@ -977,9 +978,31 @@ function panelList(more = {}) {
 }
 const TABLES = [["main", "books", "table"], ["main", "orders", "table"], ["main", "sold", "view"]];
 
+test("keyboard navigation expands a schema and requests its tables only on demand", () => {
+  const it = panelList(), { panel } = it;
+  const listing = tree.rootPage("");
+  tree.fill(listing, 0, { Rows: [["public", 2, 1]] });
+  it.saved[0] = { Engine: "postgres", Database: "shop" };
+  Object.assign(panel, { active: it.saved[0], listing });
+  const asked = [];
+  panel.fetchPage = (node, page) => asked.push([node.schema, node.action, page]);
+  it.draw();
+  panel.command("focus", it.cx);
+  it.draw();
+  it.key("down");
+  it.key("right");
+  it.draw();
+  assert.deepEqual(it.children().slice(3, 6), ["schema-0", "tables-0", "views-0"]);
+  assert.deepEqual(asked, []);
+  it.key("down");
+  it.key("enter");
+  assert.deepEqual(asked, [["public", "only-tables", 0]]);
+});
+
 test("the arrows go through the connections, the tables and the rows that turn the page", () => {
   const it = panelList(), { panel } = it;
   const asked = [];
+  panel.fetchPage = (_node, page, cx) => panel.connect(panel.active, cx, page);
   panel.connect = (c, _cx, page = 0) => void asked.push([it.saved.indexOf(c), page]);
   panel.search.value = () => "";
   // Without the keyboard nothing is marked, and the keys are not the list's.
@@ -990,7 +1013,7 @@ test("the arrows go through the connections, the tables and the rows that turn t
   // Right opens a connection, Enter too, and neither asks twice while the key is held.
   for (const [name, event] of [["right"], ["enter"], ["enter", { is_held: true }], ["left"]]) it.key(name, event);
   assert.deepEqual(asked.splice(0), [[0, 0], [0, 0]]);
-  Object.assign(panel, { active: it.saved[0], tables: TABLES, page: 1, more: true, filter: "" });
+  Object.assign(panel, { active: it.saved[0], listing: { action: "tables", rows: TABLES, page: 1, more: true, filter: "" } });
   it.draw();
   const seen = ["conn0"];
   for (let i = 0; i < 7; i++) {
@@ -1076,7 +1099,7 @@ test("no field of a class has the name of one of its methods, which it would hid
 
 test("Enter on a table asks the pane to take the keyboard, and a click on one does not", () => {
   const it = panelList(), { panel } = it;
-  Object.assign(panel, { active: it.saved[0], tables: TABLES, page: 0, more: false });
+  Object.assign(panel, { active: it.saved[0], listing: { action: "tables", rows: TABLES, page: 0, more: false } });
   it.draw();
   // A click only opens it: the panel takes no keyboard, and gives none away.
   it.clickOn("table1");
@@ -1095,7 +1118,7 @@ test("Enter on a table asks the pane to take the keyboard, and a click on one do
 
 test("an Enter that is held down opens nothing until it is let go", () => {
   const it = panelList(), { panel, cx } = it;
-  Object.assign(panel, { active: it.saved[0], tables: TABLES, page: 0, more: false });
+  Object.assign(panel, { active: it.saved[0], listing: { action: "tables", rows: TABLES, page: 0, more: false } });
   panel.command("focus", cx);
   it.draw();
   it.key("down");
@@ -1117,7 +1140,7 @@ test("the table the pane shows is marked until the keyboard is in the list, and 
     theme: () => ({ selected: "selected", accent: "accent", dim: "dim" }),
   });
   const { panel } = it;
-  Object.assign(panel, { active: it.saved[0], tables: TABLES, page: 0, more: false });
+  Object.assign(panel, { active: it.saved[0], listing: { action: "tables", rows: TABLES, page: 0, more: false } });
   const show = (Table) => (it.shared["database.shown"] = { space: "s", tab: "t", Conn: it.saved[0], Schema: "main", Table });
   show("orders");
   assert.deepEqual(it.draw(), ["table1"]);
@@ -1144,7 +1167,7 @@ test("the X of the filter field empties it and asks for the tables again", async
   const it = panelList(), { panel } = it;
   let text = "bo";
   Object.assign(panel.search, { value: () => text, set_value: (value) => void (text = value) });
-  Object.assign(panel, { active: it.saved[0], tables: [], wanted: "bo", filter: "bo" });
+  Object.assign(panel, { active: it.saved[0], listing: { action: "tables", rows: [], filter: "bo" }, wanted: "bo" });
   const jobs = [];
   const asked = [];
   const cx = { notify() {}, async sleep() {}, spawn: (fn) => void jobs.push(fn(cx)) };
@@ -1611,4 +1634,48 @@ test("the arrows and Enter work in the query history, and Enter goes on into the
   it.draw();
   assert.equal(it.named("past-keys").length, 0);
   assert.ok(it.named("message")[0].has("child", "No query has run on this connection yet"));
+});
+
+test("cancelling a search invalidates the pending filter debounce", async () => {
+  const it = panelList(), { panel } = it;
+  const conn = { Engine: "postgres", Database: "shop" };
+  let text = "";
+  it.saved[0] = conn;
+  Object.assign(panel, {
+    active: conn,
+    listing: tree.rootPage(""),
+    search: { value: () => text, set_value: (v) => { text = v; } },
+  });
+  const timers = [], tasks = [];
+  const cx = {
+    notify() {},
+    spawn(fn) {
+      tasks.push(fn({
+        notify() {},
+        sleep: () => new Promise((resolve) => timers.push(resolve)),
+      }));
+    },
+  };
+  let calls = 0;
+  const realConnect = panel.connect.bind(panel);
+  panel.connect = (c, ctx) => { calls++; return realConnect(c, ctx); };
+  panel.fetchPage = (node, page, ctx) => {
+    if (panel.search.value().trim() !== (node.filter ?? "")) return panel.connect(panel.active, ctx);
+    panel.stop();
+    panel.wanted = node.filter ?? "";
+    panel.task = {};
+  };
+  panel.search.set_value("ord");
+  panel.refilter(cx);
+  panel.fetchPage(panel.listing, 1, cx);
+  assert.equal(calls, 1);
+  panel.stop(true);
+  timers.shift()();
+  await tasks.shift();
+  assert.equal(calls, 1);
+  panel.search.set_value("inv");
+  panel.refilter(cx);
+  timers.shift()();
+  await tasks.shift();
+  assert.equal(calls, 2);
 });

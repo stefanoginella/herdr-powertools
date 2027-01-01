@@ -18,6 +18,8 @@ The grid's header is 40 px: each column's name over its type in muted 10.5 px te
 
 ## How it behaves
 
+List PostgreSQL schemas with object counts. Under each schema, or directly under other connections, show collapsible Tables and Views with counts. Load each group on demand and page it separately. Search all accessible objects even when collapsed, show qualified PostgreSQL matches in one list and restore the tree when cleared.
+
 While shared `names.hidden` is true, use stable made-up names across the panel and pane. Mask data cells and the open value with six dots, keep row counts, common types and key marks, and hide connection details, SQL, history, filters and error text. Cover tooltips and open dialogs too. Allow browsing and copying the originals. Block connection changes and SQL commands, including shortcuts, and discard pending write reviews.
 
 Reuse the database pane in this tab. Name the pane Databases once, when it has no name. Keep each table’s sort and filter. Select a value to inspect it under the grid, and select it again to close it. Keep the header in place while rows scroll down, and in line with the columns while the grid scrolls across. Count a table’s rows apart from the page, once per filter, and add the total when it comes. Label reused totals as last count. Invalidate counts after Execute. Leave the total out when counting fails. Validate SQL on pause and before running. An edit during Execute must leave its outcome visible. Show the exact statement and target before executing any write. Require the table name for DROP TABLE and TRUNCATE.

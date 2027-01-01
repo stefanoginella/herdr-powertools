@@ -37,7 +37,9 @@ Passwords use the system credential store under `herdr-db`. A new password gets 
 
 The helper normally removes its private temporary request file before processing it. If the helper fails to start, the explorer tries to clear the file. A crash or failed cleanup can leave SQL or a typed password on disk.
 
-**Filter tables** searches every table of the open connection by name, not only the 100 listed. It ignores case. On PostgreSQL it matches `schema.table`. The X in the field clears it. An error in a connection shows under that connection.
+**Browse by schema.** PostgreSQL first lists schemas containing visible objects, with the number of tables and views in each. Expand a schema to see **Tables** and **Views**. MySQL, MariaDB and SQLite show those two groups directly under the connection. Counts refer to objects, not data rows. Expand a group to load names in pages of 100. Close and reopen the connection to refresh its tree.
+
+**Filter tables and views** searches the entire open connection, including closed schemas and groups. Results are flat. PostgreSQL matches the qualified name, so you can type either part or both, such as `library.books`. Clearing the filter restores the tree and its open groups. A request error appears under the connection.
 
 ## Browse and query
 
@@ -87,9 +89,9 @@ In the panel the arrows go through the connections and the tables. Opening a tab
 | Cmd+Enter in the SQL editor | Run, as the button. `cmd-enter` in the section `mod:database-explorer > Input` |
 | Tab, Shift+Tab | Go to the next or previous button or field of the panel or the pane that has the keyboard, also to the pane's tabs and the query history. In the SQL editor, Tab indents |
 | Enter or Space on a button or a tab of the pane | Press it, or show the tab |
-| Up, Down in the panel | Go to the next connection or table, and to **Previous tables** and **More tables** |
-| Enter in the panel | Open or fold a connection, open a table, or turn the page |
-| Right, Left in the panel | Open or fold a connection. Left on a table goes to its connection |
+| Up, Down in the panel | Move through connections, schemas, groups, tables, views, and paging rows |
+| Enter in the panel | Open or fold a connection, schema, or group; open a table or view; or turn the page |
+| Right, Left in the panel | Right opens a closed connection, schema, or group. Left folds an open connection, schema, or group. Left on a table, view, or paging row goes to its connection |
 | Enter in the filter field | Apply the filter |
 | Enter in the server form | Connect or Save |
 | Arrows on the grid | Move the highlighted cell. Up from a table's first row goes to the column headings |

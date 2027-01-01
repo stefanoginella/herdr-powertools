@@ -46,6 +46,28 @@ func TestServers(t *testing.T) {
 			for _, action := range []string{"tables", "structure", "relations", "indexes"} {
 				check(action)
 			}
+			if _, err := db.Exec("CREATE VIEW sample_titles AS SELECT title FROM sample_books"); err != nil {
+				t.Fatal(err)
+			}
+			defer db.Exec("DROP VIEW IF EXISTS sample_titles")
+			if got := fmt.Sprint(check("schemas").Rows); got != "[["+schema+" 1 1]]" {
+				t.Fatal("schema counts", got)
+			}
+			for action, want := range map[string]string{"only-views": "sample_titles", "only-tables": "sample_books"} {
+				if rows := check(action).Rows; len(rows) != 1 || rows[0][1] != want {
+					t.Fatal(action, rows)
+				}
+			}
+			if engine == "postgres" {
+				q.Schema = "not a schema"
+				if len(check("only-tables").Rows) != 0 {
+					t.Fatal("unexpected schema")
+				}
+				q.Schema = schema
+			}
+			if _, err := db.Exec("DROP VIEW sample_titles"); err != nil {
+				t.Fatal(err)
+			}
 			// As the panel shows it: schema.table on PostgreSQL, any case, wildcards literal.
 			for filter, n := range map[string]int{"SAMPLE_b": 1, schema + ".sample": map[bool]int{true: 1}[engine == "postgres"], "sample%": 0, "' OR 1=1 --": 0} {
 				q.Filter = filter
