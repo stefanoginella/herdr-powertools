@@ -45,6 +45,20 @@ function editorTabs(host = {}) {
   return { editor, cx, open, storage, notes, left, strips };
 }
 
+test("an env file's editor is created as a shell script, from a Windows path too", async () => {
+  const languages = [], jobs = [];
+  const { editor, cx } = editorTabs({
+    readTextFile: () => Promise.resolve("A=1"),
+    EditorState: { new: o => { languages.push(o.language); return { on() {}, release() {} }; } },
+    theme: () => ({}), edit: { markdownLinks: () => null, tabGap, tabEdge, tabSlot, moveTab, isEnvFile, indent: () => ({ size: 2, hard: false }) },
+  });
+  Object.assign(editor, { measure() {}, textStats() {}, refreshMarkdown() {} });
+  const live = { ...cx, spawn: f => jobs.push(f(live)) };
+  for (const path of ["/x/.env.local", "C:\\x\\.env.local", "/x/app.local"]) editor.load({ path }, live);
+  await Promise.all(jobs);
+  assert.deepEqual(languages, ["sh", "sh", "local"]);
+});
+
 test("single clicks reuse the preview's position and a permanent open keeps the same file tab", () => {
   const { editor, open } = editorTabs();
   const first = open("first", true);

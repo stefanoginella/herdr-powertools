@@ -10,7 +10,8 @@ import { CLUSTER, EXTEND, cells as glyphCells, logicalRow } from "./wrap.js";
 const WORD = /[\p{L}\p{N}_]/u;
 
 // .env, .env.local and the like: NAME=value lines with # comments, colored as a shell script.
-export const isEnvFile = (name) => /^\.env(\.|$)/i.test(name);
+// A file opened from a link on Windows can come with its whole backslash path as the name.
+export const isEnvFile = (name) => /^\.env(\.|$)/i.test(name.split(/[\\/]/).pop());
 
 // The line comment of a language, by file extension. A pair is wrapped around each line.
 const SLASH = "c h cc cpp hpp cs dart go java js jsx mjs cjs ts tsx mts cts json jsonc json5 kt kts php rs scala scss less swift zig m mm proto groovy gradle";
