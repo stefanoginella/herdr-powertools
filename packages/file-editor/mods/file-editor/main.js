@@ -136,6 +136,9 @@ const LIT_MOST = 300;
 // The most characters of a web address in the bar of source links. Its tooltip has all of it.
 const LINK_CHARS = 42;
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html", markdown: "md", mdx: "md" };
+// .env, .env.local and the like are colored as shell scripts. The name can be a whole Windows
+// path, when the file was opened from a link.
+const ENV_FILE = /(^|[\\/])\.env(\.[^\\/]*)?$/i;
 // The step a task begun in render() waits before it does anything: out of the draw, and
 // still this pane's. Not `await null`: that continuation waits in the one job queue every mod
 // shares, and runs in whichever view's drain comes first, under that mod's scope. What it then
@@ -490,7 +493,7 @@ export default class FileEditor extends View {
         d.dirty = draft !== null && draft !== d.base;
         // The file moved on while the unsaved text waited.
         if (draft !== null && text !== d.base) { if (text === null) { d.base = null; d.notice = "gone"; } else { d.notice = "changed"; d.disk = text; } }
-        const t = theme(), ext = edit.isEnvFile(d.name) ? "sh" : d.name.includes(".") ? d.name.split(".").pop().toLowerCase() : "txt";
+        const t = theme(), ext = ENV_FILE.test(d.name) ? "sh" : d.name.includes(".") ? d.name.split(".").pop().toLowerCase() : "txt";
         const indent = indentOf(d);
         d.state = EditorState.new({
           language: LANG[ext] ?? ext, value: shown, readonly: Boolean(d.readonly), soft_wrap: d.wrap,
