@@ -8,6 +8,7 @@ A file editor and viewer beside the terminals. Press **Cmd+Shift+E** or click **
 
 - **Wrapped lines:** long lines wrap, and go on under the line's own indentation. The Wrap button, or the command palette's "Editor: Toggle line wrap", turns that off for a file, and long lines then scroll sideways. The choice is kept with the file.
 - **Indentation.** Tab inserts a literal tab in Makefiles, `*.mk`, `*.make` and files predominantly indented with tabs. Otherwise the first 2,000 lines determine a step of 2, 4 or 8 spaces. An empty ordinary file starts with 2 spaces.
+- **Env files:** `.env` and `.env.*`, such as `.env.local`, are colored as shell scripts.
 - **Save:** Cmd+S. Nothing is saved by itself. A dot on a file's tab means unsaved text, and closing that tab asks first.
 - **Changes made elsewhere:** a file an agent or git changes is shown as it now is, when nothing is unsaved here. When something is, a save is refused and the editor asks which text to keep.
 - **Drafts.** The editor remembers unsaved text as you type, including across a Herdr restart.
