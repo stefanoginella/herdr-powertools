@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { tabLabels, tabGap, tabEdge, tabSlot, moveTab } from "./edit.js";
+import { tabLabels, tabGap, tabEdge, tabSlot, moveTab, isEnvFile } from "./edit.js";
 import { events, view } from "../../../../docs/tests/mod-view.mjs";
 
 test("tab labels add just enough of each path, including the machine for identical paths", () => {
@@ -9,6 +9,11 @@ test("tab labels add just enough of each path, including the machine for identic
   const labels = tabLabels(docs);
   assert.deepEqual([...labels.values()], ["a/src/index.js", "b/src/index.js", "this computer: lib/index.js", "host: lib/index.js"]);
   assert.equal(tabLabels([docs[0], docs[4]]).size, 0);
+});
+
+test("only .env and .env.* count as env files", () => {
+  for (const name of [".env", ".env.local", ".env.production.local"]) assert.equal(isEnvFile(name), true);
+  for (const name of [".envrc", "env.js", "app.env.ts", "config.toml", "Makefile"]) assert.equal(isEnvFile(name), false);
 });
 
 // Hold the disk reads so another open can arrive while the first file is loading.
@@ -323,7 +328,7 @@ test("only the last request says where the keyboard goes: a timer or a read begu
   const { editor, cx } = editorTabs({
     readTextFile: () => new Promise(resolve => { read = resolve; }),
     EditorState: { new: () => ({ on() {}, release() {} }) },
-    theme: () => ({}), edit: { markdownLinks: () => null, tabGap, tabEdge, tabSlot, moveTab, indent: () => ({ size: 2, hard: false }) },
+    theme: () => ({}), edit: { markdownLinks: () => null, tabGap, tabEdge, tabSlot, moveTab, isEnvFile, indent: () => ({ size: 2, hard: false }) },
     console: { log: m => logs.push(m) },
   });
   let focuses = 0;

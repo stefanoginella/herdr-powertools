@@ -490,7 +490,7 @@ export default class FileEditor extends View {
         d.dirty = draft !== null && draft !== d.base;
         // The file moved on while the unsaved text waited.
         if (draft !== null && text !== d.base) { if (text === null) { d.base = null; d.notice = "gone"; } else { d.notice = "changed"; d.disk = text; } }
-        const t = theme(), ext = d.name.includes(".") ? d.name.split(".").pop().toLowerCase() : "txt";
+        const t = theme(), ext = edit.isEnvFile(d.name) ? "sh" : d.name.includes(".") ? d.name.split(".").pop().toLowerCase() : "txt";
         const indent = indentOf(d);
         d.state = EditorState.new({
           language: LANG[ext] ?? ext, value: shown, readonly: Boolean(d.readonly), soft_wrap: d.wrap,
